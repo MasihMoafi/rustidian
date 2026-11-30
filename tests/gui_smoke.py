@@ -12317,6 +12317,19 @@ int rename(const char *source, const char *destination) {
                 rectangle = data["elements"][0]
                 assert rectangle["type"] == "rectangle" and rectangle["width"] >= 150 and rectangle["height"] >= 100, rectangle
 
+                click_control("drawing-fill:4")
+                click_control("drawing-stroke-style:dashed")
+                data = wait_for(
+                    lambda: (lambda d: d if d["elements"][0].get("backgroundColor", "transparent") != "transparent" and d["elements"][0].get("strokeStyle") == "dashed" else None)(payload(path)),
+                    "selected rectangle did not receive fill and dashed stroke styles",
+                )
+                drag(canvas_point(520, 236), canvas_point(620, 236))
+                data = wait_for(
+                    lambda: (lambda d: d if d["elements"][0].get("angle", 0) > 0.5 else None)(payload(path)),
+                    "rotation handle did not rotate the selected rectangle",
+                )
+                results.append("Selected drawing elements can be filled, dashed and rotated through the canvas chrome")
+
                 click_control("drawing-tool:text")
                 click_point(*canvas_point(430, 180))
                 type_text("P64 cannot pay")
@@ -12328,15 +12341,36 @@ int rename(const char *source, const char *destination) {
                 data = wait_elements(path, 3)
                 assert any(e.get("type") == "image" for e in data["elements"])
                 assert data.get("files"), "pasted image bytes must be embedded in the drawing files map"
+                modified_shortcut(xdo, "c")
+                pause()
+                modified_shortcut(xdo, "v")
+                data = wait_elements(path, 4)
+                assert sum(e.get("type") == "image" for e in data["elements"]) == 2, data["elements"]
+                key("ctrl+a")
+                key("ctrl+g")
+                data = wait_for(
+                    lambda: (lambda d: (lambda groups: d if groups and len(set(groups)) == 1 and groups[0] else None)([tuple(e.get("groupIds", [])) for e in d.get("elements", [])]))(payload(path)),
+                    "Ctrl+G did not write one shared Excalidraw group id",
+                )
+                key("ctrl+shift+g")
+                data = wait_for(
+                    lambda: (lambda d: d if all(not e.get("groupIds") for e in d.get("elements", [])) else None)(payload(path)),
+                    "Ctrl+Shift+G did not ungroup the drawing selection",
+                )
+                key("ctrl+g")
+                data = wait_for(
+                    lambda: (lambda d: d if all(e.get("groupIds") for e in d.get("elements", [])) else None)(payload(path)),
+                    "the second grouping pass did not regroup every element",
+                )
                 capture("native-drawing-board.png")
-                results.append("Created a drawing, drew a rectangle, committed visible text by clicking the canvas and pasted an embedded image")
+                results.append("Created a drawing with styled rotated shapes, visible text, clipboard element paste, embedded images and Excalidraw groups")
 
                 click_control("drawing-undo")
-                data = wait_elements(path, 2)
-                assert not data.get("files"), "Undo must remove the pasted image bytes as well as its element"
+                data = wait_elements(path, 4)
+                assert all(not e.get("groupIds") for e in data["elements"])
                 click_control("drawing-redo")
-                data = wait_elements(path, 3)
-                assert any(e.get("type") == "image" for e in data["elements"]) and data.get("files")
+                data = wait_elements(path, 4)
+                assert all(e.get("groupIds") for e in data["elements"])
                 key("ctrl+s")
                 text = path.read_text()
                 assert text.startswith("---\nexcalidraw-plugin: parsed") and "# Drawing" in text
@@ -12349,7 +12383,7 @@ int rename(const char *source, const char *destination) {
                 window = ready_window()
                 open_note(path.stem)
                 title_contains(path.stem)
-                data = wait_elements(path, 3)
+                data = wait_elements(path, 4)
                 assert {"rectangle", "text", "image"} <= {e.get("type") for e in data["elements"]}
                 capture("native-drawing-reopened.png")
                 assert path.read_bytes() == after_save
@@ -12357,7 +12391,10 @@ int rename(const char *source, const char *destination) {
                 title_contains("Agent family map")
                 data = payload(sample)
                 types = {e.get("type") for e in data["elements"]}
-                assert len(data["elements"]) >= 100 and {"rectangle", "text", "arrow", "image"} <= types, types
+                assert len(data["elements"]) >= 100 and {"rectangle", "text", "arrow", "line", "image", "frame"} <= types, types
+                assert any(e.get("angle") not in (None, 0) for e in data["elements"])
+                assert {"dashed", "dotted"} <= {e.get("strokeStyle") for e in data["elements"]}
+                assert any(e.get("opacity", 100) < 100 for e in data["elements"])
                 capture("native-drawing-sample.png")
                 assert sample.read_bytes() == sample_bytes
                 results.append("A real restart reopened the edited drawing exactly; the bundled Swarm-inspired board rendered with fills, arrows, text and an embedded image")

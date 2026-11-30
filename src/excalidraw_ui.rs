@@ -2065,7 +2065,9 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
                             .collect::<Vec<_>>()
                     );
                 }
+                let id = e["id"].as_str().unwrap_or_default().to_owned();
                 elements.push(e);
+                state.selected = vec![id];
             }
         }
     }
