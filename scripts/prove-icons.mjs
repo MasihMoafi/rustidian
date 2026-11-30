@@ -1,4 +1,4 @@
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import { resolve, dirname } from 'node:path';
@@ -27,9 +27,11 @@ for (let start = 0; start < manifest.icons.length; start += 30) {
   if (proof.status !== 0) throw new Error(proof.stderr || 'Logo proof failed');
   sheets.push(name);
   measurements.push(...JSON.parse(await readFile(resolve(proofDir, `${name}.json`), 'utf8')));
+  await rm(resolve(proofDir, `${name}.json`), {force: true});
+  await rm(resolve(proofDir, `${name}.html`), {force: true});
 }
 await writeFile(resolve(proofDir, 'source-vs-vector.json'), JSON.stringify(measurements, null, 2) + '\n');
-await writeFile(resolve(proofDir, 'source-vs-vector.html'), `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Source and SVG proofs</title><style>body{margin:16px;background:#e6e8eb;font:16px sans-serif}img{display:block;max-width:100%;height:auto}</style><h1>Source and SVG proofs</h1><p>All ${manifest.icons.length} selected artworks, source left and SVG right at 24, 48, 128 and 512 pixels on both themes.</p>${sheets.map((name, index) => `<p><a href="${name}.html">Open proof sheet ${index + 1}</a></p><img src="${name}.png" alt="Source and vector comparison sheet ${index + 1}">`).join('')}</html>\n`);
+await writeFile(resolve(proofDir, 'source-vs-vector.html'), `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Source and SVG proofs</title><style>body{margin:16px;background:#e6e8eb;font:16px sans-serif}img{display:block;max-width:100%;height:auto}</style><h1>Source and SVG proofs</h1><p>Selection: ${selected.length ? selected.join(', ') : 'all'}</p><p>All ${manifest.icons.length} selected artworks, source left and SVG right at 24, 48, 128 and 512 pixels on both themes.</p>${sheets.map((name, index) => `<p><a href="${name}.png">Open proof sheet ${index + 1}</a></p><img src="${name}.png" alt="Source and vector comparison sheet ${index + 1}">`).join('')}</html>\n`);
 
 const tileWidth = 360, tileHeight = 210;
 const layers = [];
