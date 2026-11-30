@@ -784,7 +784,9 @@ fn paint_arrowhead(
                 Stroke::NONE,
             ));
         }
-        "circle" => painter.circle_filled(tip - direction * size * 0.5, size * 0.32, stroke.color),
+        "circle" => {
+            painter.circle_filled(tip - direction * size * 0.5, size * 0.32, stroke.color);
+        }
         "diamond" => {
             painter.add(egui::Shape::convex_polygon(
                 vec![
@@ -798,9 +800,11 @@ fn paint_arrowhead(
             ));
         }
         "line" => {
-            painter.line_segment([tip + side * size * 0.42, tip - side * size * 0.42], stroke)
+            painter.line_segment([tip + side * size * 0.42, tip - side * size * 0.42], stroke);
         }
-        _ => painter.line(vec![left, tip, right], stroke),
+        _ => {
+            painter.line(vec![left, tip, right], stroke);
+        }
     }
 }
 
