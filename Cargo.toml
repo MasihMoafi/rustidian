@@ -63,7 +63,7 @@ ureq = { version = "3.4", default-features = false, features = ["rustls", "gzip"
 
 # A launch's activation token raises the running window (src/window.rs).
 [target.'cfg(target_os = "linux")'.dependencies]
-ashpd = { version = "0.13.13", default-features = false, features = ["async-io", "file_chooser"] }
+ashpd = { version = "0.14.3", default-features = false, features = ["async-io", "file_chooser"] }
 futures-lite = "2"
 zbus = { version = "5.13", default-features = false, features = ["async-io"] }
 url = "2"
