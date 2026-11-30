@@ -292,6 +292,17 @@ pub fn take_menu_click(ctx: &egui::Context, area: MenuArea) -> Option<egui::Pos2
 
 type Histories = HashMap<std::path::PathBuf, TextEditState>;
 
+fn selection_drag_id(id: egui::Id) -> egui::Id {
+    id.with("selection-drag")
+}
+
+/// True while a primary drag that started inside the note editor is held, the
+/// gesture that extends a text selection. Read by the document scroller.
+pub fn selection_dragging(ctx: &egui::Context, id: egui::Id) -> bool {
+    ctx.data(|data| data.get_temp::<bool>(selection_drag_id(id)))
+        .unwrap_or(false)
+}
+
 fn histories(root: &std::path::Path) -> egui::Id {
     egui::Id::unique(("document-edit-histories", root))
 }
@@ -394,7 +405,7 @@ enum Edit {
 }
 
 /// The note menu's formatting, in Obsidian's order: label, shortcut, markers.
-const FORMATS: [(&str, &str, &str, &str); 6] = [
+pub(crate) const FORMATS: [(&str, &str, &str, &str); 6] = [
     ("Bold", "Ctrl+B", "**", "**"),
     ("Italic", "Ctrl+I", "*", "*"),
     ("Strikethrough", "", "~~", "~~"),
@@ -2527,6 +2538,14 @@ impl Editor {
             .inner
         });
         cp.at(2162);
+        // The document scroller reads this to run edge auto-scroll while a
+        // selection drag leaves the viewport (egui itself never scrolls for it).
+        ui.ctx().data_mut(|data| {
+            data.insert_temp(
+                selection_drag_id(id),
+                output.response.dragged_by(egui::PointerButton::Primary),
+            );
+        });
         if bulk_edit && output.response.changed() {
             save_undo(ui.ctx(), &tab.document.text);
         }

@@ -694,6 +694,8 @@ impl Tables {
         let mut navigation = None;
         let mut menu_focus = None;
         let mut exit = None;
+        // The right-click held back so a cell's text selection survives it,
+        // force-opening that cell's menu below.
         let pending_focus = self.focus.take();
         let previous = self.focused_cell(ui.ctx(), id).or(pending_focus);
         if previous.is_some() {
@@ -852,6 +854,12 @@ impl Tables {
                                     pulldown_cmark::Alignment::Right => egui::Align2::RIGHT_TOP,
                                     _ => egui::Align2::LEFT_TOP,
                                 };
+                                // The selection before this frame's input, so a
+                                // right-click press that places the caret can have
+                                // the selection restored for the cell's menu.
+                                let before_input = TextEditState::load(ui.ctx(), field_id)
+                                    .and_then(|state| state.cursor.char_range())
+                                    .filter(|range| range.primary.index != range.secondary.index);
                                 let response = ui.put(
                                     inner,
                                     TextEdit::multiline(&mut cell.text)
@@ -984,8 +992,136 @@ impl Tables {
                                         && rows.contains(&row)
                                         && columns.contains(&column)
                                 });
-                                response.context_menu(|ui| {
+                                // egui's press places the caret and drops the selection,
+                                // so restore it when a right-click press lands in this cell:
+                                // its menu formats the selection, as the note editor's does.
+                                if let Some(range) = before_input {
+                                    let pressed_here = ui.input(|input| {
+                                        input.events.iter().any(|event| {
+                                            matches!(
+                                                event,
+                                                egui::Event::PointerButton {
+                                                    pos,
+                                                    button: egui::PointerButton::Secondary,
+                                                    pressed: true,
+                                                    ..
+                                                } if response.interact_rect.contains(*pos)
+                                            )
+                                        })
+                                    });
+                                    if pressed_here {
+                                        let mut state = TextEditState::load(ui.ctx(), field_id)
+                                            .unwrap_or_default();
+                                        state.cursor.set_char_range(Some(range));
+                                        state.store(ui.ctx(), field_id);
+                                    }
+                                }
+                                let text_selection = TextEditState::load(ui.ctx(), field_id)
+                                    .and_then(|state| state.cursor.char_range())
+                                    .filter(|range| range.primary.index != range.secondary.index)
+                                    .map(|range| {
+                                        let sorted = range.as_sorted_char_range();
+                                        sorted.start.0..sorted.end.0
+                                    });
+                                // Freeze the selection as the menu opens: any press drops
+                                // the cell's live selection, and a menu whose formatting
+                                // section vanishes mid-click shifts every item under it.
+                                let frozen_id = field_id.with("menu-selection");
+                                if response.secondary_clicked() {
+                                    ui.ctx().data_mut(|data| {
+                                        data.insert_persisted(frozen_id, text_selection.clone())
+                                    });
+                                }
+                                let menu_selection = ui
+                                    .ctx()
+                                    .data_mut(|data| {
+                                        data.get_persisted::<Option<Range<usize>>>(frozen_id)
+                                    })
+                                    .unwrap_or(text_selection);
+                                let menu = egui::Popup::context_menu(&response);
+                                menu.show(|ui| {
                                     crate::theme::menu_style(ui);
+                                    // Formatting for a text selection inside the cell, the same
+                                    // markers and colors the note editor's menu offers.
+                                    if let Some(characters) = menu_selection.clone() {
+                                        let mut apply = |ui: &mut egui::Ui,
+                                                         range: Range<usize>,
+                                                         text: String| {
+                                            checkpoint(ui.ctx(), id, &tab.document.text);
+                                            let mut state = TextEditState::load(ui.ctx(), field_id)
+                                                .unwrap_or_default();
+                                            state.cursor.set_char_range(Some(CCursorRange::two(
+                                                CCursor::new(range.start),
+                                                CCursor::new(range.end),
+                                            )));
+                                            state.store(ui.ctx(), field_id);
+                                            separate_edit = true;
+                                            edit = Some((
+                                                table,
+                                                Action::Cell { row, column, text },
+                                            ));
+                                            menu_focus = Some(key);
+                                            ui.close();
+                                        };
+                                        for (label, _, opening, closing) in
+                                            crate::editor_ui::FORMATS
+                                        {
+                                            let response = ui.button(label);
+                                            crate::ui_probe::record(
+                                                ui.ctx(),
+                                                format!("table-format:{label}"),
+                                                response.rect,
+                                            );
+                                            if response.clicked() {
+                                                let range = rustidian::editor::wrap(
+                                                    &mut cell.text,
+                                                    characters.clone(),
+                                                    opening,
+                                                    closing,
+                                                );
+                                                apply(ui, range, cell.text.clone());
+                                            }
+                                        }
+                                        ui.horizontal(|ui| {
+                                            ui.label("Color");
+                                            let dark = ui.visuals().dark_mode;
+                                            for color in rustidian::highlight::NativeColor::ALL {
+                                                let [r, g, b, _] = color.rgba(dark);
+                                                let (rect, response) = ui.allocate_exact_size(
+                                                    egui::vec2(20.0, 20.0),
+                                                    egui::Sense::click(),
+                                                );
+                                                let fill = egui::Color32::from_rgb(r, g, b);
+                                                let ring = if response.hovered() {
+                                                    ui.visuals().strong_text_color()
+                                                } else {
+                                                    egui::Color32::TRANSPARENT
+                                                };
+                                                ui.painter().circle(
+                                                    rect.center(),
+                                                    8.0,
+                                                    fill,
+                                                    egui::Stroke::new(1.5, ring),
+                                                );
+                                                let name =
+                                                    color.command().trim_start_matches("Toggle ");
+                                                crate::ui_probe::record(
+                                                    ui.ctx(),
+                                                    format!("table-format:{name}"),
+                                                    rect,
+                                                );
+                                                if response.on_hover_text(name).clicked() {
+                                                    let range = rustidian::highlight::toggle_native(
+                                                        &mut cell.text,
+                                                        characters.clone(),
+                                                        color,
+                                                    );
+                                                    apply(ui, range, cell.text.clone());
+                                                }
+                                            }
+                                        });
+                                        ui.separator();
+                                    }
                                     let columns = view.model.alignments.len();
                                     let count = view.model.rows.len();
                                     if let Some(selection) = selected {

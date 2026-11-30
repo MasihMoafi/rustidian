@@ -149,6 +149,8 @@ pub struct NotesApp {
     pub(crate) dark: bool,
     agent: crate::terminal_ui::Panel,
     page_pan: crate::page_pan::PagePan,
+    /// Target scroll offset while a selection drag auto-scrolls the document.
+    selection_scroll: Option<f32>,
     pub(crate) appearance: theme::Appearance,
     system_theme: theme::SystemTheme,
     pub(crate) palette: theme::palette::Palette,
@@ -295,6 +297,7 @@ impl NotesApp {
             dark: cc.egui_ctx.theme() == egui::Theme::Dark,
             agent: Default::default(),
             page_pan: Default::default(),
+            selection_scroll: None,
             appearance: theme::palette::app_wide_appearance(),
             system_theme: Default::default(),
             palette: theme::palette::app_wide(),
@@ -4380,6 +4383,11 @@ impl NotesApp {
         if let Some(offset) = tab.restore_scroll.take() {
             area = area.vertical_scroll_offset(offset);
         }
+        // Edge auto-scroll computed after last frame's output applies here, so
+        // one frame of pause never resets the position mid-drag.
+        if let Some(offset) = self.selection_scroll.take() {
+            area = area.vertical_scroll_offset(offset);
+        }
         if crate::read_aloud::player_visible() {
             area =
                 area.max_height((ui.available_height() - crate::read_aloud::PLAYER_STRIP).max(0.0));
@@ -4500,6 +4508,28 @@ impl NotesApp {
             }
         }
         self.page_pan.viewport(&scroll);
+        // egui's TextEdit never scrolls the viewport for a selection drag
+        // (emilk/egui#7251), so a drag held at or past the top/bottom edge keeps
+        // the scroll running per frame until release.
+        if crate::editor_ui::selection_dragging(ui.ctx(), id)
+            && let Some(pointer) = ui.ctx().input(|input| input.pointer.interact_pos())
+        {
+            let delta = rustidian::editor::edge_scroll(
+                scroll.inner_rect.top(),
+                scroll.inner_rect.bottom(),
+                pointer.y,
+                ui.ctx().input(|input| input.stable_dt),
+            );
+            if delta != 0.0 {
+                let maximum = (scroll.content_size.y - scroll.inner_rect.height()).max(0.0);
+                let current = scroll.state.clamped_offset().y;
+                let next = (current + delta).clamp(0.0, maximum);
+                if next != current {
+                    self.selection_scroll = Some(next);
+                }
+                ui.ctx().request_repaint();
+            }
+        }
         crate::ui_probe::metric(
             ui.ctx(),
             "document-scroll-y",

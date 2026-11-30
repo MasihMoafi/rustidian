@@ -1092,6 +1092,28 @@ pub fn find_matches(text: &str, needle: &str) -> Vec<Range<usize>> {
     matches
 }
 
+/// Pixels a document should scroll this frame while a selection drag rests at a
+/// viewport edge. `top`/`bottom` are the viewport's vertical bounds, `pointer` the
+/// drag's vertical position and `dt` the frame length in seconds. The speed ramps
+/// up across a margin inside the edge and keeps growing as the pointer travels
+/// past it, capped at full speed a range beyond. Positive scrolls down, negative up.
+pub fn edge_scroll(top: f32, bottom: f32, pointer: f32, dt: f32) -> f32 {
+    const MARGIN: f32 = 28.0;
+    const RANGE: f32 = 96.0;
+    const SPEED: f32 = 640.0;
+    if dt <= 0.0 || bottom - top <= 2.0 * MARGIN {
+        return 0.0;
+    }
+    let (depth, sign) = if pointer < top + MARGIN {
+        (top + MARGIN - pointer, -1.0)
+    } else if pointer > bottom - MARGIN {
+        (pointer - bottom + MARGIN, 1.0)
+    } else {
+        return 0.0;
+    };
+    sign * SPEED * dt * (depth / RANGE).clamp(0.0, 1.0)
+}
+
 #[cfg(test)]
 mod span_tests {
     use super::*;
@@ -1213,5 +1235,27 @@ mod math_decoration_tests {
             assert!(WRAP_ON_TYPE.contains(&marker));
         }
         assert!(!WRAP_ON_TYPE.contains(&'a') && !WRAP_ON_TYPE.contains(&'['));
+    }
+
+    #[test]
+    fn edge_scroll_is_still_in_the_middle_and_ramps_at_both_edges() {
+        let (top, bottom) = (100.0, 500.0);
+        assert_eq!(edge_scroll(top, bottom, 300.0, 0.016), 0.0);
+        assert_eq!(edge_scroll(top, bottom, 129.0, 0.016), 0.0);
+        assert_eq!(edge_scroll(top, bottom, 471.0, 0.016), 0.0);
+        // Inside the bottom band: gentle start, faster deeper in.
+        let shallow = edge_scroll(top, bottom, 480.0, 0.016);
+        let deep = edge_scroll(top, bottom, 500.0, 0.016);
+        assert!(0.0 < shallow && shallow < deep);
+        // Past the edge the speed keeps growing toward the cap.
+        let past = edge_scroll(top, bottom, 590.0, 0.016);
+        assert!(deep < past && past <= 640.0 * 0.016 + f32::EPSILON);
+        assert_eq!(edge_scroll(top, bottom, 700.0, 0.016), 640.0 * 0.016);
+        // The top edge mirrors it, negative.
+        assert!(edge_scroll(top, bottom, 120.0, 0.016) < 0.0);
+        assert_eq!(edge_scroll(top, bottom, -40.0, 0.016), -640.0 * 0.016);
+        // No frame time or a viewport too short for both bands: no scroll.
+        assert_eq!(edge_scroll(top, bottom, 590.0, 0.0), 0.0);
+        assert_eq!(edge_scroll(0.0, 50.0, 60.0, 0.016), 0.0);
     }
 }
