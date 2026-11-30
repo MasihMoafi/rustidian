@@ -123,6 +123,9 @@ pub struct Tables {
     tab: Option<u64>,
     views: Vec<TableView>,
     focus: Option<CellKey>,
+    /// Focus restored after an in-menu edit keeps the cell's stored cursor
+    /// range instead of selecting the whole cell the way navigation does.
+    focus_restore: Option<CellKey>,
     error: Option<String>,
     draft: Option<Draft>,
     deferred: Vec<egui::Event>,
@@ -693,10 +696,12 @@ impl Tables {
         let mut separate_edit = false;
         let mut navigation = None;
         let mut menu_focus = None;
+        let mut menu_restore = false;
         let mut exit = None;
         // The right-click held back so a cell's text selection survives it,
         // force-opening that cell's menu below.
-        let pending_focus = self.focus.take();
+        let pending_restore = self.focus_restore.take();
+        let pending_focus = self.focus.take().or(pending_restore);
         let previous = self.focused_cell(ui.ctx(), id).or(pending_focus);
         if previous.is_some() {
             self.selection_keys(ui, tab);
@@ -761,13 +766,17 @@ impl Tables {
                                 let inner = cell_rect.shrink2(egui::vec2(8.0, 4.0));
                                 if pending_focus == Some(key) {
                                     ui.memory_mut(|m| m.request_focus(field_id));
-                                    let mut state =
-                                        TextEditState::load(ui.ctx(), field_id).unwrap_or_default();
-                                    state.cursor.set_char_range(Some(CCursorRange::two(
-                                        CCursor::new(0),
-                                        CCursor::new(cell.text.chars().count()),
-                                    )));
-                                    state.store(ui.ctx(), field_id);
+                                    // Menu edits store the formatted range before the edit
+                                    // applies; only navigation focus selects the whole cell.
+                                    if pending_restore != Some(key) {
+                                        let mut state = TextEditState::load(ui.ctx(), field_id)
+                                            .unwrap_or_default();
+                                        state.cursor.set_char_range(Some(CCursorRange::two(
+                                            CCursor::new(0),
+                                            CCursor::new(cell.text.chars().count()),
+                                        )));
+                                        state.store(ui.ctx(), field_id);
+                                    }
                                     ui.scroll_to_rect(cell_rect, None);
                                 }
                                 let focused = ui.memory(|m| m.has_focus(field_id));
@@ -856,10 +865,17 @@ impl Tables {
                                 };
                                 // The selection before this frame's input, so a
                                 // right-click press that places the caret can have
-                                // the selection restored for the cell's menu.
-                                let before_input = TextEditState::load(ui.ctx(), field_id)
-                                    .and_then(|state| state.cursor.char_range())
-                                    .filter(|range| range.primary.index != range.secondary.index);
+                                // the selection restored for the cell's menu. Only a
+                                // focused cell has a visible selection: restoring a
+                                // range stored while another cell had focus would
+                                // resurrect a selection the user cannot see.
+                                let before_input = if focused {
+                                    TextEditState::load(ui.ctx(), field_id)
+                                        .and_then(|state| state.cursor.char_range())
+                                        .filter(|range| range.primary.index != range.secondary.index)
+                                } else {
+                                    None
+                                };
                                 let response = ui.put(
                                     inner,
                                     TextEdit::multiline(&mut cell.text)
@@ -1061,6 +1077,7 @@ impl Tables {
                                                 Action::Cell { row, column, text },
                                             ));
                                             menu_focus = Some(key);
+                                            menu_restore = true;
                                             ui.close();
                                         };
                                         for (label, _, opening, closing) in
@@ -1648,11 +1665,16 @@ impl Tables {
                 .tables
                 .get(table)
         {
-            self.focus = Some((
+            let key = (
                 table,
                 row.min(model.rows.len() - 1),
                 column.min(model.alignments.len() - 1),
-            ));
+            );
+            if menu_restore {
+                self.focus_restore = Some(key);
+            } else {
+                self.focus = Some(key);
+            }
         }
         if let Some(((table, row, column), direction)) = navigation {
             let columns = self.views[table].model.alignments.len();
