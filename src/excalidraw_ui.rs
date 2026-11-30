@@ -450,23 +450,10 @@ fn update_text_metrics(element: &mut Value) {
     element["height"] = json!(height.max(font_size * line_height));
 }
 
-fn insert_clipboard_elements(
-    elements: &mut Vec<Value>,
-    drawing: &mut Drawing,
-    state: &mut ExcalidrawViewState,
-    mut copies: Vec<Value>,
-    files: Value,
-    center: Pos2,
-) -> bool {
-    if copies.is_empty() {
-        return false;
-    }
-    let before = snapshot(elements, drawing);
-    let source = copies.iter().map(bounds).reduce(|a, b| a.union(b));
-    let offset = source.map(|r| center - r.center()).unwrap_or(Vec2::ZERO);
+fn remap_copied_elements(copies: &mut [Value]) -> Vec<String> {
     let mut ids = std::collections::HashMap::new();
     let mut groups = std::collections::HashMap::new();
-    for element in &mut copies {
+    for element in copies.iter_mut() {
         if let Some(old) = element["id"].as_str() {
             ids.entry(old.to_owned())
                 .or_insert_with(|| format!("{:016x}", fastrand::u64(..)));
@@ -480,15 +467,13 @@ fn insert_clipboard_elements(
         }
     }
     let mut selected_ids = Vec::new();
-    for element in &mut copies {
+    for element in copies.iter_mut() {
         if let Some(old) = element["id"].as_str().map(str::to_owned)
             && let Some(id) = ids.get(&old).cloned()
         {
             element["id"] = json!(id.clone());
             selected_ids.push(id);
         }
-        element["x"] = json!(number(element, "x") + offset.x);
-        element["y"] = json!(number(element, "y") + offset.y);
         if let Some(values) = element["groupIds"].as_array().cloned() {
             let values: Vec<String> = values
                 .iter()
@@ -513,6 +498,69 @@ fn insert_clipboard_elements(
         }
         element["seed"] = json!(fastrand::u32(..));
         element["versionNonce"] = json!(fastrand::u32(..));
+    }
+    selected_ids
+}
+
+fn reorder_selected(elements: &mut Vec<Value>, ids: &[String], action: &str) -> bool {
+    if ids.is_empty() || elements.len() < 2 {
+        return false;
+    }
+    let before = elements.clone();
+    match action {
+        "front" | "back" => {
+            let mut selected_elements = Vec::new();
+            let mut rest = Vec::new();
+            for element in elements.drain(..) {
+                if selected(&element, ids) {
+                    selected_elements.push(element);
+                } else {
+                    rest.push(element);
+                }
+            }
+            if action == "front" {
+                elements.extend(rest.into_iter().chain(selected_elements));
+            } else {
+                elements.extend(selected_elements.into_iter().chain(rest));
+            }
+        }
+        "forward" => {
+            for index in (0..elements.len().saturating_sub(1)).rev() {
+                if selected(&elements[index], ids) && !selected(&elements[index + 1], ids) {
+                    elements.swap(index, index + 1);
+                }
+            }
+        }
+        "backward" => {
+            for index in 1..elements.len() {
+                if selected(&elements[index], ids) && !selected(&elements[index - 1], ids) {
+                    elements.swap(index, index - 1);
+                }
+            }
+        }
+        _ => {}
+    }
+    *elements != before
+}
+
+fn insert_clipboard_elements(
+    elements: &mut Vec<Value>,
+    drawing: &mut Drawing,
+    state: &mut ExcalidrawViewState,
+    mut copies: Vec<Value>,
+    files: Value,
+    center: Pos2,
+) -> bool {
+    if copies.is_empty() {
+        return false;
+    }
+    let before = snapshot(elements, drawing);
+    let source = copies.iter().map(bounds).reduce(|a, b| a.union(b));
+    let offset = source.map(|r| center - r.center()).unwrap_or(Vec2::ZERO);
+    let selected_ids = remap_copied_elements(&mut copies);
+    for element in &mut copies {
+        element["x"] = json!(number(element, "x") + offset.x);
+        element["y"] = json!(number(element, "y") + offset.y);
     }
     if let Some(files) = files.as_object() {
         if !drawing.data["files"].is_object() {
@@ -825,6 +873,27 @@ fn text_font(element: &Value, zoom: f32) -> egui::FontId {
     }
 }
 
+fn paint_hatch_fill(painter: &egui::Painter, r: Rect, color: Color32, cross: bool) {
+    let clipped = painter.with_clip_rect(r);
+    let stroke = Stroke::new(1.0, color);
+    let spacing = 9.0;
+    let height = r.height().max(1.0);
+    let mut x = r.left() - height;
+    while x < r.right() {
+        clipped.line_segment(
+            [egui::pos2(x, r.bottom()), egui::pos2(x + height, r.top())],
+            stroke,
+        );
+        if cross {
+            clipped.line_segment(
+                [egui::pos2(x, r.top()), egui::pos2(x + height, r.bottom())],
+                stroke,
+            );
+        }
+        x += spacing;
+    }
+}
+
 fn paint_frame(painter: &egui::Painter, points: &[Pos2], name: &str, stroke: Stroke) {
     if points.len() < 4 {
         return;
@@ -873,8 +942,13 @@ fn paint(ui: &egui::Ui, rect: Rect, state: &ExcalidrawViewState, element: &Value
                 (r.width().min(r.height()) * 0.16).min(18.0 * state.zoom)
             };
             if angle.abs() < f32::EPSILON {
+                let fill_style = element["fillStyle"].as_str().unwrap_or("solid");
                 if let Some(fill) = fill {
-                    painter.rect_filled(r, rounding, fill);
+                    if matches!(fill_style, "hachure" | "cross-hatch") {
+                        paint_hatch_fill(painter, r, fill, fill_style == "cross-hatch");
+                    } else {
+                        painter.rect_filled(r, rounding, fill);
+                    }
                 }
                 painter.rect_stroke(r, rounding, stroke, egui::StrokeKind::Middle);
             } else {
@@ -1745,8 +1819,16 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
                 .filter_map(|e| e["id"].as_str().map(str::to_owned))
                 .collect();
         }
-        let copy = ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::C));
-        let cut = ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::X));
+        let copy = ui.input(|i| {
+            i.events
+                .iter()
+                .any(|event| matches!(event, egui::Event::Copy))
+        }) || ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::C));
+        let cut = ui.input(|i| {
+            i.events
+                .iter()
+                .any(|event| matches!(event, egui::Event::Cut))
+        }) || ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::X));
         if (copy || cut)
             && let Some(payload) =
                 clipboard_payload(&elements, &drawing.data["files"], &state.selected)
@@ -1805,17 +1887,42 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
                 .filter(|e| selected(e, &state.selected))
                 .cloned()
                 .collect();
-            state.selected.clear();
+            state.selected = remap_copied_elements(&mut copies);
             for e in &mut copies {
-                let id = format!("{:016x}", fastrand::u64(..));
-                e["id"] = json!(id);
                 e["x"] = json!(number(e, "x") + 12.0);
                 e["y"] = json!(number(e, "y") + 12.0);
-                state.selected.push(id);
             }
             if !copies.is_empty() {
                 elements.extend(copies);
                 remember(state, snapshot(&before, &drawing));
+                changed = true;
+            }
+        }
+        let z_action = if ui.input_mut(|i| {
+            i.consume_key(
+                egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                Key::CloseBracket,
+            )
+        }) {
+            Some("front")
+        } else if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::CloseBracket)) {
+            Some("forward")
+        } else if ui.input_mut(|i| {
+            i.consume_key(
+                egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                Key::OpenBracket,
+            )
+        }) {
+            Some("back")
+        } else if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::OpenBracket)) {
+            Some("backward")
+        } else {
+            None
+        };
+        if let Some(action) = z_action {
+            let before = snapshot(&elements, &drawing);
+            if reorder_selected(&mut elements, &state.selected, action) {
+                remember(state, before);
                 changed = true;
             }
         }
@@ -2246,9 +2353,13 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
     }
     if let Some(p) = state.text_position {
         let pos = screen_pos(p, rect, state);
+        let lines = state.text.lines().count().max(1) as f32;
+        let height = (lines * 24.0 + 12.0).clamp(34.0, 180.0);
         let response = ui.put(
-            Rect::from_min_size(pos, egui::vec2(200.0, 28.0)),
-            egui::TextEdit::singleline(&mut state.text).id_salt("drawing-text"),
+            Rect::from_min_size(pos, egui::vec2(240.0, height)),
+            egui::TextEdit::multiline(&mut state.text)
+                .id_salt("drawing-text")
+                .desired_width(232.0),
         );
         if !response.has_focus() && !response.lost_focus() {
             response.request_focus();
