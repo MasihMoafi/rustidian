@@ -284,7 +284,7 @@ jobs:
           sudo apt-get -o Acquire::http::Proxy=DIRECT -o Acquire::https::Proxy=DIRECT update -qq
           sudo apt-get -o Acquire::http::Proxy=DIRECT -o Acquire::https::Proxy=DIRECT install -y --no-install-recommends libxkbcommon-x11-0 libgl1-mesa-dri libsonic0 xvfb xdotool xclip x11-utils x11-xserver-utils openbox zenity python3-pil python3-xlib fontconfig fonts-dejavu-core fonts-liberation
       - name: Download candidate binary
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: rustidian-shard-bin-${{ github.run_id }}
       - name: Run GUI shard ${{ matrix.shard }}
@@ -342,11 +342,11 @@ jobs:
           sudo apt-get -o Acquire::http::Proxy=DIRECT -o Acquire::https::Proxy=DIRECT update -qq
           sudo apt-get -o Acquire::http::Proxy=DIRECT -o Acquire::https::Proxy=DIRECT install -y --no-install-recommends libxkbcommon-x11-0 libgl1-mesa-dri libsonic0 xvfb xdotool xclip x11-utils x11-xserver-utils openbox zenity python3-pil python3-xlib desktop-file-utils xdg-utils fontconfig fonts-dejavu-core fonts-liberation
       - name: Download candidate binary
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: rustidian-shard-bin-${{ github.run_id }}
       - name: Download all GUI shard evidence
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           pattern: rustidian-shard-${{ github.run_id }}-*
           merge-multiple: true
