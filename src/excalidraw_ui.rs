@@ -1017,7 +1017,7 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
             i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::Z)
         }) || ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Y));
         if redo && let Some(next) = state.redo.pop() {
-            state.undo.push(snapshot(&elements, drawing));
+            state.undo.push(snapshot(&elements, &drawing));
             elements = next.elements;
             drawing.data["files"] = next.files;
             changed = true;
@@ -1025,7 +1025,7 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
             && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Z))
             && let Some(previous) = state.undo.pop()
         {
-            state.redo.push(snapshot(&elements, drawing));
+            state.redo.push(snapshot(&elements, &drawing));
             elements = previous.elements;
             drawing.data["files"] = previous.files;
             changed = true;
@@ -1057,7 +1057,7 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
             }
             if !copies.is_empty() {
                 elements.extend(copies);
-                remember(state, snapshot(&before, drawing));
+                remember(state, snapshot(&before, &drawing));
                 changed = true;
             }
         }
@@ -1084,7 +1084,7 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
                 e["y"] = json!(number(e, "y") + delta.y);
             }
             if elements != before {
-                remember(state, snapshot(&before, drawing));
+                remember(state, snapshot(&before, &drawing));
                 changed = true;
             }
         }
@@ -1095,7 +1095,7 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
             elements.retain(|e| !selected(e, &state.selected));
             state.selected.clear();
             if elements != before {
-                remember(state, snapshot(&before, drawing));
+                remember(state, snapshot(&before, &drawing));
                 changed = true;
             }
         }
@@ -1292,7 +1292,7 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
     {
         let p = canvas_pos(p, rect, state);
         if state.text_position.is_some() {
-            if finish_text(&mut elements, drawing, state, colors[state.color]) {
+            if finish_text(&mut elements, &drawing, state, colors[state.color]) {
                 changed = true;
             }
         } else {
@@ -1327,7 +1327,7 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
                     if let Some(index) = index {
                         let before = elements.clone();
                         elements.remove(index);
-                        remember(state, snapshot(&before, drawing));
+                        remember(state, snapshot(&before, &drawing));
                         changed = true;
                     }
                 }
@@ -1432,7 +1432,7 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
         }
         if response.lost_focus()
             && !ui.input(|i| i.key_pressed(Key::Escape))
-            && finish_text(&mut elements, drawing, state, colors[state.color])
+            && finish_text(&mut elements, &drawing, state, colors[state.color])
         {
             changed = true;
         }
@@ -1497,7 +1497,7 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
                             if history_button(ui, false)
                                 && let Some(previous) = state.undo.pop()
                             {
-                                state.redo.push(snapshot(&elements, drawing));
+                                state.redo.push(snapshot(&elements, &drawing));
                                 elements = previous.elements;
                                 drawing.data["files"] = previous.files;
                                 changed = true;
@@ -1505,7 +1505,7 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
                             if history_button(ui, true)
                                 && let Some(next) = state.redo.pop()
                             {
-                                state.undo.push(snapshot(&elements, drawing));
+                                state.undo.push(snapshot(&elements, &drawing));
                                 elements = next.elements;
                                 drawing.data["files"] = next.files;
                                 changed = true;
