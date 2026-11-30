@@ -35,6 +35,12 @@ struct Drag {
     selection_bounds: Option<Rect>,
 }
 
+struct LinearDraft {
+    arrow: bool,
+    points: Vec<Pos2>,
+    color: Color32,
+}
+
 #[derive(Clone)]
 struct Snapshot {
     elements: Vec<Value>,
@@ -52,6 +58,7 @@ pub struct ExcalidrawViewState {
     zoom: f32,
     selected: Vec<String>,
     drag: Option<Drag>,
+    linear_draft: Option<LinearDraft>,
     text: String,
     text_position: Option<Pos2>,
     text_id: Option<String>,
@@ -75,6 +82,7 @@ impl Default for ExcalidrawViewState {
             zoom: 1.0,
             selected: Vec::new(),
             drag: None,
+            linear_draft: None,
             text: String::new(),
             text_position: None,
             text_id: None,
@@ -645,6 +653,36 @@ fn write_linear_points(element: &mut Value, mut points: Vec<Pos2>) {
             .map(|point| vec![point.x, point.y])
             .collect::<Vec<_>>()
     );
+}
+
+fn finish_linear_draft(
+    elements: &mut Vec<Value>,
+    drawing: &Drawing,
+    state: &mut ExcalidrawViewState,
+    stroke_width: f32,
+) -> bool {
+    let Some(draft) = state.linear_draft.take() else {
+        return false;
+    };
+    if draft.points.len() < 2 {
+        return false;
+    }
+    let before = elements.clone();
+    let kind = if draft.arrow { "arrow" } else { "line" };
+    let start = draft.points[0];
+    let mut element = new_element(kind, start, draft.color, stroke_width);
+    write_linear_points(&mut element, draft.points);
+    let id = element["id"].as_str().unwrap_or_default().to_owned();
+    elements.push(element);
+    if draft.arrow {
+        bind_arrow_endpoints(elements, &id, state.zoom);
+    }
+    state.selected = vec![id];
+    remember(state, snapshot(&before, drawing));
+    if !state.tool_locked {
+        state.tool = Tool::Select;
+    }
+    true
 }
 
 fn bindable_at(elements: &[Value], p: Pos2, exclude: &str, zoom: f32) -> Option<String> {
@@ -2198,6 +2236,15 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
         }
     }
     if ui.is_enabled() && !ui.ctx().text_edit_focused() {
+        if state.linear_draft.is_some() {
+            if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
+                state.linear_draft = None;
+            } else if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter))
+                && finish_linear_draft(&mut elements, &drawing, state, state.width)
+            {
+                changed = true;
+            }
+        }
         for (key, tool) in [
             (Key::Num1, Tool::Select),
             (Key::V, Tool::Select),
@@ -2782,6 +2829,33 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
                     state.text_id = None;
                     state.text_container = None;
                 }
+                Tool::Arrow | Tool::Line => {
+                    let arrow = state.tool == Tool::Arrow;
+                    if response.double_clicked() {
+                        if finish_linear_draft(&mut elements, &drawing, state, state.width) {
+                            changed = true;
+                        }
+                    } else {
+                        let restart = state
+                            .linear_draft
+                            .as_ref()
+                            .is_none_or(|draft| draft.arrow != arrow);
+                        if restart {
+                            state.linear_draft = Some(LinearDraft {
+                                arrow,
+                                points: vec![p],
+                                color: colors[state.color],
+                            });
+                        } else if let Some(draft) = state.linear_draft.as_mut()
+                            && draft
+                                .points
+                                .last()
+                                .is_none_or(|last| last.distance(p) > 1.0 / state.zoom)
+                        {
+                            draft.points.push(p);
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -2789,6 +2863,29 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
     for element in &elements {
         if state.text_id.as_deref() != element["id"].as_str() || state.text_id.is_none() {
             paint(ui, rect, state, element, &drawing.data["files"]);
+        }
+    }
+    if let Some(draft) = &state.linear_draft {
+        let mut points: Vec<Pos2> = draft
+            .points
+            .iter()
+            .map(|p| screen_pos(*p, rect, state))
+            .collect();
+        if let Some(p) = pointer {
+            points.push(p);
+        }
+        let stroke = Stroke::new(state.width, draft.color);
+        if points.len() >= 2 {
+            painter.line(points.clone(), stroke);
+            if draft.arrow {
+                paint_arrowhead(
+                    &painter,
+                    *points.last().unwrap(),
+                    points[points.len() - 2],
+                    Some("arrow"),
+                    stroke,
+                );
+            }
         }
     }
     if let Some(r) = selection_bounds(&elements, &state.selected) {

@@ -12266,7 +12266,8 @@ int rename(const char *source, const char *destination) {
                     pause()
 
                 def double_click_point(x, y):
-                    xdo("mousemove", "--sync", str(round(x)), str(round(y)), "click", "1", "click", "1")
+                    xdo("mousemove", "--sync", str(round(x)), str(round(y)))
+                    xdo("click", "--repeat", "2", "--delay", "40", "1")
                     pause()
 
                 def drag(start, end):
