@@ -4524,10 +4524,13 @@ impl NotesApp {
                 let maximum = (scroll.content_size.y - scroll.inner_rect.height()).max(0.0);
                 let current = scroll.state.clamped_offset().y;
                 let next = (current + delta).clamp(0.0, maximum);
+                // Repaint only while the viewport actually moves: at either scroll
+                // end the drag is inert, and a repaint flood here starves the very
+                // selection gestures that never leave the edge band.
                 if next != current {
                     self.selection_scroll = Some(next);
+                    ui.ctx().request_repaint();
                 }
-                ui.ctx().request_repaint();
             }
         }
         crate::ui_probe::metric(
