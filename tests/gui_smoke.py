@@ -62,7 +62,7 @@ def main():
     parser.add_argument("--default-vault", action="store_true", help="Test an extracted executable beside its sample vault, without a vault argument")
     parser.add_argument("--open-file", choices=["md", "txt", "rs", "py", "html", "json", "toml"], help="Check opening and saving an individual document")
     parser.add_argument("--scroll-document", type=Path, help="Read-only source copied into the private scrolling fixture")
-    parser.add_argument("--section", choices=["all", "html-media", "view-modes", "narrow-html", "html-import", "system-open", "system-theme", "graph", "graph-relationships", "graph-state", "graph-animation", "sidebar-boundary", "toolbar-fill", "middle-pan", "agent-terminal", "lifecycle", "quit", "idle-cpu", "emoji", "properties", "images", "tasks", "large-search", "folders", "folder-create", "watch-limit", "instance", "speed", "explorer", "explorer-multi", "reveal", "vault-switch", "vaults", "desktop-vault", "tab-state", "file-toolbar", "folding", "typography", "font-controls", "font-families", "visual-controls", "settings", "code", "tab-overflow", "tab-drag", "list-indent", "list-enter", "external-rename", "delimiter-pairs", "image-import", "note-dialogs", "syntax", "sidebar-keys", "tree-scroll", "context-menu", "keyboard-focus", "reading-code", "tables", "inline-styles", "table-edit", "table-links", "table-input", "table-resize", "table-edges", "table-select", "chrome-spacing", "find-navigation", "trash-options", "palettes", "callouts", "persian", "attachments", "bookmarks", "essential", "colors", "native-highlights", "page-preview", "quick-ranking", "quick-create", "navigation", "hover", "title", "scrolling", "diagrams", "math", "chrome", "note-aids", "note-creators", "tab-actions", "tab-restore", "tab-close-menu", "link-fragments", "block-completion", "note-embeds", "backlink-context", "file-copy", "folder-copy", "file-move", "drag-move", "explorer-order", "read-aloud", "dictation", "voice-account", "workspaces", "recovery", "palette-queued", "unicode-queued", "undo"], default="all")
+    parser.add_argument("--section", choices=["all", "html-media", "view-modes", "narrow-html", "html-import", "system-open", "system-theme", "graph", "graph-relationships", "graph-state", "graph-animation", "sidebar-boundary", "toolbar-fill", "middle-pan", "agent-terminal", "lifecycle", "quit", "idle-cpu", "emoji", "properties", "images", "tasks", "large-search", "folders", "folder-create", "watch-limit", "instance", "speed", "explorer", "explorer-multi", "reveal", "vault-switch", "vaults", "desktop-vault", "tab-state", "file-toolbar", "folding", "typography", "font-controls", "font-families", "visual-controls", "settings", "code", "tab-overflow", "tab-drag", "list-indent", "list-enter", "external-rename", "delimiter-pairs", "image-import", "note-dialogs", "syntax", "sidebar-keys", "tree-scroll", "context-menu", "keyboard-focus", "reading-code", "tables", "inline-styles", "table-edit", "table-links", "table-input", "table-resize", "table-edges", "table-select", "chrome-spacing", "find-navigation", "trash-options", "palettes", "callouts", "persian", "attachments", "bookmarks", "essential", "colors", "native-highlights", "page-preview", "quick-ranking", "quick-create", "navigation", "hover", "title", "scrolling", "diagrams", "math", "chrome", "note-aids", "note-creators", "tab-actions", "tab-restore", "tab-close-menu", "link-fragments", "block-completion", "note-embeds", "backlink-context", "file-copy", "folder-copy", "file-move", "drag-move", "explorer-order", "read-aloud", "dictation", "voice-account", "workspaces", "recovery", "palette-queued", "unicode-queued", "undo", "drawing"], default="all")
     parser.add_argument("--report-dir", type=Path, help="Retain this run in a separate evidence directory")
     parser._option_string_actions["--section"].choices += ["background-io", "quiet-warning", "html-standalone", "deletion-undo", "deletion-storage", "quiet-errors"]
     args = parser.parse_args()
@@ -12235,6 +12235,85 @@ int rename(const char *source, const char *destination) {
                 assert all(path.read_text()==bulk_originals[name] for name,path in bulk.items())
                 results.append("Explicit Discard retained the newer disk file; restoring that view read fresh bytes and could not Undo the discarded contents back into it")
 
+            def drawing_checks():
+                nonlocal app, window
+
+                def payload(path):
+                    text = path.read_text()
+                    return json.loads(text.split("```json", 1)[1].split("```", 1)[0])
+
+                def wait_elements(path, count):
+                    deadline = time.monotonic() + 5
+                    while time.monotonic() < deadline:
+                        data = payload(path)
+                        if len(data.get("elements", [])) == count:
+                            return data
+                        time.sleep(.1)
+                    raise AssertionError(("drawing element count", path, count, payload(path).get("elements", [])))
+
+                def drag(start, end):
+                    x1, y1 = start; x2, y2 = end
+                    xdo("mousemove", "--sync", str(x1), str(y1), "mousedown", "1")
+                    try:
+                        for step in range(1, 9):
+                            xdo("mousemove", "--sync", str(round(x1 + (x2-x1)*step/8)), str(round(y1 + (y2-y1)*step/8)))
+                            time.sleep(.025)
+                    finally:
+                        xdo("mouseup", "1")
+                    pause()
+
+                sample = fixture / "Projects/Board sketch.excalidraw.md"
+                sample_bytes = sample.read_bytes()
+                before = {p.relative_to(fixture).as_posix() for p in fixture.rglob("*.excalidraw.md")}
+                command("Excalidraw: Create new drawing")
+                deadline = time.monotonic() + 5
+                created = []
+                while time.monotonic() < deadline:
+                    created = [p for p in fixture.rglob("*.excalidraw.md") if p.relative_to(fixture).as_posix() not in before]
+                    if created:
+                        break
+                    time.sleep(.1)
+                assert len(created) == 1, created
+                path = created[0]
+                title_contains(path.stem)
+                assert payload(path)["elements"] == []
+
+                key("r")
+                drag((700, 400), (900, 545))
+                data = wait_elements(path, 1)
+                rectangle = data["elements"][0]
+                assert rectangle["type"] == "rectangle" and rectangle["width"] >= 150 and rectangle["height"] >= 100, rectangle
+                capture("native-drawing-board.png")
+                results.append("Created an Excalidraw drawing through the command palette and drew a real rectangle on the blank native canvas")
+
+                key("ctrl+z")
+                wait_elements(path, 0)
+                key("ctrl+y")
+                data = wait_elements(path, 1)
+                assert data["elements"][0]["type"] == "rectangle"
+                key("ctrl+s")
+                text = path.read_text()
+                assert text.startswith("---\nexcalidraw-plugin: parsed") and "# Drawing" in text
+                after_save = path.read_bytes()
+                results.append("Drawing Undo and Redo changed the serialized elements once each and Ctrl+S preserved the Excalidraw Markdown envelope")
+
+                confirm_quit()
+                app.wait(timeout=5)
+                app = launch_app(launch_command)
+                window = ready_window()
+                open_note(path.stem)
+                title_contains(path.stem)
+                data = wait_elements(path, 1)
+                assert data["elements"][0]["type"] == "rectangle"
+                capture("native-drawing-reopened.png")
+                assert path.read_bytes() == after_save
+                open_note("Board sketch")
+                title_contains("Board sketch")
+                assert len(payload(sample)["elements"]) == 5
+                capture("native-drawing-sample.png")
+                assert sample.read_bytes() == sample_bytes
+                results.append("A real restart reopened the drawing with the same rectangle and exact bytes; the bundled sample board rendered unchanged")
+
             def note_creator_checks():
                 nonlocal app, window
                 close_tabs()
@@ -14524,6 +14603,12 @@ int rename(const char *source, const char *destination) {
                 (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
                 print(json.dumps({"status": "passed", "checks": len(results), "section": "tab-actions"}))
                 return
+            if args.section == "drawing":
+                drawing_checks()
+                (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
+                print(json.dumps({"status": "passed", "checks": len(results), "section": "drawing"}))
+                return
+
             if args.section == "note-creators":
                 note_creator_checks()
                 (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
@@ -15231,6 +15316,7 @@ int rename(const char *source, const char *destination) {
                 persian_checks,
                 note_aids_checks,
                 note_creator_checks,
+                drawing_checks,
                 tab_action_checks,
                 tab_close_menu_checks, tab_restore_checks, link_fragment_checks, block_completion_checks, note_embed_checks, backlink_context_checks,
                 tab_drag_checks,
