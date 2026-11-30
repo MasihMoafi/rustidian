@@ -2317,6 +2317,41 @@ int rename(const char *source, const char *destination) {
                     if abs(repeated-start_y-5*step) > 10 or abs(reversed_y-start_y-4*step) > 10:
                         failures.append((view, "distance/direction", step, repeated, reversed_y))
                     assert path.read_text() == source, "Scrolling changed the note"
+                    if view == "Live preview":
+                        # Issue #10: a selection drag held at or past the viewport
+                        # edge must keep scrolling so the selection can extend.
+                        viewport = control_bounds("document-viewport")
+                        editor = control_bounds("editor")
+                        cx = round((editor[0] + editor[2]) / 2)
+                        grab_y = round(min(viewport[1] + 200, (editor[1] + editor[3]) / 2))
+
+                        def drag_hold(target_y, seconds=.8):
+                            xdo("mousemove", "--sync", str(cx), str(grab_y))
+                            xdo("mousedown", "1")
+                            pause()
+                            xdo("mousemove", "--sync", str(cx), str(round(target_y)))
+                            before = position()
+                            time.sleep(seconds)
+                            during = position()
+                            xdo("mouseup", "1")
+                            pause()
+                            return before, during
+
+                        bottom_y = min(viewport[3] + 40, 955)
+                        before, during = drag_hold(bottom_y)
+                        if during - before < 60:
+                            failures.append((view, "selection drag past bottom edge must scroll", before, during))
+                        mid_y = (viewport[1] + viewport[3]) / 2
+                        before, during = drag_hold(mid_y, seconds=.5)
+                        if abs(during - before) >= 5:
+                            failures.append((view, "selection drag held mid-viewport must not scroll", before, during))
+                        top_y = max(viewport[1] - 40, 2)
+                        before, during = drag_hold(top_y)
+                        if before - during < 60:
+                            failures.append((view, "selection drag past top edge must scroll back", before, during))
+                        assert path.read_text() == source, "Selection dragging changed the note"
+                        if not any(item[1].startswith("selection drag") for item in failures if len(item) > 1):
+                            results.append("Live selection drags auto-scroll past both viewport edges and stay put mid-viewport")
                 scrollbar_pixels(path, source)
                 assert not failures, failures
                 results.append("Reading and live preview move 300 pixels per wheel notch without a smoothing tail; repeated and reverse input preserve distance/direction and never edit the note")
@@ -4821,7 +4856,7 @@ int rename(const char *source, const char *destination) {
                 moved = expected.replace("| Edited π \\| value | 5 |\n| Queued \\| cell | 7 |", "| Queued \\| cell | 7 |\n| Edited π \\| value | 5 |")
                 assert note.read_text() == moved, repr(note.read_text())
                 table_action(2, 0, "Move row up")
-                assert note.read_text() == expected
+                assert note.read_text() == expected, repr(note.read_text())
                 table_action(1, 1, "Sort descending")
                 assert note.read_text() == moved
                 table_action(1, 1, "Sort ascending")
@@ -4863,6 +4898,26 @@ int rename(const char *source, const char *destination) {
                 assert control_bounds("edit-table:0")
                 assert note.read_text() == expected
                 results.append("Edited tables survived note reopening, heading folding and both themes; Reading stayed read-only")
+                # Issue #12: selecting text inside a cell and right-clicking it
+                # must offer the note editor's formatting, including color.
+                click_control("edit-table-cell:0:1:1")
+                key("ctrl+a")
+                click_control("edit-table-cell:0:1:1", button="3")
+                click_control("table-format:Bold")
+                key("ctrl+s")
+                formatted = expected.replace("| 5 |", "| **5** |")
+                assert note.read_text() == formatted, repr(note.read_text())
+                click_control("edit-table-cell:0:2:1")
+                key("ctrl+a")
+                click_control("edit-table-cell:0:2:1", button="3")
+                click_control("table-format:blue highlight")
+                key("ctrl+s")
+                colored = formatted.replace("| 7 |", "| ==" + "🔵" + "7== |")
+                assert note.read_text() == colored, repr(note.read_text())
+                key("ctrl+z")
+                key("ctrl+s")
+                assert note.read_text() == formatted, repr(note.read_text())
+                results.append("Cell text selection kept on right-click; context menu applied Bold and blue highlight inside cells and undo restored the document")
                 nested_source = "# Nested editing\r\n\r\n> | Q | N |\r\n> | --- | --- |\r\n> | quoted | 1 |\r\n\r\n- | L | N |\r\n  | --- | --- |\r\n  | listed | 2 |\r\n\r\n```md\r\n| Fence | Cell |\r\n| --- | --- |\r\n| Literal | 0 |\r\n```\r\n"
                 nested = fixture / "Notes/Nested editing.md"
                 nested.write_bytes(nested_source.encode())
