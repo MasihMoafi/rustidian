@@ -12402,10 +12402,13 @@ int rename(const char *source, const char *destination) {
                 assert any(item.get("id") == bound_text["id"] and item.get("type") == "text" for item in data["elements"][0].get("boundElements") or [])
 
                 click_control("drawing-tool:arrow")
-                drag(canvas_point(520, 332), canvas_point(760, 520))
+                click_point(*canvas_point(520, 332))
+                click_point(*canvas_point(640, 420))
+                double_click_point(*canvas_point(760, 520))
                 data = wait_elements(path, 6)
                 arrow = data["elements"][-1]
-                assert arrow["type"] == "arrow" and arrow.get("startBinding", {}).get("elementId") == rectangle_id, arrow
+                assert arrow["type"] == "arrow" and len(arrow.get("points") or []) == 3, arrow
+                assert arrow.get("startBinding", {}).get("elementId") == rectangle_id, arrow
                 assert any(item.get("id") == arrow["id"] and item.get("type") == "arrow" for item in data["elements"][0].get("boundElements") or [])
                 results.append("Container-bound text and shape-bound arrows use Excalidraw binding metadata")
                 key("ctrl+s")
