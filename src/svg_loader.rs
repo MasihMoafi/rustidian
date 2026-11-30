@@ -164,6 +164,7 @@ fn render(bytes: &[u8], hint: SizeHint) -> Result<egui::ColorImage, String> {
         usvg::roxmltree::ParsingOptions {
             allow_dtd: false,
             nodes_limit: 16_384,
+            entity_resolver: None,
         },
     )
     .map_err(|error| format!("SVG exceeds its parsing budget or is invalid: {error}"))?;
