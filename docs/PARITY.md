@@ -8,7 +8,7 @@ Rustidian implements selected Obsidian-style workflows in native Rust. Full pari
 | Notes | Vault folders, links/backlinks, tags, properties, bookmarks, daily notes, templates, recovery |
 | Tables | Cell editing, row/column operations, edge append buttons, bounded resizing and layout Undo |
 | Graph | Global/local views, filters, groups/colors, node dragging, camera/preferences persistence |
-| Excalidraw drawings | Initial native viewing/editing for `.excalidraw` and `.excalidraw.md`: shapes, text, selection, Undo/Redo and preservation of plugin data; full Excalidraw plugin parity is incomplete |
+| Excalidraw drawings | Initial native viewing/editing for `.excalidraw` and `.excalidraw.md`: filled shapes, text, embedded raster images, paste-image insertion, selection, Undo/Redo and preservation of plugin data; full Excalidraw plugin parity is incomplete |
 | Workspace | Tabs, tab dragging, focused-tab navigation, saved layouts, palettes and recent vaults |
 | Appearance | Four palettes with matching icons, light/dark appearance and shared native controls |
 | Native HTML and media in Markdown | Selected HTML formatting, images, video cards, disclosures, Mermaid diagrams and LaTeX mathematics; arbitrary browser-rendered HTML is not the rendering model |
