@@ -2538,6 +2538,16 @@ impl Editor {
             .inner
         });
         cp.at(2162);
+        // The document scroller reads this to run edge auto-scroll while a
+        // selection drag leaves the viewport (egui itself never scrolls for it).
+        // Written only when the state flips: a same-value write every frame
+        // broke plain drag selections in the editor (ux context-menu check).
+        let dragging = output.response.dragged_by(egui::PointerButton::Primary);
+        if selection_dragging(ui.ctx(), id) != dragging {
+            ui.ctx().data_mut(|data| {
+                data.insert_temp(selection_drag_id(id), dragging);
+            });
+        }
         if bulk_edit && output.response.changed() {
             save_undo(ui.ctx(), &tab.document.text);
         }
