@@ -2,7 +2,8 @@ Rustidian on Flathub: what you do (about 5 minutes, by hand; Flathub forbids AI-
 
 1. Fork https://github.com/flathub/flathub (untick "Copy the main branch only").
 2. In your fork, create a branch from `new-pr`, e.g. `rustidian`.
-3. Add the two files from packaging/flatpak/flathub/ at the top level:
+3. Copy the two files from packaging/flatpak/flathub/ to the top level with
+   `cp -L`, so cargo-sources.json becomes a regular file:
    io.github.masihmoafi.rustidian.yml and cargo-sources.json
 4. Open a pull request against flathub/flathub, base branch `new-pr`, title: Add io.github.masihmoafi.rustidian
 5. Fill their checklist honestly. Text you can use or change:
