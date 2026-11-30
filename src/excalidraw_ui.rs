@@ -1068,6 +1068,9 @@ fn finish_text(
     state.selected = vec![id];
     remember(state, before);
     state.text.clear();
+    if !state.tool_locked {
+        state.tool = Tool::Select;
+    }
     true
 }
 fn insert_pasted_image(
