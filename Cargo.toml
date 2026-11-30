@@ -30,8 +30,8 @@ walkdir = "2.5"
 pulldown-cmark = { version = "0.13.4", default-features = false }
 ratex-parser = { version = "=0.1.15", default-features = false }
 ratex-layout = { version = "=0.1.15", default-features = false }
-ratex-types = "=0.1.15"
-ratex-svg = { version = "=0.1.15", default-features = false, features = ["embed-fonts"] }
+ratex-types = "=0.1.16"
+ratex-svg = { version = "=0.1.16", default-features = false, features = ["embed-fonts"] }
 notify = "8.2"
 nucleo-matcher = "0.3"
 rustix = { version = "1.1", features = ["event", "fs", "pipe", "process"] }
@@ -44,7 +44,7 @@ serde_yaml_ng = "0.10"
 serde-saphyr = { version = "2.0", default-features = false, features = ["deserialize"] }
 regex = "1.12"
 syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "regex-fancy"] }
-two-face = { version = "=0.5.1", default-features = false, features = ["syntect-fancy"] }
+two-face = { version = "=0.5.2", default-features = false, features = ["syntect-fancy"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3.27"
