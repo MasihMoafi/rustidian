@@ -872,7 +872,9 @@ impl Tables {
                                 let before_input = if focused {
                                     TextEditState::load(ui.ctx(), field_id)
                                         .and_then(|state| state.cursor.char_range())
-                                        .filter(|range| range.primary.index != range.secondary.index)
+                                        .filter(|range| {
+                                            range.primary.index != range.secondary.index
+                                        })
                                 } else {
                                     None
                                 };
