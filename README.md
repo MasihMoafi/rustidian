@@ -38,8 +38,8 @@ I built Rustidian for myself because every note editor I tried felt too slow. **
 
 <img src="docs/images/rustidian-graph.gif" width="100%" alt="Rustidian's graph animation revealing linked notes and highlighting their connections">
 
-<img src="docs/images/rustidian-drawing.gif" width="100%" alt="Creating an Excalidraw drawing in Rustidian, sketching shapes, undoing and redoing a stroke, then saving it as Markdown">
-<p align="center"><sub>Excalidraw-format drawings open as an editable native canvas and remain portable Markdown files.</sub></p>
+<img src="docs/images/rustidian-drawing.gif" width="100%" alt="Creating an Excalidraw drawing in Rustidian with linked shapes, container text, an inserted image, undo/redo and portable Markdown">
+<p align="center"><sub>Excalidraw-format drawings open as an editable native canvas with linked shapes, container text and embedded images, and remain portable Markdown files.</sub></p>
 
 ## New in 0.1.7: listen and dictate
 
@@ -174,7 +174,7 @@ A work in progress toward full support for Obsidian-format vaults.
 | Markdown editing, links, tasks, tables, Mermaid, LaTeX math | ✅ Works; parity work continues |
 | Vaults, daily notes, templates, workspaces, recovery | ✅ Works, with gaps |
 | Global and local graph | ✅ Works; parity work continues |
-| Excalidraw-format drawings | ✅ Initial native editing |
+| Excalidraw-format drawings | ✅ Native editing; compatibility work continues |
 | Canvas, Bases, full settings and hotkeys | 🚧 Missing or incomplete |
 | Obsidian community plugins | ❌ Unsupported |
 

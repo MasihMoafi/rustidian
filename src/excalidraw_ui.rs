@@ -460,14 +460,14 @@ fn update_text_metrics(element: &mut Value) {
         .max()
         .unwrap_or(0) as f32
         * font_size
-        * 0.56;
+        * 0.62;
     let height = lines.len().max(1) as f32 * font_size * line_height;
     element["width"] = json!(width.max(4.0));
     element["height"] = json!(height.max(font_size * line_height));
 }
 
 fn wrap_text_for_width(text: &str, font_size: f32, width: f32) -> String {
-    let max_chars = (width / (font_size * 0.56)).floor().max(4.0) as usize;
+    let max_chars = (width / (font_size * 0.62)).floor().max(4.0) as usize;
     let mut lines = Vec::new();
     for source_line in text.split('\n') {
         if source_line.trim().is_empty() {
@@ -1544,16 +1544,7 @@ fn paint(ui: &egui::Ui, rect: Rect, state: &ExcalidrawViewState, element: &Value
             let text_color = stroke.color;
             let text = element["text"].as_str().unwrap_or("").to_owned();
             let bound = !element["containerId"].is_null();
-            let galley = if bound {
-                painter.layout(
-                    text,
-                    font,
-                    text_color,
-                    (number(element, "width") * state.zoom).max(1.0),
-                )
-            } else {
-                painter.layout_no_wrap(text, font, text_color)
-            };
+            let galley = painter.layout_no_wrap(text, font, text_color);
             let element_size = egui::vec2(
                 number(element, "width") * state.zoom,
                 number(element, "height") * state.zoom,
