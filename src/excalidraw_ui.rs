@@ -516,22 +516,26 @@ fn paint_arrowhead(
     let left = tip - direction * size + side * size * 0.48;
     let right = tip - direction * size - side * size * 0.48;
     match kind {
-        "triangle" => painter.add(egui::Shape::convex_polygon(
-            vec![tip, left, right],
-            stroke.color,
-            Stroke::NONE,
-        )),
+        "triangle" => {
+            painter.add(egui::Shape::convex_polygon(
+                vec![tip, left, right],
+                stroke.color,
+                Stroke::NONE,
+            ));
+        }
         "circle" => painter.circle_filled(tip - direction * size * 0.5, size * 0.32, stroke.color),
-        "diamond" => painter.add(egui::Shape::convex_polygon(
-            vec![
-                tip,
-                tip - direction * size * 0.55 + side * size * 0.34,
-                tip - direction * size * 1.1,
-                tip - direction * size * 0.55 - side * size * 0.34,
-            ],
-            stroke.color,
-            Stroke::NONE,
-        )),
+        "diamond" => {
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    tip,
+                    tip - direction * size * 0.55 + side * size * 0.34,
+                    tip - direction * size * 1.1,
+                    tip - direction * size * 0.55 - side * size * 0.34,
+                ],
+                stroke.color,
+                Stroke::NONE,
+            ));
+        }
         "line" => {
             painter.line_segment([tip + side * size * 0.42, tip - side * size * 0.42], stroke)
         }
