@@ -5,6 +5,7 @@ use eframe::egui::{
     self,
     load::{BytesPoll, ImageLoadResult, ImageLoader, ImagePoll, LoadError, SizeHint},
 };
+use resvg::usvg;
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, OnceLock},
@@ -163,6 +164,7 @@ fn render(bytes: &[u8], hint: SizeHint) -> Result<egui::ColorImage, String> {
         usvg::roxmltree::ParsingOptions {
             allow_dtd: false,
             nodes_limit: 16_384,
+            entity_resolver: None,
         },
     )
     .map_err(|error| format!("SVG exceeds its parsing budget or is invalid: {error}"))?;
@@ -537,12 +539,7 @@ mod tests {
     #[test]
     fn a_diagram_with_titles_and_legends_draws_its_text() {
         let diagram = br##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="60"><rect width="200" height="60" fill="#fff"/><text x="100" y="35" fill="#000" font-family="Inter" font-size="20" text-anchor="middle">Run 1</text></svg>"##;
-        let image = egui_extras::image::load_svg_bytes_with_size(
-            diagram,
-            SizeHint::default(),
-            &svg_options(),
-        )
-        .unwrap();
+        let image = render(diagram, SizeHint::default()).unwrap();
         let dark = image.pixels.iter().filter(|pixel| pixel.r() < 100).count();
         assert!(dark > 20, "the title is drawn ({dark} dark pixels)");
     }
@@ -550,12 +547,7 @@ mod tests {
     #[test]
     fn a_shields_badge_renders_with_its_text() {
         let badge = br##"<svg xmlns="http://www.w3.org/2000/svg" width="62" height="20"><rect width="62" height="20" fill="#e05d44"/><text x="31" y="14" fill="#fff" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="11" text-anchor="middle">skills</text></svg>"##;
-        let image = egui_extras::image::load_svg_bytes_with_size(
-            badge,
-            SizeHint::default(),
-            &svg_options(),
-        )
-        .unwrap();
+        let image = render(badge, SizeHint::default()).unwrap();
         assert_eq!(image.size, [62, 20]);
         let white = image
             .pixels

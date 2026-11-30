@@ -149,7 +149,7 @@ async fn portal(
         Error,
         desktop::{ResponseError, file_chooser::SelectedFiles},
     };
-    let connection = match zbus::Connection::session().await {
+    let connection = match ashpd::zbus::Connection::session().await {
         Ok(connection) => connection,
         Err(_) => return PortalResult::Unavailable,
     };

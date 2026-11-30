@@ -5,11 +5,11 @@ line there reads "<name> <version> — <license>". The build's crates come from
 `cargo tree --frozen --edges no-dev` for x86_64 Linux: normal and build dependencies,
 since build scripts can generate shipped code. Each added crate is read from the Cargo
 cache and checked against its Cargo.lock checksum: its root license files, the
-name-table notices of fonts it embeds and, for two-face 0.5.1, its grammar
+name-table notices of fonts it embeds and, for two-face 0.5.2, its grammar
 acknowledgements. The RaTeX crates ship no license file; assets/fonts/LICENSE-RaTeX.txt
 holds upstream's MIT text and the KaTeX font license.
 
-Offline after `cargo fetch --locked`; stdlib-only. The two-face 0.5.1 acknowledgement
+Offline after `cargo fetch --locked`; stdlib-only. The two-face 0.5.2 acknowledgement
 dump is zlib-compressed bincode 1: two vectors of (u32 license enum, UTF-8 text, UTF-8
 path), with u64 lengths. Its syntax/theme schema lives in src/acknowledgement/core_types.rs.
 """
@@ -37,7 +37,7 @@ FALLBACK = {"ratex-": ROOT / "assets/fonts/LICENSE-RaTeX.txt",
             "gl_generator": ROOT / "vendor/LICENSE-APACHE", "khronos_api": ROOT / "vendor/LICENSE-APACHE"}
 # Crates whose font licence texts sit in a subfolder, not at the crate root.
 LICENSE_DIRS = {"epaint_default_fonts": "fonts/"}
-GRAMMARS = ("two-face", "0.5.1")
+GRAMMARS = ("two-face", "0.5.2+bat-0.26.1")
 SEPARATOR = "=" * 70
 
 
@@ -149,7 +149,7 @@ def crate_notice(name, version, data):
         section += "\n> Font name-table notices: " + ", ".join(paths) + "\n\n" + "\n\n".join(notices) + "\n"
     if grammars:
         section += ("\nMost of the code for generating theme and syntax dumps and curating them is taken from the bat project (https://github.com/sharkdp/bat).\n"
-                    "\nEmbedded grammar acknowledgements from two-face 0.5.1\nhttps://github.com/CosmicHorrorDev/two-face/blob/v0.5.1/generated/acknowledgements_full.md\n"
+                    "\nEmbedded grammar acknowledgements from two-face 0.5.2+bat-0.26.1\nhttps://codeberg.org/CosmicHarper/two-face/src/tag/v0.5.2+bat-0.26.1/generated/acknowledgements_full.md\n"
                     + "".join("\n" + "-" * 72 + "\n" + path + "\n\n" + text.rstrip() + "\n" for path, text in grammars))
     return section, len(grammars), bool(texts), fallback
 
