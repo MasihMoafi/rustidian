@@ -84,7 +84,35 @@ fn point(element: &Value) -> Pos2 {
 fn visible(element: &Value) -> bool {
     !element["isDeleted"].as_bool().unwrap_or(false)
 }
-fn bounds(element: &Value) -> Rect {
+fn element_angle(element: &Value) -> f32 {
+    number(element, "angle")
+}
+
+fn rotation_center(element: &Value) -> Pos2 {
+    point(element)
+        + egui::vec2(
+            number(element, "width") / 2.0,
+            number(element, "height") / 2.0,
+        )
+}
+
+fn rotate_delta(delta: Vec2, angle: f32) -> Vec2 {
+    if angle.abs() < f32::EPSILON {
+        return delta;
+    }
+    let (sin, cos) = angle.sin_cos();
+    egui::vec2(delta.x * cos - delta.y * sin, delta.x * sin + delta.y * cos)
+}
+
+fn rotate_point(p: Pos2, center: Pos2, angle: f32) -> Pos2 {
+    center + rotate_delta(p - center, angle)
+}
+
+fn transformed_point(element: &Value, p: Pos2) -> Pos2 {
+    rotate_point(p, rotation_center(element), element_angle(element))
+}
+
+fn unrotated_bounds(element: &Value) -> Rect {
     let p = point(element);
     if let Some(points) = element["points"].as_array().filter(|p| !p.is_empty()) {
         let mut r = Rect::NOTHING;
@@ -101,6 +129,25 @@ fn bounds(element: &Value) -> Rect {
         p,
         p + egui::vec2(number(element, "width"), number(element, "height")),
     )
+}
+
+fn bounds(element: &Value) -> Rect {
+    let r = unrotated_bounds(element);
+    let angle = element_angle(element);
+    if angle.abs() < f32::EPSILON {
+        return r;
+    }
+    let center = rotation_center(element);
+    let mut rotated = Rect::NOTHING;
+    for p in [
+        r.left_top(),
+        r.right_top(),
+        r.right_bottom(),
+        r.left_bottom(),
+    ] {
+        rotated.extend_with(rotate_point(p, center, angle));
+    }
+    rotated
 }
 
 fn selected(element: &Value, ids: &[String]) -> bool {
@@ -138,14 +185,20 @@ fn hit(element: &Value, p: Pos2, zoom: f32) -> bool {
                 points
                     .iter()
                     .filter_map(|v| {
-                        Some(origin + egui::vec2(v[0].as_f64()? as f32, v[1].as_f64()? as f32))
+                        Some(transformed_point(
+                            element,
+                            origin + egui::vec2(v[0].as_f64()? as f32, v[1].as_f64()? as f32),
+                        ))
                     })
                     .collect()
             })
             .unwrap_or_else(|| {
                 vec![
-                    origin,
-                    origin + egui::vec2(number(element, "width"), number(element, "height")),
+                    transformed_point(element, origin),
+                    transformed_point(
+                        element,
+                        origin + egui::vec2(number(element, "width"), number(element, "height")),
+                    ),
                 ]
             });
         return points.windows(2).any(|pair| {
@@ -158,7 +211,8 @@ fn hit(element: &Value, p: Pos2, zoom: f32) -> bool {
             p.distance(pair[0] + d * t) <= 8.0 / zoom
         });
     }
-    bounds(element).expand(4.0 / zoom).contains(p)
+    let local = rotate_point(p, rotation_center(element), -element_angle(element));
+    unrotated_bounds(element).expand(4.0 / zoom).contains(local)
 }
 
 fn resize_element(element: &mut Value, from: Rect, to: Rect) {
@@ -383,63 +437,222 @@ fn new_element(kind: &str, p: Pos2, color: Color32, width: f32) -> Value {
         "isDeleted": false, "groupIds": [], "frameId": null, "boundElements": null, "updated": chrono::Utc::now().timestamp_millis(), "link": null, "locked": false })
 }
 
+fn opacity_factor(element: &Value) -> f32 {
+    (element["opacity"].as_f64().unwrap_or(100.0) as f32 / 100.0).clamp(0.0, 1.0)
+}
+
+fn faded(color: Color32, element: &Value) -> Color32 {
+    color.gamma_multiply(opacity_factor(element))
+}
+
+fn element_stroke(element: &Value, zoom: f32, fallback: Color32) -> Stroke {
+    Stroke::new(
+        number(element, "strokeWidth").max(1.0) * zoom,
+        faded(color(element, fallback), element),
+    )
+}
+
+fn screen_element_point(element: &Value, p: Pos2, rect: Rect, state: &ExcalidrawViewState) -> Pos2 {
+    screen_pos(transformed_point(element, p), rect, state)
+}
+
+fn dash_polyline(painter: &egui::Painter, points: &[Pos2], stroke: Stroke, dash: f32, gap: f32) {
+    for pair in points.windows(2) {
+        let delta = pair[1] - pair[0];
+        let length = delta.length();
+        if length <= f32::EPSILON {
+            continue;
+        }
+        let direction = delta / length;
+        let mut at = 0.0;
+        while at < length {
+            let end = (at + dash).min(length);
+            painter.line_segment(
+                [pair[0] + direction * at, pair[0] + direction * end],
+                stroke,
+            );
+            at = end + gap;
+        }
+    }
+}
+
+fn paint_polyline(painter: &egui::Painter, points: Vec<Pos2>, stroke: Stroke, element: &Value) {
+    if points.len() < 2 {
+        return;
+    }
+    match element["strokeStyle"].as_str().unwrap_or("solid") {
+        "dashed" => {
+            let unit = stroke.width.max(1.0);
+            dash_polyline(painter, &points, stroke, unit * 5.0, unit * 3.0);
+        }
+        "dotted" => {
+            let unit = stroke.width.max(1.0);
+            dash_polyline(painter, &points, stroke, unit * 0.8, unit * 3.0);
+        }
+        _ => {
+            painter.line(points, stroke);
+        }
+    }
+}
+
+fn paint_arrowhead(
+    painter: &egui::Painter,
+    tip: Pos2,
+    before: Pos2,
+    kind: Option<&str>,
+    stroke: Stroke,
+) {
+    let Some(kind) = kind else { return };
+    if matches!(kind, "none" | "null") {
+        return;
+    }
+    let direction = tip - before;
+    if direction.length_sq() <= f32::EPSILON {
+        return;
+    }
+    let direction = direction.normalized();
+    let side = egui::vec2(-direction.y, direction.x);
+    let size = (10.0 + stroke.width * 2.0).max(12.0);
+    let left = tip - direction * size + side * size * 0.48;
+    let right = tip - direction * size - side * size * 0.48;
+    match kind {
+        "triangle" => painter.add(egui::Shape::convex_polygon(
+            vec![tip, left, right],
+            stroke.color,
+            Stroke::NONE,
+        )),
+        "circle" => painter.circle_filled(tip - direction * size * 0.5, size * 0.32, stroke.color),
+        "diamond" => painter.add(egui::Shape::convex_polygon(
+            vec![
+                tip,
+                tip - direction * size * 0.55 + side * size * 0.34,
+                tip - direction * size * 1.1,
+                tip - direction * size * 0.55 - side * size * 0.34,
+            ],
+            stroke.color,
+            Stroke::NONE,
+        )),
+        "line" => {
+            painter.line_segment([tip + side * size * 0.42, tip - side * size * 0.42], stroke)
+        }
+        _ => painter.line(vec![left, tip, right], stroke),
+    }
+}
+
+fn text_font(element: &Value, zoom: f32) -> egui::FontId {
+    let size = element["fontSize"].as_f64().unwrap_or(20.0) as f32 * zoom;
+    let monospace = element["fontFamily"]
+        .as_i64()
+        .is_some_and(|family| family == 3)
+        || element["fontFamily"].as_str().is_some_and(|family| {
+            let family = family.to_ascii_lowercase();
+            family.contains("cascadia") || family.contains("mono") || family.contains("code")
+        });
+    if monospace {
+        egui::FontId::monospace(size)
+    } else {
+        egui::FontId::proportional(size)
+    }
+}
+
+fn paint_frame(painter: &egui::Painter, points: &[Pos2], name: &str, stroke: Stroke) {
+    if points.len() < 4 {
+        return;
+    }
+    painter.add(egui::Shape::convex_polygon(
+        points[..4].to_vec(),
+        Color32::from_rgba_unmultiplied(128, 128, 128, 18),
+        stroke,
+    ));
+    painter.text(
+        points[0] + egui::vec2(0.0, -22.0),
+        egui::Align2::LEFT_BOTTOM,
+        name,
+        egui::FontId::proportional(13.0),
+        stroke.color,
+    );
+}
+
 fn paint(ui: &egui::Ui, rect: Rect, state: &ExcalidrawViewState, element: &Value, files: &Value) {
     if !visible(element) {
         return;
     }
     let painter = ui.painter();
     let origin = point(element);
+    let size = egui::vec2(number(element, "width"), number(element, "height"));
     let a = screen_pos(origin, rect, state);
-    let b = screen_pos(
-        origin + egui::vec2(number(element, "width"), number(element, "height")),
-        rect,
-        state,
-    );
+    let b = screen_pos(origin + size, rect, state);
     let r = Rect::from_two_pos(a, b);
-    let stroke = Stroke::new(
-        number(element, "strokeWidth").max(1.0) * state.zoom,
-        color(element, ui.visuals().text_color()),
-    );
+    let stroke = element_stroke(element, state.zoom, ui.visuals().text_color());
+    let angle = element_angle(element);
+    let corners: Vec<Pos2> = [
+        origin,
+        origin + egui::vec2(size.x, 0.0),
+        origin + size,
+        origin + egui::vec2(0.0, size.y),
+    ]
+    .into_iter()
+    .map(|p| screen_element_point(element, p, rect, state))
+    .collect();
+    let fill = fill_color(element).map(|color| faded(color, element));
     match element["type"].as_str().unwrap_or("") {
         "rectangle" => {
-            if let Some(fill) = fill_color(element) {
-                painter.rect_filled(r, 0, fill);
+            let rounding = if element["roundness"].is_null() {
+                0.0
+            } else {
+                (r.width().min(r.height()) * 0.16).min(18.0 * state.zoom)
+            };
+            if angle.abs() < f32::EPSILON {
+                if let Some(fill) = fill {
+                    painter.rect_filled(r, rounding, fill);
+                }
+                painter.rect_stroke(r, rounding, stroke, egui::StrokeKind::Middle);
+            } else {
+                painter.add(egui::Shape::convex_polygon(
+                    corners.clone(),
+                    fill.unwrap_or(Color32::TRANSPARENT),
+                    stroke,
+                ));
             }
-            painter.rect_stroke(r, 0, stroke, egui::StrokeKind::Middle);
         }
         "diamond" => {
-            let points = vec![
-                egui::pos2(r.center().x, r.top()),
-                egui::pos2(r.right(), r.center().y),
-                egui::pos2(r.center().x, r.bottom()),
-                egui::pos2(r.left(), r.center().y),
+            let local = [
+                origin + egui::vec2(size.x / 2.0, 0.0),
+                origin + egui::vec2(size.x, size.y / 2.0),
+                origin + egui::vec2(size.x / 2.0, size.y),
+                origin + egui::vec2(0.0, size.y / 2.0),
             ];
-            if let Some(fill) = fill_color(element) {
-                painter.add(egui::Shape::convex_polygon(
-                    points.clone(),
-                    fill,
-                    egui::Stroke::NONE,
-                ));
-            }
-            let mut outline = points;
-            outline.push(outline[0]);
-            painter.line(outline, stroke);
+            let points: Vec<Pos2> = local
+                .into_iter()
+                .map(|p| screen_element_point(element, p, rect, state))
+                .collect();
+            painter.add(egui::Shape::convex_polygon(
+                points,
+                fill.unwrap_or(Color32::TRANSPARENT),
+                stroke,
+            ));
         }
         "ellipse" => {
-            let points: Vec<Pos2> = (0..=48)
+            let points: Vec<Pos2> = (0..48)
                 .map(|i| {
                     let t = i as f32 * std::f32::consts::TAU / 48.0;
-                    r.center() + egui::vec2(t.cos() * r.width() / 2.0, t.sin() * r.height() / 2.0)
+                    screen_element_point(
+                        element,
+                        origin
+                            + egui::vec2(
+                                size.x / 2.0 + t.cos() * size.x / 2.0,
+                                size.y / 2.0 + t.sin() * size.y / 2.0,
+                            ),
+                        rect,
+                        state,
+                    )
                 })
                 .collect();
-            if let Some(fill) = fill_color(element) {
-                painter.add(egui::Shape::convex_polygon(
-                    points[..points.len() - 1].to_vec(),
-                    fill,
-                    egui::Stroke::NONE,
-                ));
-            }
-            painter.line(points, stroke);
+            painter.add(egui::Shape::convex_polygon(
+                points,
+                fill.unwrap_or(Color32::TRANSPARENT),
+                stroke,
+            ));
         }
         "image" => {
             if let Some(data_url) = element["fileId"]
@@ -448,9 +661,19 @@ fn paint(ui: &egui::Ui, rect: Rect, state: &ExcalidrawViewState, element: &Value
                 .and_then(|file| file["dataURL"].as_str())
                 .and_then(rustidian::assets::data_image_uri)
             {
-                egui::Image::new(data_url).paint_at(ui, r);
+                egui::Image::new(data_url)
+                    .tint(Color32::WHITE.gamma_multiply(opacity_factor(element)))
+                    .rotate(angle, Vec2::splat(0.5))
+                    .paint_at(ui, r);
             } else {
                 painter.rect_stroke(r, 0, stroke, egui::StrokeKind::Middle);
+                painter.text(
+                    r.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "Missing image",
+                    egui::FontId::proportional(12.0),
+                    stroke.color,
+                );
             }
         }
         "line" | "arrow" | "freedraw" => {
@@ -460,7 +683,8 @@ fn paint(ui: &egui::Ui, rect: Rect, state: &ExcalidrawViewState, element: &Value
                     points
                         .iter()
                         .filter_map(|p| {
-                            Some(screen_pos(
+                            Some(screen_element_point(
+                                element,
                                 origin + egui::vec2(p[0].as_f64()? as f32, p[1].as_f64()? as f32),
                                 rect,
                                 state,
@@ -468,33 +692,95 @@ fn paint(ui: &egui::Ui, rect: Rect, state: &ExcalidrawViewState, element: &Value
                         })
                         .collect()
                 })
-                .unwrap_or_else(|| vec![a, b]);
+                .unwrap_or_else(|| {
+                    vec![
+                        screen_element_point(element, origin, rect, state),
+                        screen_element_point(element, origin + size, rect, state),
+                    ]
+                });
             if points.len() >= 2 {
-                painter.line(points.clone(), stroke);
+                paint_polyline(painter, points.clone(), stroke, element);
                 if element["type"] == "arrow" {
-                    let end = points[points.len() - 1];
-                    let direction = (end - points[points.len() - 2]).normalized();
-                    let side = egui::vec2(-direction.y, direction.x);
-                    let size = 12.0 * state.zoom;
-                    painter.line(
-                        vec![
-                            end - direction * size + side * size * 0.5,
-                            end,
-                            end - direction * size - side * size * 0.5,
-                        ],
+                    let end_kind = element["endArrowhead"].as_str().or(Some("arrow"));
+                    paint_arrowhead(
+                        painter,
+                        points[points.len() - 1],
+                        points[points.len() - 2],
+                        end_kind,
+                        stroke,
+                    );
+                    paint_arrowhead(
+                        painter,
+                        points[0],
+                        points[1],
+                        element["startArrowhead"].as_str(),
                         stroke,
                     );
                 }
             }
         }
         "text" => {
+            let font = text_font(element, state.zoom);
+            let text_color = stroke.color;
+            let text = element["text"].as_str().unwrap_or("").to_owned();
+            let bound = !element["containerId"].is_null();
+            let galley = if bound {
+                painter.layout(
+                    text,
+                    font,
+                    text_color,
+                    (number(element, "width") * state.zoom).max(1.0),
+                )
+            } else {
+                painter.layout_no_wrap(text, font, text_color)
+            };
+            let element_size = egui::vec2(
+                number(element, "width") * state.zoom,
+                number(element, "height") * state.zoom,
+            );
+            let galley_size = galley.size();
+            let horizontal =
+                element["textAlign"]
+                    .as_str()
+                    .unwrap_or(if bound { "center" } else { "left" });
+            let vertical =
+                element["verticalAlign"]
+                    .as_str()
+                    .unwrap_or(if bound { "middle" } else { "top" });
+            let x = match horizontal {
+                "center" => 0.0,
+                "right" => (element_size.x - galley_size.x) / 2.0,
+                _ => -(element_size.x - galley_size.x) / 2.0,
+            };
+            let y = match vertical {
+                "middle" => 0.0,
+                "bottom" => (element_size.y - galley_size.y) / 2.0,
+                _ => -(element_size.y - galley_size.y) / 2.0,
+            };
+            let center = screen_pos(rotation_center(element), rect, state)
+                + rotate_delta(egui::vec2(x, y), angle);
+            let pos = center - galley_size / 2.0;
+            painter.add(
+                epaint::TextShape::new(pos, galley, text_color)
+                    .with_angle_and_anchor(angle, egui::Align2::CENTER_CENTER)
+                    .with_opacity_factor(opacity_factor(element)),
+            );
+        }
+        "frame" | "magicframe" => {
+            let name = element["name"].as_str().unwrap_or("Frame");
+            paint_frame(painter, &corners, name, stroke);
+        }
+        "embeddable" => {
+            painter.add(egui::Shape::convex_polygon(
+                corners.clone(),
+                Color32::from_rgba_unmultiplied(128, 128, 128, 20),
+                stroke,
+            ));
             painter.text(
-                a,
-                egui::Align2::LEFT_TOP,
-                element["text"].as_str().unwrap_or(""),
-                egui::FontId::proportional(
-                    element["fontSize"].as_f64().unwrap_or(20.0) as f32 * state.zoom,
-                ),
+                r.center(),
+                egui::Align2::CENTER_CENTER,
+                element["link"].as_str().unwrap_or("Embedded content"),
+                egui::FontId::proportional(13.0),
                 stroke.color,
             );
         }
@@ -1357,7 +1643,8 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
             Stroke::new(1.0, accent),
             egui::StrokeKind::Middle,
         );
-        for p in handles(screen) {
+        for hp in handles(r) {
+            let p = screen_pos(hp, rect, state);
             painter.rect_filled(
                 Rect::from_center_size(p, egui::vec2(8.0, 8.0)),
                 0,
