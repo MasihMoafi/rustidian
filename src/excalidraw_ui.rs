@@ -3,6 +3,7 @@ use crate::theme::{self, space};
 use eframe::egui::{self, Color32, Key, Pos2, Rect, Sense, Stroke, Vec2};
 use rustidian::{excalidraw::Drawing, vault::Document};
 use serde_json::{Value, json};
+use std::time::Instant;
 
 #[derive(Clone, Copy, Default, PartialEq)]
 enum Tool {
@@ -63,6 +64,7 @@ pub struct ExcalidrawViewState {
     text_position: Option<Pos2>,
     text_id: Option<String>,
     text_container: Option<String>,
+    last_click: Option<(String, Instant)>,
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
     last_text: Option<String>,
@@ -87,6 +89,7 @@ impl Default for ExcalidrawViewState {
             text_position: None,
             text_id: None,
             text_container: None,
+            last_click: None,
             undo: Vec::new(),
             redo: Vec::new(),
             last_text: None,
@@ -2757,7 +2760,13 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
                         } else {
                             state.selected = members;
                         }
-                        if response.double_clicked() {
+                        let repeated_click =
+                            state.last_click.as_ref().is_some_and(|(last_id, when)| {
+                                last_id == &id && when.elapsed().as_secs_f32() < 0.55
+                            });
+                        let double_click = response.double_clicked() || repeated_click;
+                        state.last_click = Some((id.clone(), Instant::now()));
+                        if double_click {
                             let element_type = elements[index]["type"].as_str().unwrap_or("");
                             if element_type == "text" {
                                 state.text = elements[index]["originalText"]
