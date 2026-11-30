@@ -8,9 +8,13 @@ RUN apt-get update \
         ca-certificates \
         curl \
         desktop-file-utils \
+        fontconfig \
+        fonts-dejavu-core \
+        fonts-liberation \
         git \
         libegl1-mesa-dev \
         libgl1-mesa-dri \
+        libsonic0 \
         libwayland-dev \
         libx11-dev \
         libxcursor-dev \

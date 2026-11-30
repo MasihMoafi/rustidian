@@ -26,6 +26,6 @@ jobs:
             cargo --version
             cargo fmt --version
             cargo clippy --version
-            python3 -c "import PIL, yaml, Xlib"
-            command -v Xvfb xdotool xclip xset xprop xwininfo pre-commit
+            python3 -c "import PIL, yaml, Xlib, ctypes; ctypes.CDLL(\"libsonic.so.0\")"
+            command -v Xvfb xdotool xclip xset xprop xwininfo pre-commit fc-list
           '
