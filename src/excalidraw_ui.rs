@@ -608,6 +608,182 @@ fn deletion_ids(elements: &[Value], ids: &[String]) -> Vec<String> {
     removal
 }
 
+fn linear_absolute_points(element: &Value) -> Vec<Pos2> {
+    let origin = point(element);
+    element["points"]
+        .as_array()
+        .map(|points| {
+            points
+                .iter()
+                .filter_map(|p| {
+                    Some(origin + egui::vec2(p[0].as_f64()? as f32, p[1].as_f64()? as f32))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn write_linear_points(element: &mut Value, mut points: Vec<Pos2>) {
+    if points.is_empty() {
+        return;
+    }
+    let first = points[0];
+    let mut bounds = Rect::NOTHING;
+    for point in &points {
+        bounds.extend_with(*point);
+    }
+    element["x"] = json!(first.x);
+    element["y"] = json!(first.y);
+    element["width"] = json!(bounds.width());
+    element["height"] = json!(bounds.height());
+    for point in &mut points {
+        *point -= first.to_vec2();
+    }
+    element["points"] = json!(
+        points
+            .iter()
+            .map(|point| vec![point.x, point.y])
+            .collect::<Vec<_>>()
+    );
+}
+
+fn bindable_at(elements: &[Value], p: Pos2, exclude: &str, zoom: f32) -> Option<String> {
+    elements.iter().rev().find_map(|element| {
+        let id = element["id"].as_str()?;
+        (id != exclude
+            && visible(element)
+            && matches!(
+                element["type"].as_str(),
+                Some("rectangle" | "diamond" | "ellipse" | "text" | "image" | "frame")
+            )
+            && hit(element, p, zoom))
+        .then(|| id.to_owned())
+    })
+}
+
+fn bind_arrow_endpoints(elements: &mut [Value], arrow_id: &str, zoom: f32) -> bool {
+    let Some(arrow) = elements
+        .iter()
+        .find(|element| element["id"].as_str() == Some(arrow_id))
+    else {
+        return false;
+    };
+    let points = linear_absolute_points(arrow);
+    let (Some(start), Some(end)) = (points.first(), points.last()) else {
+        return false;
+    };
+    let start_target = bindable_at(elements, *start, arrow_id, zoom);
+    let end_target = bindable_at(elements, *end, arrow_id, zoom);
+    let mut changed = false;
+    if let Some(arrow) = elements
+        .iter_mut()
+        .find(|element| element["id"].as_str() == Some(arrow_id))
+    {
+        let start_binding = start_target
+            .as_ref()
+            .map(|element_id| json!({"elementId": element_id, "focus": 0, "gap": 4}))
+            .unwrap_or(Value::Null);
+        let end_binding = end_target
+            .as_ref()
+            .map(|element_id| json!({"elementId": element_id, "focus": 0, "gap": 4}))
+            .unwrap_or(Value::Null);
+        if arrow["startBinding"] != start_binding {
+            arrow["startBinding"] = start_binding;
+            changed = true;
+        }
+        if arrow["endBinding"] != end_binding {
+            arrow["endBinding"] = end_binding;
+            changed = true;
+        }
+    }
+    for target in start_target.into_iter().chain(end_target) {
+        if let Some(container) = elements
+            .iter_mut()
+            .find(|element| element["id"].as_str() == Some(target.as_str()))
+        {
+            if !container["boundElements"].is_array() {
+                container["boundElements"] = json!([]);
+            }
+            if let Some(bound) = container["boundElements"].as_array_mut()
+                && !bound
+                    .iter()
+                    .any(|item| item["id"].as_str() == Some(arrow_id) && item["type"] == "arrow")
+            {
+                bound.push(json!({"id": arrow_id, "type": "arrow"}));
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
+fn translate_bound_arrows(
+    elements: &mut [Value],
+    moved_ids: &[String],
+    delta: Vec2,
+    skip_ids: &[String],
+) -> bool {
+    if delta.length_sq() <= f32::EPSILON {
+        return false;
+    }
+    let mut changed = false;
+    for element in elements.iter_mut() {
+        if element["type"].as_str() != Some("arrow")
+            || element["id"]
+                .as_str()
+                .is_some_and(|id| skip_ids.iter().any(|skip| skip == id))
+        {
+            continue;
+        }
+        let start_bound = element["startBinding"]["elementId"]
+            .as_str()
+            .is_some_and(|id| moved_ids.iter().any(|moved| moved == id));
+        let end_bound = element["endBinding"]["elementId"]
+            .as_str()
+            .is_some_and(|id| moved_ids.iter().any(|moved| moved == id));
+        if !start_bound && !end_bound {
+            continue;
+        }
+        let mut points = linear_absolute_points(element);
+        if points.len() < 2 {
+            continue;
+        }
+        if start_bound && end_bound {
+            for point in &mut points {
+                *point += delta;
+            }
+        } else if start_bound {
+            points[0] += delta;
+        } else {
+            let last = points.len() - 1;
+            points[last] += delta;
+        }
+        write_linear_points(element, points);
+        changed = true;
+    }
+    changed
+}
+
+fn drop_bindings_to(elements: &mut [Value], removed_ids: &[String]) {
+    for element in elements.iter_mut() {
+        if element["type"].as_str() != Some("arrow") {
+            continue;
+        }
+        if element["startBinding"]["elementId"]
+            .as_str()
+            .is_some_and(|id| removed_ids.iter().any(|removed| removed == id))
+        {
+            element["startBinding"] = Value::Null;
+        }
+        if element["endBinding"]["elementId"]
+            .as_str()
+            .is_some_and(|id| removed_ids.iter().any(|removed| removed == id))
+        {
+            element["endBinding"] = Value::Null;
+        }
+    }
+}
+
 fn remap_copied_elements(copies: &mut [Value]) -> Vec<String> {
     let mut ids = std::collections::HashMap::new();
     let mut groups = std::collections::HashMap::new();
@@ -2093,6 +2269,7 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
             if cut {
                 let before = elements.clone();
                 elements.retain(|e| !selected(e, &clipboard_ids));
+                drop_bindings_to(&mut elements, &clipboard_ids);
                 state.selected.clear();
                 remember(state, snapshot(&before, &drawing));
                 changed = true;
@@ -2224,6 +2401,7 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
                 e["x"] = json!(number(e, "x") + delta.x);
                 e["y"] = json!(number(e, "y") + delta.y);
             }
+            translate_bound_arrows(&mut elements, &state.selected, delta, &state.selected);
             sync_container_texts(&mut elements);
             if elements != before {
                 remember(state, snapshot(&before, &drawing));
@@ -2236,6 +2414,7 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
             let before = elements.clone();
             let removal = deletion_ids(&elements, &state.selected);
             elements.retain(|e| !selected(e, &removal));
+            drop_bindings_to(&mut elements, &removal);
             state.selected.clear();
             if elements != before {
                 remember(state, snapshot(&before, &drawing));
@@ -2342,7 +2521,17 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
             let start = drag.start;
             let original = drag.original.clone();
             let index = drag.index;
-            if state.tool == Tool::Select
+            if state.tool == Tool::Eraser {
+                let hit_ids: Vec<String> = elements
+                    .iter()
+                    .filter(|element| visible(element) && hit(element, current, state.zoom))
+                    .filter_map(|element| element["id"].as_str().map(str::to_owned))
+                    .collect();
+                if !hit_ids.is_empty() {
+                    let removal = deletion_ids(&elements, &hit_ids);
+                    elements.retain(|element| !selected(element, &removal));
+                }
+            } else if state.tool == Tool::Select
                 && let Some(rotate) = &drag.rotate
             {
                 elements = original;
@@ -2389,6 +2578,7 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
                     e["x"] = json!(number(e, "x") + movement.x);
                     e["y"] = json!(number(e, "y") + movement.y);
                 }
+                translate_bound_arrows(&mut elements, &state.selected, movement, &state.selected);
                 sync_container_texts(&mut elements);
             } else if state.tool == Tool::Select {
                 state.selected = ids_with_group_members(
@@ -2464,6 +2654,11 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
         && let Some(drag) = state.drag.take()
         && elements != drag.original
     {
+        if state.tool == Tool::Arrow
+            && let Some(arrow_id) = state.selected.first().cloned()
+        {
+            bind_arrow_endpoints(&mut elements, &arrow_id, state.zoom);
+        }
         remember(
             state,
             Snapshot {
@@ -2575,6 +2770,7 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
                             .to_owned();
                         let removal = deletion_ids(&elements, &[id]);
                         elements.retain(|e| !selected(e, &removal));
+                        drop_bindings_to(&mut elements, &removal);
                         remember(state, snapshot(&before, &drawing));
                         changed = true;
                     }
