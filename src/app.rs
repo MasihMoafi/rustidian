@@ -4511,7 +4511,10 @@ impl NotesApp {
         // egui's TextEdit never scrolls the viewport for a selection drag
         // (emilk/egui#7251), so a drag held at or past the top/bottom edge keeps
         // the scroll running per frame until release.
-        if crate::editor_ui::selection_dragging(ui.ctx(), id)
+        // BISECT-PROBE: env-gated off to isolate the context-menu drag regression.
+        let edge_scroll_probe = std::env::var_os("RUSTIDIAN_EDGE_SCROLL").is_some();
+        if edge_scroll_probe
+            && crate::editor_ui::selection_dragging(ui.ctx(), id)
             && let Some(pointer) = ui.ctx().input(|input| input.pointer.interact_pos())
         {
             let delta = rustidian::editor::edge_scroll(
