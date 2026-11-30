@@ -5,7 +5,9 @@ GitHub, not on this machine. Run network commands directly, without local proxy 
 `scripts/preflight-release.py` and `scripts/upload-snap.sh` already do.
 
 1. **Version.** Bump `version` in `Cargo.toml` and `Cargo.lock` (the `rustidian` entry), `pkgver` in
-   `packaging/aur-bin/PKGBUILD` and the `<release>` in `packaging/rustidian.metainfo.xml`. Rewrite the release notes
+   `packaging/aur-bin/PKGBUILD`, the `<release>` in `packaging/rustidian.metainfo.xml` and `version` in
+   `npm/package.json` — the npm launcher downloads the release matching its own version, so a stale entry serves
+   a stale binary. Rewrite the release notes
    in `scripts/publish-checked-release.py`: they are hard-coded text for one release.
 2. **Local lint.** `python3 scripts/lint-packaging.py` (about a second). It checks the snap recipe, AppImage layout,
    AppStream and desktop files, workflow pins, licence notices, brand icons, personal paths and that the quick CI check
@@ -18,9 +20,12 @@ GitHub, not on this machine. Run network commands directly, without local proxy 
 6. **Preflight.** `python3 scripts/preflight-release.py RUN_ID_OF_STEP_5`. Fix every FAIL before going on.
 7. **Publish.** `gh workflow run ux.yml --ref BRANCH -f publish_run=RUN_ID_OF_STEP_5`. It creates the release and
    fast-forwards `main`. `main` must be an ancestor of the branch: cherry-pick onto the current `main`, never merge.
-8. **Snap.** `scripts/upload-snap.sh PACKAGES_RUN_ID edge`, run `store-smoke.yml`, then
+8. **npm.** Once the release exists: check its assets answer, `curl -fsSI
+   https://github.com/MasihMoafi/rustidian/releases/download/vVERSION/rustidian-linux-x86_64.tar.gz`, then
+   `cd npm && npm publish` (needs `npm login`). Confirm `npm view rustidian version` matches the release.
+9. **Snap.** `scripts/upload-snap.sh PACKAGES_RUN_ID edge`, run `store-smoke.yml`, then
    `snapcraft release rustidian REVISION stable`.
-9. **AUR.** Put the tarball's SHA-256 from the release into `packaging/aur-bin/PKGBUILD`, then push to the AUR.
+10. **AUR.** Put the tarball's SHA-256 from the release into `packaging/aur-bin/PKGBUILD`, then push to the AUR.
 
 Known traps, each one a failure we had: the full run does not create the verified artifact (step 5); a branch cut from the
 old public `main` fails clippy until the egui rename fixes are in; the app once wrote `.rustidian/agent-context.md` into every
