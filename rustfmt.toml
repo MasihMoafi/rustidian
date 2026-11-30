@@ -1,0 +1,2 @@
+# Keep direct rustfmt invocations on the same edition as Cargo.
+edition = "2024"

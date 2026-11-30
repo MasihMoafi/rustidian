@@ -1,0 +1,2 @@
+# Match the minimum Rust version declared in Cargo.toml.
+msrv = "1.95"

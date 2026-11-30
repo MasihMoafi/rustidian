@@ -1,8 +1,8 @@
 # Releasing Rustidian
 
 A release needs a version bump, one verified commit and a few Actions runs, in this order. Rust builds and tests run on
-GitHub, not on this machine. Run every network command without the proxy variables (expensive network mode: downloads
-never use the VPN); `scripts/preflight-release.py` and `scripts/upload-snap.sh` already do.
+GitHub, not on this machine. Run network commands directly, without local proxy variables;
+`scripts/preflight-release.py` and `scripts/upload-snap.sh` already do.
 
 1. **Version.** Bump `version` in `Cargo.toml` and `Cargo.lock` (the `rustidian` entry), `pkgver` in
    `packaging/aur-bin/PKGBUILD` and the `<release>` in `packaging/rustidian.metainfo.xml`. Rewrite the release notes

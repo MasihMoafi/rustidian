@@ -238,7 +238,7 @@ impl Config {
     /// Today's note of the vault at `root`, created there from that vault's daily template
     /// when missing; an existing note is never rewritten. For a window whose own vault has
     /// no daily notes (7 Nov: the swarm-hackathon window opened an empty note instead of
-    /// Main Vault's day page).
+    /// the default vault's day page).
     pub fn daily_in(root: &Path, now: DateTime<FixedOffset>) -> Result<PathBuf> {
         let (config, _) = Self::from_obsidian_partial(root);
         let name = moment_format(now, config.daily.format.trim(), "YYYY-MM-DD");

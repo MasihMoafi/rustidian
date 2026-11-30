@@ -1,0 +1,31 @@
+name: Dev container
+
+on:
+  pull_request:
+    paths:
+      - '.devcontainer/**'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/devcontainer.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build the development image
+        run: docker build -f .devcontainer/Dockerfile -t rustidian-dev .
+      - name: Check tools inside the image
+        run: |
+          docker run --rm rustidian-dev bash -lc '
+            set -e
+            cargo --version
+            cargo fmt --version
+            cargo clippy --version
+            python3 -c "import PIL, yaml, Xlib"
+            command -v Xvfb xdotool xclip xset xprop xwininfo pre-commit
+          '

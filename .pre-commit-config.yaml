@@ -1,0 +1,22 @@
+# Install once with `pre-commit install`. The hooks are intentionally
+# fast; compilation, tests and GUI verification run in GitHub Actions.
+repos:
+  - repo: local
+    hooks:
+      - id: cargo-fmt-check
+        name: cargo fmt --check
+        entry: cargo fmt --all -- --check
+        language: system
+        pass_filenames: false
+      - id: python-syntax
+        name: Python syntax
+        entry: python3 -m compileall -q scripts tests
+        language: system
+        pass_filenames: false
+        files: ^(scripts|tests)/.*\.py$
+      - id: packaging-lint
+        name: packaging and public hygiene lint
+        entry: python3 scripts/lint-packaging.py
+        language: system
+        pass_filenames: false
+        files: ^(\.github/workflows/|packaging/|snap/|scripts/|docs/brand/)
