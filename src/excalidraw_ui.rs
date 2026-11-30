@@ -412,11 +412,12 @@ fn clipboard_payload(elements: &[Value], files: &Value, ids: &[String]) -> Optio
     if selected.is_empty() {
         return None;
     }
+    let embedded_files = clipboard_files(&selected, files);
     Some(
         json!({
             "type": "excalidraw/clipboard",
             "elements": selected,
-            "files": clipboard_files(&selected, files),
+            "files": embedded_files,
         })
         .to_string(),
     )
@@ -2122,10 +2123,7 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
                         } else {
                             state.selected = members;
                         }
-                        if response.double_clicked()
-                            && let Some(index) = index
-                            && elements[index]["type"] == "text"
-                        {
+                        if response.double_clicked() && elements[index]["type"] == "text" {
                             state.text = elements[index]["text"].as_str().unwrap_or("").to_owned();
                             state.text_position = Some(point(&elements[index]));
                             state.text_id = Some(id.to_owned());
