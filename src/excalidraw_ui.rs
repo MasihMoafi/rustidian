@@ -19,6 +19,11 @@ enum Tool {
     Eraser,
 }
 
+struct RotateDrag {
+    center: Pos2,
+    start_angle: f32,
+}
+
 struct Drag {
     start: Pos2,
     original: Vec<Value>,
@@ -26,6 +31,7 @@ struct Drag {
     points: Vec<Pos2>,
     pan: bool,
     resize: Option<usize>,
+    rotate: Option<RotateDrag>,
     selection_bounds: Option<Rect>,
 }
 
@@ -39,7 +45,9 @@ pub struct ExcalidrawViewState {
     tool: Tool,
     tool_locked: bool,
     color: usize,
+    fill: usize,
     width: f32,
+    stroke_style: usize,
     pan: Vec2,
     zoom: f32,
     selected: Vec<String>,
@@ -59,7 +67,9 @@ impl Default for ExcalidrawViewState {
             tool: Tool::Select,
             tool_locked: false,
             color: 0,
+            fill: 0,
             width: 2.0,
+            stroke_style: 0,
             pan: Vec2::ZERO,
             zoom: 1.0,
             selected: Vec::new(),
@@ -268,6 +278,25 @@ fn handles(r: Rect) -> [Pos2; 8] {
         egui::pos2(r.left(), r.center().y),
     ]
 }
+
+fn rotation_handle(r: Rect, zoom: f32) -> Pos2 {
+    egui::pos2(r.center().x, r.top() - 24.0 / zoom)
+}
+
+fn pointer_angle(center: Pos2, p: Pos2) -> f32 {
+    let delta = p - center;
+    delta.y.atan2(delta.x)
+}
+
+fn normalized_angle(mut angle: f32) -> f32 {
+    while angle > std::f32::consts::PI {
+        angle -= std::f32::consts::TAU;
+    }
+    while angle < -std::f32::consts::PI {
+        angle += std::f32::consts::TAU;
+    }
+    angle
+}
 fn hex_color(raw: &str) -> Option<Color32> {
     let raw = raw.trim().trim_start_matches('#');
     let n = u32::from_str_radix(raw, 16).ok()?;
@@ -293,6 +322,239 @@ fn fill_color(element: &Value) -> Option<Color32> {
         .as_str()
         .filter(|value| !value.trim().eq_ignore_ascii_case("transparent"))
         .and_then(hex_color)
+}
+
+fn color_hex(color: Color32) -> String {
+    format!("#{:02x}{:02x}{:02x}", color.r(), color.g(), color.b())
+}
+
+fn stroke_style_name(index: usize) -> &'static str {
+    ["solid", "dashed", "dotted"][index.clamp(0, 2)]
+}
+
+fn style_new_element(
+    element: &mut Value,
+    state: &ExcalidrawViewState,
+    stroke: Color32,
+    fill: Option<Color32>,
+) {
+    element["strokeColor"] = json!(color_hex(stroke));
+    element["strokeWidth"] = json!(state.width);
+    element["strokeStyle"] = json!(stroke_style_name(state.stroke_style));
+    if matches!(
+        element["type"].as_str(),
+        Some("rectangle" | "diamond" | "ellipse")
+    ) {
+        element["backgroundColor"] =
+            json!(fill.map(color_hex).unwrap_or_else(|| "transparent".into()));
+    }
+}
+
+fn ids_with_group_members(elements: &[Value], ids: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = ids.to_vec();
+    loop {
+        let mut groups: Vec<String> = Vec::new();
+        for element in elements.iter().filter(|e| selected(e, &out)) {
+            if let Some(values) = element["groupIds"].as_array() {
+                for id in values.iter().filter_map(Value::as_str) {
+                    if !groups.iter().any(|group| group.as_str() == id) {
+                        groups.push(id.to_owned());
+                    }
+                }
+            }
+        }
+        let before = out.len();
+        for element in elements.iter().filter(|e| visible(e)) {
+            let shares = element["groupIds"].as_array().is_some_and(|values| {
+                values
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .any(|id| groups.iter().any(|group| group.as_str() == id))
+            });
+            if shares
+                && let Some(id) = element["id"].as_str()
+                && !out.iter().any(|existing| existing == id)
+            {
+                out.push(id.to_owned());
+            }
+        }
+        if out.len() == before {
+            return out;
+        }
+    }
+}
+
+fn group_member_selection(elements: &[Value], index: usize) -> Vec<String> {
+    elements[index]["id"]
+        .as_str()
+        .map(|id| ids_with_group_members(elements, &[id.to_owned()]))
+        .unwrap_or_default()
+}
+
+fn clipboard_files(elements: &[Value], files: &Value) -> Value {
+    let mut out = serde_json::Map::new();
+    for element in elements {
+        if let Some(id) = element["fileId"].as_str()
+            && let Some(file) = files.get(id)
+        {
+            out.insert(id.to_owned(), file.clone());
+        }
+    }
+    Value::Object(out)
+}
+
+fn clipboard_payload(elements: &[Value], files: &Value, ids: &[String]) -> Option<String> {
+    let selected: Vec<Value> = elements
+        .iter()
+        .filter(|e| selected(e, ids))
+        .cloned()
+        .collect();
+    if selected.is_empty() {
+        return None;
+    }
+    Some(
+        json!({
+            "type": "excalidraw/clipboard",
+            "elements": selected,
+            "files": clipboard_files(&selected, files),
+        })
+        .to_string(),
+    )
+}
+
+fn parse_clipboard(text: &str) -> Option<(Vec<Value>, Value)> {
+    let value: Value = serde_json::from_str(text.trim()).ok()?;
+    let elements = value["elements"].as_array()?;
+    let elements: Vec<Value> = elements.iter().filter(|e| visible(e)).cloned().collect();
+    if elements.is_empty() {
+        return None;
+    }
+    Some((elements, value["files"].clone()))
+}
+
+fn update_text_metrics(element: &mut Value) {
+    let font_size = element["fontSize"].as_f64().unwrap_or(20.0) as f32;
+    let line_height = element["lineHeight"].as_f64().unwrap_or(1.25) as f32;
+    let text = element["text"].as_str().unwrap_or("");
+    let lines: Vec<&str> = text.lines().collect();
+    let width = lines
+        .iter()
+        .map(|line| line.chars().count())
+        .max()
+        .unwrap_or(0) as f32
+        * font_size
+        * 0.56;
+    let height = lines.len().max(1) as f32 * font_size * line_height;
+    element["width"] = json!(width.max(4.0));
+    element["height"] = json!(height.max(font_size * line_height));
+}
+
+fn insert_clipboard_elements(
+    elements: &mut Vec<Value>,
+    drawing: &mut Drawing,
+    state: &mut ExcalidrawViewState,
+    mut copies: Vec<Value>,
+    files: Value,
+    center: Pos2,
+) -> bool {
+    if copies.is_empty() {
+        return false;
+    }
+    let before = snapshot(elements, drawing);
+    let source = copies.iter().map(bounds).reduce(|a, b| a.union(b));
+    let offset = source.map(|r| center - r.center()).unwrap_or(Vec2::ZERO);
+    let mut ids = std::collections::HashMap::new();
+    let mut groups = std::collections::HashMap::new();
+    for element in &mut copies {
+        if let Some(old) = element["id"].as_str() {
+            ids.entry(old.to_owned())
+                .or_insert_with(|| format!("{:016x}", fastrand::u64(..)));
+        }
+        if let Some(values) = element["groupIds"].as_array() {
+            for old in values.iter().filter_map(Value::as_str) {
+                groups
+                    .entry(old.to_owned())
+                    .or_insert_with(|| format!("group-{:016x}", fastrand::u64(..)));
+            }
+        }
+    }
+    let mut selected_ids = Vec::new();
+    for element in &mut copies {
+        if let Some(old) = element["id"].as_str().map(str::to_owned)
+            && let Some(id) = ids.get(&old).cloned()
+        {
+            element["id"] = json!(id.clone());
+            selected_ids.push(id);
+        }
+        element["x"] = json!(number(element, "x") + offset.x);
+        element["y"] = json!(number(element, "y") + offset.y);
+        if let Some(values) = element["groupIds"].as_array().cloned() {
+            let values: Vec<String> = values
+                .iter()
+                .filter_map(Value::as_str)
+                .filter_map(|old| groups.get(old).cloned())
+                .collect();
+            element["groupIds"] = json!(values);
+        }
+        if let Some(old) = element["containerId"].as_str().map(str::to_owned)
+            && let Some(id) = ids.get(&old).cloned()
+        {
+            element["containerId"] = json!(id);
+        }
+        if let Some(bound) = element["boundElements"].as_array_mut() {
+            for item in bound {
+                if let Some(old) = item["id"].as_str().map(str::to_owned)
+                    && let Some(id) = ids.get(&old).cloned()
+                {
+                    item["id"] = json!(id);
+                }
+            }
+        }
+        element["seed"] = json!(fastrand::u32(..));
+        element["versionNonce"] = json!(fastrand::u32(..));
+    }
+    if let Some(files) = files.as_object() {
+        if !drawing.data["files"].is_object() {
+            drawing.data["files"] = json!({});
+        }
+        if let Some(target) = drawing.data["files"].as_object_mut() {
+            for (id, file) in files {
+                target.insert(id.clone(), file.clone());
+            }
+        }
+    }
+    elements.extend(copies);
+    state.selected = selected_ids;
+    remember(state, before);
+    true
+}
+
+fn insert_pasted_text(
+    elements: &mut Vec<Value>,
+    drawing: &Drawing,
+    state: &mut ExcalidrawViewState,
+    text: &str,
+    center: Pos2,
+    stroke: Color32,
+) -> bool {
+    let text = text.trim_end_matches(['\r', '\n']);
+    if text.is_empty() {
+        return false;
+    }
+    let before = snapshot(elements, drawing);
+    let mut element = new_element("text", center, stroke, state.width);
+    element["text"] = json!(text);
+    element["originalText"] = json!(text);
+    element["fontSize"] = json!(20);
+    element["fontFamily"] = json!(1);
+    update_text_metrics(&mut element);
+    element["x"] = json!(center.x - number(&element, "width") / 2.0);
+    element["y"] = json!(center.y - number(&element, "height") / 2.0);
+    let id = element["id"].as_str().unwrap_or_default().to_owned();
+    elements.push(element);
+    state.selected = vec![id];
+    remember(state, before);
+    true
 }
 fn canvas_pos(p: Pos2, rect: Rect, state: &ExcalidrawViewState) -> Pos2 {
     Pos2::ZERO + (p - rect.min - state.pan) / state.zoom
@@ -347,8 +609,7 @@ fn finish_text(
         e["fontSize"] = json!(20);
         e["fontFamily"] = json!(1);
     }
-    e["width"] = json!(state.text.chars().count() as f32 * 11.0);
-    e["height"] = json!(25);
+    update_text_metrics(&mut e);
     if let Some(index) = existing {
         elements[index] = e;
     } else {
@@ -1098,22 +1359,49 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
     let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
     crate::ui_probe::record(ui.ctx(), "drawing-canvas", rect);
     let mut pasted_image = None;
+    let mut pasted_text = None;
     if !ui.ctx().text_edit_focused() {
         ui.input_mut(|input| {
             for event in &mut input.events {
-                if let egui::Event::PasteImage(image) = event {
-                    pasted_image = Some(image.clone());
-                    *event = egui::Event::Paste(String::new());
+                match event {
+                    egui::Event::PasteImage(image) => {
+                        pasted_image = Some(image.clone());
+                        *event = egui::Event::Paste(String::new());
+                    }
+                    egui::Event::Paste(text) if !text.trim().is_empty() => {
+                        pasted_text = Some(text.clone());
+                    }
+                    _ => {}
                 }
             }
         });
     }
+    let paste_center = canvas_pos(rect.center(), rect, state);
     if let Some(image) = pasted_image {
-        let center = canvas_pos(rect.center(), rect, state);
-        match insert_pasted_image(&mut elements, &mut drawing, state, &image, center) {
+        match insert_pasted_image(&mut elements, &mut drawing, state, &image, paste_center) {
             Ok(()) => changed = true,
             Err(error) => crate::notices::once(ui.ctx(), "drawing-paste-image", error),
         }
+    }
+    if let Some(text) = pasted_text {
+        let inserted = parse_clipboard(&text).is_some_and(|(copies, files)| {
+            insert_clipboard_elements(
+                &mut elements,
+                &mut drawing,
+                state,
+                copies,
+                files,
+                paste_center,
+            )
+        }) || insert_pasted_text(
+            &mut elements,
+            &drawing,
+            state,
+            &text,
+            paste_center,
+            colors[state.color],
+        );
+        changed |= inserted;
     }
     egui::Area::new(ui.scope_id().with("drawing-tools"))
         .order(egui::Order::Foreground)
@@ -1148,6 +1436,7 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
                     });
                 });
         });
+    let style_before = (state.color, state.fill, state.width, state.stroke_style);
     egui::Area::new(ui.scope_id().with("drawing-style"))
         .order(egui::Order::Foreground)
         .pivot(egui::Align2::CENTER_TOP)
@@ -1185,6 +1474,116 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
                             }
                         }
                         separator(ui);
+                        for i in 0..=colors.len() {
+                            let (r, response) = ui.allocate_exact_size(
+                                Vec2::splat(space::CONTROL_SM),
+                                Sense::click(),
+                            );
+                            theme::control_feedback(ui, &response);
+                            if state.fill == i {
+                                ui.painter().circle_stroke(
+                                    r.center(),
+                                    space::ICON / 2.0 + space::XS / 2.0,
+                                    Stroke::new(space::HAIRLINE, theme::interactive(ui)),
+                                );
+                            }
+                            if i == 0 {
+                                ui.painter().circle_filled(
+                                    r.center(),
+                                    space::ICON_SM / 2.0,
+                                    ui.visuals().window_fill,
+                                );
+                                ui.painter().line_segment(
+                                    [
+                                        r.center()
+                                            - egui::vec2(
+                                                space::ICON_SM / 2.0,
+                                                space::ICON_SM / 2.0,
+                                            ),
+                                        r.center()
+                                            + egui::vec2(
+                                                space::ICON_SM / 2.0,
+                                                space::ICON_SM / 2.0,
+                                            ),
+                                    ],
+                                    Stroke::new(1.5, Color32::from_rgb(224, 49, 49)),
+                                );
+                            } else {
+                                ui.painter().circle_filled(
+                                    r.center(),
+                                    space::ICON_SM / 2.0,
+                                    colors[i - 1],
+                                );
+                            }
+                            crate::ui_probe::record(ui.ctx(), format!("drawing-fill:{i}"), r);
+                            if response
+                                .on_hover_text(if i == 0 {
+                                    "Transparent fill"
+                                } else {
+                                    "Fill color"
+                                })
+                                .clicked()
+                            {
+                                state.fill = i;
+                            }
+                        }
+                        separator(ui);
+                        for (i, style) in ["solid", "dashed", "dotted"].iter().enumerate() {
+                            let (r, response) = ui.allocate_exact_size(
+                                Vec2::splat(space::CONTROL_SM),
+                                Sense::click(),
+                            );
+                            theme::control_feedback(ui, &response);
+                            if state.stroke_style == i {
+                                ui.painter().rect_filled(
+                                    r,
+                                    theme::radius::ROW,
+                                    ui.visuals().widgets.active.weak_bg_fill,
+                                );
+                            }
+                            let y = r.center().y;
+                            let stroke = Stroke::new(1.6, ui.visuals().text_color());
+                            match *style {
+                                "dashed" => {
+                                    for x in [-7.0, 0.0, 7.0] {
+                                        ui.painter().line_segment(
+                                            [
+                                                r.center() + egui::vec2(x - 2.0, 0.0),
+                                                egui::pos2(r.center().x + x + 2.0, y),
+                                            ],
+                                            stroke,
+                                        );
+                                    }
+                                }
+                                "dotted" => {
+                                    for x in [-6.0, 0.0, 6.0] {
+                                        ui.painter().circle_filled(
+                                            r.center() + egui::vec2(x, 0.0),
+                                            1.5,
+                                            ui.visuals().text_color(),
+                                        );
+                                    }
+                                }
+                                _ => {
+                                    ui.painter().line_segment(
+                                        [
+                                            r.center() - egui::vec2(space::ICON / 2.0, 0.0),
+                                            r.center() + egui::vec2(space::ICON / 2.0, 0.0),
+                                        ],
+                                        stroke,
+                                    );
+                                }
+                            }
+                            crate::ui_probe::record(
+                                ui.ctx(),
+                                format!("drawing-stroke-style:{style}"),
+                                r,
+                            );
+                            if response.on_hover_text("Stroke style").clicked() {
+                                state.stroke_style = i;
+                            }
+                        }
+                        separator(ui);
                         for (width, thickness) in [(1.0, 1.2), (2.0, 2.2), (4.0, 3.4)] {
                             let (r, response) = ui.allocate_exact_size(
                                 Vec2::splat(space::CONTROL_SM),
@@ -1212,6 +1611,17 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
                     });
                 });
         });
+    if style_before != (state.color, state.fill, state.width, state.stroke_style)
+        && !state.selected.is_empty()
+    {
+        let before = elements.clone();
+        let fill = (state.fill > 0).then(|| colors[state.fill - 1]);
+        for element in elements.iter_mut().filter(|e| selected(e, &state.selected)) {
+            style_new_element(element, state, colors[state.color], fill);
+        }
+        remember(state, snapshot(&before, &drawing));
+        changed = true;
+    }
     egui::Area::new(ui.scope_id().with("drawing-markdown"))
         .order(egui::Order::Foreground)
         .pivot(egui::Align2::RIGHT_TOP)
@@ -1330,6 +1740,59 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
                 .filter_map(|e| e["id"].as_str().map(str::to_owned))
                 .collect();
         }
+        let copy = ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::C));
+        let cut = ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::X));
+        if (copy || cut)
+            && let Some(payload) =
+                clipboard_payload(&elements, &drawing.data["files"], &state.selected)
+        {
+            ui.ctx().copy_text(payload);
+            if cut {
+                let before = elements.clone();
+                elements.retain(|e| !selected(e, &state.selected));
+                state.selected.clear();
+                remember(state, snapshot(&before, &drawing));
+                changed = true;
+            }
+        }
+        let ungroup = ui.input_mut(|i| {
+            i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::G)
+        });
+        if ungroup && !state.selected.is_empty() {
+            let before = elements.clone();
+            for element in elements.iter_mut().filter(|e| selected(e, &state.selected)) {
+                if let Some(groups) = element["groupIds"].as_array().cloned()
+                    && !groups.is_empty()
+                {
+                    element["groupIds"] = json!(groups[..groups.len() - 1].to_vec());
+                }
+            }
+            remember(state, snapshot(&before, &drawing));
+            changed = true;
+        } else if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::G))
+            && state.selected.len() > 1
+        {
+            let before = elements.clone();
+            let group = format!("group-{:016x}", fastrand::u64(..));
+            for element in elements.iter_mut().filter(|e| selected(e, &state.selected)) {
+                let mut groups: Vec<String> = element["groupIds"]
+                    .as_array()
+                    .map(|values| {
+                        values
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_owned)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if !groups.iter().any(|id| id == &group) {
+                    groups.push(group.clone());
+                }
+                element["groupIds"] = json!(groups);
+            }
+            remember(state, snapshot(&before, &drawing));
+            changed = true;
+        }
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::D)) {
             let before = elements.clone();
             let mut copies: Vec<Value> = elements
@@ -1424,8 +1887,20 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
         let index = elements
             .iter()
             .rposition(|e| visible(e) && hit(e, start, state.zoom));
-        let selection = selection_bounds(&elements, &state.selected);
-        let resize = if !pan && state.tool == Tool::Select {
+        let mut selection = selection_bounds(&elements, &state.selected);
+        let rotate = if !pan && state.tool == Tool::Select {
+            selection.and_then(|r| {
+                (rotation_handle(r, state.zoom).distance(start) <= 8.0 / state.zoom).then(|| {
+                    RotateDrag {
+                        center: r.center(),
+                        start_angle: pointer_angle(r.center(), start),
+                    }
+                })
+            })
+        } else {
+            None
+        };
+        let resize = if !pan && state.tool == Tool::Select && rotate.is_none() {
             selection.and_then(|r| {
                 handles(r)
                     .iter()
@@ -1434,19 +1909,27 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
         } else {
             None
         };
-        if !pan && state.tool == Tool::Select && resize.is_none() {
+        if !pan && state.tool == Tool::Select && resize.is_none() && rotate.is_none() {
             if let Some(index) = index {
-                if let Some(id) = elements[index]["id"].as_str()
-                    && !state.selected.iter().any(|s| s == id)
+                let members = group_member_selection(&elements, index);
+                if !members.is_empty()
+                    && !members
+                        .iter()
+                        .all(|id| state.selected.iter().any(|selected| selected == id))
                 {
                     if !ui.input(|i| i.modifiers.shift) {
                         state.selected.clear();
                     }
-                    state.selected.push(id.to_owned());
+                    for id in members {
+                        if !state.selected.iter().any(|selected| selected == &id) {
+                            state.selected.push(id);
+                        }
+                    }
                 }
             } else if !selection.is_some_and(|r| r.contains(start)) {
                 state.selected.clear();
             }
+            selection = selection_bounds(&elements, &state.selected);
         }
         state.drag = Some(Drag {
             start,
@@ -1455,7 +1938,8 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
             points: vec![start],
             pan,
             resize,
-            selection_bounds: selection_bounds(&elements, &state.selected),
+            rotate,
+            selection_bounds: selection,
         });
     }
     if let Some(p) = pointer
@@ -1469,6 +1953,20 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
             let original = drag.original.clone();
             let index = drag.index;
             if state.tool == Tool::Select
+                && let Some(rotate) = &drag.rotate
+            {
+                elements = original;
+                let delta =
+                    normalized_angle(pointer_angle(rotate.center, current) - rotate.start_angle);
+                for e in elements.iter_mut().filter(|e| selected(e, &state.selected)) {
+                    let center = rotation_center(e);
+                    let moved = rotate_point(center, rotate.center, delta);
+                    let shift = moved - center;
+                    e["angle"] = json!(normalized_angle(element_angle(e) + delta));
+                    e["x"] = json!(number(e, "x") + shift.x);
+                    e["y"] = json!(number(e, "y") + shift.y);
+                }
+            } else if state.tool == Tool::Select
                 && let Some(handle) = drag.resize
                 && let Some(from) = drag.selection_bounds
             {
@@ -1499,7 +1997,10 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
                     e["y"] = json!(number(e, "y") + current.y - start.y);
                 }
             } else if state.tool == Tool::Select {
-                state.selected = marquee_select(&elements, Rect::from_two_pos(start, current));
+                state.selected = ids_with_group_members(
+                    &elements,
+                    &marquee_select(&elements, Rect::from_two_pos(start, current)),
+                );
             } else if matches!(
                 state.tool,
                 Tool::Rect
@@ -1530,6 +2031,8 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
                     egui::pos2(start.x.min(current.x), start.y.min(current.y))
                 };
                 let mut e = new_element(kind, origin, colors[state.color], state.width);
+                let fill = (state.fill > 0).then(|| colors[state.fill - 1]);
+                style_new_element(&mut e, state, colors[state.color], fill);
                 e["width"] = json!(if linear {
                     current.x - start.x
                 } else {
@@ -1591,15 +2094,29 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
                 .rposition(|e| visible(e) && hit(e, p, state.zoom));
             match state.tool {
                 Tool::Select => {
-                    if let Some(id) = index.and_then(|i| elements[i]["id"].as_str()) {
+                    if let Some(index) = index {
+                        let members = group_member_selection(&elements, index);
+                        let id = elements[index]["id"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_owned();
                         if ui.input(|i| i.modifiers.shift) {
-                            if let Some(i) = state.selected.iter().position(|s| s == id) {
-                                state.selected.remove(i);
+                            if members
+                                .iter()
+                                .all(|id| state.selected.iter().any(|selected| selected == id))
+                            {
+                                state
+                                    .selected
+                                    .retain(|selected| !members.contains(selected));
                             } else {
-                                state.selected.push(id.to_owned());
+                                for id in members {
+                                    if !state.selected.iter().any(|selected| selected == &id) {
+                                        state.selected.push(id);
+                                    }
+                                }
                             }
                         } else {
-                            state.selected = vec![id.to_owned()];
+                            state.selected = members;
                         }
                         if response.double_clicked()
                             && let Some(index) = index
@@ -1647,6 +2164,17 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
             Stroke::new(1.0, accent),
             egui::StrokeKind::Middle,
         );
+        let rotate_canvas = rotation_handle(r, state.zoom);
+        let rotate_screen = screen_pos(rotate_canvas, rect, state);
+        painter.line_segment(
+            [
+                screen_pos(egui::pos2(r.center().x, r.top()), rect, state),
+                rotate_screen,
+            ],
+            Stroke::new(1.0, accent),
+        );
+        painter.circle_filled(rotate_screen, 4.0, Color32::WHITE);
+        painter.circle_stroke(rotate_screen, 4.0, Stroke::new(1.0, accent));
         for hp in handles(r) {
             let p = screen_pos(hp, rect, state);
             painter.rect_filled(
