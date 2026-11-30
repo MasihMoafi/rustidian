@@ -12346,18 +12346,28 @@ int rename(const char *source, const char *destination) {
                 modified_shortcut(xdo, "v")
                 data = wait_elements(path, 4)
                 assert sum(e.get("type") == "image" for e in data["elements"]) == 2, data["elements"]
-                key("ctrl+a")
-                key("ctrl+g")
+                def drawing_chord(modifiers, key_name):
+                    for modifier in modifiers:
+                        xdo("keydown", modifier)
+                    try:
+                        xdo("key", "--delay", "40", key_name)
+                    finally:
+                        for modifier in reversed(modifiers):
+                            xdo("keyup", modifier)
+                    pause()
+
+                drawing_chord(("ctrl",), "a")
+                drawing_chord(("ctrl",), "g")
                 data = wait_for(
                     lambda: (lambda d: (lambda groups: d if groups and len(set(groups)) == 1 and groups[0] else None)([tuple(e.get("groupIds", [])) for e in d.get("elements", [])]))(payload(path)),
                     "Ctrl+G did not write one shared Excalidraw group id",
                 )
-                key("ctrl+shift+g")
+                drawing_chord(("ctrl", "shift"), "g")
                 data = wait_for(
                     lambda: (lambda d: d if all(not e.get("groupIds") for e in d.get("elements", [])) else None)(payload(path)),
                     "Ctrl+Shift+G did not ungroup the drawing selection",
                 )
-                key("ctrl+g")
+                drawing_chord(("ctrl",), "g")
                 data = wait_for(
                     lambda: (lambda d: d if all(e.get("groupIds") for e in d.get("elements", [])) else None)(payload(path)),
                     "the second grouping pass did not regroup every element",
