@@ -12376,11 +12376,15 @@ int rename(const char *source, const char *destination) {
                 results.append("Created a drawing with styled rotated shapes, visible text, clipboard element paste, embedded images and Excalidraw groups")
 
                 click_control("drawing-undo")
-                data = wait_elements(path, 4)
-                assert all(not e.get("groupIds") for e in data["elements"])
+                data = wait_for(
+                    lambda: (lambda d: d if len(d.get("elements", [])) == 4 and all(not e.get("groupIds") for e in d["elements"]) else None)(payload(path)),
+                    "drawing Undo did not restore the ungrouped elements",
+                )
                 click_control("drawing-redo")
-                data = wait_elements(path, 4)
-                assert all(e.get("groupIds") for e in data["elements"])
+                data = wait_for(
+                    lambda: (lambda d: d if len(d.get("elements", [])) == 4 and all(e.get("groupIds") for e in d["elements"]) else None)(payload(path)),
+                    "drawing Redo did not restore the grouped elements",
+                )
                 key("ctrl+s")
                 text = path.read_text()
                 assert text.startswith("---\nexcalidraw-plugin: parsed") and "# Drawing" in text
