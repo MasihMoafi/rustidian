@@ -12265,6 +12265,10 @@ int rename(const char *source, const char *destination) {
                     xdo("mousemove", "--sync", str(round(x)), str(round(y)), "click", "1")
                     pause()
 
+                def double_click_point(x, y):
+                    xdo("mousemove", "--sync", str(round(x)), str(round(y)), "click", "1", "click", "1")
+                    pause()
+
                 def drag(start, end):
                     x1, y1 = start; x2, y2 = end
                     xdo("mousemove", "--sync", str(x1), str(y1), "mousedown", "1")
@@ -12385,6 +12389,24 @@ int rename(const char *source, const char *destination) {
                     lambda: (lambda d: d if len(d.get("elements", [])) == 4 and all(e.get("groupIds") for e in d["elements"]) else None)(payload(path)),
                     "drawing Redo did not restore the grouped elements",
                 )
+                rectangle_id = data["elements"][0]["id"]
+                double_click_point(*canvas_point(520, 332))
+                type_text("P64 cannot pay\ninside the shape")
+                click_point(*canvas_point(820, 650))
+                data = wait_elements(path, 5)
+                bound_text = next((e for e in data["elements"] if e.get("containerId") == rectangle_id), None)
+                assert bound_text, data["elements"]
+                assert bound_text["originalText"] == "P64 cannot pay\ninside the shape"
+                assert bound_text.get("textAlign") == "center" and bound_text.get("verticalAlign") == "middle"
+                assert any(item.get("id") == bound_text["id"] and item.get("type") == "text" for item in data["elements"][0].get("boundElements") or [])
+
+                click_control("drawing-tool:arrow")
+                drag(canvas_point(520, 332), canvas_point(760, 520))
+                data = wait_elements(path, 6)
+                arrow = data["elements"][-1]
+                assert arrow["type"] == "arrow" and arrow.get("startBinding", {}).get("elementId") == rectangle_id, arrow
+                assert any(item.get("id") == arrow["id"] and item.get("type") == "arrow" for item in data["elements"][0].get("boundElements") or [])
+                results.append("Container-bound text and shape-bound arrows use Excalidraw binding metadata")
                 key("ctrl+s")
                 text = path.read_text()
                 assert text.startswith("---\nexcalidraw-plugin: parsed") and "# Drawing" in text
@@ -12397,8 +12419,8 @@ int rename(const char *source, const char *destination) {
                 window = ready_window()
                 open_note(path.stem)
                 title_contains(path.stem)
-                data = wait_elements(path, 4)
-                assert {"rectangle", "text", "image"} <= {e.get("type") for e in data["elements"]}
+                data = wait_elements(path, 6)
+                assert {"rectangle", "text", "image", "arrow"} <= {e.get("type") for e in data["elements"]}
                 capture("native-drawing-reopened.png")
                 assert path.read_bytes() == after_save
                 open_note("Agent family map")

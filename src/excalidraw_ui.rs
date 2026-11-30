@@ -656,6 +656,7 @@ fn bindable_at(elements: &[Value], p: Pos2, exclude: &str, zoom: f32) -> Option<
                 element["type"].as_str(),
                 Some("rectangle" | "diamond" | "ellipse" | "text" | "image" | "frame")
             )
+            && (element["type"].as_str() != Some("text") || element["containerId"].is_null())
             && hit(element, p, zoom))
         .then(|| id.to_owned())
     })
