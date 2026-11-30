@@ -5,6 +5,7 @@ use eframe::egui::{
     self,
     load::{BytesPoll, ImageLoadResult, ImageLoader, ImagePoll, LoadError, SizeHint},
 };
+use resvg::usvg;
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, OnceLock},

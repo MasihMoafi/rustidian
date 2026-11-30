@@ -3,23 +3,10 @@ updates:
   - package-ecosystem: cargo
     directory: /
     schedule:
-      interval: weekly
-      day: monday
-      time: "04:00"
-    open-pull-requests-limit: 5
-    groups:
-      rust-minor-patch:
-        update-types:
-          - minor
-          - patch
+      interval: monthly
+    open-pull-requests-limit: 0
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
-      day: monday
-      time: "04:00"
-    open-pull-requests-limit: 3
-    groups:
-      actions:
-        patterns:
-          - "*"
+      interval: monthly
+    open-pull-requests-limit: 0

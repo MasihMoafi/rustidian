@@ -1,5 +1,6 @@
 //! Native Mermaid rendering, once per source/theme, away from the UI thread.
 use eframe::egui;
+use resvg::usvg;
 use std::{
     collections::VecDeque,
     sync::{

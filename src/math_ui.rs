@@ -1,5 +1,6 @@
 //! Offline LaTeX math rendering, cached per UI context and performed off-thread.
 use eframe::egui;
+use resvg::usvg;
 use std::{
     collections::VecDeque,
     sync::{

@@ -37,6 +37,15 @@ fn html_becomes_editable_markdown_with_structure_and_without_page_markup() {
         event,
         pulldown_cmark::Event::Start(pulldown_cmark::Tag::Emphasis)
     )));
+    let entities = html_import::convert("<p>AT&amp;T &amp;copy;</p>").unwrap();
+    assert!(
+        entities.contains("AT&T"),
+        "plain ampersands stay readable: {entities}"
+    );
+    assert!(
+        entities.contains("\\&copy;"),
+        "entity-looking literal text stays escaped: {entities}"
+    );
     for unwanted in [
         "<html",
         "<body",
