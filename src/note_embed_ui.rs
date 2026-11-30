@@ -94,8 +94,8 @@ fn section(source: &str, fragment: &str) -> Option<Range<usize>> {
 }
 
 /// A note an outside file names, found in that file's own vault (the nearest folder above
-/// it holding `.obsidian`, else its folder): e.g. Main Vault's day page, open as a guest in
-/// another window, embeds `![[Now]]` from Main Vault. Reads are cached for two seconds,
+/// it holding `.obsidian`, else its folder): e.g. the default vault's day page, open as a
+/// guest in another window, embeds `![[Now]]` from that vault. Reads are cached for two seconds,
 /// since embeds are drawn every frame.
 fn resolve_outside(from: &Path, target: &str) -> Option<(PathBuf, String)> {
     use std::collections::HashMap;

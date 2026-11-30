@@ -24,14 +24,17 @@ cargo test --locked --all-targets
 cargo clippy --locked --all-targets -- -D warnings
 ```
 
-Linux builds need the X11, Wayland, EGL and xkbcommon development libraries. [Native Rust Actions](.github/workflows/native.yml) lists the exact Ubuntu packages. Font data is bundled; no account, API key or network service is needed to run the editor. Package a verified Linux binary with `python3 scripts/package-linux.py --binary target/release/rustidian --output rustidian-linux-x86_64.tar.gz`.
+Linux builds need the X11, Wayland, EGL and xkbcommon development libraries. [Native Rust Actions](.github/workflows/native.yml) lists the exact Ubuntu packages. The [devcontainer](.devcontainer/devcontainer.json) carries those packages, the pinned Rust toolchain and the Python GUI-test tools. Font data is bundled; no account, API key or network service is needed to run the editor. Package a verified Linux binary with `python3 scripts/package-linux.py --binary target/release/rustidian --output rustidian-linux-x86_64.tar.gz`.
+
+Optional environment overrides are documented in [docs/ENVIRONMENT.md](docs/ENVIRONMENT.md); Rustidian does not load `.env` files automatically. After cloning, `pre-commit install` enables the fast formatting, syntax and public-hygiene hooks.
 
 This maintainer workspace uses [Native Rust Actions](.github/workflows/native.yml) for
 compilation, Rust tests, Clippy, native GUI checks and performance gates. Keep
 local work light with `cargo fmt --all -- --check`; do not commit `target/`,
 profiles, real vaults or local reports. A maintainer checks the exact optimized
 artifact before delivery. See [the development guide](docs/GUIDE.md) for the
-reference-first workflow and source map.
+reference-first workflow and source map, and [the verification guide](docs/VERIFYING.md)
+for the behavior-proof standard.
 
 Keep changes native, reuse existing file and rendering paths, and measure
 performance with matching inputs and recorded versions. Do not claim whole-app

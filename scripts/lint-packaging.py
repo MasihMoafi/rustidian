@@ -166,9 +166,49 @@ def check_files_and_text():
     if (ROOT / "snap/gui/rustidian.png").read_bytes() != (ROOT / "docs/brand/store-icon.png").read_bytes():
         fail("brand", "snap/gui/rustidian.png differs from docs/brand/store-icon.png; copy it again")
     home = "/home/" + "mas" + "ih"  # built in parts so this file does not match itself
-    tracked = run(["git", "grep", "-l", home, "--", ".", ":!THIRD_PARTY_NOTICES.txt"]).stdout.split()
-    if tracked:
-        fail("personal-path", "tracked files name a personal home path: " + ", ".join(tracked))
+    markers = [
+        home,
+        "Main " + "Vault",
+        "Desktop/" + "p",
+        "Blood" + "borne",
+        "secret-" + "guard",
+        "expensive network " + "mode",
+    ]
+    for marker in markers:
+        tracked = run(["git", "grep", "-l", "-F", marker, "--", ".", ":!THIRD_PARTY_NOTICES.txt"]).stdout.split()
+        if tracked:
+            fail("personal-path", f"tracked files name private text {marker!r}: " + ", ".join(tracked))
+
+
+def check_agent_readiness_files():
+    for needed in ("AGENTS.md", "docs/VERIFYING.md", "rust-toolchain.toml", "docs/ENVIRONMENT.md", ".devcontainer/devcontainer.json", ".devcontainer/Dockerfile"):
+        if not (ROOT / needed).exists():
+            fail("agent-readiness", f"{needed} is missing")
+    if run(["git", "ls-files", "--", ".env"]).stdout.strip():
+        fail("env-secret", ".env is tracked; environment documentation belongs in docs/ENVIRONMENT.md")
+
+
+def check_toolchain_pin():
+    toolchain_path = ROOT / "rust-toolchain.toml"
+    if not toolchain_path.is_file():
+        fail("toolchain-pin", "rust-toolchain.toml is missing")
+        return
+    toolchain = toolchain_path.read_text()
+    channel = re.search(r'^channel\s*=\s*"([0-9.]+)"', toolchain, re.M)
+    cargo = re.search(r'^rust-version\s*=\s*"([0-9.]+)"', (ROOT / "Cargo.toml").read_text(), re.M)
+    if not channel:
+        fail("toolchain-pin", "rust-toolchain.toml has no numeric channel")
+        return
+    wanted = channel.group(1)
+    if cargo and not (wanted == cargo.group(1) or wanted.startswith(cargo.group(1) + ".")):
+        fail("toolchain-pin", f"rust-toolchain.toml uses {wanted}, Cargo.toml rust-version is {cargo.group(1)}")
+    for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+        text = path.read_text()
+        versions = re.findall(r"rustup toolchain install ([0-9.]+)", text)
+        versions += re.findall(r'RUSTUP_TOOLCHAIN:\s*["\']?([0-9.]+)', text)
+        for version in versions:
+            if version != wanted:
+                fail("toolchain-pin", f"{path.name} installs Rust {version}, rust-toolchain.toml uses {wanted}")
 
 
 def clippy_command(path):
@@ -196,7 +236,7 @@ def check_ci_and_release_process():
     # 4 Nov: release notes are hard-coded per release; the 0.1.3 text must never ship again.
     if "fixes everyday vault workflows" in (ROOT / "scripts/publish-checked-release.py").read_text():
         fail("release-notes", "publish-checked-release.py still has the v0.1.3 release notes; rewrite them for this release")
-    # 3 Nov: Masih's rule, no download over the VPN in expensive mode.
+    # Network checks must not inherit a local proxy.
     for path in sorted((ROOT / "scripts").glob("*.sh")) + [ROOT / "scripts/preflight-release.py"]:
         text = path.read_text()
         if re.search(r"\b(gh|curl|snapcraft)\b", text) and not re.search(r"unset HTTPS_PROXY|PROXY = \(", text):
@@ -204,7 +244,7 @@ def check_ci_and_release_process():
 
 
 def main():
-    for check in (check_scripts_compile, check_snap, check_workflows, check_desktop_and_metainfo, check_files_and_text, check_ci_and_release_process):
+    for check in (check_scripts_compile, check_snap, check_workflows, check_desktop_and_metainfo, check_files_and_text, check_agent_readiness_files, check_toolchain_pin, check_ci_and_release_process):
         try:
             check()
         except Exception as error:  # a crashed check is a failed check

@@ -2,3 +2,5 @@
 /reports/
 /assets/icons/proof/renders/traced-callout-*.png
 __pycache__/
+.env
+/.agents/AGENTS.local.md
