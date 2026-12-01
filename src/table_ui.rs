@@ -2127,7 +2127,7 @@ mod tests {
     fn vertical_boundary_reads_the_carets_visual_row() {
         let ctx = egui::Context::default();
         crate::theme::install_fonts(&ctx);
-        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+        ctx.run_ui(egui::RawInput::default(), |ui| {
             let field_id = egui::Id::unique("boundary-test-cell");
             let store = |index: usize| {
                 let mut state = TextEditState::default();
@@ -2158,7 +2158,8 @@ mod tests {
             store(1);
             let boundary = vertical_boundary(ui, field_id, "single", 400.0, false);
             assert!(boundary.first && boundary.last);
-        });
+        })
+        .drop_without_applying_deltas();
     }
 
     #[test]
