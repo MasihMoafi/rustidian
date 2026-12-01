@@ -4711,6 +4711,40 @@ int rename(const char *source, const char *destination) {
                 assert note.read_text() == expected + "PROSE", repr(note.read_text())
                 results.append("One-frame text/Tab/text/Enter/text/save reached three intended cells and Escape restored immediate prose input")
 
+                # Issue #11: Up/Down move the caret vertically between rows.
+                # Proof by landing: after each arrow the typed letter must end
+                # up in the row above or below, and an arrow past the edge
+                # leaves the table instead of inserting a row.
+                vertical_source = "# Vertical navigation\n\n| A | B |\n| --- | --- |\n| r1a | r1b |\n| r2a | r2b |\n\nBelow\n"
+                note.write_text(vertical_source)
+                time.sleep(.6)
+                open_note("Table input")
+                command("Live preview")
+                click_control("edit-table-cell:0:2:0")
+                key("Up")
+                type_text("U")
+                key("ctrl+s")
+                time.sleep(.3)
+                expect_up = vertical_source.replace("r1a", "U")
+                assert note.read_text() == expect_up, repr(note.read_text())
+                click_control("edit-table-cell:0:1:1")
+                key("Down")
+                type_text("D")
+                key("ctrl+s")
+                time.sleep(.3)
+                expect_down = expect_up.replace("r2b", "D")
+                assert note.read_text() == expect_down, repr(note.read_text())
+                click_control("edit-table-cell:0:2:1")
+                key("Down")
+                type_text("OUT")
+                key("ctrl+s")
+                time.sleep(.3)
+                assert "OUT" not in expect_down.split("\n")[2], repr(note.read_text())
+                rows = [line for line in note.read_text().splitlines() if line.startswith("|")]
+                assert len(rows) == 4 and all("OUT" not in row for row in rows), repr(note.read_text())
+                assert "OUT" in note.read_text(), repr(note.read_text())
+                results.append("Up/Down moved the caret between table rows, and Down past the last row left the table without inserting one")
+
             def table_link_checks():
                 source = "# Table links\n\n| Destination | Literal |\n| --- | --- |\n| [[Home]] | `[[Never open]]` |\n"
                 note = fixture / "Notes/Table links.md"

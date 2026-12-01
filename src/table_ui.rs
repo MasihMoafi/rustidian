@@ -142,16 +142,84 @@ enum TableAction {
     Previous,
     Next,
     Down,
+    ArrowUp,
+    ArrowDown,
     Follow,
+}
+
+/// Whether the focused cell's caret sits on its first and last visual row.
+/// Arrow keys navigate between table rows only at these boundaries; inside
+/// the text they keep their ordinary caret movement.
+#[derive(Clone, Copy)]
+struct VerticalBoundary {
+    first: bool,
+    last: bool,
+}
+
+/// Lay out the cell the way the focused input does and locate the caret's
+/// visual row. A single-row cell is at both boundaries; anything unreadable
+/// falls back to both boundaries so the keys still navigate.
+fn vertical_boundary(
+    ui: &egui::Ui,
+    field_id: egui::Id,
+    text: &str,
+    width: f32,
+    header: bool,
+) -> VerticalBoundary {
+    let both = VerticalBoundary { first: true, last: true };
+    let Some(state) = TextEditState::load(ui.ctx(), field_id) else {
+        return both;
+    };
+    let Some(range) = state.cursor.char_range() else {
+        return both;
+    };
+    let line_height = crate::theme::document_size(ui, 23.4);
+    let mut job = egui::text::LayoutJob::default();
+    job.wrap.max_width = width.max(1.0);
+    job.first_row_min_height = line_height;
+    job.append(
+        text,
+        0.0,
+        egui::TextFormat {
+            font_id: egui::FontId::new(
+                crate::theme::document_size(ui, 18.0),
+                crate::theme::fonts::text(if header { "semibold" } else { "regular" }),
+            ),
+            color: ui.visuals().text_color(),
+            line_height: Some(line_height),
+            ..Default::default()
+        },
+    );
+    let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+    if galley.rows.len() <= 1 {
+        return both;
+    }
+    let caret = galley.pos_from_cursor(range.primary);
+    let center_y = caret.center().y;
+    let first_bottom = galley
+        .rows
+        .first()
+        .map(|row| row.rect().bottom())
+        .unwrap_or(f32::INFINITY);
+    let last_top = galley
+        .rows
+        .last()
+        .map(|row| row.rect().top())
+        .unwrap_or(f32::NEG_INFINITY);
+    VerticalBoundary {
+        first: center_y <= first_bottom,
+        last: center_y >= last_top,
+    }
 }
 
 fn take_action(
     events: &mut Vec<egui::Event>,
     deferred: &mut Vec<egui::Event>,
+    vertical: VerticalBoundary,
 ) -> Option<TableAction> {
     let (index, key, modifiers) = events.iter().enumerate().find_map(|(index, event)| {
         if let egui::Event::Key {
-            key: key @ (Key::Tab | Key::Enter),
+            key: key @ (Key::Tab | Key::Enter | Key::ArrowUp | Key::ArrowDown),
             pressed: true,
             modifiers,
             ..
@@ -165,6 +233,16 @@ fn take_action(
     let action = if modifiers.matches_exact(egui::Modifiers::NONE) {
         if key == Key::Tab {
             TableAction::Next
+        } else if key == Key::ArrowUp {
+            if !vertical.first {
+                return None;
+            }
+            TableAction::ArrowUp
+        } else if key == Key::ArrowDown {
+            if !vertical.last {
+                return None;
+            }
+            TableAction::ArrowDown
         } else {
             TableAction::Down
         }
@@ -788,8 +866,15 @@ impl Tables {
                                     exit = Some(placement.characters.end);
                                 }
                                 let action = if focused {
+                                    let vertical = vertical_boundary(
+                                        ui,
+                                        field_id,
+                                        &cell.text,
+                                        inner.width(),
+                                        row == 0,
+                                    );
                                     ui.input_mut(|input| {
-                                        take_action(&mut input.events, &mut self.deferred)
+                                        take_action(&mut input.events, &mut self.deferred, vertical)
                                     })
                                 } else {
                                     None
@@ -798,6 +883,8 @@ impl Tables {
                                     Some(TableAction::Previous) => Some(-1),
                                     Some(TableAction::Next) => Some(1),
                                     Some(TableAction::Down) => Some(2),
+                                    Some(TableAction::ArrowDown) => Some(3),
+                                    Some(TableAction::ArrowUp) => Some(4),
                                     _ => None,
                                 };
                                 let discrete = focused
@@ -1697,6 +1784,19 @@ impl Tables {
                     self.apply(ui, tab, id, table, Action::InsertRow(rows));
                     Some((table, rows, if direction == 2 { column } else { 0 }))
                 }
+                3 if row + 1 < rows => Some((table, row + 1, column)),
+                4 if row > 0 => Some((table, row - 1, column)),
+                3 => {
+                    // Arrow keys leave the table at its boundary instead of
+                    // inserting a row the way Enter does.
+                    exit = Some(
+                        placements
+                            .iter()
+                            .find(|placement| placement.ordinal == table)
+                            .map_or(0, |placement| placement.characters.end),
+                    );
+                    None
+                }
                 _ => {
                     exit = Some(
                         placements
@@ -1967,6 +2067,76 @@ mod tests {
         }
     }
 
+    const BOTH: VerticalBoundary = VerticalBoundary { first: true, last: true };
+
+    #[test]
+    fn arrow_keys_navigate_only_at_the_cells_visual_boundary() {
+        let mut deferred = Vec::new();
+        // At the boundary the key is consumed for navigation.
+        let mut events = vec![key(Key::ArrowDown, egui::Modifiers::NONE)];
+        assert_eq!(
+            take_action(&mut events, &mut deferred, BOTH),
+            Some(TableAction::ArrowDown)
+        );
+        assert!(events.is_empty());
+        let mut events = vec![key(Key::ArrowUp, egui::Modifiers::NONE)];
+        assert_eq!(
+            take_action(&mut events, &mut deferred, BOTH),
+            Some(TableAction::ArrowUp)
+        );
+        assert!(events.is_empty());
+        // Inside the text the key passes through for ordinary caret movement.
+        for (key_value, vertical) in [
+            (Key::ArrowDown, VerticalBoundary { first: true, last: false }),
+            (Key::ArrowUp, VerticalBoundary { first: false, last: true }),
+        ] {
+            let mut events = vec![key(key_value, egui::Modifiers::NONE)];
+            let original = events.clone();
+            let mut deferred = Vec::new();
+            assert_eq!(take_action(&mut events, &mut deferred, vertical), None);
+            assert_eq!(events, original);
+            assert!(deferred.is_empty());
+        }
+        // Shifted arrows are selection keys, never navigation.
+        let mut events = vec![key(Key::ArrowDown, egui::Modifiers::SHIFT)];
+        let original = events.clone();
+        let mut deferred = Vec::new();
+        assert_eq!(take_action(&mut events, &mut deferred, BOTH), None);
+        assert_eq!(events, original);
+    }
+
+    #[test]
+    fn vertical_boundary_reads_the_carets_visual_row() {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            let field_id = egui::Id::new("boundary-test-cell");
+            let store = |index: usize| {
+                let mut state = TextEditState::default();
+                state.cursor.set_char_range(Some(CCursorRange::two(
+                    CCursor::new(index),
+                    CCursor::new(index),
+                )));
+                state.store(ui.ctx(), field_id);
+            };
+            // Two explicit rows: the caret on the first row is not at the
+            // last boundary, and on the second row not at the first.
+            let text = "aaaa\nbbbb";
+            store(2);
+            let boundary = vertical_boundary(ui, field_id, text, 400.0, false);
+            assert!(boundary.first, "caret on row one is at the first boundary");
+            assert!(!boundary.last, "caret on row one is not at the last boundary");
+            store(text.chars().count());
+            let boundary = vertical_boundary(ui, field_id, text, 400.0, false);
+            assert!(!boundary.first, "caret on row two is not at the first boundary");
+            assert!(boundary.last, "caret on row two is at the last boundary");
+            // A single row is both boundaries, so the keys always navigate.
+            store(1);
+            let boundary = vertical_boundary(ui, field_id, "single", 400.0, false);
+            assert!(boundary.first && boundary.last);
+        });
+    }
+
     #[test]
     fn table_navigation_preserves_the_text_after_each_action_for_its_destination() {
         let mut events = vec![
@@ -1979,14 +2149,14 @@ mod tests {
         ];
         let mut deferred = Vec::new();
         assert_eq!(
-            take_action(&mut events, &mut deferred),
+            take_action(&mut events, &mut deferred, BOTH),
             Some(TableAction::Next)
         );
         assert_eq!(events, vec![egui::Event::Text("first".into())]);
         assert_eq!(deferred.len(), 4);
         events = std::mem::take(&mut deferred);
         assert_eq!(
-            take_action(&mut events, &mut deferred),
+            take_action(&mut events, &mut deferred, BOTH),
             Some(TableAction::Down)
         );
         assert_eq!(events, vec![egui::Event::Text("second".into())]);
@@ -2004,7 +2174,7 @@ mod tests {
         let mut events = vec![key(Key::Enter, egui::Modifiers::SHIFT)];
         let original = events.clone();
         let mut deferred = Vec::new();
-        assert_eq!(take_action(&mut events, &mut deferred), None);
+        assert_eq!(take_action(&mut events, &mut deferred, BOTH), None);
         assert_eq!(events, original);
         assert!(deferred.is_empty());
     }
@@ -2036,7 +2206,7 @@ mod tests {
             ];
             let original = events.clone();
             let mut deferred = Vec::new();
-            assert_eq!(take_action(&mut events, &mut deferred), expected);
+            assert_eq!(take_action(&mut events, &mut deferred, BOTH), expected);
             if expected.is_none() {
                 assert_eq!(events, original);
                 assert!(deferred.is_empty());
