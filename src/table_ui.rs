@@ -166,7 +166,10 @@ fn vertical_boundary(
     width: f32,
     header: bool,
 ) -> VerticalBoundary {
-    let both = VerticalBoundary { first: true, last: true };
+    let both = VerticalBoundary {
+        first: true,
+        last: true,
+    };
     let Some(state) = TextEditState::load(ui.ctx(), field_id) else {
         return both;
     };
@@ -2067,7 +2070,10 @@ mod tests {
         }
     }
 
-    const BOTH: VerticalBoundary = VerticalBoundary { first: true, last: true };
+    const BOTH: VerticalBoundary = VerticalBoundary {
+        first: true,
+        last: true,
+    };
 
     #[test]
     fn arrow_keys_navigate_only_at_the_cells_visual_boundary() {
@@ -2087,8 +2093,20 @@ mod tests {
         assert!(events.is_empty());
         // Inside the text the key passes through for ordinary caret movement.
         for (key_value, vertical) in [
-            (Key::ArrowDown, VerticalBoundary { first: true, last: false }),
-            (Key::ArrowUp, VerticalBoundary { first: false, last: true }),
+            (
+                Key::ArrowDown,
+                VerticalBoundary {
+                    first: true,
+                    last: false,
+                },
+            ),
+            (
+                Key::ArrowUp,
+                VerticalBoundary {
+                    first: false,
+                    last: true,
+                },
+            ),
         ] {
             let mut events = vec![key(key_value, egui::Modifiers::NONE)];
             let original = events.clone();
@@ -2125,10 +2143,16 @@ mod tests {
             store(2);
             let boundary = vertical_boundary(ui, field_id, text, 400.0, false);
             assert!(boundary.first, "caret on row one is at the first boundary");
-            assert!(!boundary.last, "caret on row one is not at the last boundary");
+            assert!(
+                !boundary.last,
+                "caret on row one is not at the last boundary"
+            );
             store(text.chars().count());
             let boundary = vertical_boundary(ui, field_id, text, 400.0, false);
-            assert!(!boundary.first, "caret on row two is not at the first boundary");
+            assert!(
+                !boundary.first,
+                "caret on row two is not at the first boundary"
+            );
             assert!(boundary.last, "caret on row two is at the last boundary");
             // A single row is both boundaries, so the keys always navigate.
             store(1);
