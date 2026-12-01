@@ -2127,8 +2127,8 @@ mod tests {
     fn vertical_boundary_reads_the_carets_visual_row() {
         let ctx = egui::Context::default();
         crate::theme::install_fonts(&ctx);
-        ctx.run_ui(egui::RawInput::default(), |ui| {
-            let field_id = egui::Id::new("boundary-test-cell");
+        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let field_id = egui::Id::unique("boundary-test-cell");
             let store = |index: usize| {
                 let mut state = TextEditState::default();
                 state.cursor.set_char_range(Some(CCursorRange::two(
