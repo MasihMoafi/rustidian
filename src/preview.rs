@@ -1798,6 +1798,14 @@ fn show_blocks(
                 .show(ui, |ui| {
                     if is_mermaid {
                         crate::diagrams::show(ui, &code.body, ordinal)
+                    } else if code.language.eq_ignore_ascii_case("query")
+                        && let Some(vault) = vault
+                    {
+                        let (response, link) = query_results(ui, vault, &code.body, ordinal);
+                        if let Some(link) = link {
+                            clicked = Some(link);
+                        }
+                        response
                     } else {
                         let (response, matched_rect) = crate::code_ui::reading_with_find(
                             ui,
@@ -2390,6 +2398,81 @@ fn inline_format(
         },
         ..Default::default()
     }
+}
+
+type QueryResults = (u64, Result<Vec<(std::path::PathBuf, String)>, String>);
+
+fn query_results(
+    ui: &mut egui::Ui,
+    vault: &rustidian::vault::Vault,
+    source: &str,
+    ordinal: usize,
+) -> (egui::Response, Option<String>) {
+    let query = source.trim();
+    let id = ui.make_persistent_id(("query-block", ordinal, query));
+    let results = ui
+        .ctx()
+        .data_mut(|data| data.get_persisted::<QueryResults>(id))
+        .filter(|(revision, _)| *revision == vault.revision())
+        .unwrap_or_else(|| {
+            let results = vault.query(query).map(|notes| {
+                notes
+                    .into_iter()
+                    .map(|note| (note.path.clone(), note.title()))
+                    .collect()
+            });
+            let results = (vault.revision(), results);
+            ui.ctx()
+                .data_mut(|data| data.insert_persisted(id, results.clone()));
+            results
+        });
+    let (_, results) = results;
+    let content = ui.vertical(|ui| match results {
+        Err(error) => {
+            let response = ui.label(
+                egui::RichText::new(format!("Query error: {error}"))
+                    .color(ui.visuals().error_fg_color),
+            );
+            crate::ui_probe::record(ui.ctx(), format!("query-error:{ordinal}"), response.rect);
+            None
+        }
+        Ok(results) if results.is_empty() => {
+            let response = ui.label(egui::RichText::new("No matching notes").weak());
+            crate::ui_probe::record(ui.ctx(), format!("query-empty:{ordinal}"), response.rect);
+            None
+        }
+        Ok(results) => {
+            let mut clicked = None;
+            ui.label(
+                egui::RichText::new(format!("{} matching notes", results.len()))
+                    .small()
+                    .weak(),
+            );
+            ui.add_space(4.0);
+            for (index, (path, title)) in results.iter().enumerate() {
+                let response = ui
+                    .add(
+                        egui::Label::new(
+                            egui::RichText::new(title)
+                                .color(crate::theme::interactive(ui))
+                                .underline(),
+                        )
+                        .sense(egui::Sense::click()),
+                    )
+                    .on_hover_text(path.to_string_lossy());
+                crate::ui_probe::record(
+                    ui.ctx(),
+                    format!("query-result:{ordinal}:{index}"),
+                    response.rect,
+                );
+                if response.clicked() {
+                    clicked = Some(path.to_string_lossy().into_owned());
+                }
+            }
+            clicked
+        }
+    });
+    (content.response, content.inner)
 }
 
 fn follow_destination(destination: &str, native_links: &[(String, String)]) -> Option<String> {
