@@ -206,9 +206,19 @@ pub struct Vault {
     paths: HashMap<PathBuf, usize>,
     names: HashMap<String, Vec<usize>>,
     incoming: std::sync::OnceLock<HashMap<PathBuf, Vec<usize>>>,
+    revision: u64,
+}
+
+fn next_vault_revision() -> u64 {
+    static REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 impl Vault {
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     pub fn open(root: &Path) -> Result<Self> {
         Self::open_cancellable(root, false, || false)
     }
@@ -252,6 +262,7 @@ impl Vault {
             paths: HashMap::new(),
             names: HashMap::new(),
             incoming: std::sync::OnceLock::new(),
+            revision: next_vault_revision(),
         };
         vault.refresh_cancellable(cancelled)?;
         Ok(vault)
@@ -716,6 +727,7 @@ impl Vault {
     }
 
     pub(crate) fn rebuild_lookup(&mut self) {
+        self.revision = next_vault_revision();
         self.paths.clear();
         self.names.clear();
         for (index, note) in self.notes.iter().enumerate() {

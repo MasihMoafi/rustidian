@@ -3231,6 +3231,29 @@ int rename(const char *source, const char *destination) {
                 capture("native-view-modes.png")
                 results.append("Status mode menu matches Obsidian's Reading, Source mode and Live Preview choices; toolbar names current view and action")
 
+                target_a = fixture / "Notes/Querymatch target A.md"
+                target_b = fixture / "Notes/Querymatch target B.md"
+                host = fixture / "Notes/Query host.md"
+                target_a.write_text("# Querymatch target A\n\nalpha\n")
+                host.write_text("# Query host\n\n```query\nfile:Querymatch\n```\n")
+                command("Refresh vault")
+                open_note("Query host", title="Query host")
+                command("Reading view")
+                control_bounds("query-result:0:0")
+                assert control_bounds("query-result:0:1", required=False) is None
+                capture("native-query-results.png")
+                click_control("query-result:0:0")
+                title_contains("Querymatch target A")
+                target_b.write_text("# Querymatch target B\n\nbeta\n")
+                command("Refresh vault")
+                open_note("Query host", title="Query host")
+                command("Reading view")
+                control_bounds("query-result:0:0")
+                control_bounds("query-result:0:1")
+                click_control("query-result:0:1")
+                title_contains("Querymatch target B")
+                results.append("Reading view rendered query code blocks as clickable vault search results and refreshed them when a new matching note appeared")
+
             def navigation_checks():
                 note = fixture / "Notes/Navigation UI.md"
                 target = fixture / "Notes/Linked target.md"
