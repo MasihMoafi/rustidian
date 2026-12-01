@@ -62,7 +62,7 @@ def main():
     parser.add_argument("--default-vault", action="store_true", help="Test an extracted executable beside its sample vault, without a vault argument")
     parser.add_argument("--open-file", choices=["md", "txt", "rs", "py", "html", "json", "toml"], help="Check opening and saving an individual document")
     parser.add_argument("--scroll-document", type=Path, help="Read-only source copied into the private scrolling fixture")
-    parser.add_argument("--section", choices=["all", "html-media", "view-modes", "narrow-html", "html-import", "system-open", "system-theme", "graph", "graph-relationships", "graph-state", "graph-animation", "sidebar-boundary", "toolbar-fill", "middle-pan", "agent-terminal", "lifecycle", "quit", "idle-cpu", "emoji", "properties", "images", "tasks", "large-search", "folders", "folder-create", "watch-limit", "instance", "speed", "explorer", "explorer-multi", "reveal", "vault-switch", "vaults", "desktop-vault", "tab-state", "file-toolbar", "folding", "typography", "font-controls", "font-families", "visual-controls", "settings", "code", "tab-overflow", "tab-drag", "list-indent", "list-enter", "external-rename", "delimiter-pairs", "image-import", "note-dialogs", "syntax", "sidebar-keys", "tree-scroll", "context-menu", "keyboard-focus", "reading-code", "tables", "inline-styles", "table-edit", "table-links", "table-input", "table-resize", "table-edges", "table-select", "chrome-spacing", "find-navigation", "trash-options", "palettes", "callouts", "persian", "attachments", "bookmarks", "essential", "colors", "native-highlights", "page-preview", "quick-ranking", "quick-create", "navigation", "hover", "title", "scrolling", "diagrams", "math", "chrome", "note-aids", "note-creators", "tab-actions", "tab-restore", "tab-close-menu", "link-fragments", "block-completion", "note-embeds", "backlink-context", "file-copy", "folder-copy", "file-move", "drag-move", "explorer-order", "read-aloud", "dictation", "voice-account", "workspaces", "recovery", "palette-queued", "unicode-queued", "undo"], default="all")
+    parser.add_argument("--section", choices=["all", "html-media", "view-modes", "narrow-html", "html-import", "system-open", "system-theme", "graph", "graph-relationships", "graph-state", "graph-animation", "sidebar-boundary", "toolbar-fill", "middle-pan", "agent-terminal", "lifecycle", "quit", "idle-cpu", "emoji", "properties", "images", "tasks", "large-search", "folders", "folder-create", "watch-limit", "instance", "speed", "explorer", "explorer-multi", "reveal", "vault-switch", "vaults", "desktop-vault", "tab-state", "file-toolbar", "folding", "typography", "font-controls", "font-families", "visual-controls", "settings", "code", "tab-overflow", "tab-drag", "list-indent", "list-enter", "external-rename", "delimiter-pairs", "image-import", "note-dialogs", "syntax", "sidebar-keys", "tree-scroll", "context-menu", "keyboard-focus", "reading-code", "tables", "inline-styles", "table-edit", "table-links", "table-input", "table-resize", "table-edges", "table-select", "chrome-spacing", "find-navigation", "trash-options", "palettes", "callouts", "persian", "attachments", "bookmarks", "essential", "colors", "native-highlights", "page-preview", "quick-ranking", "quick-create", "navigation", "hover", "title", "scrolling", "diagrams", "math", "chrome", "note-aids", "note-creators", "tab-actions", "tab-restore", "tab-close-menu", "link-fragments", "block-completion", "note-embeds", "backlink-context", "file-copy", "folder-copy", "file-move", "drag-move", "explorer-order", "read-aloud", "dictation", "voice-account", "workspaces", "recovery", "palette-queued", "unicode-queued", "undo", "drawing"], default="all")
     parser.add_argument("--report-dir", type=Path, help="Retain this run in a separate evidence directory")
     parser._option_string_actions["--section"].choices += ["background-io", "quiet-warning", "html-standalone", "deletion-undo", "deletion-storage", "quiet-errors"]
     args = parser.parse_args()
@@ -12299,6 +12299,210 @@ int rename(const char *source, const char *destination) {
                 assert all(path.read_text()==bulk_originals[name] for name,path in bulk.items())
                 results.append("Explicit Discard retained the newer disk file; restoring that view read fresh bytes and could not Undo the discarded contents back into it")
 
+            def drawing_checks():
+                nonlocal app, window
+
+                def payload(path):
+                    text = path.read_text()
+                    return json.loads(text.split("```json", 1)[1].split("```", 1)[0])
+
+                def wait_for(predicate, message):
+                    deadline = time.monotonic() + 5
+                    while time.monotonic() < deadline:
+                        value = predicate()
+                        if value:
+                            return value
+                        time.sleep(.1)
+                    raise AssertionError(message)
+
+                def wait_elements(path, count):
+                    def ready():
+                        data = payload(path)
+                        return data if len(data.get("elements", [])) == count else None
+                    return wait_for(ready, ("drawing element count", path, count, payload(path).get("elements", [])))
+
+                def canvas_point(rx, ry):
+                    left, top, right, bottom = control_bounds("drawing-canvas")
+                    return round(left + rx), round(top + ry)
+
+                def click_point(x, y):
+                    xdo("mousemove", "--sync", str(round(x)), str(round(y)), "click", "1")
+                    pause()
+
+                def double_click_point(x, y):
+                    xdo("mousemove", "--sync", str(round(x)), str(round(y)))
+                    xdo("click", "--repeat", "2", "--delay", "40", "1")
+                    pause()
+
+                def drag(start, end):
+                    x1, y1 = start; x2, y2 = end
+                    xdo("mousemove", "--sync", str(x1), str(y1), "mousedown", "1")
+                    try:
+                        for step in range(1, 9):
+                            xdo("mousemove", "--sync", str(round(x1 + (x2-x1)*step/8)), str(round(y1 + (y2-y1)*step/8)))
+                            time.sleep(.025)
+                    finally:
+                        xdo("mouseup", "1")
+                    pause()
+
+                def paste_test_image():
+                    import io
+                    picture = Image.new("RGBA", (32, 32), (15, 118, 110, 255))
+                    for x, y in [(8, 8), (23, 8), (10, 21), (21, 21), (15, 15)]:
+                        for dx in range(3):
+                            for dy in range(3):
+                                picture.putpixel((x+dx, y+dy), (24, 19, 11, 255))
+                    output = io.BytesIO(); picture.save(output, format="PNG")
+                    png = output.getvalue()
+                    owner = subprocess.Popen(["xclip", "-selection", "clipboard", "-in", "-quiet", "-target", "image/png"],
+                        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=environment)
+                    try:
+                        owner.stdin.write(png); owner.stdin.close(); pause()
+                        assert subprocess.check_output(["xclip", "-selection", "clipboard", "-out", "-target", "image/png"], env=environment, timeout=5) == png
+                        modified_shortcut(xdo, "v")
+                        pause()
+                    finally:
+                        if owner.poll() is None: owner.terminate()
+                        owner.wait(timeout=5)
+
+                sample = fixture / "Projects/Agent family map.excalidraw.md"
+                sample_bytes = sample.read_bytes()
+                before = {p.relative_to(fixture).as_posix() for p in fixture.rglob("*.excalidraw.md")}
+                command("Excalidraw: Create new drawing")
+                created = wait_for(
+                    lambda: [p for p in fixture.rglob("*.excalidraw.md") if p.relative_to(fixture).as_posix() not in before],
+                    "the drawing command did not create a file",
+                )
+                assert len(created) == 1, created
+                path = created[0]
+                title_contains(path.stem)
+                assert payload(path)["elements"] == []
+                control_bounds("drawing-canvas")
+                control_bounds("drawing-tool:rectangle")
+
+                click_control("drawing-tool:rectangle")
+                drag(canvas_point(420, 260), canvas_point(620, 405))
+                data = wait_elements(path, 1)
+                rectangle = data["elements"][0]
+                assert rectangle["type"] == "rectangle" and rectangle["width"] >= 150 and rectangle["height"] >= 100, rectangle
+
+                click_control("drawing-fill:4")
+                click_control("drawing-stroke-style:dashed")
+                data = wait_for(
+                    lambda: (lambda d: d if d["elements"][0].get("backgroundColor", "transparent") != "transparent" and d["elements"][0].get("strokeStyle") == "dashed" else None)(payload(path)),
+                    "selected rectangle did not receive fill and dashed stroke styles",
+                )
+                drag(canvas_point(520, 236), canvas_point(620, 236))
+                data = wait_for(
+                    lambda: (lambda d: d if d["elements"][0].get("angle", 0) > 0.5 else None)(payload(path)),
+                    "rotation handle did not rotate the selected rectangle",
+                )
+                results.append("Selected drawing elements can be filled, dashed and rotated through the canvas chrome")
+
+                click_control("drawing-tool:text")
+                click_point(*canvas_point(430, 180))
+                type_text("P64 cannot pay")
+                click_point(*canvas_point(760, 620))
+                data = wait_elements(path, 2)
+                assert any(e.get("type") == "text" and e.get("text") == "P64 cannot pay" for e in data["elements"]), data["elements"]
+
+                paste_test_image()
+                data = wait_elements(path, 3)
+                assert any(e.get("type") == "image" for e in data["elements"])
+                assert data.get("files"), "pasted image bytes must be embedded in the drawing files map"
+                modified_shortcut(xdo, "c")
+                pause()
+                modified_shortcut(xdo, "v")
+                data = wait_elements(path, 4)
+                assert sum(e.get("type") == "image" for e in data["elements"]) == 2, data["elements"]
+                def drawing_chord(modifiers, key_name):
+                    for modifier in modifiers:
+                        xdo("keydown", modifier)
+                    try:
+                        xdo("key", "--delay", "40", key_name)
+                    finally:
+                        for modifier in reversed(modifiers):
+                            xdo("keyup", modifier)
+                    pause()
+
+                drawing_chord(("ctrl",), "a")
+                drawing_chord(("ctrl",), "g")
+                data = wait_for(
+                    lambda: (lambda d: (lambda groups: d if groups and len(set(groups)) == 1 and groups[0] else None)([tuple(e.get("groupIds", [])) for e in d.get("elements", [])]))(payload(path)),
+                    "Ctrl+G did not write one shared Excalidraw group id",
+                )
+                drawing_chord(("ctrl", "shift"), "g")
+                data = wait_for(
+                    lambda: (lambda d: d if all(not e.get("groupIds") for e in d.get("elements", [])) else None)(payload(path)),
+                    "Ctrl+Shift+G did not ungroup the drawing selection",
+                )
+                drawing_chord(("ctrl",), "g")
+                data = wait_for(
+                    lambda: (lambda d: d if all(e.get("groupIds") for e in d.get("elements", [])) else None)(payload(path)),
+                    "the second grouping pass did not regroup every element",
+                )
+                capture("native-drawing-board.png")
+                results.append("Created a drawing with styled rotated shapes, visible text, clipboard element paste, embedded images and Excalidraw groups")
+
+                click_control("drawing-undo")
+                data = wait_for(
+                    lambda: (lambda d: d if len(d.get("elements", [])) == 4 and all(not e.get("groupIds") for e in d["elements"]) else None)(payload(path)),
+                    "drawing Undo did not restore the ungrouped elements",
+                )
+                click_control("drawing-redo")
+                data = wait_for(
+                    lambda: (lambda d: d if len(d.get("elements", [])) == 4 and all(e.get("groupIds") for e in d["elements"]) else None)(payload(path)),
+                    "drawing Redo did not restore the grouped elements",
+                )
+                rectangle_id = data["elements"][0]["id"]
+                double_click_point(*canvas_point(520, 332))
+                type_text("P64 cannot pay\ninside the shape")
+                click_point(*canvas_point(820, 650))
+                data = wait_elements(path, 5)
+                bound_text = next((e for e in data["elements"] if e.get("containerId") == rectangle_id), None)
+                assert bound_text, data["elements"]
+                assert bound_text["originalText"] == "P64 cannot pay\ninside the shape"
+                assert bound_text.get("textAlign") == "center" and bound_text.get("verticalAlign") == "middle"
+                assert any(item.get("id") == bound_text["id"] and item.get("type") == "text" for item in data["elements"][0].get("boundElements") or [])
+
+                click_control("drawing-tool:arrow")
+                click_point(*canvas_point(520, 332))
+                click_point(*canvas_point(640, 420))
+                double_click_point(*canvas_point(760, 520))
+                data = wait_elements(path, 6)
+                arrow = data["elements"][-1]
+                assert arrow["type"] == "arrow" and len(arrow.get("points") or []) == 3, arrow
+                assert arrow.get("startBinding", {}).get("elementId") == rectangle_id, arrow
+                assert any(item.get("id") == arrow["id"] and item.get("type") == "arrow" for item in data["elements"][0].get("boundElements") or [])
+                results.append("Container-bound text and shape-bound arrows use Excalidraw binding metadata")
+                key("ctrl+s")
+                text = path.read_text()
+                assert text.startswith("---\nexcalidraw-plugin: parsed") and "# Drawing" in text
+                after_save = path.read_bytes()
+                results.append("Drawing Undo and Redo restored both elements and embedded files; Ctrl+S preserved the Excalidraw Markdown envelope")
+
+                confirm_quit()
+                app.wait(timeout=5)
+                app = launch_app(launch_command)
+                window = ready_window()
+                open_note(path.stem)
+                title_contains(path.stem)
+                data = wait_elements(path, 6)
+                assert {"rectangle", "text", "image", "arrow"} <= {e.get("type") for e in data["elements"]}
+                capture("native-drawing-reopened.png")
+                assert path.read_bytes() == after_save
+                open_note("Agent family map")
+                title_contains("Agent family map")
+                data = payload(sample)
+                types = {e.get("type") for e in data["elements"]}
+                assert len(data["elements"]) >= 100 and {"rectangle", "text", "arrow", "line", "image", "frame"} <= types, types
+                assert any(e.get("angle") not in (None, 0) for e in data["elements"])
+                assert {"dashed", "dotted"} <= {e.get("strokeStyle") for e in data["elements"]}
+                assert any(e.get("opacity", 100) < 100 for e in data["elements"])
+                capture("native-drawing-sample.png")
+                assert sample.read_bytes() == sample_bytes
+                results.append("A real restart reopened the edited drawing exactly; the bundled Swarm-inspired board rendered with fills, arrows, text and an embedded image")
+
             def note_creator_checks():
                 nonlocal app, window
                 close_tabs()
@@ -14588,6 +14792,12 @@ int rename(const char *source, const char *destination) {
                 (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
                 print(json.dumps({"status": "passed", "checks": len(results), "section": "tab-actions"}))
                 return
+            if args.section == "drawing":
+                drawing_checks()
+                (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
+                print(json.dumps({"status": "passed", "checks": len(results), "section": "drawing"}))
+                return
+
             if args.section == "note-creators":
                 note_creator_checks()
                 (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
@@ -15295,6 +15505,7 @@ int rename(const char *source, const char *destination) {
                 persian_checks,
                 note_aids_checks,
                 note_creator_checks,
+                drawing_checks,
                 tab_action_checks,
                 tab_close_menu_checks, tab_restore_checks, link_fragment_checks, block_completion_checks, note_embed_checks, backlink_context_checks,
                 tab_drag_checks,

@@ -8,11 +8,12 @@ Rustidian implements selected Obsidian-style workflows in native Rust. Full pari
 | Notes | Vault folders, links/backlinks, tags, properties, bookmarks, daily notes, templates, recovery |
 | Tables | Cell editing, row/column operations, edge append buttons, bounded resizing and layout Undo |
 | Graph | Global/local views, filters, groups/colors, node dragging, camera/preferences persistence |
+| Excalidraw drawings | Native viewing/editing for `.excalidraw` and `.excalidraw.md`: filled shapes, container-bound multiline text, embedded raster images, paste-image insertion, multipoint lines and arrows with endpoint-binding metadata, rotation/resizing, grouping, copy/paste/cut/duplicate, z-ordering, dashed/dotted strokes, solid/hatch fills, opacity, Undo/Redo and preservation of plugin data; roughjs-exact rendering, image cropping UI, libraries, export workflows, collaboration and full Excalidraw plugin parity remain incomplete |
 | Workspace | Tabs, tab dragging, focused-tab navigation, saved layouts, palettes and recent vaults |
 | Appearance | Four palettes with matching icons, light/dark appearance and shared native controls |
 | Native HTML and media in Markdown | Selected HTML formatting, images, video cards, disclosures, Mermaid diagrams and LaTeX mathematics; arbitrary browser-rendered HTML is not the rendering model |
 | Existing Obsidian plugins | Unsupported; requires a JavaScript/browser runtime and API adapters |
 | Agent tab | Included for terminal coding agents in the vault; it is not an Obsidian plugin runtime |
-| PDF, Canvas, Bases and complete Settings/graph parity | Missing or incomplete |
+| PDF, Obsidian Canvas, Bases and complete Settings/graph parity | Missing or incomplete |
 
 Native checks cover selected Linux X11 workflows; broader Wayland and other-platform coverage remains open. Refer to each release's BUILDINFO and notes for the checks actually performed on its exact executable.
