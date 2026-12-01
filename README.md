@@ -38,6 +38,9 @@ I built Rustidian for myself because every note editor I tried felt too slow. **
 
 <img src="docs/images/rustidian-graph.gif" width="100%" alt="Rustidian's graph animation revealing linked notes and highlighting their connections">
 
+<img src="docs/images/rustidian-drawing.gif" width="100%" alt="Creating an Excalidraw drawing in Rustidian with linked shapes, container text, an inserted image, undo/redo and portable Markdown">
+<p align="center"><sub>Excalidraw-format drawings open as an editable native canvas with linked shapes, container text and embedded images, and remain portable Markdown files.</sub></p>
+
 ## New in 0.1.7: listen and dictate
 
 <table>
@@ -145,7 +148,7 @@ The first launch opens a writable demo vault. To use your own notes, try a copy 
 <details>
 <summary><b>Coming from Obsidian?</b> Why plugins don't run, and how saving works</summary>
 
-Rustidian reads ordinary Markdown files and selected Obsidian settings. Its interface is native Rust (egui/eframe); Obsidian plugins need Obsidian's JavaScript API and often its browser DOM, so they do not run. Canvas and Bases are missing; keep Obsidian for those.
+Rustidian reads ordinary Markdown files and selected Obsidian settings. Its interface is native Rust (egui/eframe); Obsidian plugins need Obsidian's JavaScript API and often its browser DOM, so they do not run. Excalidraw-format drawings can be edited natively. Obsidian Canvas, Bases and other plugin workflows are still missing; keep Obsidian for those.
 
 Edits autosave after 600 ms of inactivity; **Ctrl+S** saves at once. If another program changes a note, Rustidian keeps your buffer and refuses to overwrite the outside change; **Save a copy** keeps your version.
 
@@ -171,6 +174,7 @@ A work in progress toward full support for Obsidian-format vaults.
 | Markdown editing, links, tasks, tables, Mermaid, LaTeX math | ✅ Works; parity work continues |
 | Vaults, daily notes, templates, workspaces, recovery | ✅ Works, with gaps |
 | Global and local graph | ✅ Works; parity work continues |
+| Excalidraw-format drawings | ✅ Native editing; compatibility work continues |
 | Canvas, Bases, full settings and hotkeys | 🚧 Missing or incomplete |
 | Obsidian community plugins | ❌ Unsupported |
 
