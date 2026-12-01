@@ -142,31 +142,41 @@ enum TableAction {
     Previous,
     Next,
     Down,
+    ArrowUp,
+    ArrowDown,
     Follow,
 }
 
 fn take_action(
     events: &mut Vec<egui::Event>,
     deferred: &mut Vec<egui::Event>,
+    vertical: (bool, bool),
 ) -> Option<TableAction> {
     let (index, key, modifiers) = events.iter().enumerate().find_map(|(index, event)| {
         if let egui::Event::Key {
-            key: key @ (Key::Tab | Key::Enter),
+            key,
             pressed: true,
             modifiers,
             ..
         } = event
         {
-            Some((index, *key, *modifiers))
+            match key {
+                Key::Tab | Key::Enter => Some((index, *key, *modifiers)),
+                Key::ArrowUp if vertical.0 => Some((index, *key, *modifiers)),
+                Key::ArrowDown if vertical.1 => Some((index, *key, *modifiers)),
+                _ => None,
+            }
         } else {
             None
         }
     })?;
     let action = if modifiers.matches_exact(egui::Modifiers::NONE) {
-        if key == Key::Tab {
-            TableAction::Next
-        } else {
-            TableAction::Down
+        match key {
+            Key::Tab => TableAction::Next,
+            Key::Enter => TableAction::Down,
+            Key::ArrowUp => TableAction::ArrowUp,
+            Key::ArrowDown => TableAction::ArrowDown,
+            _ => return None,
         }
     } else if key == Key::Tab && modifiers.matches_exact(egui::Modifiers::SHIFT) {
         TableAction::Previous
@@ -287,6 +297,54 @@ fn edge_button(
 
 fn cell_id(id: egui::Id, key: CellKey) -> egui::Id {
     id.with(("table-cell", key))
+}
+
+fn cell_edit_galley(
+    ui: &egui::Ui,
+    text: &str,
+    width: f32,
+    header: bool,
+) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::default();
+    job.wrap.max_width = width.max(1.0);
+    let line_height = crate::theme::document_size(ui, 23.4);
+    job.first_row_min_height = line_height;
+    job.append(
+        text,
+        0.0,
+        egui::TextFormat {
+            font_id: egui::FontId::new(
+                crate::theme::document_size(ui, 18.0),
+                crate::theme::fonts::text(if header { "semibold" } else { "regular" }),
+            ),
+            color: ui.visuals().text_color(),
+            line_height: Some(line_height),
+            ..Default::default()
+        },
+    );
+    ui.fonts_mut(|fonts| fonts.layout_job(job))
+}
+
+fn vertical_navigation(
+    ui: &egui::Ui,
+    field_id: egui::Id,
+    text: &str,
+    width: f32,
+    header: bool,
+) -> (bool, bool) {
+    let Some(range) =
+        TextEditState::load(ui.ctx(), field_id).and_then(|state| state.cursor.char_range())
+    else {
+        return (true, true);
+    };
+    if range.primary.index != range.secondary.index {
+        return (true, true);
+    }
+    let galley = cell_edit_galley(ui, text, width, header);
+    let layout = galley.layout_from_cursor(range.primary);
+    let up = !(0..layout.row).any(|row| galley.rows[row].height() > 0.0);
+    let down = !(layout.row + 1..galley.rows.len()).any(|row| galley.rows[row].height() > 0.0);
+    (up, down)
 }
 
 impl Tables {
@@ -787,9 +845,22 @@ impl Tables {
                                 {
                                     exit = Some(placement.characters.end);
                                 }
+                                let vertical = focused.then(|| {
+                                    vertical_navigation(
+                                        ui,
+                                        field_id,
+                                        &cell.text,
+                                        inner.width(),
+                                        row == 0,
+                                    )
+                                });
                                 let action = if focused {
                                     ui.input_mut(|input| {
-                                        take_action(&mut input.events, &mut self.deferred)
+                                        take_action(
+                                            &mut input.events,
+                                            &mut self.deferred,
+                                            vertical.unwrap_or((false, false)),
+                                        )
                                     })
                                 } else {
                                     None
@@ -798,6 +869,8 @@ impl Tables {
                                     Some(TableAction::Previous) => Some(-1),
                                     Some(TableAction::Next) => Some(1),
                                     Some(TableAction::Down) => Some(2),
+                                    Some(TableAction::ArrowUp) => Some(3),
+                                    Some(TableAction::ArrowDown) => Some(4),
                                     _ => None,
                                 };
                                 let discrete = focused
@@ -832,28 +905,12 @@ impl Tables {
                                 let mut layouter =
                                     |ui: &egui::Ui, buffer: &dyn egui::TextBuffer, _width: f32| {
                                         if focused {
-                                            let mut job = egui::text::LayoutJob::default();
-                                            job.wrap.max_width = inner.width().max(1.0);
-                                            let line_height = crate::theme::document_size(ui, 23.4);
-                                            job.first_row_min_height = line_height;
-                                            job.append(
+                                            cell_edit_galley(
+                                                ui,
                                                 buffer.as_str(),
-                                                0.0,
-                                                egui::TextFormat {
-                                                    font_id: egui::FontId::new(
-                                                        crate::theme::document_size(ui, 18.0),
-                                                        crate::theme::fonts::text(if row == 0 {
-                                                            "semibold"
-                                                        } else {
-                                                            "regular"
-                                                        }),
-                                                    ),
-                                                    color: ui.visuals().text_color(),
-                                                    line_height: Some(line_height),
-                                                    ..Default::default()
-                                                },
-                                            );
-                                            ui.fonts_mut(|fonts| fonts.layout_job(job))
+                                                inner.width(),
+                                                row == 0,
+                                            )
                                         } else {
                                             rendered.clone()
                                         }
@@ -1697,6 +1754,21 @@ impl Tables {
                     self.apply(ui, tab, id, table, Action::InsertRow(rows));
                     Some((table, rows, if direction == 2 { column } else { 0 }))
                 }
+                3 if row > 0 => Some((table, row - 1, column)),
+                4 if row + 1 < rows => Some((table, row + 1, column)),
+                3 | 4 => {
+                    exit = placements
+                        .iter()
+                        .find(|placement| placement.ordinal == table)
+                        .map(|placement| {
+                            if direction == 3 {
+                                placement.characters.start.saturating_sub(1)
+                            } else {
+                                placement.characters.end
+                            }
+                        });
+                    None
+                }
                 _ => {
                     exit = Some(
                         placements
@@ -1979,14 +2051,14 @@ mod tests {
         ];
         let mut deferred = Vec::new();
         assert_eq!(
-            take_action(&mut events, &mut deferred),
+            take_action(&mut events, &mut deferred, (false, false)),
             Some(TableAction::Next)
         );
         assert_eq!(events, vec![egui::Event::Text("first".into())]);
         assert_eq!(deferred.len(), 4);
         events = std::mem::take(&mut deferred);
         assert_eq!(
-            take_action(&mut events, &mut deferred),
+            take_action(&mut events, &mut deferred, (false, false)),
             Some(TableAction::Down)
         );
         assert_eq!(events, vec![egui::Event::Text("second".into())]);
@@ -2000,11 +2072,39 @@ mod tests {
     }
 
     #[test]
+    fn boundary_arrow_keys_become_vertical_table_actions() {
+        for (key_value, vertical, expected) in [
+            (Key::ArrowUp, (true, false), Some(TableAction::ArrowUp)),
+            (Key::ArrowDown, (false, true), Some(TableAction::ArrowDown)),
+            (Key::ArrowUp, (false, true), None),
+            (Key::ArrowDown, (true, false), None),
+        ] {
+            let mut events = vec![
+                key(key_value, egui::Modifiers::NONE),
+                egui::Event::Text("after".into()),
+            ];
+            let original = events.clone();
+            let mut deferred = Vec::new();
+            assert_eq!(take_action(&mut events, &mut deferred, vertical), expected);
+            if expected.is_some() {
+                assert!(events.is_empty());
+                assert_eq!(deferred, vec![egui::Event::Text("after".into())]);
+            } else {
+                assert_eq!(events, original);
+                assert!(deferred.is_empty());
+            }
+        }
+    }
+
+    #[test]
     fn shift_enter_stays_in_the_cell_input() {
         let mut events = vec![key(Key::Enter, egui::Modifiers::SHIFT)];
         let original = events.clone();
         let mut deferred = Vec::new();
-        assert_eq!(take_action(&mut events, &mut deferred), None);
+        assert_eq!(
+            take_action(&mut events, &mut deferred, (false, false)),
+            None
+        );
         assert_eq!(events, original);
         assert!(deferred.is_empty());
     }
@@ -2036,7 +2136,10 @@ mod tests {
             ];
             let original = events.clone();
             let mut deferred = Vec::new();
-            assert_eq!(take_action(&mut events, &mut deferred), expected);
+            assert_eq!(
+                take_action(&mut events, &mut deferred, (false, false)),
+                expected
+            );
             if expected.is_none() {
                 assert_eq!(events, original);
                 assert!(deferred.is_empty());
