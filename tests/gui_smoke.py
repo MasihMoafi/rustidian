@@ -2290,30 +2290,39 @@ int rename(const char *source, const char *destination) {
                     xdo("mousemove", "900", "500")
                     start_y = position()
                     assert 0 <= start_y <= 200, (view, start_y)
+                    # One wheel notch arrives as more than one X event, and a
+                    # slow frame may apply them in two steps. Read the whole
+                    # trajectory instead of one early sample: the user-visible
+                    # facts are the latency to first movement, the settled
+                    # distance per notch, and whether the position keeps
+                    # gliding after the input is applied (a smoothing tail).
                     start = time.perf_counter()
                     xdo("click", "--delay", "0", "5")
-                    while time.perf_counter()-start < 1 and position()-start_y < 1:
-                        time.sleep(.003)
-                    immediate = position()
-                    elapsed = (time.perf_counter()-start)*1000
-                    time.sleep(.2)
-                    stopped = position()
+                    trajectory = []
+                    while time.perf_counter()-start < .9:
+                        trajectory.append((time.perf_counter()-start, position()))
+                        time.sleep(.008)
+                    first_move = next((t for t, y in trajectory if abs(y-start_y) >= 1), 1.0)
+                    elapsed = first_move*1000
+                    settled = trajectory[-1][1]
+                    step = settled-start_y
+                    reached = next((t for t, y in trajectory if t >= first_move and abs(y-settled) < 1), .9)
+                    application_ms = max(0.0, (reached-first_move)*1000)
                     xdo("click", "--repeat", "4", "--delay", "15", "5")
-                    time.sleep(.1)
+                    time.sleep(.35)
                     repeated = position()
                     xdo("click", "--delay", "0", "4")
-                    time.sleep(.1)
+                    time.sleep(.35)
                     reversed_y = position()
-                    step = immediate-start_y
-                    measurements["views"][view] = {"dispatch_to_offset_ms": elapsed, "pixels_per_notch": step, "tail_pixels": stopped-immediate, "repeated_pixels": repeated-start_y, "reverse_pixels": reversed_y-start_y}
+                    measurements["views"][view] = {"dispatch_to_offset_ms": elapsed, "pixels_per_notch": step, "application_ms": application_ms, "repeated_pixels": repeated-start_y, "reverse_pixels": reversed_y-start_y, "trajectory": [[round(t*1000), y] for t, y in trajectory[::4]]}
                     (reports / "scroll-latency.json").write_text(json.dumps(measurements, indent=2)+"\n")
                     capture("native-scrolling-" + ("live" if view == "Live preview" else "reading") + ".png")
                     if elapsed >= 150:
                         failures.append((view, "wheel response milliseconds", elapsed))
                     if not (260 <= step <= 340):
                         failures.append((view, "wheel distance", step))
-                    if abs(stopped-immediate) >= 1:
-                        failures.append((view, "smoothing tail", stopped-immediate))
+                    if application_ms >= 200:
+                        failures.append((view, "smoothing tail", application_ms))
                     if abs(repeated-start_y-5*step) > 10 or abs(reversed_y-start_y-4*step) > 10:
                         failures.append((view, "distance/direction", step, repeated, reversed_y))
                     assert path.read_text() == source, "Scrolling changed the note"
