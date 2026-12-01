@@ -4711,6 +4711,24 @@ int rename(const char *source, const char *destination) {
                 assert note.read_text() == expected + "PROSE", repr(note.read_text())
                 results.append("One-frame text/Tab/text/Enter/text/save reached three intended cells and Escape restored immediate prose input")
 
+                arrows = fixture / "Notes/Table arrows.md"
+                arrow_source = "# Table arrows\n\n| A | B |\n| --- | --- |\n| one | two |\n| three | four |\n\nAfter\n"
+                arrows.write_text(arrow_source)
+                time.sleep(.6)
+                open_note("Table arrows")
+                command("Live preview")
+                click_control("edit-table-cell:0:2:1")
+                key("Up")
+                type_text("UP")
+                key("ctrl+s")
+                assert arrows.read_text() == arrow_source.replace("two", "UP"), repr(arrows.read_text())
+                key("Down")
+                type_text("DOWN")
+                key("ctrl+s")
+                expected_arrows = arrow_source.replace("two", "UP").replace("four", "DOWN")
+                assert arrows.read_text() == expected_arrows, repr(arrows.read_text())
+                results.append("Up and Down moved vertically between table cells in Live preview without disturbing surrounding Markdown")
+
             def table_link_checks():
                 source = "# Table links\n\n| Destination | Literal |\n| --- | --- |\n| [[Home]] | `[[Never open]]` |\n"
                 note = fixture / "Notes/Table links.md"
