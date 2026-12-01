@@ -20,9 +20,10 @@ GitHub, not on this machine. Run network commands directly, without local proxy 
 6. **Preflight.** `python3 scripts/preflight-release.py RUN_ID_OF_STEP_5`. Fix every FAIL before going on.
 7. **Publish.** `gh workflow run ux.yml --ref BRANCH -f publish_run=RUN_ID_OF_STEP_5`. It creates the release and
    fast-forwards `main`. `main` must be an ancestor of the branch: cherry-pick onto the current `main`, never merge.
-8. **npm.** Once the release exists: check its assets answer, `curl -fsSI
-   https://github.com/MasihMoafi/rustidian/releases/download/vVERSION/rustidian-linux-x86_64.tar.gz`, then
-   `cd npm && npm publish` (needs `npm login`). Confirm `npm view rustidian version` matches the release.
+8. **npm.** Automatic: `npm-publish.yml` publishes the launcher through trusted publishing (OIDC — no tokens)
+   once the release is published, after checking the release asset answers. Retry or publish by hand with
+   `gh workflow run npm-publish.yml`; republishing a version the registry already serves is a success. Confirm
+   `npm view rustidian version` matches the release.
 9. **Snap.** `scripts/upload-snap.sh PACKAGES_RUN_ID edge`, run `store-smoke.yml`, then
    `snapcraft release rustidian REVISION stable`.
 10. **AUR.** Put the tarball's SHA-256 from the release into `packaging/aur-bin/PKGBUILD`, then push to the AUR.
