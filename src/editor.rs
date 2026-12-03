@@ -252,6 +252,7 @@ impl Markdown {
         let mut mark_stack = Vec::new();
         let mut marks = Vec::new();
         let mut current_item = 0;
+        let mut item_depth = 0usize;
         let mut task_positions = text.char_indices().enumerate().peekable();
         let mut table = None;
         for (event, range) in Parser::new_ext(
@@ -282,19 +283,29 @@ impl Markdown {
                     }
                 }
                 Event::Start(Tag::Heading { level, .. }) => {
-                    heading_starts.push(text[..range.start].rfind('\n').map_or(0, |i| i + 1));
-                    styles.patch(range.clone(), |s| {
-                        s.heading = level as u8;
-                        s.strong = true;
-                    });
                     let heading = &text[range.clone()];
+                    let setext_empty_item = !heading.starts_with('#')
+                        && {
+                            let trimmed = heading.trim_end();
+                            trimmed.rfind('\n').is_some_and(|underline| {
+                                trimmed[underline + 1..].trim_start() == "-"
+                            })
+                        }
+                        && item_depth > 0;
+                    if !setext_empty_item {
+                        heading_starts.push(text[..range.start].rfind('\n').map_or(0, |i| i + 1));
+                        styles.patch(range.clone(), |s| {
+                            s.heading = level as u8;
+                            s.strong = true;
+                        });
+                    }
                     if heading.starts_with('#') {
                         let prefix = heading.bytes().take_while(|b| *b == b'#').count();
                         let space = usize::from(heading.as_bytes().get(prefix) == Some(&b' '));
                         let markers = range.start..range.start + prefix + space;
                         styles.hide(markers.clone());
                         styles.patch(markers, |style| style.marker = true);
-                    } else {
+                    } else if !setext_empty_item {
                         let trimmed = heading.trim_end();
                         if let Some(underline) = trimmed.rfind('\n') {
                             let markers = range.start + underline + 1..range.start + trimmed.len();
@@ -389,6 +400,7 @@ impl Markdown {
                     });
                 }
                 Event::Start(Tag::Item) => {
+                    item_depth += 1;
                     current_item = range.start;
                     item_starts.push(text[..range.start].rfind('\n').map_or(0, |i| i + 1));
                     let item = &text[range.clone()];
@@ -398,6 +410,9 @@ impl Markdown {
                             s.marker = true;
                         });
                     }
+                }
+                Event::End(TagEnd::Item) => {
+                    item_depth = item_depth.saturating_sub(1);
                 }
                 Event::InlineHtml(tag) | Event::Html(tag)
                     if crate::inline_style::is_line_break(&tag) =>
@@ -863,6 +878,37 @@ pub fn toggle_task(text: &mut String, ordinal: usize) -> bool {
     true
 }
 
+fn syntactic_list_line(line: &str) -> bool {
+    let mut rest = line.trim_start_matches([' ', '\t']);
+    loop {
+        let quoted = rest
+            .strip_prefix('>')
+            .map(|tail| tail.trim_start_matches(' '));
+        if let Some(tail) = quoted {
+            rest = tail;
+        } else {
+            break;
+        }
+    }
+    let mut bytes = rest.bytes();
+    if matches!(bytes.next(), Some(b'-' | b'+' | b'*')) {
+        return bytes.next().is_none_or(|byte| byte.is_ascii_whitespace());
+    }
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    if digits > 0 {
+        let after = &rest[digits..];
+        let Some(delimiter) = after.as_bytes().first() else {
+            return false;
+        };
+        if !matches!(delimiter, b'.' | b')') {
+            return false;
+        }
+        let tail = &after[1..];
+        return tail.is_empty() || tail.starts_with(char::is_whitespace);
+    }
+    false
+}
+
 /// Indent touched lines without replacing their contents. Selections use characters.
 /// A plain caret keeps TextEdit's literal Tab, except inside a Markdown list.
 pub fn markdown_indent(
@@ -882,8 +928,19 @@ pub fn markdown_indent(
     }
     let first = text[..start].rfind('\n').map_or(0, |index| index + 1);
     let markdown = Markdown::parse(text);
-    if selection.is_empty() && !outdent && !markdown.item_starts.contains(&first) {
-        return None;
+    if selection.is_empty() && !outdent {
+        let line_end = text[start..]
+            .find('\n')
+            .map_or(text.len(), |index| start + index);
+        let line = &text[first..line_end];
+        let parsed_item = markdown.item_starts.contains(&first);
+        let code = markdown
+            .spans
+            .iter()
+            .any(|span| span.style.block_code && span.range.contains(&first));
+        if !parsed_item && (code || !syntactic_list_line(line)) {
+            return None;
+        }
     }
     // A selection ending at the next line's start does not include that line.
     let end = if end > start && text.as_bytes()[end - 1] == b'\n' {

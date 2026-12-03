@@ -100,6 +100,36 @@ fn inline_preview_styles_prose_and_preserves_every_source_byte() {
 }
 
 #[test]
+fn empty_list_markers_do_not_turn_the_previous_item_into_a_setext_heading() {
+    for source in [
+        "- Forecast the demand.\n-\n- Define three objectives.\n",
+        "- Forecast the demand.\n  -\n- Define three objectives.\n",
+        "- Forecast the demand.\n\t-\n- Define three objectives.\n",
+    ] {
+        let parsed = Markdown::parse(source);
+        assert!(parsed.heading_starts.is_empty(), "{source:?}");
+        assert!(
+            parsed.spans.iter().all(|span| span.style.heading == 0),
+            "{source:?}"
+        );
+    }
+}
+
+#[test]
+fn tab_indents_empty_and_lone_list_items_at_the_caret() {
+    for (before, after) in [
+        ("- Parent\n- \n", "- Parent\n\t- \n"),
+        ("- Parent\n-", "- Parent\n\t-"),
+    ] {
+        let mut text = before.to_owned();
+        let caret = text.trim_end_matches('\n').chars().count();
+        let selection = rustidian::editor::markdown_indent(&mut text, caret..caret, false).unwrap();
+        assert_eq!(text, after);
+        assert_eq!(selection, caret + 1..caret + 1);
+    }
+}
+
+#[test]
 fn setext_headings_keep_the_first_word_and_show_a_plain_marker() {
     let source = "How are you?!\n---\n";
     let parsed = Markdown::parse(source);

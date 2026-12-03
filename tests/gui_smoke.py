@@ -11586,6 +11586,7 @@ int rename(const char *source, const char *destination) {
                     ("spaces", b"    - Alpha\n    - Beta\n", ["ctrl+a"], "shift+Tab", source),
                     ("boundary", source, ["ctrl+Home", "shift+Down"], "Tab", b"\t- Alpha\n- Beta\n"),
                     ("caret", source, ["ctrl+Home", "End"], "Tab", b"\t- Alpha\n- Beta\n"),
+                    ("empty", b"- Alpha\n- \n", ["ctrl+Home", "Down", "End"], "Tab", b"- Alpha\n\t- \n"),
                     ("root-outdent", source, ["ctrl+a"], "shift+Tab", source),
                     ("quoted", b"> - Alpha\n> - Beta\n", ["ctrl+a"], "Tab", b"> \t- Alpha\n> \t- Beta\n"),
                     ("tasks", b"1. [ ] Alpha\n2. [x] Beta\n", ["ctrl+a"], "Tab", b"\t1. [ ] Alpha\n\t2. [x] Beta\n"),
@@ -11641,6 +11642,36 @@ int rename(const char *source, const char *destination) {
                             saved(path, b"\t- Alpha!\n- Beta\n")
                         observed.append({"mode": mode, "case": label, "saved": path.read_bytes().decode()})
                     results.append(mode + ": Tab/Shift+Tab preserve selected lists, root outdent is harmless, boundary selections exclude the next line, caret and Undo/Redo survive, quotes/tasks/Unicode/CRLF and queued Tabs work; prose keeps literal Tab")
+                for mode in modes:
+                    transient = fixture / f"List {mode} transient.md"
+                    transient.write_bytes(b"- Parent\n\t-\n")
+                    open_note(transient.name, title=transient.name[:-3])
+                    command(mode)
+                    editor_end()
+                    assert control_bounds("setext:0", required=False) is None, (mode, "An empty nested list item became a setext underline")
+                    key("ctrl+s")
+                    assert transient.read_bytes() == b"- Parent\n\t-\n"
+
+                for label in ("forward", "reverse"):
+                    for mode in modes:
+                        name = f"Ctrl navigation {mode} {label}"
+                        path = fixture / (name + ".md")
+                        original = b"top\nalpha middle\n\nbeta\ntail\n"
+                        path.write_bytes(original)
+                        open_note(path.name, title=name)
+                        command(mode)
+                        editor_end()
+                        key("ctrl+Home"); key("Down"); key("End")
+                        key("ctrl+Down")
+                        if label == "forward":
+                            type_text("X")
+                            saved(path, b"top\nalpha middle\nX\nbeta\ntail\n")
+                        else:
+                            key("ctrl+Up")
+                            type_text("Z")
+                            saved(path, b"top\nZalpha middle\n\nbeta\ntail\n")
+                results.append("Ctrl+Down moved to the next hard-line block even across a blank line, Ctrl+Up returned to that block, and neither key jumped to the document boundary")
+
                 open_note("List literal.txt", title="List literal")
                 editor_end(); key("ctrl+Home"); key("End"); key("Tab")
                 saved(literal, b"- Alpha\t\n")

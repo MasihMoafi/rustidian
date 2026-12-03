@@ -258,6 +258,24 @@ fn ccursor_from_accesskit_text_position(
 
 // ----------------------------------------------------------------------------
 
+/// Ctrl+Up first moves to the start of the current hard-line block, then to
+/// the previous one. Soft-wrapped rows belong to the same block.
+fn ccursor_previous_block(galley: &Galley, cursor: CCursor) -> CCursor {
+    let beginning = galley.cursor_begin_of_paragraph(&cursor);
+    if beginning.index < cursor.index || beginning.index == CharIndex::ZERO {
+        return beginning;
+    }
+    let before_newline = CCursor::new(beginning.index.saturating_sub(1));
+    galley.cursor_begin_of_paragraph(&before_newline)
+}
+
+/// Ctrl+Down moves to the start of the next hard-line block, never to the end
+/// of the document unless the caret is already in the last block.
+fn ccursor_next_block(galley: &Galley, cursor: CCursor) -> CCursor {
+    let end = galley.cursor_end_of_paragraph(&cursor);
+    CCursor::new(end.index.saturating_add(1).min(galley.end().index))
+}
+
 /// Move a text cursor based on keyboard
 fn move_single_cursor(
     os: OperatingSystem,
@@ -301,17 +319,19 @@ fn move_single_cursor(
                     }
                 }
                 Key::ArrowUp => {
-                    if modifiers.command {
-                        // mac and windows behavior
+                    if modifiers.mac_cmd {
                         (galley.begin(), None)
+                    } else if modifiers.ctrl {
+                        (ccursor_previous_block(galley, *cursor), None)
                     } else {
                         galley.cursor_up_one_row(cursor, *h_pos)
                     }
                 }
                 Key::ArrowDown => {
-                    if modifiers.command {
-                        // mac and windows behavior
+                    if modifiers.mac_cmd {
                         (galley.end(), None)
+                    } else if modifiers.ctrl {
+                        (ccursor_next_block(galley, *cursor), None)
                     } else {
                         galley.cursor_down_one_row(cursor, *h_pos)
                     }
