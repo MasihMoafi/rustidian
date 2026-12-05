@@ -3420,6 +3420,7 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
     let saved = changed && save(document, &mut drawing, &elements);
     if saved {
         state.last_text = Some(document.text.clone());
+        ui.ctx().request_repaint();
     }
     saved
 }
