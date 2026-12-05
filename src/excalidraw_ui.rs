@@ -3418,7 +3418,7 @@ mod tests {
 
     #[test]
     fn copied_bindings_remap_only_when_both_sides_are_copied() {
-        let mut copies = vec![
+        let mut copies = [
             json!({"id":"shape", "type":"rectangle", "boundElements":[{"id":"label", "type":"text"}, {"id":"arrow", "type":"arrow"}]}),
             json!({"id":"label", "type":"text", "containerId":"shape"}),
             json!({"id":"arrow", "type":"arrow", "startBinding":{"elementId":"shape"}, "endBinding":{"elementId":"outside"}}),
@@ -3446,7 +3446,7 @@ mod tests {
 
     #[test]
     fn copied_bindings_to_uncopied_elements_are_dropped() {
-        let mut copies = vec![
+        let mut copies = [
             json!({"id":"shape", "type":"rectangle", "boundElements":[{"id":"arrow", "type":"arrow"}]}),
             json!({"id":"arrow", "type":"arrow", "startBinding":{"elementId":"shape"}, "endBinding":{"elementId":"other"}}),
         ];
