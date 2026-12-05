@@ -141,9 +141,13 @@ pub struct Tables {
 enum TableAction {
     Previous,
     Next,
-    Down,
+    EnterDown,
     ArrowUp,
     ArrowDown,
+    Left,
+    Right,
+    Up,
+    Down,
     Follow,
 }
 
@@ -164,6 +168,11 @@ fn take_action(
                 Key::Tab | Key::Enter => Some((index, *key, *modifiers)),
                 Key::ArrowUp if vertical.0 => Some((index, *key, *modifiers)),
                 Key::ArrowDown if vertical.1 => Some((index, *key, *modifiers)),
+                Key::H | Key::J | Key::K | Key::L
+                    if modifiers.matches_exact(egui::Modifiers::COMMAND) =>
+                {
+                    Some((index, *key, *modifiers))
+                }
                 _ => None,
             }
         } else {
@@ -173,15 +182,22 @@ fn take_action(
     let action = if modifiers.matches_exact(egui::Modifiers::NONE) {
         match key {
             Key::Tab => TableAction::Next,
-            Key::Enter => TableAction::Down,
+            Key::Enter => TableAction::EnterDown,
             Key::ArrowUp => TableAction::ArrowUp,
             Key::ArrowDown => TableAction::ArrowDown,
             _ => return None,
         }
+    } else if modifiers.matches_exact(egui::Modifiers::COMMAND) {
+        match key {
+            Key::H => TableAction::Left,
+            Key::J => TableAction::Down,
+            Key::K => TableAction::Up,
+            Key::L => TableAction::Right,
+            Key::Enter => TableAction::Follow,
+            _ => return None,
+        }
     } else if key == Key::Tab && modifiers.matches_exact(egui::Modifiers::SHIFT) {
         TableAction::Previous
-    } else if key == Key::Enter && modifiers.matches_exact(egui::Modifiers::COMMAND) {
-        TableAction::Follow
     } else {
         return None;
     };
@@ -865,14 +881,7 @@ impl Tables {
                                 } else {
                                     None
                                 };
-                                let nav = match action {
-                                    Some(TableAction::Previous) => Some(-1),
-                                    Some(TableAction::Next) => Some(1),
-                                    Some(TableAction::Down) => Some(2),
-                                    Some(TableAction::ArrowUp) => Some(3),
-                                    Some(TableAction::ArrowDown) => Some(4),
-                                    _ => None,
-                                };
+                                let nav = action.filter(|action| *action != TableAction::Follow);
                                 let discrete = focused
                                     && ui.input(|input| {
                                         input.events.iter().any(|event| {
@@ -1739,29 +1748,36 @@ impl Tables {
             let columns = self.views[table].model.alignments.len();
             let rows = self.views[table].model.rows.len();
             let destination = match direction {
-                -1 if column > 0 => Some((table, row, column - 1)),
-                -1 if row > 0 => Some((table, row - 1, columns - 1)),
-                1 if column + 1 < columns => Some((table, row, column + 1)),
-                1 | 2 if row + 1 < rows => {
-                    Some((table, row + 1, if direction == 2 { column } else { 0 }))
-                }
-                1 | 2 => {
+                TableAction::Previous if column > 0 => Some((table, row, column - 1)),
+                TableAction::Previous if row > 0 => Some((table, row - 1, columns - 1)),
+                TableAction::Next if column + 1 < columns => Some((table, row, column + 1)),
+                TableAction::Next if row + 1 < rows => Some((table, row + 1, 0)),
+                TableAction::EnterDown if row + 1 < rows => Some((table, row + 1, column)),
+                TableAction::Next | TableAction::EnterDown => {
                     // A changed cell invalidates the original offsets; parse once before the insertion.
                     let models = rustidian::editor::Markdown::parse(&tab.document.text).tables;
                     if let Some(model) = models.get(table) {
                         self.views[table].model = model.clone();
                     }
                     self.apply(ui, tab, id, table, Action::InsertRow(rows));
-                    Some((table, rows, if direction == 2 { column } else { 0 }))
+                    Some((
+                        table,
+                        rows,
+                        if direction == TableAction::EnterDown {
+                            column
+                        } else {
+                            0
+                        },
+                    ))
                 }
-                3 if row > 0 => Some((table, row - 1, column)),
-                4 if row + 1 < rows => Some((table, row + 1, column)),
-                3 | 4 => {
+                TableAction::ArrowUp if row > 0 => Some((table, row - 1, column)),
+                TableAction::ArrowDown if row + 1 < rows => Some((table, row + 1, column)),
+                TableAction::ArrowUp | TableAction::ArrowDown => {
                     exit = placements
                         .iter()
                         .find(|placement| placement.ordinal == table)
                         .map(|placement| {
-                            if direction == 3 {
+                            if direction == TableAction::ArrowUp {
                                 placement.characters.start.saturating_sub(1)
                             } else {
                                 placement.characters.end
@@ -1769,7 +1785,16 @@ impl Tables {
                         });
                     None
                 }
-                _ => {
+                TableAction::Left if column > 0 => Some((table, row, column - 1)),
+                TableAction::Right if column + 1 < columns => Some((table, row, column + 1)),
+                TableAction::Up if row > 0 => Some((table, row - 1, column)),
+                TableAction::Down if row + 1 < rows => Some((table, row + 1, column)),
+                TableAction::Left
+                | TableAction::Right
+                | TableAction::Up
+                | TableAction::Down
+                | TableAction::Follow => None,
+                TableAction::Previous => {
                     exit = Some(
                         placements
                             .iter()
@@ -1779,7 +1804,10 @@ impl Tables {
                     None
                 }
             };
-            checkpoint(ui.ctx(), id, &tab.document.text);
+            if destination.is_some() || exit.is_some() {
+                checkpoint(ui.ctx(), id, &tab.document.text);
+                self.selection = None;
+            }
             self.focus = destination;
             ui.ctx().request_repaint();
         }
@@ -2059,7 +2087,7 @@ mod tests {
         events = std::mem::take(&mut deferred);
         assert_eq!(
             take_action(&mut events, &mut deferred, (false, false)),
-            Some(TableAction::Down)
+            Some(TableAction::EnterDown)
         );
         assert_eq!(events, vec![egui::Event::Text("second".into())]);
         assert_eq!(
@@ -2094,6 +2122,51 @@ mod tests {
                 assert!(deferred.is_empty());
             }
         }
+    }
+
+    #[test]
+    fn command_hjkl_becomes_directional_table_movement() {
+        for (key_value, expected) in [
+            (Key::H, TableAction::Left),
+            (Key::J, TableAction::Down),
+            (Key::K, TableAction::Up),
+            (Key::L, TableAction::Right),
+        ] {
+            let mut events = vec![
+                key(key_value, egui::Modifiers::COMMAND),
+                egui::Event::Text("after".into()),
+            ];
+            let mut deferred = Vec::new();
+            assert_eq!(
+                take_action(&mut events, &mut deferred, (false, false)),
+                Some(expected)
+            );
+            assert!(events.is_empty());
+            assert_eq!(deferred, vec![egui::Event::Text("after".into())]);
+        }
+    }
+
+    #[test]
+    fn plain_hjkl_text_does_not_hide_a_following_table_action() {
+        let mut events = vec![
+            key(Key::H, egui::Modifiers::NONE),
+            egui::Event::Text("h".into()),
+            key(Key::Tab, egui::Modifiers::NONE),
+            egui::Event::Text("after".into()),
+        ];
+        let mut deferred = Vec::new();
+        assert_eq!(
+            take_action(&mut events, &mut deferred, (false, false)),
+            Some(TableAction::Next)
+        );
+        assert_eq!(
+            events,
+            vec![
+                key(Key::H, egui::Modifiers::NONE),
+                egui::Event::Text("h".into())
+            ]
+        );
+        assert_eq!(deferred, vec![egui::Event::Text("after".into())]);
     }
 
     #[test]
