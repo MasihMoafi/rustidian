@@ -45,6 +45,7 @@ pub(super) enum Page {
     Editor,
     Files,
     Hotkeys,
+    Home,
     Daily,
     Templates,
     Unique,
@@ -53,12 +54,13 @@ pub(super) enum Page {
 }
 
 impl Page {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 11] = [
         Self::Appearance,
         Self::Interface,
         Self::Editor,
         Self::Files,
         Self::Hotkeys,
+        Self::Home,
         Self::Daily,
         Self::Templates,
         Self::Unique,
@@ -73,6 +75,7 @@ impl Page {
             Self::Editor => "Editor",
             Self::Files => "Files and links",
             Self::Hotkeys => "Hotkeys",
+            Self::Home => "Home note",
             Self::Daily => "Daily notes",
             Self::Templates => "Templates",
             Self::Unique => "Unique note creator",
@@ -92,6 +95,7 @@ impl Page {
             }
             Self::Files => "files and links automatically update move folder trash default vault",
             Self::Hotkeys => "hotkeys keyboard shortcuts commands",
+            Self::Home => "home note start dashboard path",
             Self::Daily => "daily notes date format folder template new file location",
             Self::Templates => "templates date time format folder location",
             Self::Unique => "unique notes prefix format folder template new file location",
@@ -192,6 +196,7 @@ impl NotesApp {
             self.recovery_config.clone(),
             self.always_update_links,
             self.confirm_trash,
+            self.home_note.clone(),
         );
         let mut changed = false;
         ui.horizontal_top(|ui| {
@@ -244,7 +249,7 @@ impl NotesApp {
                                         ui.weak("Options");
                                         ui.add_space(crate::theme::space::XS);
                                     }
-                                    if page == Page::Daily {
+                                    if page == Page::Home {
                                         ui.add_space(crate::theme::space::M);
                                         ui.weak("Core plugins");
                                         ui.add_space(crate::theme::space::XS);
@@ -508,6 +513,16 @@ impl NotesApp {
                                     self.voice = before_voice;
                                 }
                             }
+                            Page::Home => {
+                                changed |= text(
+                                    ui,
+                                    "Home note",
+                                    "Existing Markdown note opened by the ribbon button, Ctrl+Alt+H and the command palette. Use a vault-relative path; .md is optional.",
+                                    "settings-home-note",
+                                    &mut self.home_note,
+                                    "Notes/Home",
+                                );
+                            }
                             Page::Daily => {
                                 changed |= text(
                                     ui,
@@ -697,6 +712,7 @@ impl NotesApp {
                     self.recovery_config,
                     self.always_update_links,
                     self.confirm_trash,
+                    self.home_note,
                 ) = before;
                 self.error = Some(format!("Settings weren’t saved: {error}"));
                 self.missing_fonts = theme::set_fonts(ctx, &self.fonts);
@@ -922,6 +938,7 @@ fn navigation_row(ui: &mut egui::Ui, page: Page, selected: bool) -> egui::Respon
         Page::Editor => Icon::Edit,
         Page::Files => Icon::Files,
         Page::Hotkeys => Icon::Commands,
+        Page::Home => Icon::Home,
         Page::Daily => Icon::DailyNote,
         Page::Templates => Icon::Templates,
         Page::Unique => Icon::NewNote,

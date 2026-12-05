@@ -62,7 +62,7 @@ def main():
     parser.add_argument("--default-vault", action="store_true", help="Test an extracted executable beside its sample vault, without a vault argument")
     parser.add_argument("--open-file", choices=["md", "txt", "rs", "py", "html", "json", "toml"], help="Check opening and saving an individual document")
     parser.add_argument("--scroll-document", type=Path, help="Read-only source copied into the private scrolling fixture")
-    parser.add_argument("--section", choices=["all", "html-media", "view-modes", "narrow-html", "html-import", "system-open", "system-theme", "graph", "graph-relationships", "graph-state", "graph-animation", "sidebar-boundary", "toolbar-fill", "middle-pan", "agent-terminal", "lifecycle", "quit", "idle-cpu", "emoji", "properties", "images", "tasks", "large-search", "folders", "folder-create", "watch-limit", "instance", "speed", "explorer", "explorer-multi", "reveal", "vault-switch", "vaults", "desktop-vault", "tab-state", "file-toolbar", "folding", "typography", "font-controls", "font-families", "visual-controls", "settings", "code", "tab-overflow", "tab-drag", "list-indent", "list-enter", "external-rename", "delimiter-pairs", "image-import", "note-dialogs", "syntax", "sidebar-keys", "tree-scroll", "context-menu", "keyboard-focus", "reading-code", "tables", "inline-styles", "table-edit", "table-links", "table-input", "table-resize", "table-edges", "table-select", "chrome-spacing", "find-navigation", "trash-options", "palettes", "callouts", "persian", "attachments", "bookmarks", "essential", "colors", "native-highlights", "page-preview", "quick-ranking", "quick-create", "navigation", "hover", "title", "scrolling", "diagrams", "math", "chrome", "note-aids", "note-creators", "tab-actions", "tab-restore", "tab-close-menu", "link-fragments", "block-completion", "note-embeds", "backlink-context", "file-copy", "folder-copy", "file-move", "drag-move", "explorer-order", "read-aloud", "dictation", "voice-account", "workspaces", "recovery", "palette-queued", "unicode-queued", "undo", "drawing"], default="all")
+    parser.add_argument("--section", choices=["all", "html-media", "view-modes", "narrow-html", "html-import", "system-open", "system-theme", "graph", "graph-relationships", "graph-state", "graph-animation", "sidebar-boundary", "toolbar-fill", "middle-pan", "agent-terminal", "lifecycle", "quit", "idle-cpu", "emoji", "properties", "images", "tasks", "large-search", "folders", "folder-create", "watch-limit", "instance", "speed", "explorer", "explorer-multi", "reveal", "vault-switch", "vaults", "desktop-vault", "tab-state", "file-toolbar", "folding", "typography", "font-controls", "font-families", "visual-controls", "home-note", "settings", "code", "tab-overflow", "tab-drag", "list-indent", "list-enter", "external-rename", "delimiter-pairs", "image-import", "note-dialogs", "syntax", "sidebar-keys", "tree-scroll", "context-menu", "keyboard-focus", "reading-code", "tables", "inline-styles", "table-edit", "table-links", "table-input", "table-resize", "table-edges", "table-select", "chrome-spacing", "find-navigation", "trash-options", "palettes", "callouts", "persian", "attachments", "bookmarks", "essential", "colors", "native-highlights", "page-preview", "quick-ranking", "quick-create", "navigation", "hover", "title", "scrolling", "diagrams", "math", "chrome", "note-aids", "note-creators", "tab-actions", "tab-restore", "tab-close-menu", "link-fragments", "block-completion", "note-embeds", "backlink-context", "file-copy", "folder-copy", "file-move", "drag-move", "explorer-order", "read-aloud", "dictation", "voice-account", "workspaces", "recovery", "palette-queued", "unicode-queued", "undo", "drawing"], default="all")
     parser.add_argument("--report-dir", type=Path, help="Retain this run in a separate evidence directory")
     parser._option_string_actions["--section"].choices += ["background-io", "quiet-warning", "html-standalone", "deletion-undo", "deletion-storage", "quiet-errors"]
     args = parser.parse_args()
@@ -4776,15 +4776,15 @@ int rename(const char *source, const char *destination) {
                 title_contains("Home")
                 assert note.read_text() == source
                 results.append("Ctrl+Enter and Ctrl+click followed table wiki links, including queued input; inline-code links remained literal")
-                # Masih (7 Nov): a plain click on a prod-dash day cell opens that day's page,
+                # Masih (7 Nov): a plain click on a planning-dashboard day cell opens that day's page,
                 # with its contents, not an empty page.
                 (fixture / "Journal").mkdir(exist_ok=True)
                 day = fixture / "Journal/2026-11-07.md"
-                day.write_text("---\ntype: daily\n---\n\n# Saturday\n\nRuthlessly prioritize.\n")
-                dash = fixture / "prod-dash.md"
-                dash.write_text("# Prod dash\n\n| Day | DW |\n| --- | --- |\n| [Sat · Nov 7](Journal/2026-11-07.md) |  |\n")
+                day.write_text("---\ntype: daily\n---\n\n# Saturday\n\nReview priorities.\n")
+                dash = fixture / "planning-dashboard.md"
+                dash.write_text("# Planning dashboard\n\n| Day | DW |\n| --- | --- |\n| [Sat · Nov 7](Journal/2026-11-07.md) |  |\n")
                 time.sleep(.6)
-                open_note("prod-dash", title="prod-dash")
+                open_note("planning-dashboard", title="planning-dashboard")
                 command("Live preview")
                 dash_source, day_source = dash.read_text(), day.read_text()
                 click_control("edit-table-cell:0:1:0", hold=.2)
@@ -4792,17 +4792,17 @@ int rename(const char *source, const char *destination) {
                 capture("native-table-day-link-held-0.2.png")
                 assert dash.read_text() == dash_source
                 assert day.read_text() == day_source
-                open_note("prod-dash", title="prod-dash")
+                open_note("planning-dashboard", title="planning-dashboard")
                 command("Live preview")
                 click_control("edit-table-cell:0:1:0")
                 pause()
                 capture("native-table-day-link.png")
                 title_contains("2026-11-07")
-                assert dash.read_text().startswith("# Prod dash"), dash.read_text()
-                assert day.read_text().endswith("Ruthlessly prioritize.\n"), day.read_text()
-                results.append("A plain click on a prod-dash day cell opened that day's page")
+                assert dash.read_text().startswith("# Planning dashboard"), dash.read_text()
+                assert day.read_text().endswith("Review priorities.\n"), day.read_text()
+                results.append("A plain click on a planning-dashboard day cell opened that day's page")
 
-                open_note("prod-dash", title="prod-dash")
+                open_note("planning-dashboard", title="planning-dashboard")
                 command("Live preview")
                 click_control("edit-table-cell:0:1:0", hold=1.1)
                 title_contains("2026-11-07")
@@ -4811,7 +4811,7 @@ int rename(const char *source, const char *destination) {
                 assert day.read_text() == day_source
                 results.append("Held clicks, including one longer than egui's click timeout, opened the linked day without changing either note")
 
-                open_note("prod-dash", title="prod-dash")
+                open_note("planning-dashboard", title="planning-dashboard")
                 command("Live preview")
                 first = control_bounds("edit-table-cell:0:1:0")
                 second = control_bounds("edit-table-cell:0:1:1")
@@ -4823,7 +4823,7 @@ int rename(const char *source, const char *destination) {
                     time.sleep(.05)
                 xdo("mouseup", "1"); pause()
                 time.sleep(.35)
-                title_contains("prod-dash")
+                title_contains("planning-dashboard")
                 assert control_bounds("edit-table-selection:0"), "Dragging from a link must select cells"
                 capture("native-table-day-link-drag.png")
                 assert dash.read_text() == dash_source
@@ -4834,17 +4834,17 @@ int rename(const char *source, const char *destination) {
                 for destination in (end, start):
                     xdo("mousemove", "--sync", *map(str, destination)); time.sleep(.15)
                 xdo("mouseup", "1"); pause(); time.sleep(.35)
-                title_contains("prod-dash")
+                title_contains("planning-dashboard")
                 assert control_bounds("edit-table-selection:0"), "Dragging out and back must remain a selection"
                 assert dash.read_text() == dash_source
                 results.append("Dragging out of a sole-link cell and back did not open its link")
 
-                open_note("prod-dash", title="prod-dash")
+                open_note("planning-dashboard", title="planning-dashboard")
                 command("Live preview")
                 first = control_bounds("edit-table-cell:0:1:0")
                 xdo("mousemove", "--sync", str(round((first[0] + first[2]) / 2)), str(round((first[1] + first[3]) / 2)), "click", "--repeat", "2", "--delay", "100", "1")
                 pause(); time.sleep(.35)
-                title_contains("prod-dash")
+                title_contains("planning-dashboard")
                 key("ctrl+a")
                 type_text("Edited link")
                 key("ctrl+s")
@@ -10946,6 +10946,62 @@ int rename(const char *source, const char *destination) {
                 assert {path.relative_to(fixture) for path in fixture.rglob("*") if path.is_file()} == set(originals)
                 results.append("Returning to System resumes live following; real restarts preserve System and explicit Light independently of OS color, retain the palette, and preserve every original fixture file byte")
 
+            def home_note_checks():
+                nonlocal app, window
+                close_tabs()
+                dashboard = fixture / "Notes/Home dashboard.md"
+                original = "# Home dashboard\n\nOpen projects.\n"
+                dashboard.write_text(original)
+                command("Refresh vault")
+                open_note("First steps", title="First steps")
+                key("ctrl+alt+h")
+                title_contains("First steps")
+                control_bounds("tab-full:Notes/First steps.md")
+                assert control_bounds("error-notice") is not None
+                capture("native-home-note-empty.png")
+                assert dashboard.read_text() == original
+                results.append("The empty default left the current note open, showed a small setup error and created or opened no assumed home file")
+
+                command("Open settings")
+                click_control("settings-page:Home note")
+                capture("native-home-note-settings.png")
+                click_control("settings-home-note")
+                type_text("Notes/Home dashboard")
+                key("Escape")
+                states = list((base / "state/rustidian").glob("*.json"))
+                assert len(states) == 1, states
+                state_path = states[0]
+                assert json.loads(state_path.read_text())["home_note"] == "Notes/Home dashboard"
+                results.append("The Home note settings page saved a vault-relative Markdown path without its extension")
+
+                open_note("First steps", title="First steps")
+                key("ctrl+alt+h")
+                title_contains("Home dashboard")
+                control_bounds("tab-full:Notes/Home dashboard.md")
+                results.append("Ctrl+Alt+H opened the configured Markdown note")
+
+                open_note("First steps", title="First steps")
+                command("Home note: Open home note")
+                title_contains("Home dashboard")
+                results.append("The command palette entry opened the configured home note")
+
+                open_note("First steps", title="First steps")
+                click_control("ribbon-home-note")
+                title_contains("Home dashboard")
+                capture("native-home-note-open.png")
+                assert dashboard.read_text() == original
+                results.append("The left-ribbon home button opened the same note without changing its bytes")
+
+                confirm_quit(); app.wait(timeout=5)
+                app = launch_app(launch_command); window = ready_window()
+                open_note("First steps", title="First steps")
+                key("ctrl+alt+h")
+                title_contains("Home dashboard")
+                assert json.loads(state_path.read_text())["home_note"] == "Notes/Home dashboard"
+                assert dashboard.read_text() == original
+                capture("native-home-note-restored.png")
+                results.append("A real restart kept the per-vault home note setting and hotkey behavior")
+
             def settings_checks():
                 nonlocal app, window
                 note=fixture/"Notes/Settings controls.md"
@@ -15270,6 +15326,11 @@ int rename(const char *source, const char *destination) {
                 (reports/"gui-results.json").write_text(json.dumps({"status":"passed","checks":results},indent=2)+"\n")
                 print(json.dumps({"status":"passed","checks":len(results),"section":"undo"}))
                 return
+            if args.section == "home-note":
+                home_note_checks()
+                (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
+                print(json.dumps({"status":"passed","checks":len(results),"section":"home-note"}))
+                return
             if args.section == "settings":
                 settings_checks()
                 (reports/"gui-results.json").write_text(json.dumps({"status":"passed","checks":results},indent=2)+"\n")
@@ -15699,6 +15760,7 @@ int rename(const char *source, const char *destination) {
                 list_indent_checks,
                 external_rename_checks,
                 image_import_checks, delimiter_pair_checks,
+                home_note_checks,
                 settings_checks,
                 font_controls_checks,
                 font_family_checks,

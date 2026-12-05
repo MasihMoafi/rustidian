@@ -5,7 +5,7 @@ Rustidian implements selected Obsidian-style workflows in native Rust. Full pari
 | Area | Current coverage |
 | --- | --- |
 | Editing | Markdown Source/Live/Reading, syntax-highlighted text, autosave, Undo/Redo, folding, find/replace |
-| Notes | Vault folders, links/backlinks, tags, properties, bookmarks, daily notes, templates, recovery |
+| Notes | Vault folders, links/backlinks, tags, properties, bookmarks, a configurable home note, daily notes, templates, recovery |
 | Search | Quick search and `query` code blocks rendered as clickable matching-note lists in Reading view; embedded query rendering in Live Preview remains missing |
 | Tables | Cell editing, row/column operations, edge append buttons, bounded resizing and layout Undo |
 | Graph | Global/local views, filters, groups/colors, node dragging, camera/preferences persistence |

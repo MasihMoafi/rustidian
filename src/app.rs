@@ -247,6 +247,7 @@ pub struct NotesApp {
     reveal_result: Option<Receiver<Result<(), String>>>,
     html_browser: standalone_html::Browser,
     pub(crate) note_aids: rustidian::note_aids::Config,
+    pub(crate) home_note: String,
     template_source: Option<(u64, String)>,
     template_choices: Result<rustidian::search::FileMatcher, String>,
     workspace_manager: crate::workspace_ui::Manager,
@@ -381,6 +382,7 @@ impl NotesApp {
             reveal_result: None,
             html_browser: Default::default(),
             note_aids: Default::default(),
+            home_note: String::new(),
             template_source: None,
             template_choices: Err(String::new()),
             workspace_manager: Default::default(),
@@ -911,6 +913,7 @@ impl NotesApp {
                             });
                         self.editor_preferences = Default::default();
                         self.autosave_enabled = true;
+                        self.home_note.clear();
                         ctx.set_zoom_factor(1.0);
                         self.show_bookmarks = false;
                         self.sort_descending = false;
@@ -1434,8 +1437,8 @@ impl NotesApp {
             .is_some_and(|vault| vault.resolve_destination(from, target).is_none())
             && let Some(date) = self.note_aids.linked_daily_date(from, target)
         {
-            // A day in prod-dash links to a note not written yet: create it from
-            // the daily template for that day, not as an empty note.
+            // A dashboard link to a day not written yet creates it from the
+            // daily template for that day, not as an empty note.
             self.open_created_note(move |config, vault, now| {
                 let at = date
                     .and_time(now.time())
@@ -2072,6 +2075,11 @@ impl NotesApp {
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Comma)) {
                 self.ask(Dialog::Settings);
             }
+            if ctx.input_mut(|i| {
+                i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::ALT, Key::H)
+            }) {
+                self.open_home();
+            }
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Semicolon)) {
                 self.ask(Dialog::AddProperty);
             }
@@ -2203,6 +2211,11 @@ impl NotesApp {
                 }
                 if icon_button(ui, Icon::DailyNote, "Open today's daily note").clicked() {
                     self.open_daily();
+                }
+                let home = icon_button(ui, Icon::Home, "Open home note · Ctrl+Alt+H");
+                crate::ui_probe::record(ui.ctx(), "ribbon-home-note", home.rect);
+                if home.clicked() {
+                    self.open_home();
                 }
                 if theme::icon_toggle(
                     ui,
@@ -6601,6 +6614,7 @@ impl NotesApp {
                 }
             }
             "Daily notes: Open today's daily note" => self.open_daily(),
+            rustidian::commands::OPEN_HOME => self.open_home(),
             "Unique note creator: Create new unique note" => {
                 self.open_created_note(rustidian::note_aids::Config::create_unique);
             }
@@ -6872,6 +6886,33 @@ impl NotesApp {
             self.editor.focus = false;
             self.title.begin_edit(&path, &title);
         }
+    }
+
+    fn open_home(&mut self) {
+        let configured = match rustidian::home_note::configured_path(&self.home_note) {
+            Ok(configured) => configured,
+            Err(error) => {
+                self.error = Some(error);
+                return;
+            }
+        };
+        let Some(path) = configured else {
+            self.error = Some("Set a home note in Settings → Home note first.".into());
+            return;
+        };
+        let Some(vault) = &self.vault else {
+            self.error = Some("Open a vault first.".into());
+            return;
+        };
+        if !vault.root.join(&path).is_file() {
+            self.error = Some(format!(
+                "Home note not found: {}",
+                rustidian::paths::display_path(&path)
+            ));
+            return;
+        }
+        self.error = None;
+        self.open_note(&path);
     }
 
     fn open_daily(&mut self) {

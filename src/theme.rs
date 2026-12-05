@@ -550,6 +550,7 @@ pub enum Icon {
     Graph,
     Bookmark,
     DailyNote,
+    Home,
     Templates,
     Recovery,
     NewNote,
@@ -605,12 +606,13 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Self; 57] = [
+    pub const ALL: [Self; 58] = [
         Self::Files,
         Self::Search,
         Self::Graph,
         Self::Bookmark,
         Self::DailyNote,
+        Self::Home,
         Self::Templates,
         Self::Recovery,
         Self::NewNote,
@@ -698,6 +700,10 @@ impl Icon {
             Self::DailyNote => (
                 "bytes://icons/daily-note.svg",
                 include_bytes!("../assets/icons/daily-note.svg"),
+            ),
+            Self::Home => (
+                "bytes://icons/home.svg",
+                include_bytes!("../assets/icons/home.svg"),
             ),
             Self::Templates => (
                 "bytes://icons/templates.svg",

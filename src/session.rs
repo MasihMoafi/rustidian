@@ -48,6 +48,8 @@ struct Session {
     autosave_enabled: bool,
     #[serde(default)]
     note_aids: Option<rustidian::note_aids::Config>,
+    #[serde(default)]
+    home_note: String,
     #[serde(default = "default_sidebars")]
     sidebar_widths: [f32; 2],
     #[serde(default)]
@@ -180,6 +182,7 @@ impl NotesApp {
         if let Some(config) = session.note_aids {
             self.note_aids = config;
         }
+        self.home_note = session.home_note;
         if let Some(config) = session.recovery_config
             && config.validate().is_ok()
         {
@@ -260,6 +263,7 @@ impl NotesApp {
             editor_preferences: Some(self.editor_preferences.clone()),
             autosave_enabled: self.autosave_enabled,
             note_aids: Some(self.note_aids.clone()),
+            home_note: self.home_note.clone(),
             sidebar_widths: self.sidebar_widths,
             recovery_config: Some(self.recovery_config.clone()),
             always_update_links: Some(self.always_update_links),
@@ -370,6 +374,7 @@ mod tests {
         assert!(state.bookmarks.items.is_empty());
         assert!(!state.bookmarks_open);
         assert!(state.note_aids.is_none());
+        assert!(state.home_note.is_empty());
         assert!(state.graph.is_none());
         assert_eq!(state.document_font_size, None);
         assert!(state.pinned.is_empty());

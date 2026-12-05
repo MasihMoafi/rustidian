@@ -12,6 +12,7 @@ pub mod frecency;
 pub mod graph;
 pub mod graph_layout;
 pub mod highlight;
+pub mod home_note;
 pub mod html_import;
 pub mod html_layout;
 pub mod inline_style;

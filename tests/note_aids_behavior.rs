@@ -432,7 +432,7 @@ fn a_link_to_a_missing_day_in_the_daily_folder_names_that_day() {
     config.daily.folder = "Journal".into();
     config.daily.format = "YYYY-MM-DD".into();
     let day = chrono::NaiveDate::from_ymd_opt(2026, 11, 14);
-    let dash = Path::new("prod-dash.md");
+    let dash = Path::new("planning-dashboard.md");
     assert_eq!(config.linked_daily_date(dash, "Journal/2026-11-14.md"), day);
     assert_eq!(config.linked_daily_date(dash, "2026-11-14"), day);
     assert_eq!(
@@ -461,7 +461,7 @@ fn today_in_another_vault_uses_that_vaults_folder_and_template() {
     .unwrap();
     fs::write(
         main.path().join("Templates/Daily.md"),
-        "# {{title}}\n\nRuthlessly prioritize.\n",
+        "# {{title}}\n\nReview priorities.\n",
     )
     .unwrap();
     let other = tempfile::tempdir().unwrap();
@@ -472,7 +472,7 @@ fn today_in_another_vault_uses_that_vaults_folder_and_template() {
     assert_eq!(file, main.path().join("Journal/2026-10-21.md"));
     assert_eq!(
         fs::read_to_string(&file).unwrap(),
-        "# 2026-10-21\n\nRuthlessly prioritize.\n"
+        "# 2026-10-21\n\nReview priorities.\n"
     );
     fs::write(&file, "my plan\n").unwrap();
     assert_eq!(Config::daily_in(main.path(), clock()).unwrap(), file);

@@ -92,7 +92,7 @@ https://github.com/user-attachments/assets/f63fccee-77ce-4d7c-96f2-584041b21f45
 <td width="33%" valign="top"><b>🔗 Follow your ideas</b><br>Wiki links, backlinks, tags, aliases, properties, bookmarks and vault-wide search.</td>
 </tr>
 <tr>
-<td valign="top"><b>📅 Return to your rhythm</b><br>Daily notes, templates, pinned tabs, named workspaces and tab restoration.</td>
+<td valign="top"><b>📅 Return to your rhythm</b><br>Daily notes, a configurable home note, templates, pinned tabs, named workspaces and tab restoration.</td>
 <td valign="top"><b>🤖 Work beside an agent</b><br>The Agent tab (Ctrl+Shift+A) runs Codex, Claude Code or Elpis in your vault folder.</td>
 <td valign="top"><b>🛡️ Keep control of your files</b><br>Plain Markdown, atomic saves, external-change protection, recovery snapshots and a recoverable Trash.</td>
 </tr>
@@ -139,6 +139,7 @@ The first launch opens a writable demo vault. To use your own notes, try a copy 
 | Ctrl+Shift+O | Open an existing file |
 | Ctrl+Alt+O | Open an existing folder as a vault |
 | Ctrl+N | New note |
+| Ctrl+Alt+H | Open the configured home note |
 | Ctrl+E | Switch reading/editing |
 | Ctrl+Shift+F | Search the vault |
 | Ctrl+S | Save |
