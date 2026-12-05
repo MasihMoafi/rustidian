@@ -84,7 +84,7 @@ impl Default for ExcalidrawViewState {
             fill: 0,
             width: 2.0,
             stroke_style: 0,
-            curve: false,
+            curve: true,
             pan: Vec2::ZERO,
             zoom: 1.0,
             selected: Vec::new(),
@@ -712,6 +712,7 @@ fn duplicate_dragged_selection(
     drag: &mut Drag,
     selected_ids: &mut Vec<String>,
     at: Pos2,
+    shift_locked: bool,
 ) {
     let copy_ids = duplication_ids(elements, selected_ids);
     let mut copies: Vec<Value> = drag
@@ -724,7 +725,7 @@ fn duplicate_dragged_selection(
         return;
     }
     *selected_ids = remap_copied_elements(&mut copies);
-    let movement = at - drag.move_origin;
+    let movement = axis_locked(at - drag.move_origin, shift_locked);
     for element in &mut copies {
         element["x"] = json!(number(element, "x") + movement.x);
         element["y"] = json!(number(element, "y") + movement.y);
@@ -993,16 +994,13 @@ fn remap_copied_elements(copies: &mut [Value]) -> Vec<String> {
         }
         for key in ["startBinding", "endBinding"] {
             if element[key].is_object() {
-                let binding = element[key].clone();
-                element[key] = binding["elementId"]
-                    .as_str()
-                    .and_then(|old| ids.get(old))
-                    .map(|id| {
-                        let mut binding = binding.clone();
-                        binding["elementId"] = json!(id);
-                        binding
-                    })
-                    .unwrap_or(Value::Null);
+                let mut binding = element[key].clone();
+                if let Some(id) = binding["elementId"].as_str().and_then(|old| ids.get(old)) {
+                    binding["elementId"] = json!(id);
+                    element[key] = binding;
+                } else {
+                    element[key] = Value::Null;
+                }
             }
         }
         element["seed"] = json!(fastrand::u32(..));
@@ -2544,7 +2542,8 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
                 changed = true;
             }
         }
-        if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::D)) {
+        if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::D)) && state.drag.is_none()
+        {
             let before = elements.clone();
             let copy_ids = duplication_ids(&elements, &state.selected);
             let mut copies: Vec<Value> = elements
@@ -2770,7 +2769,13 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
                     && (index.is_some()
                         || drag.selection_bounds.is_some_and(|r| r.contains(start)));
                 if moving_selection && copy_drag_modifiers && !drag.copied {
-                    duplicate_dragged_selection(&mut elements, drag, &mut state.selected, current);
+                    duplicate_dragged_selection(
+                        &mut elements,
+                        drag,
+                        &mut state.selected,
+                        current,
+                        shift_locked,
+                    );
                 }
                 if state.tool == Tool::Eraser {
                     let hit_ids: Vec<String> = elements
@@ -2872,7 +2877,7 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
                     let mut e = new_element(kind, origin, style_stroke, style_width);
                     let fill = (state.fill > 0).then(|| colors[state.fill - 1]);
                     style_new_element(&mut e, style_width, style_stroke_style, style_stroke, fill);
-                    if linear {
+                    if matches!(state.tool, Tool::Arrow | Tool::Line) {
                         set_linear_curve(&mut e, style_curve);
                     }
                     e["width"] = json!(if linear {
