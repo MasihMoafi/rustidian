@@ -167,11 +167,10 @@ fn perfect_drawing_point(kind: &str, start: Pos2, current: Pos2, locked: bool) -
             (height.abs().atan2(width.abs()) / SHIFT_LOCKING_ANGLE).round() * SHIFT_LOCKING_ANGLE;
         if locked_angle.abs() < f32::EPSILON {
             height = 0.0;
+        } else if (locked_angle - std::f32::consts::FRAC_PI_2).abs() < 0.001 {
+            width = 0.0;
         } else {
             height = width.abs() * locked_angle.tan() * height.signum();
-        }
-        if (locked_angle - std::f32::consts::FRAC_PI_2).abs() < 0.001 {
-            width = 0.0;
         }
     }
     egui::pos2(start.x + width, start.y + height)
