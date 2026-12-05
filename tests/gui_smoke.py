@@ -12404,6 +12404,9 @@ int rename(const char *source, const char *destination) {
                                 xdo("keyup", modifier)
                             pressed = False
 
+                    if press_step < 0:
+                        press_modifiers()
+                        time.sleep(.05)
                     xdo("mousemove", "--sync", str(x1), str(y1), "mousedown", "1")
                     try:
                         if press_step == 0:
@@ -12414,8 +12417,9 @@ int rename(const char *source, const char *destination) {
                             if step == release_step:
                                 release_modifiers()
                             xdo("mousemove", "--sync", str(round(x1 + (x2-x1)*step/8)), str(round(y1 + (y2-y1)*step/8)))
-                            time.sleep(.025)
+                            time.sleep(.1)
                     finally:
+                        time.sleep(.12)
                         xdo("mouseup", "1")
                         release_modifiers()
                     pause()
@@ -12492,14 +12496,14 @@ int rename(const char *source, const char *destination) {
                         ("rectangle did not reach the Shift-constrained position", x_offset, y_offset, payload(path).get("elements", [])),
                     )
 
-                modified_drag(canvas_point(520, 332), canvas_point(600, 392), ("shift",))
+                modified_drag(canvas_point(520, 332), canvas_point(600, 392), ("Shift_L",), press_step=-1)
                 assert_rectangle_at(80, 0)
                 click_control("drawing-undo")
                 wait_for(
                     lambda: (lambda d: d if abs(d["elements"][0]["x"] - rectangle_x) < .01 and abs(d["elements"][0]["y"] - rectangle_y) < .01 else None)(payload(path)),
                     "drawing Undo did not restore the horizontally moved rectangle",
                 )
-                modified_drag(canvas_point(520, 332), canvas_point(560, 430), ("shift",))
+                modified_drag(canvas_point(520, 332), canvas_point(560, 430), ("Shift_L",), press_step=-1)
                 assert_rectangle_at(0, 98)
                 click_control("drawing-undo")
                 wait_for(
@@ -12637,8 +12641,8 @@ int rename(const char *source, const char *destination) {
 
                 click_control("drawing-tool:arrow")
                 click_point(*canvas_point(520, 332))
-                click_point(*canvas_point(640, 420))
-                double_click_point(*canvas_point(760, 520))
+                click_point(*canvas_point(520, 470))
+                double_click_point(*canvas_point(790, 620))
                 data = wait_elements(path, 6)
                 arrow = data["elements"][-1]
                 assert arrow["type"] == "arrow" and len(arrow.get("points") or []) == 3, arrow
@@ -12651,7 +12655,7 @@ int rename(const char *source, const char *destination) {
                 )
                 click_control("drawing-line-shape:curve")
                 data = wait_for(
-                    lambda: (lambda d: d if d["elements"][-1].get("roundness", {}).get("type") == 2 else None)(payload(path)),
+                    lambda: (lambda d: d if (d["elements"][-1].get("roundness") or {}).get("type") == 2 else None)(payload(path)),
                     "the Curve control did not restore the selected arrow's Excalidraw roundness",
                 )
                 arrow = data["elements"][-1]

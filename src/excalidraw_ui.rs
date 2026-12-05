@@ -298,6 +298,7 @@ fn hit(element: &Value, p: Pos2, zoom: f32) -> bool {
                     ),
                 ]
             });
+        let points = linear_render_points(&points, element);
         return points.windows(2).any(|pair| {
             let d = pair[1] - pair[0];
             let t = if d.length_sq() > 0.0 {
@@ -3370,6 +3371,15 @@ mod tests {
         assert!(hit(&line, egui::pos2(50.0, 53.0), 1.0));
         assert!(!hit(&line, egui::pos2(10.0, 90.0), 1.0));
         assert!(!hit(&line, egui::pos2(50.0, 57.0), 2.0));
+    }
+
+    #[test]
+    fn curved_line_hit_testing_uses_the_rendered_curve() {
+        let points = [[0, 0], [200, 0], [200, 200]];
+        let sharp = json!({"type":"line", "x":0, "y":0, "width":200, "height":200, "points":points, "roundness":null});
+        let curved = json!({"type":"line", "x":0, "y":0, "width":200, "height":200, "points":points, "roundness":{"type":2}});
+        assert!(!hit(&sharp, egui::pos2(100.0, -12.5), 1.0));
+        assert!(hit(&curved, egui::pos2(100.0, -12.5), 1.0));
     }
 
     #[test]
