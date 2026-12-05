@@ -4752,6 +4752,51 @@ int rename(const char *source, const char *destination) {
                 assert arrows.read_text() == expected_arrows, repr(arrows.read_text())
                 results.append("Up and Down moved vertically between table cells in Live preview without disturbing surrounding Markdown")
 
+                keys_note = fixture / "Notes/Table keys.md"
+                key_source = "# Table keys\n\n| A | B | C |\n| --- | --- | --- |\n| one | two | three |\n| four | five | six |\n| seven | eight | nine |\n\nAfter\n"
+                keys_note.write_text(key_source)
+                time.sleep(.6)
+                open_note("Table keys")
+                command("Live preview")
+                click_control("edit-table-cell:0:2:1")
+                queued_steps(
+                    ("key", "ctrl+k"), ("text", "UP"),
+                    ("key", "ctrl+j"), ("text", "DOWN"),
+                    ("key", "ctrl+h"), ("text", "LEFT"),
+                    ("key", "ctrl+l"), ("text", "CENTER"),
+                    ("key", "ctrl+s"),
+                )
+                time.sleep(.5)
+                expected_keys = key_source.replace("two", "UP").replace("four", "LEFT").replace("five", "CENTER")
+                assert keys_note.read_text() == expected_keys, repr(keys_note.read_text())
+
+                for _ in range(3):
+                    key("ctrl+h")
+                type_text("EDGE")
+                key("ctrl+s")
+                expected_keys = expected_keys.replace("LEFT", "EDGE")
+                assert keys_note.read_text() == expected_keys, repr(keys_note.read_text())
+                for _ in range(4):
+                    key("ctrl+l")
+                type_text("RIGHT")
+                key("ctrl+s")
+                expected_keys = expected_keys.replace("six", "RIGHT")
+                assert keys_note.read_text() == expected_keys, repr(keys_note.read_text())
+                for _ in range(3):
+                    key("ctrl+k")
+                type_text("HEAD")
+                key("ctrl+s")
+                expected_keys = expected_keys.replace("| C |", "| HEAD |", 1)
+                assert keys_note.read_text() == expected_keys, repr(keys_note.read_text())
+                for _ in range(5):
+                    key("ctrl+j")
+                type_text("FOOT")
+                key("ctrl+s")
+                expected_keys = expected_keys.replace("nine", "FOOT")
+                assert keys_note.read_text() == expected_keys, repr(keys_note.read_text())
+                capture("native-table-keys.png")
+                results.append("Ctrl+H/J/K/L moved left/down/up/right through Live table cells, carried queued typing to each destination, preserved exact Markdown and stopped at the table edges")
+
             def table_link_checks():
                 source = "# Table links\n\n| Destination | Literal |\n| --- | --- |\n| [[Home]] | `[[Never open]]` |\n"
                 note = fixture / "Notes/Table links.md"

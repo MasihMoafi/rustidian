@@ -140,6 +140,7 @@ The first launch opens a writable demo vault. To use your own notes, try a copy 
 | Ctrl+Alt+O | Open an existing folder as a vault |
 | Ctrl+N | New note |
 | Ctrl+E | Switch reading/editing |
+| Ctrl+H / Ctrl+J / Ctrl+K / Ctrl+L | Move left, down, up or right between table cells |
 | Ctrl+Shift+F | Search the vault |
 | Ctrl+S | Save |
 

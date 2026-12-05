@@ -478,6 +478,11 @@ impl NotesApp {
                             }
                             Page::Hotkeys => {
                                 let before_voice = self.voice.clone();
+                                row(ui, "Move within a table", "", |ui| {
+                                    ui.weak("Ctrl+H/J/K/L");
+                                    false
+                                });
+                                ui.separator();
                                 for command in rustidian::commands::ranked("", Scope::Editor) {
                                     if command.name == "Read aloud: toggle floating button" {
                                         voice_shortcut_text(
