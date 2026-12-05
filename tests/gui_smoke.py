@@ -12386,6 +12386,44 @@ int rename(const char *source, const char *destination) {
                         xdo("mouseup", "1")
                     pause()
 
+                def modified_drag(start, end, modifiers, press_step=0, release_step=None):
+                    x1, y1 = start; x2, y2 = end
+                    pressed = False
+
+                    def press_modifiers():
+                        nonlocal pressed
+                        if not pressed:
+                            for modifier in modifiers:
+                                xdo("keydown", modifier)
+                            pressed = True
+
+                    def release_modifiers():
+                        nonlocal pressed
+                        if pressed:
+                            for modifier in reversed(modifiers):
+                                xdo("keyup", modifier)
+                            pressed = False
+
+                    if press_step < 0:
+                        press_modifiers()
+                        time.sleep(.05)
+                    xdo("mousemove", "--sync", str(x1), str(y1), "mousedown", "1")
+                    try:
+                        if press_step == 0:
+                            press_modifiers()
+                        for step in range(1, 9):
+                            if step == press_step:
+                                press_modifiers()
+                            if step == release_step:
+                                release_modifiers()
+                            xdo("mousemove", "--sync", str(round(x1 + (x2-x1)*step/8)), str(round(y1 + (y2-y1)*step/8)))
+                            time.sleep(.1)
+                    finally:
+                        time.sleep(.12)
+                        xdo("mouseup", "1")
+                        release_modifiers()
+                    pause()
+
                 def paste_test_image():
                     import io
                     picture = Image.new("RGBA", (32, 32), (15, 118, 110, 255))
@@ -12426,6 +12464,53 @@ int rename(const char *source, const char *destination) {
                 data = wait_elements(path, 1)
                 rectangle = data["elements"][0]
                 assert rectangle["type"] == "rectangle" and rectangle["width"] >= 150 and rectangle["height"] >= 100, rectangle
+                rectangle_id = rectangle["id"]
+                rectangle_x = rectangle["x"]
+                rectangle_y = rectangle["y"]
+
+                def assert_copy_drag():
+                    data = wait_elements(path, 2)
+                    rectangles = [e for e in data["elements"] if e.get("type") == "rectangle"]
+                    assert len(rectangles) == 2, rectangles
+                    original = next(e for e in rectangles if e.get("id") == rectangle_id)
+                    copied = next(e for e in rectangles if e.get("id") != rectangle_id)
+                    assert abs(original["x"] - rectangle_x) < .01 and abs(original["y"] - rectangle_y) < .01, original
+                    assert abs(copied["x"] - rectangle_x - 80) < 4 and abs(copied["y"] - rectangle_y - 60) < 4, copied
+                    return data
+
+                modified_drag(canvas_point(520, 332), canvas_point(600, 392), ("ctrl", "alt"))
+                assert_copy_drag()
+                click_control("drawing-undo")
+                data = wait_elements(path, 1)
+                assert data["elements"][0]["id"] == rectangle_id
+                modified_drag(canvas_point(520, 332), canvas_point(600, 392), ("ctrl", "alt"), press_step=4, release_step=7)
+                assert_copy_drag()
+                click_control("drawing-undo")
+                data = wait_elements(path, 1)
+                assert data["elements"][0]["id"] == rectangle_id
+                results.append("Ctrl+Alt-drag copied a drawing item whether the modifiers were held before or pressed during the drag, remained copied after they were released before drop, and Undo removed only the copy")
+
+                def assert_rectangle_at(x_offset, y_offset):
+                    return wait_for(
+                        lambda: (lambda d: d if abs(d["elements"][0]["x"] - rectangle_x - x_offset) < 4 and abs(d["elements"][0]["y"] - rectangle_y - y_offset) < 4 else None)(payload(path)),
+                        ("rectangle did not reach the Shift-constrained position", x_offset, y_offset, payload(path).get("elements", [])),
+                    )
+
+                modified_drag(canvas_point(520, 332), canvas_point(600, 392), ("Shift_L",), press_step=-1)
+                assert_rectangle_at(80, 0)
+                click_control("drawing-undo")
+                wait_for(
+                    lambda: (lambda d: d if abs(d["elements"][0]["x"] - rectangle_x) < .01 and abs(d["elements"][0]["y"] - rectangle_y) < .01 else None)(payload(path)),
+                    "drawing Undo did not restore the horizontally moved rectangle",
+                )
+                modified_drag(canvas_point(520, 332), canvas_point(560, 430), ("Shift_L",), press_step=-1)
+                assert_rectangle_at(0, 98)
+                click_control("drawing-undo")
+                wait_for(
+                    lambda: (lambda d: d if abs(d["elements"][0]["x"] - rectangle_x) < .01 and abs(d["elements"][0]["y"] - rectangle_y) < .01 else None)(payload(path)),
+                    "drawing Undo did not restore the vertically moved rectangle",
+                )
+                results.append("Shift-drag locked drawing movement to the dominant horizontal or vertical axis")
 
                 click_control("drawing-fill:4")
                 click_control("drawing-stroke-style:dashed")
@@ -12495,6 +12580,32 @@ int rename(const char *source, const char *destination) {
                     lambda: (lambda d: d if len(d.get("elements", [])) == 4 and all(e.get("groupIds") for e in d["elements"]) else None)(payload(path)),
                     "drawing Redo did not restore the grouped elements",
                 )
+                rectangle = next(e for e in payload(path)["elements"] if e.get("id") == rectangle_id)
+                center_x = rectangle["x"] + rectangle["width"] / 2
+                center_y = rectangle["y"] + rectangle["height"] / 2
+                angle = rectangle.get("angle", 0)
+                import math
+                hit_x = center_x - rectangle["width"] * .32 * math.cos(angle) + rectangle["height"] * .25 * math.sin(angle)
+                hit_y = center_y - rectangle["width"] * .32 * math.sin(angle) - rectangle["height"] * .25 * math.cos(angle)
+                original_group = rectangle["groupIds"][-1]
+                modified_drag(canvas_point(hit_x, hit_y), canvas_point(hit_x + 70, hit_y + 50), ("ctrl", "alt"))
+                data = wait_elements(path, 8)
+                assert sum(e.get("type") == "rectangle" for e in data["elements"]) == 2
+                assert sum(e.get("type") == "image" for e in data["elements"]) == 4
+                copied_group_members = [e for e in data["elements"] if e.get("groupIds") and e["groupIds"][-1] != original_group]
+                assert len(copied_group_members) == 4 and len({e["groupIds"][-1] for e in copied_group_members}) == 1, copied_group_members
+                click_control("drawing-undo")
+                data = wait_elements(path, 4)
+                results.append("Ctrl+Alt-drag copied a grouped multi-element selection with one remapped Excalidraw group id")
+
+                drawing_chord(("ctrl",), "a")
+                drawing_chord(("ctrl", "shift"), "g")
+                wait_for(
+                    lambda: (lambda d: d if all(not e.get("groupIds") for e in d.get("elements", [])) else None)(payload(path)),
+                    "the grouped copy check could not ungroup the original drawing elements",
+                )
+                click_point(*canvas_point(820, 650))
+
                 rectangle_id = data["elements"][0]["id"]
                 double_click_point(*canvas_point(520, 332))
                 type_text("P64 cannot pay\ninside the shape")
@@ -12506,16 +12617,51 @@ int rename(const char *source, const char *destination) {
                 assert bound_text.get("textAlign") == "center" and bound_text.get("verticalAlign") == "middle"
                 assert any(item.get("id") == bound_text["id"] and item.get("type") == "text" for item in data["elements"][0].get("boundElements") or [])
 
+                rectangle = next(e for e in data["elements"] if e.get("id") == rectangle_id)
+                center_x = rectangle["x"] + rectangle["width"] / 2
+                center_y = rectangle["y"] + rectangle["height"] / 2
+                angle = rectangle.get("angle", 0)
+                hit_x = center_x - rectangle["width"] * .32 * math.cos(angle) + rectangle["height"] * .25 * math.sin(angle)
+                hit_y = center_y - rectangle["width"] * .32 * math.sin(angle) - rectangle["height"] * .25 * math.cos(angle)
+                modified_drag(canvas_point(hit_x, hit_y), canvas_point(hit_x + 70, hit_y + 50), ("ctrl", "alt"))
+                data = wait_elements(path, 7)
+                copied_rectangle = next(e for e in data["elements"] if e.get("type") == "rectangle" and e.get("id") != rectangle_id)
+                original_rectangle = next(e for e in data["elements"] if e.get("id") == rectangle_id)
+                copied_text = next(e for e in data["elements"] if e.get("containerId") == copied_rectangle["id"])
+                assert copied_text["id"] != bound_text["id"] and copied_text["originalText"] == bound_text["originalText"]
+                assert abs((original_rectangle["x"] + original_rectangle["width"] / 2) - center_x) < .01
+                assert abs((original_rectangle["y"] + original_rectangle["height"] / 2) - center_y) < .01
+                copied_center_x = copied_rectangle["x"] + copied_rectangle["width"] / 2
+                copied_center_y = copied_rectangle["y"] + copied_rectangle["height"] / 2
+                assert abs(copied_center_x - center_x - 70) < 4 and abs(copied_center_y - center_y - 50) < 4, copied_rectangle
+                assert [item.get("id") for item in copied_rectangle.get("boundElements") or []] == [copied_text["id"]]
+                click_control("drawing-undo")
+                data = wait_elements(path, 5)
+                results.append("Ctrl+Alt-drag copied a container with its bound text as one item and repaired the copied bindings")
+
                 click_control("drawing-tool:arrow")
                 click_point(*canvas_point(520, 332))
-                click_point(*canvas_point(640, 420))
-                double_click_point(*canvas_point(760, 520))
+                click_point(*canvas_point(520, 470))
+                double_click_point(*canvas_point(790, 620))
                 data = wait_elements(path, 6)
                 arrow = data["elements"][-1]
                 assert arrow["type"] == "arrow" and len(arrow.get("points") or []) == 3, arrow
                 assert arrow.get("startBinding", {}).get("elementId") == rectangle_id, arrow
+                assert arrow.get("roundness", {}).get("type") == 2, arrow
+                click_control("drawing-line-shape:curve")
+                data = wait_for(
+                    lambda: (lambda d: d if d["elements"][-1].get("roundness") is None else None)(payload(path)),
+                    "the Curve control did not make the selected arrow sharp",
+                )
+                click_control("drawing-line-shape:curve")
+                data = wait_for(
+                    lambda: (lambda d: d if (d["elements"][-1].get("roundness") or {}).get("type") == 2 else None)(payload(path)),
+                    "the Curve control did not restore the selected arrow's Excalidraw roundness",
+                )
+                arrow = data["elements"][-1]
                 assert any(item.get("id") == arrow["id"] and item.get("type") == "arrow" for item in data["elements"][0].get("boundElements") or [])
-                results.append("Container-bound text and shape-bound arrows use Excalidraw binding metadata")
+                capture("native-drawing-curved-arrow.png")
+                results.append("Container-bound text, shape-bound arrows and the curved-arrow option use Excalidraw metadata")
                 key("ctrl+s")
                 text = path.read_text()
                 assert text.startswith("---\nexcalidraw-plugin: parsed") and "# Drawing" in text
