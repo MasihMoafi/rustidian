@@ -421,13 +421,14 @@ fn stroke_style_name(index: usize) -> &'static str {
 
 fn style_new_element(
     element: &mut Value,
-    state: &ExcalidrawViewState,
+    width: f32,
+    stroke_style: usize,
     stroke: Color32,
     fill: Option<Color32>,
 ) {
     element["strokeColor"] = json!(color_hex(stroke));
-    element["strokeWidth"] = json!(state.width);
-    element["strokeStyle"] = json!(stroke_style_name(state.stroke_style));
+    element["strokeWidth"] = json!(width);
+    element["strokeStyle"] = json!(stroke_style_name(stroke_style));
     if matches!(
         element["type"].as_str(),
         Some("rectangle" | "diamond" | "ellipse")
@@ -2319,7 +2320,13 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
         let before = elements.clone();
         let fill = (state.fill > 0).then(|| colors[state.fill - 1]);
         for element in elements.iter_mut().filter(|e| selected(e, &state.selected)) {
-            style_new_element(element, state, colors[state.color], fill);
+            style_new_element(
+                element,
+                state.width,
+                state.stroke_style,
+                colors[state.color],
+                fill,
+            );
             if matches!(element["type"].as_str(), Some("line" | "arrow")) {
                 set_linear_curve(element, state.curve);
             }
@@ -2745,145 +2752,156 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
             selection_bounds: selection,
         });
     }
-    if let Some(p) = pointer
-        && let Some(drag) = state.drag.as_mut()
-    {
+    if let Some(p) = pointer {
         let current = canvas_pos(p, rect, state);
-        if drag.pan {
-            state.pan += response.drag_delta();
-        } else if response.dragged() || response.drag_stopped() {
-            let start = drag.start;
-            let index = drag.index;
-            let moving_selection = state.tool == Tool::Select
-                && drag.resize.is_none()
-                && drag.rotate.is_none()
-                && (index.is_some() || drag.selection_bounds.is_some_and(|r| r.contains(start)));
-            if moving_selection && copy_drag_modifiers && !drag.copied {
-                duplicate_dragged_selection(&mut elements, drag, &mut state.selected, current);
-            }
-            if state.tool == Tool::Eraser {
-                let hit_ids: Vec<String> = elements
-                    .iter()
-                    .filter(|element| visible(element) && hit(element, current, state.zoom))
-                    .filter_map(|element| element["id"].as_str().map(str::to_owned))
-                    .collect();
-                if !hit_ids.is_empty() {
-                    let removal = deletion_ids(&elements, &hit_ids);
-                    elements.retain(|element| !selected(element, &removal));
+        let style_width = state.width;
+        let style_stroke_style = state.stroke_style;
+        let style_stroke = colors[state.color];
+        let style_curve = state.curve;
+        if let Some(drag) = state.drag.as_mut() {
+            if drag.pan {
+                state.pan += response.drag_delta();
+            } else if response.dragged() || response.drag_stopped() {
+                let start = drag.start;
+                let index = drag.index;
+                let moving_selection = state.tool == Tool::Select
+                    && drag.resize.is_none()
+                    && drag.rotate.is_none()
+                    && (index.is_some()
+                        || drag.selection_bounds.is_some_and(|r| r.contains(start)));
+                if moving_selection && copy_drag_modifiers && !drag.copied {
+                    duplicate_dragged_selection(&mut elements, drag, &mut state.selected, current);
                 }
-            } else if state.tool == Tool::Select
-                && let Some(rotate) = &drag.rotate
-            {
-                elements = drag.baseline.clone();
-                let delta =
-                    normalized_angle(pointer_angle(rotate.center, current) - rotate.start_angle);
-                for e in elements.iter_mut().filter(|e| selected(e, &state.selected)) {
-                    let center = rotation_center(e);
-                    let moved = rotate_point(center, rotate.center, delta);
-                    let shift = moved - center;
-                    e["angle"] = json!(normalized_angle(element_angle(e) + delta));
-                    e["x"] = json!(number(e, "x") + shift.x);
-                    e["y"] = json!(number(e, "y") + shift.y);
-                }
-                sync_container_texts(&mut elements);
-            } else if state.tool == Tool::Select
-                && let Some(handle) = drag.resize
-                && let Some(from) = drag.selection_bounds
-            {
-                let delta = current - start;
-                let mut to = from;
-                if matches!(handle, 0 | 6 | 7) {
-                    to.min.x = (from.min.x + delta.x).min(from.max.x - 0.001);
-                }
-                if matches!(handle, 2..=4) {
-                    to.max.x = (from.max.x + delta.x).max(from.min.x + 0.001);
-                }
-                if matches!(handle, 0..=2) {
-                    to.min.y = (from.min.y + delta.y).min(from.max.y - 0.001);
-                }
-                if matches!(handle, 4..=6) {
-                    to.max.y = (from.max.y + delta.y).max(from.min.y + 0.001);
-                }
-                elements = drag.baseline.clone();
-                for e in elements.iter_mut().filter(|e| selected(e, &state.selected)) {
-                    resize_element(e, from, to);
-                }
-                sync_container_texts(&mut elements);
-            } else if state.tool == Tool::Select
-                && (index.is_some() || drag.selection_bounds.is_some_and(|r| r.contains(start)))
-            {
-                elements = drag.baseline.clone();
-                let movement = axis_locked(current - drag.move_origin, shift_locked);
-                for e in elements.iter_mut().filter(|e| selected(e, &state.selected)) {
-                    e["x"] = json!(number(e, "x") + movement.x);
-                    e["y"] = json!(number(e, "y") + movement.y);
-                }
-                translate_bound_arrows(&mut elements, &state.selected, movement, &state.selected);
-                sync_container_texts(&mut elements);
-            } else if state.tool == Tool::Select {
-                state.selected = ids_with_group_members(
-                    &elements,
-                    &marquee_select(&elements, Rect::from_two_pos(start, current)),
-                );
-            } else if matches!(
-                state.tool,
-                Tool::Rect
-                    | Tool::Diamond
-                    | Tool::Ellipse
-                    | Tool::Arrow
-                    | Tool::Line
-                    | Tool::Freedraw
-            ) {
-                if state.tool == Tool::Freedraw {
-                    drag.points.push(current);
-                }
-                elements = drag.baseline.clone();
-                let kind = match state.tool {
-                    Tool::Rect => "rectangle",
-                    Tool::Diamond => "diamond",
-                    Tool::Ellipse => "ellipse",
-                    Tool::Arrow => "arrow",
-                    Tool::Line => "line",
-                    _ => "freedraw",
-                };
-                let linear = matches!(state.tool, Tool::Arrow | Tool::Line | Tool::Freedraw);
-                let origin = if linear {
-                    start
-                } else {
-                    egui::pos2(start.x.min(current.x), start.y.min(current.y))
-                };
-                let mut e = new_element(kind, origin, colors[state.color], state.width);
-                let fill = (state.fill > 0).then(|| colors[state.fill - 1]);
-                style_new_element(&mut e, state, colors[state.color], fill);
-                if linear {
-                    set_linear_curve(&mut e, state.curve);
-                }
-                e["width"] = json!(if linear {
-                    current.x - start.x
-                } else {
-                    (current.x - start.x).abs()
-                });
-                e["height"] = json!(if linear {
-                    current.y - start.y
-                } else {
-                    (current.y - start.y).abs()
-                });
-                if linear {
-                    let points = if state.tool == Tool::Freedraw {
-                        drag.points.clone()
-                    } else {
-                        vec![start, current]
-                    };
-                    e["points"] = json!(
-                        points
-                            .iter()
-                            .map(|p| vec![p.x - start.x, p.y - start.y])
-                            .collect::<Vec<_>>()
+                if state.tool == Tool::Eraser {
+                    let hit_ids: Vec<String> = elements
+                        .iter()
+                        .filter(|element| visible(element) && hit(element, current, state.zoom))
+                        .filter_map(|element| element["id"].as_str().map(str::to_owned))
+                        .collect();
+                    if !hit_ids.is_empty() {
+                        let removal = deletion_ids(&elements, &hit_ids);
+                        elements.retain(|element| !selected(element, &removal));
+                    }
+                } else if state.tool == Tool::Select
+                    && let Some(rotate) = &drag.rotate
+                {
+                    elements = drag.baseline.clone();
+                    let delta = normalized_angle(
+                        pointer_angle(rotate.center, current) - rotate.start_angle,
                     );
+                    for e in elements.iter_mut().filter(|e| selected(e, &state.selected)) {
+                        let center = rotation_center(e);
+                        let moved = rotate_point(center, rotate.center, delta);
+                        let shift = moved - center;
+                        e["angle"] = json!(normalized_angle(element_angle(e) + delta));
+                        e["x"] = json!(number(e, "x") + shift.x);
+                        e["y"] = json!(number(e, "y") + shift.y);
+                    }
+                    sync_container_texts(&mut elements);
+                } else if state.tool == Tool::Select
+                    && let Some(handle) = drag.resize
+                    && let Some(from) = drag.selection_bounds
+                {
+                    let delta = current - start;
+                    let mut to = from;
+                    if matches!(handle, 0 | 6 | 7) {
+                        to.min.x = (from.min.x + delta.x).min(from.max.x - 0.001);
+                    }
+                    if matches!(handle, 2..=4) {
+                        to.max.x = (from.max.x + delta.x).max(from.min.x + 0.001);
+                    }
+                    if matches!(handle, 0..=2) {
+                        to.min.y = (from.min.y + delta.y).min(from.max.y - 0.001);
+                    }
+                    if matches!(handle, 4..=6) {
+                        to.max.y = (from.max.y + delta.y).max(from.min.y + 0.001);
+                    }
+                    elements = drag.baseline.clone();
+                    for e in elements.iter_mut().filter(|e| selected(e, &state.selected)) {
+                        resize_element(e, from, to);
+                    }
+                    sync_container_texts(&mut elements);
+                } else if state.tool == Tool::Select
+                    && (index.is_some() || drag.selection_bounds.is_some_and(|r| r.contains(start)))
+                {
+                    elements = drag.baseline.clone();
+                    let movement = axis_locked(current - drag.move_origin, shift_locked);
+                    for e in elements.iter_mut().filter(|e| selected(e, &state.selected)) {
+                        e["x"] = json!(number(e, "x") + movement.x);
+                        e["y"] = json!(number(e, "y") + movement.y);
+                    }
+                    translate_bound_arrows(
+                        &mut elements,
+                        &state.selected,
+                        movement,
+                        &state.selected,
+                    );
+                    sync_container_texts(&mut elements);
+                } else if state.tool == Tool::Select {
+                    state.selected = ids_with_group_members(
+                        &elements,
+                        &marquee_select(&elements, Rect::from_two_pos(start, current)),
+                    );
+                } else if matches!(
+                    state.tool,
+                    Tool::Rect
+                        | Tool::Diamond
+                        | Tool::Ellipse
+                        | Tool::Arrow
+                        | Tool::Line
+                        | Tool::Freedraw
+                ) {
+                    if state.tool == Tool::Freedraw {
+                        drag.points.push(current);
+                    }
+                    elements = drag.baseline.clone();
+                    let kind = match state.tool {
+                        Tool::Rect => "rectangle",
+                        Tool::Diamond => "diamond",
+                        Tool::Ellipse => "ellipse",
+                        Tool::Arrow => "arrow",
+                        Tool::Line => "line",
+                        _ => "freedraw",
+                    };
+                    let linear = matches!(state.tool, Tool::Arrow | Tool::Line | Tool::Freedraw);
+                    let origin = if linear {
+                        start
+                    } else {
+                        egui::pos2(start.x.min(current.x), start.y.min(current.y))
+                    };
+                    let mut e = new_element(kind, origin, style_stroke, style_width);
+                    let fill = (state.fill > 0).then(|| colors[state.fill - 1]);
+                    style_new_element(&mut e, style_width, style_stroke_style, style_stroke, fill);
+                    if linear {
+                        set_linear_curve(&mut e, style_curve);
+                    }
+                    e["width"] = json!(if linear {
+                        current.x - start.x
+                    } else {
+                        (current.x - start.x).abs()
+                    });
+                    e["height"] = json!(if linear {
+                        current.y - start.y
+                    } else {
+                        (current.y - start.y).abs()
+                    });
+                    if linear {
+                        let points = if state.tool == Tool::Freedraw {
+                            drag.points.clone()
+                        } else {
+                            vec![start, current]
+                        };
+                        e["points"] = json!(
+                            points
+                                .iter()
+                                .map(|p| vec![p.x - start.x, p.y - start.y])
+                                .collect::<Vec<_>>()
+                        );
+                    }
+                    let id = e["id"].as_str().unwrap_or_default().to_owned();
+                    elements.push(e);
+                    state.selected = vec![id];
                 }
-                let id = e["id"].as_str().unwrap_or_default().to_owned();
-                elements.push(e);
-                state.selected = vec![id];
             }
         }
     }
