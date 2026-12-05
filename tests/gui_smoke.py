@@ -12420,7 +12420,8 @@ int rename(const char *source, const char *destination) {
                             time.sleep(.1)
                     finally:
                         time.sleep(.12)
-                        xdo("mouseup", "1")
+                        xdo("mouseup", "--clearmodifiers", "1")
+                        time.sleep(.12)
                         release_modifiers()
                     pause()
 
@@ -12511,6 +12512,60 @@ int rename(const char *source, const char *destination) {
                     "drawing Undo did not restore the vertically moved rectangle",
                 )
                 results.append("Shift-drag locked drawing movement to the dominant horizontal or vertical axis")
+
+                click_point(*canvas_point(520, 332))
+                modified_drag(canvas_point(620, 405), canvas_point(700, 445), ("Shift_L",), press_step=-1)
+                data = wait_for(
+                    lambda: (lambda d: d if d["elements"][0]["width"] > rectangle["width"] + 20 and abs((d["elements"][0]["width"] / d["elements"][0]["height"]) - (rectangle["width"] / rectangle["height"])) < .04 else None)(payload(path)),
+                    ("Shift-resize did not preserve the rectangle aspect ratio", payload(path).get("elements", [])),
+                )
+                click_control("drawing-undo")
+                wait_for(
+                    lambda: (lambda d: d if abs(d["elements"][0]["x"] - rectangle_x) < .01 and abs(d["elements"][0]["width"] - rectangle["width"]) < .01 else None)(payload(path)),
+                    "drawing Undo did not restore the aspect-resized rectangle",
+                )
+                click_point(*canvas_point(520, 332))
+                modified_drag(canvas_point(620, 405), canvas_point(660, 425), ("Alt_L",), press_step=-1)
+                data = wait_for(
+                    lambda: (lambda d: d if d["elements"][0]["width"] > rectangle["width"] + 20 and abs((d["elements"][0]["x"] + d["elements"][0]["width"] / 2) - (rectangle_x + rectangle["width"] / 2)) < 2 and abs((d["elements"][0]["y"] + d["elements"][0]["height"] / 2) - (rectangle_y + rectangle["height"] / 2)) < 2 else None)(payload(path)),
+                    ("Alt-resize did not resize the rectangle from its center", payload(path).get("elements", [])),
+                )
+                click_control("drawing-undo")
+                wait_for(
+                    lambda: (lambda d: d if abs(d["elements"][0]["x"] - rectangle_x) < .01 and abs(d["elements"][0]["width"] - rectangle["width"]) < .01 else None)(payload(path)),
+                    "drawing Undo did not restore the center-resized rectangle",
+                )
+                click_point(*canvas_point(520, 332))
+                modified_drag(canvas_point(520, 236), canvas_point(570, 300), ("Shift_L",), press_step=-1)
+                data = wait_for(
+                    lambda: (lambda d: d if abs(d["elements"][0].get("angle", 0) - 1.0471975512) < .025 else None)(payload(path)),
+                    ("Shift-rotation did not snap to Excalidraw's 15 degree increments", payload(path).get("elements", [])),
+                )
+                click_control("drawing-undo")
+                wait_for(
+                    lambda: (lambda d: d if abs(d["elements"][0].get("angle", 0)) < .01 else None)(payload(path)),
+                    "drawing Undo did not restore the snapped rotation",
+                )
+                results.append("Shift-resize preserves aspect ratio, Alt-resize uses the center, and Shift-rotation snaps to 15 degree increments")
+
+                click_control("drawing-tool:rectangle")
+                modified_drag(canvas_point(760, 220), canvas_point(840, 280), ("Shift_L",), press_step=-1)
+                data = wait_for(
+                    lambda: (lambda d: d if len(d.get("elements", [])) == 2 and abs(d["elements"][1].get("width", 0) - d["elements"][1].get("height", -1)) < .5 else None)(payload(path)),
+                    ("Shift-draw did not make a perfect rectangle", payload(path).get("elements", [])),
+                )
+                click_control("drawing-undo")
+                wait_elements(path, 1)
+                click_control("drawing-tool:line")
+                modified_drag(canvas_point(760, 400), canvas_point(880, 444), ("Shift_L",), press_step=-1)
+                data = wait_for(
+                    lambda: (lambda d: d if len(d.get("elements", [])) == 2 and d["elements"][1].get("type") == "line" and abs(d["elements"][1].get("height", 0) - 120 * .2679491924) < 2 else None)(payload(path)),
+                    ("Shift-draw did not snap the line to a 15 degree angle", payload(path).get("elements", [])),
+                )
+                click_control("drawing-undo")
+                wait_elements(path, 1)
+                click_point(*canvas_point(520, 332))
+                results.append("Shift-draw makes perfect shapes and snaps new lines to 15 degree angles")
 
                 click_control("drawing-fill:4")
                 click_control("drawing-stroke-style:dashed")

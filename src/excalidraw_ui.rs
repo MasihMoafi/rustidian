@@ -23,6 +23,7 @@ enum Tool {
 struct RotateDrag {
     center: Pos2,
     start_angle: f32,
+    base_angle: f32,
 }
 
 struct Drag {
@@ -145,6 +146,99 @@ fn axis_locked(delta: Vec2, locked: bool) -> Vec2 {
     } else {
         egui::vec2(0.0, delta.y)
     }
+}
+
+const SHIFT_LOCKING_ANGLE: f32 = std::f32::consts::PI / 12.0;
+
+fn snapped_angle(angle: f32) -> f32 {
+    normalized_angle((angle / SHIFT_LOCKING_ANGLE).round() * SHIFT_LOCKING_ANGLE)
+}
+
+fn perfect_drawing_point(kind: &str, start: Pos2, current: Pos2, locked: bool) -> Pos2 {
+    if !locked {
+        return current;
+    }
+    let mut width = current.x - start.x;
+    let mut height = current.y - start.y;
+    if matches!(kind, "rectangle" | "diamond" | "ellipse") {
+        height = width.abs() * height.signum();
+    } else if matches!(kind, "line" | "arrow") {
+        let locked_angle =
+            (height.abs().atan2(width.abs()) / SHIFT_LOCKING_ANGLE).round() * SHIFT_LOCKING_ANGLE;
+        if locked_angle.abs() < f32::EPSILON {
+            height = 0.0;
+        } else {
+            height = width.abs() * locked_angle.tan() * height.signum();
+        }
+        if (locked_angle - std::f32::consts::FRAC_PI_2).abs() < 0.001 {
+            width = 0.0;
+        }
+    }
+    egui::pos2(start.x + width, start.y + height)
+}
+
+fn resized_selection_bounds(
+    from: Rect,
+    handle: usize,
+    delta: Vec2,
+    maintain_aspect: bool,
+    from_center: bool,
+) -> Rect {
+    let west = matches!(handle, 0 | 6 | 7);
+    let east = matches!(handle, 2..=4);
+    let north = matches!(handle, 0..=2);
+    let south = matches!(handle, 4..=6);
+    let mut width = from.width();
+    let mut height = from.height();
+    if west {
+        width -= delta.x;
+    }
+    if east {
+        width += delta.x;
+    }
+    if north {
+        height -= delta.y;
+    }
+    if south {
+        height += delta.y;
+    }
+    if from_center {
+        width = 2.0 * width - from.width();
+        height = 2.0 * height - from.height();
+    }
+    if maintain_aspect && from.width().abs() > 0.001 && from.height().abs() > 0.001 {
+        let width_ratio = width.abs() / from.width().abs();
+        let height_ratio = height.abs() / from.height().abs();
+        let ratio = if west || east {
+            if north || south {
+                width_ratio.max(height_ratio)
+            } else {
+                width_ratio
+            }
+        } else {
+            height_ratio
+        };
+        width = from.width() * ratio;
+        height = from.height() * ratio;
+    }
+    width = width.max(0.001);
+    height = height.max(0.001);
+    let center = from.center();
+    let (min_x, max_x) = if from_center {
+        (center.x - width / 2.0, center.x + width / 2.0)
+    } else if west {
+        (from.max.x - width, from.max.x)
+    } else {
+        (from.min.x, from.min.x + width)
+    };
+    let (min_y, max_y) = if from_center {
+        (center.y - height / 2.0, center.y + height / 2.0)
+    } else if north {
+        (from.max.y - height, from.max.y)
+    } else {
+        (from.min.y, from.min.y + height)
+    };
+    Rect::from_min_max(egui::pos2(min_x, min_y), egui::pos2(max_x, max_y))
 }
 
 fn curved_points(points: &[Pos2]) -> Vec<Pos2> {
@@ -2657,6 +2751,7 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
     let pointer = response.interact_pointer_pos();
     let copy_drag_modifiers = ui.input(|i| i.modifiers.ctrl && i.modifiers.alt);
     let shift_locked = ui.input(|i| i.modifiers.shift);
+    let resize_from_center = ui.input(|i| i.modifiers.alt && !i.modifiers.ctrl);
     if response.drag_started()
         && let Some(p) = pointer
     {
@@ -2677,6 +2772,18 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
                     RotateDrag {
                         center: r.center(),
                         start_angle: pointer_angle(r.center(), start),
+                        base_angle: if state.selected.len() == 1 {
+                            elements
+                                .iter()
+                                .find(|element| {
+                                    element["id"].as_str()
+                                        == state.selected.first().map(String::as_str)
+                                })
+                                .map(element_angle)
+                                .unwrap_or(0.0)
+                        } else {
+                            0.0
+                        },
                     }
                 })
             })
@@ -2792,14 +2899,20 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
                     && let Some(rotate) = &drag.rotate
                 {
                     elements = drag.baseline.clone();
-                    let delta = normalized_angle(
+                    let raw_delta = normalized_angle(
                         pointer_angle(rotate.center, current) - rotate.start_angle,
                     );
                     for e in elements.iter_mut().filter(|e| selected(e, &state.selected)) {
+                        let original_angle = element_angle(e);
+                        let mut next_angle = normalized_angle(rotate.base_angle + raw_delta);
+                        if shift_locked {
+                            next_angle = snapped_angle(next_angle);
+                        }
+                        let delta = normalized_angle(next_angle - original_angle);
                         let center = rotation_center(e);
                         let moved = rotate_point(center, rotate.center, delta);
                         let shift = moved - center;
-                        e["angle"] = json!(normalized_angle(element_angle(e) + delta));
+                        e["angle"] = json!(next_angle);
                         e["x"] = json!(number(e, "x") + shift.x);
                         e["y"] = json!(number(e, "y") + shift.y);
                     }
@@ -2809,19 +2922,13 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
                     && let Some(from) = drag.selection_bounds
                 {
                     let delta = current - start;
-                    let mut to = from;
-                    if matches!(handle, 0 | 6 | 7) {
-                        to.min.x = (from.min.x + delta.x).min(from.max.x - 0.001);
-                    }
-                    if matches!(handle, 2..=4) {
-                        to.max.x = (from.max.x + delta.x).max(from.min.x + 0.001);
-                    }
-                    if matches!(handle, 0..=2) {
-                        to.min.y = (from.min.y + delta.y).min(from.max.y - 0.001);
-                    }
-                    if matches!(handle, 4..=6) {
-                        to.max.y = (from.max.y + delta.y).max(from.min.y + 0.001);
-                    }
+                    let to = resized_selection_bounds(
+                        from,
+                        handle,
+                        delta,
+                        shift_locked,
+                        resize_from_center,
+                    );
                     elements = drag.baseline.clone();
                     for e in elements.iter_mut().filter(|e| selected(e, &state.selected)) {
                         resize_element(e, from, to);
@@ -2870,6 +2977,11 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
                         _ => "freedraw",
                     };
                     let linear = matches!(state.tool, Tool::Arrow | Tool::Line | Tool::Freedraw);
+                    let current = if state.tool == Tool::Freedraw {
+                        current
+                    } else {
+                        perfect_drawing_point(kind, start, current, shift_locked)
+                    };
                     let origin = if linear {
                         start
                     } else {
@@ -3065,13 +3177,17 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
                                 points: vec![p],
                                 color: colors[state.color],
                             });
-                        } else if let Some(draft) = state.linear_draft.as_mut()
-                            && draft
+                        } else if let Some(draft) = state.linear_draft.as_mut() {
+                            let kind = if draft.arrow { "arrow" } else { "line" };
+                            let anchor = draft.points.last().copied().unwrap_or(p);
+                            let p = perfect_drawing_point(kind, anchor, p, shift_locked);
+                            if draft
                                 .points
                                 .last()
                                 .is_none_or(|last| last.distance(p) > 1.0 / state.zoom)
-                        {
-                            draft.points.push(p);
+                            {
+                                draft.points.push(p);
+                            }
                         }
                     }
                 }
@@ -3091,7 +3207,17 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
             .map(|p| screen_pos(*p, rect, state))
             .collect();
         if let Some(p) = pointer {
-            points.push(p);
+            let kind = if draft.arrow { "arrow" } else { "line" };
+            let anchor = draft
+                .points
+                .last()
+                .copied()
+                .unwrap_or(canvas_pos(p, rect, state));
+            points.push(screen_pos(
+                perfect_drawing_point(kind, anchor, canvas_pos(p, rect, state), shift_locked),
+                rect,
+                state,
+            ));
         }
         let stroke = Stroke::new(state.width, draft.color);
         if points.len() >= 2 {
@@ -3412,6 +3538,44 @@ mod tests {
         assert_eq!(curved.first(), points.first());
         assert_eq!(curved.last(), points.last());
         assert!(curved.iter().any(|p| (p.y - 7.5).abs() > 0.2));
+    }
+
+    #[test]
+    fn shift_drawing_makes_perfect_shapes_and_snaps_linear_angles() {
+        let start = egui::pos2(10.0, 20.0);
+        let rectangle = perfect_drawing_point("rectangle", start, egui::pos2(90.0, 60.0), true);
+        assert_eq!(rectangle, egui::pos2(90.0, 100.0));
+        let line = perfect_drawing_point("line", start, egui::pos2(90.0, 60.0), true);
+        assert!((line.y - (20.0 + 80.0 * 30.0_f32.to_radians().tan())).abs() < 0.01);
+        let vertical = perfect_drawing_point("arrow", start, egui::pos2(15.0, 120.0), true);
+        assert_eq!(vertical.x, start.x);
+        assert_eq!(vertical.y, 120.0);
+        assert_eq!(
+            perfect_drawing_point("rectangle", start, egui::pos2(90.0, 60.0), false),
+            egui::pos2(90.0, 60.0)
+        );
+    }
+
+    #[test]
+    fn rotation_locking_snaps_to_fifteen_degree_increments() {
+        assert!((snapped_angle(57.0_f32.to_radians()) - 60.0_f32.to_radians()).abs() < 0.0001);
+        assert!((snapped_angle(-57.0_f32.to_radians()) + 60.0_f32.to_radians()).abs() < 0.0001);
+        assert!((snapped_angle(7.4_f32.to_radians())).abs() < 0.0001);
+    }
+
+    #[test]
+    fn resize_bounds_supports_aspect_ratio_and_center_resize() {
+        let from = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(200.0, 100.0));
+        let plain = resized_selection_bounds(from, 4, egui::vec2(80.0, 20.0), false, false);
+        assert_eq!(plain.max, egui::pos2(280.0, 120.0));
+        let aspect = resized_selection_bounds(from, 4, egui::vec2(80.0, 20.0), true, false);
+        assert!((aspect.width() - 280.0).abs() < 0.01);
+        assert!((aspect.height() - 140.0).abs() < 0.01);
+        assert_eq!(aspect.min, from.min);
+        let centered = resized_selection_bounds(from, 4, egui::vec2(40.0, 20.0), false, true);
+        assert!((centered.width() - 280.0).abs() < 0.01);
+        assert!((centered.height() - 140.0).abs() < 0.01);
+        assert!((centered.center() - from.center()).length() < 0.01);
     }
 
     #[test]
