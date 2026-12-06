@@ -26,6 +26,8 @@ pub struct PanelSpec {
     pub id: &'static str,
     pub icon: theme::Icon,
     pub tooltip: &'static str,
+    /// The fuller tooltip for the shell's panel launcher button.
+    pub action_tooltip: &'static str,
     /// The narrowest editor width that may remain while this panel is open.
     pub minimum_editor_width: f32,
     /// Whether the shell may open the panel before a vault is loaded.

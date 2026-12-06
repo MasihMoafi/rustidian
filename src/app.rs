@@ -5240,7 +5240,7 @@ impl NotesApp {
                             let enabled = !spec.requires_vault || self.vault.is_some();
                             let panel = ui
                                 .add_enabled_ui(enabled, |ui| {
-                                    theme::icon_toggle(ui, spec.icon, spec.tooltip, showing)
+                                    theme::icon_toggle(ui, spec.icon, spec.action_tooltip, showing)
                                         .on_disabled_hover_text("Open a vault first.")
                                 })
                                 .inner;
