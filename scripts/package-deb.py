@@ -53,7 +53,7 @@ def main():
         ['readelf', '--version-info', '--wide', str(binary)], text=True))
     if not versions:
         parser.error('Cannot determine the executable\'s glibc requirement')
-    glibc = '.'.join(map(str, max([(2, 39), *[tuple(map(int, version.split('.'))) for version in versions]])))
+    glibc = '.'.join(map(str, max(tuple(map(int, version.split('.'))) for version in versions)))
     upstream = identity.split(' ', 1)[1].replace('-alpha.', '~alpha.')
     if not re.fullmatch(r'[0-9][A-Za-z0-9.+~]*', upstream):
         parser.error('Unsupported version string: ' + upstream)
