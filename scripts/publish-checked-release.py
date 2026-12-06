@@ -113,7 +113,7 @@ def main():
     notes = assets / "release-notes.md"
     notes.write_text(
         "**[Download the Debian/Ubuntu installer](" + base + "rustidian-linux-amd64.deb)** · [Portable Linux archive](" + base + "rustidian-linux-x86_64.tar.gz) · [Checksums](" + base + "SHA256SUMS)\n\n"
-        "Linux x86_64, Ubuntu 24.04 or newer, glibc 2.39 or newer. Download the `.deb` and `SHA256SUMS`, then run:\n\n"
+        "Linux x86_64, Ubuntu 22.04 or newer, glibc 2.35 or newer. Download the `.deb` and `SHA256SUMS`, then run:\n\n"
         "```sh\nsha256sum --check --ignore-missing SHA256SUMS\nsudo apt install ./rustidian-linux-amd64.deb\n```\n\n"
         "Create and edit native Excalidraw `.excalidraw.md` drawings with aligned vector toolbars. Recover from external changes with Save & continue, and find Markdown internal links in Outgoing links. Graph View Settings checkboxes remain visible. Chat supports renaming and an expanded view. Read Aloud adds 1.1x and 1.15x speeds, and a bundled true-italic font provides a fallback.\n\n"
         "Verified: " + str(total) + " native checks across " + str(len(checks)) + " groups; core tests; exact Debian install/upgrade/remove/purge and portable installer checks. Existing notes, recovery data and user demo edits survive. [Verification run](" + run["url"] + "). `BUILDINFO.json` binds the source and executable.\n\n"
