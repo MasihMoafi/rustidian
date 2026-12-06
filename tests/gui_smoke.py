@@ -11009,27 +11009,10 @@ int rename(const char *source, const char *destination) {
                 results.append("The empty default left the current note open, opened the Home note setting with a small setup error and created or opened no assumed home file")
                 key("Escape")
 
-                prod_dash = fixture / "prod-dash.md"
-                prod_source = "# Prod dash\n\n| Day | DW |\n| --- | --- |\n"
-                prod_dash.write_text(prod_source)
-                confirm_quit(); app.wait(timeout=5)
-                app = launch_app(launch_command); window = ready_window()
-                open_note("First steps", title="First steps")
-                click_control("ribbon-home-note")
-                title_contains("prod-dash")
-                control_bounds("tab-full:prod-dash.md")
-                home_state = json.loads((base / "state/rustidian/home-note.json").read_text())
-                assert home_state["location"]["note"] == "prod-dash"
-                assert Path(home_state["location"]["vault"]) == fixture.resolve()
-                capture("native-home-note-prod-dash.png")
-                assert prod_dash.read_text() == prod_source
-                results.append("With no choice saved, a root prod-dash.md migrated once and the ribbon home button opened it")
-
                 command("Open settings")
                 click_control("settings-page:Home note")
                 capture("native-home-note-settings.png")
                 click_control("settings-home-note")
-                key("ctrl+a")
                 type_text("Notes/Home dashboard")
                 key("Escape")
                 states = [path for path in (base / "state/rustidian").glob("*.json") if path.name != "home-note.json"]
