@@ -4006,7 +4006,7 @@ int rename(const char *source, const char *destination) {
                 nonlocal app, window
                 def expect_icons(value):
                     assert system_launcher.read_text() == original_launcher, "System launchers must remain unchanged"
-                    asset = ROOT / ("docs/brand/rustidian.png" if value == "teal" else f"docs/brand/themes/{value}.png")
+                    asset = ROOT / ("assets/brand/rustidian.png" if value == "teal" else f"assets/brand/{value}.png")
                     assert not launcher.exists(), "Launcher files stay untouched; GNOME loses a running window when its entry changes"
                     icon_path = base / "data/icons/hicolor/256x256/apps/rustidian.png"
                     assert icon_path.read_bytes() == asset.read_bytes(), ("The themed rustidian icon must be the selected palette logo", value)

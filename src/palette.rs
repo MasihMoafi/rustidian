@@ -82,19 +82,19 @@ impl Palette {
         match self {
             Self::Teal | Self::MidnightIce | Self::Forest => (
                 "bytes://rustidian/original.png",
-                include_bytes!("../docs/brand/rustidian.png"),
+                include_bytes!("../assets/brand/rustidian.png"),
             ),
             Self::LoveSpace => (
                 "bytes://rustidian/love-space.png",
-                include_bytes!("../docs/brand/themes/love-space.png"),
+                include_bytes!("../assets/brand/love-space.png"),
             ),
             Self::ElpisGold | Self::Kanagawa => (
                 "bytes://rustidian/elpis-gold.png",
-                include_bytes!("../docs/brand/themes/elpis-gold.png"),
+                include_bytes!("../assets/brand/elpis-gold.png"),
             ),
             Self::Signature => (
                 "bytes://rustidian/signature.png",
-                include_bytes!("../docs/brand/themes/signature.png"),
+                include_bytes!("../assets/brand/signature.png"),
             ),
         }
     }
