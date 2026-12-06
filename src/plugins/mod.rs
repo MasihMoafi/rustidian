@@ -298,6 +298,12 @@ impl PluginHost {
 }
 
 #[cfg(test)]
+pub(crate) fn lifecycle_test_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|error| error.into_inner())
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::{
@@ -329,6 +335,7 @@ mod tests {
 
     #[test]
     fn built_in_agent_panel_keeps_the_existing_shell_position() {
+        let _lifecycle = crate::plugins::lifecycle_test_lock();
         let mut host = PluginHost::built_in().unwrap();
         let specs = host.panel_specs();
         assert_eq!(specs.len(), 1);

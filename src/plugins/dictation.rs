@@ -120,6 +120,7 @@ mod tests {
 
     #[test]
     fn registration_follows_the_plugin_lifecycle() {
+        let _lifecycle = crate::plugins::lifecycle_test_lock();
         let mut plugin = DictationPlugin::default();
         plugin.load().unwrap();
         assert!(crate::dictation_service::service().is_some());

@@ -139,7 +139,7 @@ impl ReadAloud for BuiltInReadAloud {
         count: usize,
         texts: &dyn Fn() -> Vec<String>,
     ) -> Option<usize> {
-        crate::read_aloud::heard_block(ui, id, count, || texts())
+        crate::read_aloud::heard_block(ui, id, count, texts)
     }
 
     fn mark_heard_in(&self, ui: &egui::Ui, galley: &egui::Galley, origin: egui::Pos2) {
@@ -186,6 +186,7 @@ mod tests {
 
     #[test]
     fn registration_follows_the_plugin_lifecycle() {
+        let _lifecycle = crate::plugins::lifecycle_test_lock();
         let mut plugin = ReadAloudPlugin::default();
         plugin.load().unwrap();
         assert!(crate::read_aloud_service::service().is_some());
