@@ -486,6 +486,10 @@ pub fn set_fonts(ctx: &egui::Context, chosen: &fonts::Fonts) -> Vec<String> {
             "arabic-bold",
             include_bytes!("../assets/fonts/NotoSansArabic-Bold.ttf").as_slice(),
         ),
+        (
+            "excalidraw-hand",
+            include_bytes!("../assets/fonts/Virgil-Regular.ttf").as_slice(),
+        ),
     ] {
         fonts
             .font_data
@@ -499,6 +503,7 @@ pub fn set_fonts(ctx: &egui::Context, chosen: &fonts::Fonts) -> Vec<String> {
         ("italic", "arabic"),
         ("semibold", "arabic-bold"),
         ("bold", "arabic-bold"),
+        ("excalidraw-hand", "arabic"),
     ] {
         fonts
             .families
