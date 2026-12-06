@@ -28,6 +28,8 @@ pub struct PanelSpec {
     pub tooltip: &'static str,
     /// The narrowest editor width that may remain while this panel is open.
     pub minimum_editor_width: f32,
+    /// Whether the shell may open the panel before a vault is loaded.
+    pub requires_vault: bool,
 }
 
 /// Narrow context a sidebar plugin needs. It deliberately is not the whole
@@ -210,6 +212,10 @@ impl PluginHost {
         specs
     }
 
+    pub fn max_right_tab(&mut self) -> u8 {
+        (CORE_PANEL_COUNT - 1 + self.panel_specs().len()) as u8
+    }
+
     pub fn show_panel(
         &mut self,
         ordinal: usize,
@@ -247,12 +253,17 @@ impl PluginHost {
         None
     }
 
-    pub fn raw_input(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
-        for plugin in &mut self.plugins {
-            if let Some(panel) = plugin.sidebar_panel() {
-                panel.raw_input(ctx, raw);
-            }
-        }
+    pub fn raw_input_panel(
+        &mut self,
+        ordinal: usize,
+        ctx: &egui::Context,
+        raw: &mut egui::RawInput,
+    ) -> bool {
+        let Some(panel) = self.panel_at(ordinal) else {
+            return false;
+        };
+        panel.raw_input(ctx, raw);
+        true
     }
 
     pub fn render_document(
@@ -306,6 +317,17 @@ mod tests {
         fn unload(&mut self) {
             self.unloaded.fetch_add(1, Ordering::Relaxed);
         }
+    }
+
+    #[test]
+    fn built_in_agent_panel_keeps_the_existing_shell_position() {
+        let mut host = PluginHost::built_in().unwrap();
+        let specs = host.panel_specs();
+        assert_eq!(specs.len(), 1);
+        assert_eq!(specs[0].id, "agent");
+        assert_eq!(host.panel_tab("agent"), Some(3));
+        assert!(host.unload("agent"));
+        assert!(host.panel_specs().is_empty());
     }
 
     #[test]

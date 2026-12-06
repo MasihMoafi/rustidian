@@ -49,6 +49,7 @@ impl SidebarPanel for AgentPlugin {
             icon: theme::Icon::Agent,
             tooltip: "Agent · Ctrl+Shift+A",
             minimum_editor_width: 480.0,
+            requires_vault: true,
         }
     }
 

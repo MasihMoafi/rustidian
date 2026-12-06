@@ -2835,7 +2835,7 @@ impl NotesApp {
                 self.active = restored.active;
                 self.show_left = layout.left;
                 self.show_right = layout.right;
-                self.right_tab = layout.right_tab.min(3);
+                self.right_tab = layout.right_tab.min(self.plugins.max_right_tab());
                 self.sidebar_widths = [
                     layout.left_width.clamp(180.0, 450.0),
                     layout.right_width.clamp(170.0, 420.0),
@@ -5233,24 +5233,28 @@ impl NotesApp {
                         if toggle.clicked() {
                             self.show_right = !self.show_right;
                         }
-                        let showing = self.show_right && self.right_tab == 3;
-                        let agent = ui
-                            .add_enabled_ui(self.vault.is_some(), |ui| {
-                                theme::icon_toggle(
-                                    ui,
-                                    Icon::Agent,
-                                    "Agent terminal · Ctrl+Shift+A",
-                                    showing,
-                                )
-                                .on_disabled_hover_text("Open a vault first.")
-                            })
-                            .inner;
-                        crate::ui_probe::record(ui.ctx(), "toggle-agent", agent.rect);
-                        if agent.clicked() {
-                            if showing {
-                                self.show_right = false;
-                            } else {
-                                self.open_agent();
+                        let panel_specs = self.plugins.panel_specs();
+                        for (ordinal, spec) in panel_specs.iter().enumerate() {
+                            let tab = (crate::plugins::CORE_PANEL_COUNT + ordinal) as u8;
+                            let showing = self.show_right && self.right_tab == tab;
+                            let enabled = !spec.requires_vault || self.vault.is_some();
+                            let panel = ui
+                                .add_enabled_ui(enabled, |ui| {
+                                    theme::icon_toggle(ui, spec.icon, spec.tooltip, showing)
+                                        .on_disabled_hover_text("Open a vault first.")
+                                })
+                                .inner;
+                            crate::ui_probe::record(
+                                ui.ctx(),
+                                format!("toggle-{}", spec.id),
+                                panel.rect,
+                            );
+                            if panel.clicked() {
+                                if showing {
+                                    self.show_right = false;
+                                } else {
+                                    self.open_panel(spec.id);
+                                }
                             }
                         }
                     });
@@ -7095,7 +7099,12 @@ impl NotesApp {
 
 impl eframe::App for NotesApp {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
-        self.plugins.raw_input(ctx, raw);
+        if self.show_right
+            && let Some(ordinal) =
+                (self.right_tab as usize).checked_sub(crate::plugins::CORE_PANEL_COUNT)
+        {
+            self.plugins.raw_input_panel(ordinal, ctx, raw);
+        }
         self.system_theme.update(ctx, raw, self.appearance);
         self.page_pan.raw_input(
             ctx,
@@ -7555,26 +7564,33 @@ impl NotesApp {
         ctx.request_repaint();
     }
 
+    /// Open a plugin panel in the right sidebar beside the open note.
+    fn open_panel(&mut self, id: &str) -> bool {
+        let Some(panel_tab) = self.plugins.panel_tab(id) else {
+            return false;
+        };
+        self.show_right = true;
+        self.right_tab = panel_tab;
+        if self.sidebar_widths[1] < 360.0 {
+            self.sidebar_widths[1] = 380.0;
+            self.restore_sidebars[1] = true;
+        }
+        self.plugins.focus_panel(id);
+        self.editor.focus = false;
+        self.page_preview.close();
+        self.ctx.request_repaint();
+        true
+    }
+
     /// The Agent terminal lives in the right sidebar beside the open note.
     fn open_agent(&mut self) {
         if self.vault.is_none() {
             self.error = Some("Open a vault before using the agent.".into());
             return;
         }
-        let Some(agent_tab) = self.plugins.panel_tab("agent") else {
+        if !self.open_panel("agent") {
             self.error = Some("The Agent feature is not available.".into());
-            return;
-        };
-        self.show_right = true;
-        self.right_tab = agent_tab;
-        if self.sidebar_widths[1] < 360.0 {
-            self.sidebar_widths[1] = 380.0;
-            self.restore_sidebars[1] = true;
         }
-        self.plugins.focus_panel("agent");
-        self.editor.focus = false;
-        self.page_preview.close();
-        self.ctx.request_repaint();
     }
 }
 

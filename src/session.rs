@@ -165,7 +165,7 @@ impl NotesApp {
             default_sidebars()
         };
         self.restore_sidebars = [true; 2];
-        self.right_tab = session.right_tab.min(3);
+        self.right_tab = session.right_tab.min(self.plugins.max_right_tab());
         self.palette = theme::palette::open_with(session.palette);
         theme::palette::select(ctx, self.palette);
         self.ui_zoom = if session.ui_zoom.is_finite() {
