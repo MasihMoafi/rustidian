@@ -1393,15 +1393,22 @@ fn noise_unit(seed: u64, index: u64) -> f32 {
     ((x as f64 / u64::MAX as f64) as f32) * 2.0 - 1.0
 }
 
-fn noise_vec(seed: u64, index: u64) -> Vec2 {
-    egui::vec2(
-        noise_unit(seed, index.wrapping_mul(2)),
-        noise_unit(seed, index.wrapping_mul(2) + 1),
-    )
-}
-
 fn rough_amplitude(zoom: f32) -> f32 {
     (1.05 * zoom).clamp(0.45, 2.1)
+}
+
+fn smooth_noise(seed: u64, sample: usize, salt: u64) -> f32 {
+    let at = sample as f32;
+    let first = noise_unit(seed, salt) * std::f32::consts::TAU;
+    let second = noise_unit(seed, salt + 101) * std::f32::consts::TAU;
+    0.68 * (at * 0.61 + first).sin() + 0.32 * (at * 0.23 + second).sin()
+}
+
+fn smooth_noise_vec(seed: u64, sample: usize) -> Vec2 {
+    egui::vec2(
+        smooth_noise(seed, sample, 3),
+        smooth_noise(seed, sample, 17),
+    )
 }
 
 fn rough_open_path(points: &[Pos2], seed: u64, pass: u64, zoom: f32) -> Vec<Pos2> {
@@ -1410,17 +1417,24 @@ fn rough_open_path(points: &[Pos2], seed: u64, pass: u64, zoom: f32) -> Vec<Pos2
     }
     let seed = pass_seed(seed, pass);
     let amplitude = rough_amplitude(zoom);
-    let mut out = vec![points[0]];
+    let mut out = Vec::new();
+    let mut sample = 0;
     for (segment, pair) in points.windows(2).enumerate() {
         let (a, b) = (pair[0], pair[1]);
-        let pieces = (((b - a).length() / 28.0).ceil() as usize).clamp(1, 8);
-        for step in 1..=pieces {
+        let pieces = (((b - a).length() / 18.0).ceil() as usize).clamp(1, 6);
+        for step in 0..=pieces {
+            if segment > 0 && step == 0 {
+                continue;
+            }
             let t = step as f32 / pieces as f32;
             let mut p = a + (b - a) * t;
-            if step < pieces {
-                p += noise_vec(seed, (segment * 64 + step) as u64) * amplitude;
+            let first = segment == 0 && step == 0;
+            let last = segment == points.len() - 2 && step == pieces;
+            if !first && !last {
+                p += smooth_noise_vec(seed, sample) * amplitude;
             }
             out.push(p);
+            sample += 1;
         }
     }
     out
@@ -1432,24 +1446,21 @@ fn rough_closed_path(points: &[Pos2], seed: u64, pass: u64, zoom: f32) -> Vec<Po
     }
     let seed = pass_seed(seed, pass);
     let amplitude = rough_amplitude(zoom);
-    let vertices: Vec<Pos2> = points
-        .iter()
-        .enumerate()
-        .map(|(index, p)| *p + noise_vec(seed, 1024 + index as u64) * amplitude * 0.55)
-        .collect();
-    let mut out = vec![vertices[0]];
-    for segment in 0..vertices.len() {
-        let a = vertices[segment];
-        let b = vertices[(segment + 1) % vertices.len()];
-        let pieces = (((b - a).length() / 28.0).ceil() as usize).clamp(1, 8);
-        for step in 1..=pieces {
+    let mut out = Vec::new();
+    let mut sample = 0;
+    for segment in 0..points.len() {
+        let a = points[segment];
+        let b = points[(segment + 1) % points.len()];
+        let pieces = (((b - a).length() / 18.0).ceil() as usize).clamp(1, 6);
+        for step in 0..pieces {
             let t = step as f32 / pieces as f32;
-            let mut p = a + (b - a) * t;
-            if step < pieces {
-                p += noise_vec(seed, 2048 + (segment * 64 + step) as u64) * amplitude;
-            }
+            let p = a + (b - a) * t + smooth_noise_vec(seed, sample) * amplitude;
             out.push(p);
+            sample += 1;
         }
+    }
+    if let Some(first) = out.first().copied() {
+        out.push(first);
     }
     out
 }
