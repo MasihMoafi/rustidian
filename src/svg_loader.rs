@@ -17,11 +17,11 @@ pub fn svg_options() -> usvg::Options<'static> {
     let fonts = FONTS.get_or_init(|| {
         let mut fonts = usvg::fontdb::Database::new();
         for bytes in [
-            include_bytes!("../assets/fonts/Inter-Regular.otf").as_slice(),
-            include_bytes!("../assets/fonts/Inter-Bold.otf").as_slice(),
-            include_bytes!("../assets/fonts/NotoSansArabic-Regular.ttf").as_slice(),
+            crate::font_assets::inter_regular(),
+            crate::font_assets::inter_bold(),
+            crate::font_assets::arabic_regular(),
         ] {
-            fonts.load_font_data(bytes.to_vec());
+            fonts.load_font_source(usvg::fontdb::Source::Binary(bytes));
         }
         fonts.set_sans_serif_family("Inter");
         Arc::new(fonts)

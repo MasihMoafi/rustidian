@@ -9,6 +9,7 @@ mod excalidraw_ui;
 mod explorer_selection;
 mod file_move_ui;
 mod file_tree;
+mod font_assets;
 mod graph_animation;
 mod graph_ui;
 mod image_view;

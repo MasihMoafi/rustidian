@@ -17,6 +17,10 @@ mod diagrams;
 mod editor_ui;
 #[cfg(not(test))]
 #[allow(dead_code, unused_imports)]
+#[path = "../src/font_assets.rs"]
+mod font_assets;
+#[cfg(not(test))]
+#[allow(dead_code, unused_imports)]
 #[path = "../src/math_inline.rs"]
 mod math_inline;
 #[cfg(not(test))]

@@ -458,38 +458,17 @@ pub fn install_fonts(ctx: &egui::Context) {
 pub fn set_fonts(ctx: &egui::Context, chosen: &fonts::Fonts) -> Vec<String> {
     let mut fonts = egui::FontDefinitions::default();
     for (name, bytes) in [
-        (
-            "inter",
-            include_bytes!("../assets/fonts/Inter-Regular.otf").as_slice(),
-        ),
-        (
-            "semibold",
-            include_bytes!("../assets/fonts/Inter-SemiBold.otf").as_slice(),
-        ),
-        (
-            "bold",
-            include_bytes!("../assets/fonts/Inter-Bold.otf").as_slice(),
-        ),
-        (
-            "italic",
-            include_bytes!("../assets/fonts/Inter-Italic.otf").as_slice(),
-        ),
-        (
-            "mono",
-            include_bytes!("../assets/fonts/DejaVuSansMono.ttf").as_slice(),
-        ),
-        (
-            "arabic",
-            include_bytes!("../assets/fonts/NotoSansArabic-Regular.ttf").as_slice(),
-        ),
-        (
-            "arabic-bold",
-            include_bytes!("../assets/fonts/NotoSansArabic-Bold.ttf").as_slice(),
-        ),
+        ("inter", crate::font_assets::inter_regular()),
+        ("semibold", crate::font_assets::inter_semibold()),
+        ("bold", crate::font_assets::inter_bold()),
+        ("italic", crate::font_assets::inter_italic()),
+        ("mono", crate::font_assets::dejavu_mono()),
+        ("arabic", crate::font_assets::arabic_regular()),
+        ("arabic-bold", crate::font_assets::arabic_bold()),
     ] {
         fonts
             .font_data
-            .insert(name.into(), egui::FontData::from_static(bytes).into());
+            .insert(name.into(), egui::FontData::from_blob(bytes, 0).into());
         fonts
             .families
             .insert(FontFamily::Name(name.into()), vec![name.into()]);

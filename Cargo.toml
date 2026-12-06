@@ -53,6 +53,7 @@ resvg = { version = "=0.50.0", default-features = false, features = ["text"] }
 redb = "=4.4.0"
 imara-diff = { version = "=0.2.0", default-features = false }
 fastrand = "=2.5.0"
+flate2 = "1.1.10"
 portable-pty = "0.9"
 vt100 = "0.16"
 htmd = "=0.6.1"
@@ -80,3 +81,6 @@ strip = true
 [patch.crates-io]
 epaint = { path = "vendor/epaint" }
 egui = { path = "vendor/egui" }
+
+[build-dependencies]
+flate2 = "1.1.10"

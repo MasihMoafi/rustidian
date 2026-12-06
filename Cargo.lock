@@ -3821,6 +3821,7 @@ dependencies = [
  "egui_extras",
  "epaint",
  "fastrand",
+ "flate2",
  "futures-lite",
  "htmd",
  "image",
