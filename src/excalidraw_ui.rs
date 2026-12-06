@@ -400,10 +400,18 @@ fn hex_color(raw: &str) -> Option<Color32> {
     }
 }
 fn color(element: &Value, fallback: Color32) -> Color32 {
-    element["strokeColor"]
-        .as_str()
-        .and_then(hex_color)
-        .unwrap_or(fallback)
+    let Some(raw) = element["strokeColor"].as_str() else {
+        return fallback;
+    };
+    let neutral = matches!(
+        raw.trim().to_ascii_lowercase().as_str(),
+        "#000" | "#000000" | "#1e1e1e" | "#212529" | "#fff" | "#ffffff"
+    );
+    if neutral {
+        fallback
+    } else {
+        hex_color(raw).unwrap_or(fallback)
+    }
 }
 fn fill_color(element: &Value) -> Option<Color32> {
     element["backgroundColor"]
@@ -2187,6 +2195,14 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
         Color32::from_rgb(240, 140, 0),
         Color32::from_rgb(190, 75, 170),
     ];
+    let fills = [
+        Color32::from_rgb(248, 249, 250),
+        Color32::from_rgb(255, 201, 201),
+        Color32::from_rgb(178, 242, 187),
+        Color32::from_rgb(165, 216, 255),
+        Color32::from_rgb(255, 236, 153),
+        Color32::from_rgb(238, 190, 250),
+    ];
     let mut changed = false;
     let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
     crate::ui_probe::record(ui.ctx(), "drawing-canvas", rect);
@@ -2350,7 +2366,7 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
                                 ui.painter().circle_filled(
                                     r.center(),
                                     space::ICON_SM / 2.0,
-                                    colors[i - 1],
+                                    fills[i - 1],
                                 );
                             }
                             crate::ui_probe::record(ui.ctx(), format!("drawing-fill:{i}"), r);
@@ -2470,7 +2486,7 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
         && !state.selected.is_empty()
     {
         let before = elements.clone();
-        let fill = (state.fill > 0).then(|| colors[state.fill - 1]);
+        let fill = (state.fill > 0).then(|| fills[state.fill - 1]);
         for element in elements.iter_mut().filter(|e| selected(e, &state.selected)) {
             style_new_element(
                 element,
@@ -3029,7 +3045,7 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
                         egui::pos2(start.x.min(current.x), start.y.min(current.y))
                     };
                     let mut e = new_element(kind, origin, style_stroke, style_width);
-                    let fill = (state.fill > 0).then(|| colors[state.fill - 1]);
+                    let fill = (state.fill > 0).then(|| fills[state.fill - 1]);
                     style_new_element(&mut e, style_width, style_stroke_style, style_stroke, fill);
                     if matches!(state.tool, Tool::Arrow | Tool::Line) {
                         set_linear_curve(&mut e, style_curve);
@@ -3636,6 +3652,22 @@ mod tests {
         let closed = rough_closed_path(&square, 42, 0, 1.0);
         assert_eq!(closed.first(), closed.last());
         assert!(closed.len() > square.len());
+    }
+
+    #[test]
+    fn neutral_drawing_strokes_follow_the_interface_theme() {
+        assert_eq!(
+            color(&json!({"strokeColor":"#212529"}), Color32::WHITE),
+            Color32::WHITE
+        );
+        assert_eq!(
+            color(&json!({"strokeColor":"#ffffff"}), Color32::BLACK),
+            Color32::BLACK
+        );
+        assert_eq!(
+            color(&json!({"strokeColor":"#e03131"}), Color32::WHITE),
+            Color32::from_rgb(224, 49, 49)
+        );
     }
 
     #[test]
