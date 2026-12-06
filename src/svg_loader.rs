@@ -457,11 +457,12 @@ impl ImageLoader for WebSvgLoader {
                     let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
                     cache.trim(uri.len() + stored_bytes);
                     cache.clock += 1;
+                    let touched = cache.clock;
                     cache.entries.insert(
                         key.clone(),
                         Cached {
                             state: State::Done(result.clone()),
-                            touched: cache.clock,
+                            touched,
                         },
                     );
                     return result
