@@ -17,10 +17,6 @@ impl Plugin for AgentPlugin {
         "Agent"
     }
 
-    fn busy(&self) -> bool {
-        self.panel.running()
-    }
-
     fn on_event(&mut self, event: &PluginEvent<'_>) {
         match event {
             PluginEvent::VaultClosed => self.panel = Default::default(),

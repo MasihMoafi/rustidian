@@ -103,10 +103,6 @@ pub trait Plugin {
     /// Stop external resources before the contribution object disappears.
     fn unload(&mut self) {}
     fn on_event(&mut self, _event: &PluginEvent<'_>) {}
-    /// External processes or sessions owned by this feature are still busy.
-    fn busy(&self) -> bool {
-        false
-    }
     fn sidebar_panel(&mut self) -> Option<&mut dyn SidebarPanel> {
         None
     }
@@ -125,8 +121,8 @@ pub struct PluginHost {
 
 impl Drop for PluginHost {
     fn drop(&mut self) {
-        for mut plugin in self.plugins.drain(..) {
-            plugin.unload();
+        while let Some(id) = self.plugins.last().map(|plugin| plugin.id().to_owned()) {
+            self.unload(&id);
         }
     }
 }
@@ -143,6 +139,7 @@ impl PluginHost {
 
     pub fn load(&mut self, mut plugin: Box<dyn Plugin>) -> Result<(), String> {
         if let Err(error) = plugin.load() {
+            let error = format!("{} ({}): {error}", plugin.name(), plugin.id());
             plugin.unload();
             return Err(error);
         }
@@ -165,10 +162,6 @@ impl PluginHost {
         for plugin in &mut self.plugins {
             plugin.on_event(event);
         }
-    }
-
-    pub fn busy(&self) -> bool {
-        self.plugins.iter().any(|plugin| plugin.busy())
     }
 
     /// Plugin-panel ordinal (not the shell's persisted right-tab number).
