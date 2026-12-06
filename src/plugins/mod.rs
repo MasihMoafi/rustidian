@@ -7,6 +7,7 @@
 //! feature's place to stop external work before that happens.
 mod agent;
 mod drawing;
+pub(crate) mod read_aloud;
 
 use crate::theme;
 use eframe::egui;
@@ -15,6 +16,7 @@ use std::path::{Path, PathBuf};
 
 pub use agent::AgentPlugin;
 pub use drawing::DrawingPlugin;
+pub use read_aloud::ReadAloudPlugin;
 
 /// The shell's built-in Outline/Backlinks/Outgoing panels. Plugin panels are
 /// numbered after these so existing saved workspaces keep their meaning.
@@ -137,6 +139,7 @@ impl PluginHost {
     pub fn built_in() -> Result<Self, String> {
         let mut host = Self::default();
         host.load(Box::new(DrawingPlugin::default()))?;
+        host.load(Box::new(ReadAloudPlugin::default()))?;
         host.load(Box::new(AgentPlugin::default()))?;
         Ok(host)
     }

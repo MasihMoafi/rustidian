@@ -1222,7 +1222,7 @@ fn render(
             );
             read_selection(ui, area, document_id, select_all, &speech, &mut read);
             if let Some(text) = read {
-                crate::read_aloud::speak(ui.ctx(), rustidian::speech_text::chunks(&text));
+                crate::plugins::read_aloud::speak(ui.ctx(), rustidian::speech_text::chunks(&text));
             }
         }
         if select_all {
@@ -1322,17 +1322,17 @@ fn reading_menu(
         crate::ui_probe::record(ui.ctx(), "reading-menu:Read aloud", aloud.rect);
         if aloud.clicked() {
             let all = speech.all();
-            *read = Some(match crate::read_aloud::selection(ui.ctx()) {
+            *read = Some(match crate::plugins::read_aloud::selection(ui.ctx()) {
                 Some(selected) if !*select_all => rustidian::speech_text::snap(&all, &selected),
                 _ => all,
             });
             ui.close();
         }
-        if crate::read_aloud::status().active {
+        if crate::plugins::read_aloud::status().active {
             let stop = ui.button("Stop reading");
             crate::ui_probe::record(ui.ctx(), "reading-menu:Stop reading", stop.rect);
             if stop.clicked() {
-                crate::read_aloud::stop(ui.ctx());
+                crate::plugins::read_aloud::stop(ui.ctx());
                 ui.close();
             }
         }
@@ -1365,7 +1365,7 @@ fn read_selection(
         ui.ctx().data_mut(|data| data.insert_temp(release, pos));
     }
     // A press clears the selection in this pass, so use the text saved when the speaker was drawn.
-    if let Some(text) = crate::read_aloud::selection_speaker_pressed(
+    if let Some(text) = crate::plugins::read_aloud::selection_speaker_pressed(
         ui,
         shown,
         document_id.with("read-aloud-selection"),
@@ -1374,7 +1374,7 @@ fn read_selection(
         return;
     }
     let all = speech.all();
-    let (anchor, text) = match crate::read_aloud::selection(ui.ctx()) {
+    let (anchor, text) = match crate::plugins::read_aloud::selection(ui.ctx()) {
         _ if select_all => (
             Some(egui::pos2(
                 area.right() - 40.0,
@@ -1391,7 +1391,7 @@ fn read_selection(
         None => (None, String::new()),
     };
     let clip = ui.clip_rect();
-    let rect = crate::read_aloud::floating_button_rect(clip, anchor);
+    let rect = crate::plugins::read_aloud::floating_button_rect(clip, anchor);
     let Some(rect) = rect else {
         ui.ctx()
             .data_mut(|data| data.remove::<(egui::Rect, String)>(shown));
@@ -1399,7 +1399,7 @@ fn read_selection(
     };
     let text = if anchor.is_none() { all } else { text };
     crate::ui_probe::record(ui.ctx(), "read-aloud-selection", rect);
-    crate::read_aloud::floating_speaker_button(
+    crate::plugins::read_aloud::floating_speaker_button(
         ui,
         rect,
         clip,
@@ -1553,7 +1553,7 @@ fn show_blocks(
     let mut folded_level = None;
     let mut speech = Speech::default();
     let heard = embedding.is_none().then(|| {
-        crate::read_aloud::heard_block(ui, document_id, blocks.len(), || {
+        crate::plugins::read_aloud::heard_block(ui, document_id, blocks.len(), || {
             blocks
                 .iter()
                 .map(|block| block.parts.iter().map(|part| part.text.as_str()).collect())
@@ -2087,7 +2087,7 @@ fn show_blocks(
         }
         crate::ui_probe::record(ui.ctx(), format!("reading-block:{index}"), response.rect);
         if heard == Some(Some(index)) {
-            crate::read_aloud::mark_heard_in(ui, &galley, response.rect.min);
+            crate::plugins::read_aloud::mark_heard_in(ui, &galley, response.rect.min);
         }
         if crate::ui_probe::enabled() {
             crate::ui_probe::record(
@@ -2129,7 +2129,7 @@ fn show_blocks(
                     } else {
                         "Read this paragraph aloud"
                     };
-                    if crate::read_aloud::speaker_button(
+                    if crate::plugins::read_aloud::speaker_button(
                         ui,
                         rect,
                         document_id.with(("read-aloud-block", index)),

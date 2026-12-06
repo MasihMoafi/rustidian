@@ -7,6 +7,7 @@
 //! `RUSTIDIAN_KOKORO_VOICES`; the voice and speed from `RUSTIDIAN_KOKORO_VOICE` (af_heart)
 //! and `RUSTIDIAN_KOKORO_SPEED`. Settings → Read aloud can choose a hosted voice instead: the
 //! user's own OpenRouter key (`rustidian::voice_account`).
+use crate::plugins::read_aloud::{FloatingConfig, Status};
 use base64::Engine as _;
 use eframe::egui;
 use rustidian::voice_account;
@@ -89,41 +90,6 @@ const SPEECH_TEXT: &str = include_str!("../assets/read-aloud/speech_text.py");
 static LOCAL_QWEN: AtomicBool = AtomicBool::new(false);
 /// The worker leaves after this long without a read, to give the GPU memory back.
 const IDLE: Duration = Duration::from_secs(30 * 60);
-
-/// What the player bar shows.
-#[derive(Clone, Default)]
-pub struct Status {
-    pub active: bool,
-    paused_at: Option<Instant>,
-    paused_for: Duration,
-    /// The sentence being heard (1-based) and how many there are.
-    pub index: usize,
-    pub total: usize,
-    pub current: String,
-    /// True while the first sentence is still being voiced (or the voice is loading).
-    pub preparing: bool,
-    pub error: Option<String>,
-    /// "cuda" or "cpu", once the worker is up.
-    pub device: Option<String>,
-    /// The reading this status belongs to; a new one starts with every read and restart.
-    pub session: u64,
-    /// The session of the read the user started; a restart for a new speed keeps it.
-    pub origin: u64,
-}
-
-impl Status {
-    /// Audio writes and sentence highlights use the same clock, which stops while paused.
-    fn playback_time(&self) -> Instant {
-        self.paused_at.unwrap_or_else(Instant::now) - self.paused_for
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct FloatingConfig {
-    pub hidden: bool,
-    pub pinned: bool,
-    pub pos: Option<[f32; 2]>,
-}
 
 struct Shared {
     session: AtomicU64,
@@ -1139,9 +1105,6 @@ pub fn floating_speaker_button(
     response.on_hover_text(tooltip);
     pressed
 }
-
-/// Height reserved under the document while the player shows, so it never covers note text.
-pub const PLAYER_STRIP: f32 = 52.0;
 
 /// Consume a completed speech failure even if its document is no longer visible.
 pub fn take_error() -> Option<String> {

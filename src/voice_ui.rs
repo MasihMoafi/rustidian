@@ -167,11 +167,15 @@ impl NotesApp {
             ui.separator();
         }
         settings_ui::voice_row(ui, "Speed", "Changes playback speed while reading.", |ui| {
-            crate::read_aloud::speed_menu(ui, &mut self.voice.speed, "settings-voice-speed");
+            crate::plugins::read_aloud::speed_menu(
+                ui,
+                &mut self.voice.speed,
+                "settings-voice-speed",
+            );
             false
         });
         if self.voice.speed != before.speed {
-            crate::read_aloud::set_speed(self.voice.speed);
+            crate::plugins::read_aloud::set_speed(self.voice.speed);
         }
         ui.separator();
         let mut visible = !self.voice.floating_button_hidden;
@@ -663,7 +667,7 @@ impl NotesApp {
                 if !self.reload_voice_on_conflict(&error) {
                     self.voice = before.clone();
                 }
-                crate::read_aloud::set_speed(self.voice.speed);
+                crate::plugins::read_aloud::set_speed(self.voice.speed);
                 self.voice_form.message(format!(
                     "Voice settings were not saved; the previous settings are unchanged: {error}"
                 ));

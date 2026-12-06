@@ -1429,7 +1429,7 @@ impl Editor {
             && let Some(text) = &selected
         {
             let text = rustidian::speech_text::snap(&tab.document.text, text);
-            crate::read_aloud::speak(ui.ctx(), rustidian::speech_text::chunks(&text));
+            crate::plugins::read_aloud::speak(ui.ctx(), rustidian::speech_text::chunks(&text));
             done = true;
         }
         ui.separator();
@@ -3034,7 +3034,7 @@ impl Editor {
                 .translate(output.galley_pos.to_vec2());
             ui.scroll_to_rect(rect, Some(egui::Align::Center));
         }
-        crate::read_aloud::mark_heard(
+        crate::plugins::read_aloud::mark_heard(
             ui,
             id,
             &tab.document.text,
@@ -4017,10 +4017,12 @@ fn editor_speakers(
             .then(|| input.pointer.interact_pos())
             .flatten()
     });
-    if let Some(text) =
-        crate::read_aloud::selection_speaker_pressed(ui, shown, id.with("read-aloud-selection"))
-    {
-        crate::read_aloud::speak(ui.ctx(), rustidian::speech_text::chunks(&text));
+    if let Some(text) = crate::plugins::read_aloud::selection_speaker_pressed(
+        ui,
+        shown,
+        id.with("read-aloud-selection"),
+    ) {
+        crate::plugins::read_aloud::speak(ui.ctx(), rustidian::speech_text::chunks(&text));
         return;
     }
     let clip = ui.clip_rect();
@@ -4044,14 +4046,14 @@ fn editor_speakers(
     } else {
         (None, String::new())
     };
-    if let Some(rect) = crate::read_aloud::floating_button_rect(clip, anchor) {
+    if let Some(rect) = crate::plugins::read_aloud::floating_button_rect(clip, anchor) {
         let text = if anchor.is_none() {
             source.to_owned()
         } else {
             text
         };
         crate::ui_probe::record(ui.ctx(), "read-aloud-selection", rect);
-        crate::read_aloud::floating_speaker_button(
+        crate::plugins::read_aloud::floating_speaker_button(
             ui,
             rect,
             clip,
@@ -4133,13 +4135,13 @@ fn editor_speakers(
             } else {
                 "Read this paragraph aloud"
             };
-            if crate::read_aloud::speaker_button(
+            if crate::plugins::read_aloud::speaker_button(
                 ui,
                 speaker,
                 id.with(("read-aloud-block", block.index)),
                 hint,
             ) {
-                crate::read_aloud::speak(
+                crate::plugins::read_aloud::speak(
                     ui.ctx(),
                     rustidian::speech_text::chunks(&source[block.range.start..block.section_end]),
                 );
