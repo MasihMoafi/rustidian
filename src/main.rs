@@ -20,6 +20,7 @@ mod note_embed_ui;
 mod notices;
 mod page_pan;
 mod page_preview;
+mod plugins;
 mod preview;
 mod properties_ui;
 mod read_aloud;

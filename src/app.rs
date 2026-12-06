@@ -147,7 +147,7 @@ pub struct NotesApp {
     pub(crate) show_left: bool,
     pub(crate) show_right: bool,
     pub(crate) dark: bool,
-    agent: crate::terminal_ui::Panel,
+    plugins: crate::plugins::PluginHost,
     page_pan: crate::page_pan::PagePan,
     /// Target scroll offset while a selection drag auto-scrolls the document.
     selection_scroll: Option<f32>,
@@ -213,7 +213,6 @@ pub struct NotesApp {
     vault_for_file: bool,
     find: crate::editor_ui::Find,
     editor: crate::editor_ui::Editor,
-    drawings: std::collections::HashMap<(u64, PathBuf), crate::excalidraw_ui::ExcalidrawViewState>,
     title: crate::title_ui::Title,
     pending_anchor: Option<String>,
     new_tab_gesture: bool,
@@ -297,7 +296,10 @@ impl NotesApp {
             show_left: true,
             show_right: false,
             dark: cc.egui_ctx.theme() == egui::Theme::Dark,
-            agent: Default::default(),
+            plugins: crate::plugins::PluginHost::built_in().unwrap_or_else(|error| {
+                eprintln!("A built-in feature plugin did not start: {error}");
+                Default::default()
+            }),
             page_pan: Default::default(),
             selection_scroll: None,
             appearance: theme::palette::app_wide_appearance(),
@@ -353,7 +355,6 @@ impl NotesApp {
             startup_document,
             find: Default::default(),
             editor: Default::default(),
-            drawings: Default::default(),
             title: Default::default(),
             pending_anchor: None,
             new_tab_gesture: false,
@@ -546,7 +547,8 @@ impl NotesApp {
         {
             copying.cancelled.store(true, Ordering::Release);
         }
-        self.agent = Default::default();
+        self.plugins
+            .dispatch(&crate::plugins::PluginEvent::VaultClosed);
         self.page_pan = Default::default();
         self.persist_session();
         self.loading_root = Some(root.to_owned());
@@ -2064,7 +2066,7 @@ impl NotesApp {
                 input.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::A)
             }) {
                 if self.show_right
-                    && self.right_tab == 3
+                    && self.right_tab == self.plugins.panel_tab("agent").unwrap_or(u8::MAX)
                     && ctx.memory(|memory| memory.has_focus(crate::terminal_ui::focus_id()))
                 {
                     self.show_right = false;
@@ -3481,14 +3483,18 @@ impl NotesApp {
     }
 
     fn details(&mut self, ui: &mut egui::Ui) {
-        let agent_tab = self.right_tab == 3;
-        // The user opened the Agent on purpose; it stays until the editor would lose its minimum.
-        let minimum = if agent_tab { 480.0 } else { 700.0 };
+        let plugin_specs = self.plugins.panel_specs();
+        let plugin_ordinal =
+            (self.right_tab as usize).checked_sub(crate::plugins::CORE_PANEL_COUNT);
+        let plugin_panel = plugin_ordinal.is_some_and(|ordinal| ordinal < plugin_specs.len());
+        let minimum = plugin_ordinal
+            .and_then(|ordinal| plugin_specs.get(ordinal))
+            .map_or(700.0, |spec| spec.minimum_editor_width);
         if !self.show_right || ui.available_width() < minimum || self.view() == View::Graph {
             return;
         }
         let document = self.tabs.get(self.active).map(|tab| &tab.document);
-        if document.is_none() && !agent_tab {
+        if document.is_none() && !plugin_panel {
             return;
         }
         let outline = document
@@ -3511,9 +3517,6 @@ impl NotesApp {
                 vault.backlink_mentions(&document.path, &open)
             })
             .unwrap_or_default();
-        let root = agent_tab
-            .then(|| self.vault.as_ref().map(|vault| vault.root.clone()))
-            .flatten();
         let mut selected_backlink = None;
         let mut follow = None;
         let mut jump = None;
@@ -3536,7 +3539,6 @@ impl NotesApp {
                         (0, Icon::Outline, "Outline", "outline"),
                         (1, Icon::Back, "Backlinks", "backlinks"),
                         (2, Icon::OpenLink, "Outgoing links", "outgoing"),
-                        (3, Icon::Agent, "Agent · Ctrl+Shift+A", "agent"),
                     ] {
                         let selected = self.right_tab == tab;
                         let response = theme::icon_toggle(ui, icon, tip, selected);
@@ -3548,6 +3550,22 @@ impl NotesApp {
                         }
                         crate::ui_probe::record(ui.ctx(), format!("panel:{key}"), response.rect);
                     }
+                    for (ordinal, spec) in plugin_specs.iter().enumerate() {
+                        let tab = (crate::plugins::CORE_PANEL_COUNT + ordinal) as u8;
+                        let selected = self.right_tab == tab;
+                        let response = theme::icon_toggle(ui, spec.icon, spec.tooltip, selected);
+                        if response.clicked() {
+                            self.right_tab = tab;
+                        }
+                        if selected {
+                            active_rect = Some(response.rect);
+                        }
+                        crate::ui_probe::record(
+                            ui.ctx(),
+                            format!("panel:{}", spec.id),
+                            response.rect,
+                        );
+                    }
                     if let Some(rect) = active_rect {
                         ui.painter().line_segment(
                             [rect.left_bottom(), rect.right_bottom()],
@@ -3556,22 +3574,19 @@ impl NotesApp {
                     }
                 });
                 ui.add_space(theme::space::S);
-                if agent_tab {
-                    match &root {
-                        Some(root) => {
-                            // The editor's code font.
-                            let font = ui
-                                .scope(|ui| {
-                                    theme::document_style(ui, self.document_font_size);
-                                    egui::TextStyle::Monospace.resolve(ui.style())
-                                })
-                                .inner;
-                            self.agent.show(ui, root, &font);
-                        }
-                        None => {
-                            ui.label(RichText::new("Open a vault to use the agent").weak());
-                        }
-                    }
+                if plugin_panel && let Some(ordinal) = plugin_ordinal {
+                    // The editor's code font.
+                    let font = ui
+                        .scope(|ui| {
+                            theme::document_style(ui, self.document_font_size);
+                            egui::TextStyle::Monospace.resolve(ui.style())
+                        })
+                        .inner;
+                    let context = crate::plugins::PanelContext {
+                        vault_root: self.vault.as_ref().map(|vault| vault.root.as_path()),
+                        monospace_font: font,
+                    };
+                    self.plugins.show_panel(ordinal, ui, context);
                     return;
                 }
                 theme::sidebar_scroll().show(ui, |ui| {
@@ -4326,20 +4341,19 @@ impl NotesApp {
             }
             return;
         }
-        if rustidian::excalidraw::is_drawing(&tab.document.path, &tab.document.text) {
-            let state = self
-                .drawings
-                .entry((tab.id(), tab.document.path.clone()))
-                .or_default();
-            if !state.show_markdown {
-                if crate::excalidraw_ui::show(ui, &mut tab.document, state) {
+        let document_key = (tab.id(), tab.document.path.clone());
+        match self
+            .plugins
+            .render_document(ui, &document_key, &mut tab.document)
+        {
+            crate::plugins::DocumentRender::Handled { changed } => {
+                if changed {
                     tab.edited();
                 }
                 return;
             }
-            if ui.button("Drawing").clicked() {
-                state.show_markdown = false;
-            }
+            crate::plugins::DocumentRender::Fallthrough => {}
+            crate::plugins::DocumentRender::NotHandled => {}
         }
         let id = ui
             .scope_id()
@@ -4351,13 +4365,14 @@ impl NotesApp {
             let mut state =
                 egui::widgets::text_edit::TextEditState::load(ui.ctx(), id).unwrap_or_default();
             state.share_undoer_with(&shared);
-            crate::terminal_ui::note_context(
-                ui.ctx(),
-                &vault.root,
-                &tab.document.path,
-                &tab.document.text,
-                state.cursor.char_range(),
-            );
+            self.plugins
+                .dispatch(&crate::plugins::PluginEvent::NoteContext {
+                    ctx: ui.ctx(),
+                    root: &vault.root,
+                    path: &tab.document.path,
+                    text: &tab.document.text,
+                    cursor: state.cursor.char_range(),
+                });
             crate::table_layout::replay_input(ui.ctx(), &tab.document.path);
             let history_key =
                 ui.input(|input| input.key_pressed(Key::Z) || input.key_pressed(Key::Y));
@@ -7080,7 +7095,7 @@ impl NotesApp {
 
 impl eframe::App for NotesApp {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
-        self.agent.raw_input(ctx, raw);
+        self.plugins.raw_input(ctx, raw);
         self.system_theme.update(ctx, raw, self.appearance);
         self.page_pan.raw_input(
             ctx,
@@ -7254,14 +7269,13 @@ impl eframe::App for NotesApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let frame_started = Instant::now();
         let ctx = ui.ctx().clone();
-        // Only an agent reads the context file, so a vault without one gets no
-        // `.rustidian` folder (on 3 Nov it appeared in ~/Desktop and changed notes
-        // the GUI checks protect).
-        if let Some(vault) = &self.vault
-            && self.agent.running()
-        {
-            crate::terminal_ui::write_note_context(&ctx, &vault.root);
-        }
+        // Only a running feature consumes frame context; plugins decide that
+        // themselves so a vault without an agent gets no `.rustidian` folder.
+        self.plugins
+            .dispatch(&crate::plugins::PluginEvent::FrameBegin {
+                ctx: &ctx,
+                vault_root: self.vault.as_ref().map(|vault| vault.root.as_path()),
+            });
         if let Some(due) = self.attention_check {
             let now = Instant::now();
             if now < due {
@@ -7416,17 +7430,22 @@ impl eframe::App for NotesApp {
             self.active = index;
             self.ask(Dialog::SaveCopy);
         }
-        if self.agent.fullscreen && self.show_right && self.right_tab == 3 {
-            let root = self.vault.as_ref().map(|vault| vault.root.clone());
+        if self.plugins.fullscreen_panel_tab() == Some(self.right_tab) && self.show_right {
             egui::CentralPanel::default().show(ui, |ui| {
-                if let Some(root) = root {
+                if let Some(ordinal) =
+                    (self.right_tab as usize).checked_sub(crate::plugins::CORE_PANEL_COUNT)
+                {
                     let font = ui
                         .scope(|ui| {
                             theme::document_style(ui, self.document_font_size);
                             egui::TextStyle::Monospace.resolve(ui.style())
                         })
                         .inner;
-                    self.agent.show(ui, &root, &font);
+                    let context = crate::plugins::PanelContext {
+                        vault_root: self.vault.as_ref().map(|vault| vault.root.as_path()),
+                        monospace_font: font,
+                    };
+                    self.plugins.show_panel(ordinal, ui, context);
                 }
             });
         } else {
@@ -7542,13 +7561,17 @@ impl NotesApp {
             self.error = Some("Open a vault before using the agent.".into());
             return;
         }
+        let Some(agent_tab) = self.plugins.panel_tab("agent") else {
+            self.error = Some("The Agent feature is not available.".into());
+            return;
+        };
         self.show_right = true;
-        self.right_tab = 3;
+        self.right_tab = agent_tab;
         if self.sidebar_widths[1] < 360.0 {
             self.sidebar_widths[1] = 380.0;
             self.restore_sidebars[1] = true;
         }
-        self.agent.focus();
+        self.plugins.focus_panel("agent");
         self.editor.focus = false;
         self.page_preview.close();
         self.ctx.request_repaint();

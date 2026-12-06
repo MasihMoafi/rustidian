@@ -1,0 +1,334 @@
+//! Rustidian's internal plugin kernel.
+//!
+//! The kernel follows the Harness model in miniature: features are isolated
+//! plugins, the host composes them in an explicit order, and their visible
+//! contributions are capabilities rather than hard-coded calls in the shell.
+//! Removing a plugin removes every capability it contributed; `unload` is the
+//! feature's place to stop external work before that happens.
+mod agent;
+mod drawing;
+
+use crate::theme;
+use eframe::egui;
+use rustidian::vault::Document;
+use std::path::{Path, PathBuf};
+
+pub use agent::AgentPlugin;
+pub use drawing::DrawingPlugin;
+
+/// The shell's built-in Outline/Backlinks/Outgoing panels. Plugin panels are
+/// numbered after these so existing saved workspaces keep their meaning.
+pub const CORE_PANEL_COUNT: usize = 3;
+
+/// A right-sidebar panel contributed by a plugin.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PanelSpec {
+    pub id: &'static str,
+    pub icon: theme::Icon,
+    pub tooltip: &'static str,
+    /// The narrowest editor width that may remain while this panel is open.
+    pub minimum_editor_width: f32,
+}
+
+/// Narrow context a sidebar plugin needs. It deliberately is not the whole
+/// application: feature plugins receive capabilities, not shell ownership.
+pub struct PanelContext<'a> {
+    pub vault_root: Option<&'a Path>,
+    pub monospace_font: egui::FontId,
+}
+
+pub trait SidebarPanel {
+    fn spec(&self) -> PanelSpec;
+    fn show(&mut self, ui: &mut egui::Ui, context: PanelContext<'_>);
+    fn raw_input(&mut self, _ctx: &egui::Context, _raw: &mut egui::RawInput) {}
+    fn focus(&mut self) {}
+    fn fullscreen(&self) -> bool {
+        false
+    }
+}
+
+/// How a document plugin wants the shell to continue after its hook.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DocumentRender {
+    /// This plugin does not handle the document.
+    NotHandled,
+    /// The plugin rendered the whole document view. `changed` means the
+    /// serialized Markdown changed and the tab must be marked edited.
+    Handled { changed: bool },
+    /// The plugin drew only its own chrome (for example a switch back to the
+    /// drawing); the shell must render its normal Markdown editor below it.
+    Fallthrough,
+}
+
+pub trait DocumentRenderer {
+    fn render(
+        &mut self,
+        ui: &mut egui::Ui,
+        key: &(u64, PathBuf),
+        document: &mut Document,
+    ) -> DocumentRender;
+}
+
+/// Typed events the shell publishes to plugins. These are borrowed facts about
+/// the current frame; plugins must copy anything they need to keep.
+pub enum PluginEvent<'a> {
+    /// The shell is about to replace or close the current vault.
+    VaultClosed,
+    /// Beginning of a UI frame. Agent-like features use this to flush cheap
+    /// context only when they are actually running.
+    FrameBegin {
+        ctx: &'a egui::Context,
+        vault_root: Option<&'a Path>,
+    },
+    /// The visible note, cursor line and selection changed or were redrawn.
+    NoteContext {
+        ctx: &'a egui::Context,
+        root: &'a Path,
+        path: &'a Path,
+        text: &'a str,
+        cursor: Option<egui::text::CCursorRange>,
+    },
+}
+
+/// One internal feature plugin. Capabilities are queried through the trait
+/// object, so unloading the plugin object reverses everything it contributes.
+pub trait Plugin {
+    fn id(&self) -> &'static str;
+    fn name(&self) -> &'static str;
+    /// Start external resources. A failed load is unloaded before the error
+    /// is returned, so partially started work cannot leak into the shell.
+    fn load(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+    /// Stop external resources before the contribution object disappears.
+    fn unload(&mut self) {}
+    fn on_event(&mut self, _event: &PluginEvent<'_>) {}
+    /// External processes or sessions owned by this feature are still busy.
+    fn busy(&self) -> bool {
+        false
+    }
+    fn sidebar_panel(&mut self) -> Option<&mut dyn SidebarPanel> {
+        None
+    }
+    fn document_renderer(&mut self) -> Option<&mut dyn DocumentRenderer> {
+        None
+    }
+}
+
+/// Ordered composition root. The order is part of the product contract, like
+/// Harness's bundles and profile layers; later plugins do not accidentally
+/// reorder existing panels or document renderers.
+#[derive(Default)]
+pub struct PluginHost {
+    plugins: Vec<Box<dyn Plugin>>,
+}
+
+impl Drop for PluginHost {
+    fn drop(&mut self) {
+        for mut plugin in self.plugins.drain(..) {
+            plugin.unload();
+        }
+    }
+}
+
+impl PluginHost {
+    /// The built-in feature layer. External/downloaded plugins will be a
+    /// separate later layer rather than being interleaved with these.
+    pub fn built_in() -> Result<Self, String> {
+        let mut host = Self::default();
+        host.load(Box::new(DrawingPlugin::default()))?;
+        host.load(Box::new(AgentPlugin::default()))?;
+        Ok(host)
+    }
+
+    pub fn load(&mut self, mut plugin: Box<dyn Plugin>) -> Result<(), String> {
+        if let Err(error) = plugin.load() {
+            plugin.unload();
+            return Err(error);
+        }
+        self.plugins.push(plugin);
+        Ok(())
+    }
+
+    /// Unload and remove one plugin. Because panels/renderers are borrowed
+    /// capabilities of the object, removing it reverses every contribution.
+    pub fn unload(&mut self, id: &str) -> bool {
+        let Some(index) = self.plugins.iter().position(|plugin| plugin.id() == id) else {
+            return false;
+        };
+        let mut plugin = self.plugins.remove(index);
+        plugin.unload();
+        true
+    }
+
+    pub fn dispatch(&mut self, event: &PluginEvent<'_>) {
+        for plugin in &mut self.plugins {
+            plugin.on_event(event);
+        }
+    }
+
+    pub fn busy(&self) -> bool {
+        self.plugins.iter().any(|plugin| plugin.busy())
+    }
+
+    /// Plugin-panel ordinal (not the shell's persisted right-tab number).
+    pub fn panel_index(&mut self, id: &str) -> Option<usize> {
+        let mut ordinal = 0;
+        for plugin in &mut self.plugins {
+            if let Some(panel) = plugin.sidebar_panel() {
+                if panel.spec().id == id {
+                    return Some(ordinal);
+                }
+                ordinal += 1;
+            }
+        }
+        None
+    }
+
+    /// The shell right-tab number for a plugin panel, preserving the three
+    /// built-in panel positions before plugin contributions.
+    pub fn panel_tab(&mut self, id: &str) -> Option<u8> {
+        self.panel_index(id)
+            .map(|ordinal| (CORE_PANEL_COUNT + ordinal) as u8)
+    }
+
+    fn panel_at(&mut self, wanted: usize) -> Option<&mut dyn SidebarPanel> {
+        let mut ordinal = 0;
+        let mut plugin_index = None;
+        for (index, plugin) in self.plugins.iter_mut().enumerate() {
+            if plugin.sidebar_panel().is_some() {
+                if ordinal == wanted {
+                    plugin_index = Some(index);
+                    break;
+                }
+                ordinal += 1;
+            }
+        }
+        self.plugins.get_mut(plugin_index?)?.sidebar_panel()
+    }
+
+    pub fn panel_specs(&mut self) -> Vec<PanelSpec> {
+        let mut specs = Vec::new();
+        for plugin in &mut self.plugins {
+            if let Some(panel) = plugin.sidebar_panel() {
+                specs.push(panel.spec());
+            }
+        }
+        specs
+    }
+
+    pub fn show_panel(
+        &mut self,
+        ordinal: usize,
+        ui: &mut egui::Ui,
+        context: PanelContext<'_>,
+    ) -> bool {
+        let Some(panel) = self.panel_at(ordinal) else {
+            return false;
+        };
+        panel.show(ui, context);
+        true
+    }
+
+    pub fn focus_panel(&mut self, id: &str) -> bool {
+        let Some(index) = self.panel_index(id) else {
+            return false;
+        };
+        let Some(panel) = self.panel_at(index) else {
+            return false;
+        };
+        panel.focus();
+        true
+    }
+
+    pub fn fullscreen_panel_tab(&mut self) -> Option<u8> {
+        let mut ordinal = 0;
+        for plugin in &mut self.plugins {
+            if let Some(panel) = plugin.sidebar_panel() {
+                if panel.fullscreen() {
+                    return Some((CORE_PANEL_COUNT + ordinal) as u8);
+                }
+                ordinal += 1;
+            }
+        }
+        None
+    }
+
+    pub fn raw_input(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        for plugin in &mut self.plugins {
+            if let Some(panel) = plugin.sidebar_panel() {
+                panel.raw_input(ctx, raw);
+            }
+        }
+    }
+
+    pub fn render_document(
+        &mut self,
+        ui: &mut egui::Ui,
+        key: &(u64, PathBuf),
+        document: &mut Document,
+    ) -> DocumentRender {
+        for index in 0..self.plugins.len() {
+            let outcome = {
+                let plugin = &mut self.plugins[index];
+                plugin
+                    .document_renderer()
+                    .map_or(DocumentRender::NotHandled, |renderer| {
+                        renderer.render(ui, key, &mut *document)
+                    })
+            };
+            if outcome != DocumentRender::NotHandled {
+                return outcome;
+            }
+        }
+        DocumentRender::NotHandled
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    struct Dummy {
+        events: Arc<AtomicUsize>,
+        unloaded: Arc<AtomicUsize>,
+    }
+
+    impl Plugin for Dummy {
+        fn id(&self) -> &'static str {
+            "dummy"
+        }
+        fn name(&self) -> &'static str {
+            "Dummy"
+        }
+        fn on_event(&mut self, event: &PluginEvent<'_>) {
+            if matches!(event, PluginEvent::VaultClosed) {
+                self.events.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        fn unload(&mut self) {
+            self.unloaded.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    #[test]
+    fn unload_is_reversible_and_lifecycle_events_reach_plugins() {
+        let events = Arc::new(AtomicUsize::new(0));
+        let unloaded = Arc::new(AtomicUsize::new(0));
+        let mut host = PluginHost::default();
+        host.load(Box::new(Dummy {
+            events: events.clone(),
+            unloaded: unloaded.clone(),
+        }))
+        .unwrap();
+        host.dispatch(&PluginEvent::VaultClosed);
+        assert_eq!(events.load(Ordering::Relaxed), 1);
+        assert!(host.unload("dummy"));
+        assert!(!host.unload("dummy"));
+        assert_eq!(unloaded.load(Ordering::Relaxed), 1);
+    }
+}
