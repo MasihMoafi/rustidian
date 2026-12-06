@@ -76,6 +76,7 @@ egui-winit = { version = "0.37", default-features = false }
 [profile.release]
 opt-level = 3
 lto = "thin"
+codegen-units = 1
 strip = true
 
 [patch.crates-io]
