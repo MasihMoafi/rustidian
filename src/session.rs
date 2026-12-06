@@ -136,20 +136,20 @@ impl NotesApp {
         let Some(vault_root) = self.vault.as_ref().map(|vault| vault.root.clone()) else {
             return false;
         };
-        self.restore_home_note(&vault_root, None);
+        let session = self
+            .vault
+            .as_ref()
+            .and_then(|vault| location(&vault.root))
+            .and_then(|path| std::fs::read(path).ok())
+            .and_then(|bytes| serde_json::from_slice::<Session>(&bytes).ok());
+        let legacy_home_note = session.as_ref().map(|session| session.home_note.clone());
+        self.restore_home_note(&vault_root, legacy_home_note.as_deref());
+        let Some(session) = session else {
+            return false;
+        };
         let Some(vault) = self.vault.as_mut() else {
             return false;
         };
-        let Some(path) = location(&vault.root) else {
-            return false;
-        };
-        let Ok(bytes) = std::fs::read(path) else {
-            return false;
-        };
-        let Ok(session) = serde_json::from_slice::<Session>(&bytes) else {
-            return false;
-        };
-        let legacy_home_note = session.home_note.clone();
         (self.tabs, self.active) = session.restore_tabs(vault);
         self.appearance = theme::palette::open_appearance_with(session.appearance());
         self.graph.restore(session.graph.unwrap_or_default());
@@ -187,7 +187,6 @@ impl NotesApp {
         if let Some(config) = session.note_aids {
             self.note_aids = config;
         }
-        self.restore_home_note(&vault_root, Some(&legacy_home_note));
         if let Some(config) = session.recovery_config
             && config.validate().is_ok()
         {

@@ -38,6 +38,29 @@ pub struct HomeNote {
     pub note: String,
 }
 
+/// Masih's requested starting dashboard. It migrates only while no home-note
+/// choice exists; an explicit empty choice still disables the feature.
+pub fn requested_dashboard(vault: &Path, default: Option<&Path>) -> Option<HomeNote> {
+    let vault = vault.canonicalize().unwrap_or_else(|_| vault.to_owned());
+    if vault.join("prod-dash.md").is_file() {
+        return Some(HomeNote {
+            vault,
+            note: "prod-dash".into(),
+        });
+    }
+    let default = default?;
+    let default = default
+        .canonicalize()
+        .unwrap_or_else(|_| default.to_owned());
+    if default != vault && default.join("prod-dash.md").is_file() {
+        return Some(HomeNote {
+            vault: default,
+            note: "prod-dash".into(),
+        });
+    }
+    None
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct Stored {
     #[serde(default)]
@@ -152,5 +175,34 @@ mod tests {
         );
         save_in(folder.path(), folder.path(), "").unwrap();
         assert_eq!(read(folder.path()).unwrap(), State::Empty);
+    }
+
+    #[test]
+    fn the_requested_dashboard_is_a_root_prod_dash_in_the_vault_or_default_vault() {
+        let folder = tempfile::tempdir().unwrap();
+        let vault = folder.path().join("vault");
+        let default = folder.path().join("default");
+        std::fs::create_dir_all(vault.join("Notes")).unwrap();
+        std::fs::create_dir_all(&default).unwrap();
+        std::fs::write(vault.join("Notes/prod-dash.md"), "# nested\n").unwrap();
+        assert_eq!(requested_dashboard(&vault, Some(&default)), None);
+
+        std::fs::write(default.join("prod-dash.md"), "# default\n").unwrap();
+        assert_eq!(
+            requested_dashboard(&vault, Some(&default)),
+            Some(HomeNote {
+                vault: default.canonicalize().unwrap(),
+                note: "prod-dash".into(),
+            })
+        );
+
+        std::fs::write(vault.join("prod-dash.md"), "# current\n").unwrap();
+        assert_eq!(
+            requested_dashboard(&vault, Some(&default)),
+            Some(HomeNote {
+                vault: vault.canonicalize().unwrap(),
+                note: "prod-dash".into(),
+            })
+        );
     }
 }

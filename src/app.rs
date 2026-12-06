@@ -6967,12 +6967,22 @@ impl NotesApp {
                 self.home_note_vault = None;
             }
             Ok(rustidian::home_note::State::Missing) => {
-                if self.home_note_vault.is_none()
-                    && let Some(legacy) = legacy.filter(|value| !value.trim().is_empty())
-                {
-                    self.home_note = legacy.to_owned();
-                    self.home_note_vault = Some(vault_root.to_owned());
-                    let _ = rustidian::home_note::save(vault_root, legacy);
+                if self.home_note_vault.is_none() {
+                    if let Some(legacy) = legacy.filter(|value| !value.trim().is_empty()) {
+                        self.home_note = legacy.to_owned();
+                        self.home_note_vault = Some(vault_root.to_owned());
+                        let _ = rustidian::home_note::save(vault_root, legacy);
+                    } else {
+                        let default = rustidian::vaults::default_vault();
+                        if let Some(home) = rustidian::home_note::requested_dashboard(
+                            vault_root,
+                            default.as_deref(),
+                        ) {
+                            self.home_note = home.note.clone();
+                            self.home_note_vault = Some(home.vault.clone());
+                            let _ = rustidian::home_note::save(&home.vault, &home.note);
+                        }
+                    }
                 }
             }
             Err(error) => self.error = Some(error),
