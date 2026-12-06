@@ -1874,12 +1874,23 @@ impl Editor {
                     if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
                         self.completion_dismissed = true;
                     }
-                    if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::ArrowDown)) {
-                        self.completion_selected =
-                            (self.completion_selected + 1).min(candidates.len().saturating_sub(1));
+                    if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::ArrowDown))
+                        && let Some(selected) = crate::shared_behavior::typeahead_move(
+                            self.completion_selected,
+                            candidates.len(),
+                            crate::shared_behavior::TypeaheadMove::Down,
+                        )
+                    {
+                        self.completion_selected = selected;
                     }
-                    if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::ArrowUp)) {
-                        self.completion_selected = self.completion_selected.saturating_sub(1);
+                    if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::ArrowUp))
+                        && let Some(selected) = crate::shared_behavior::typeahead_move(
+                            self.completion_selected,
+                            candidates.len(),
+                            crate::shared_behavior::TypeaheadMove::Up,
+                        )
+                    {
+                        self.completion_selected = selected;
                     }
                     if let Some(candidate) = candidates.get(self.completion_selected)
                         && consume_action(ui, egui::Modifiers::NONE, &[Key::Tab, Key::Enter])

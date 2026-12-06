@@ -133,6 +133,10 @@ impl NotesApp {
         }
         crate::table_layout::restore(ctx, Default::default());
         self.graph.restore(Default::default());
+        let Some(vault_root) = self.vault.as_ref().map(|vault| vault.root.clone()) else {
+            return false;
+        };
+        self.restore_home_note(&vault_root, None);
         let Some(vault) = self.vault.as_mut() else {
             return false;
         };
@@ -145,6 +149,7 @@ impl NotesApp {
         let Ok(session) = serde_json::from_slice::<Session>(&bytes) else {
             return false;
         };
+        let legacy_home_note = session.home_note.clone();
         (self.tabs, self.active) = session.restore_tabs(vault);
         self.appearance = theme::palette::open_appearance_with(session.appearance());
         self.graph.restore(session.graph.unwrap_or_default());
@@ -182,7 +187,7 @@ impl NotesApp {
         if let Some(config) = session.note_aids {
             self.note_aids = config;
         }
-        self.home_note = session.home_note;
+        self.restore_home_note(&vault_root, Some(&legacy_home_note));
         if let Some(config) = session.recovery_config
             && config.validate().is_ok()
         {

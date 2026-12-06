@@ -8,12 +8,50 @@ use std::{
     time::{Duration, Instant},
 };
 
-const LIFETIME: Duration = Duration::from_secs(6);
+const ERROR_LIFETIME: Duration = Duration::from_secs(6);
+const ACTION_LIFETIME: Duration = Duration::from_secs(8);
 
 #[derive(Clone)]
 struct Notice {
     message: String,
-    since: Instant,
+    remaining: Duration,
+    running_since: Option<Instant>,
+}
+
+impl Notice {
+    fn new(message: String) -> Self {
+        Self {
+            message,
+            remaining: ERROR_LIFETIME,
+            running_since: Some(Instant::now()),
+        }
+    }
+
+    fn elapsed(&self) -> Duration {
+        self.running_since
+            .map(|since| since.elapsed())
+            .unwrap_or_default()
+    }
+
+    fn expired(&self) -> bool {
+        self.elapsed() >= self.remaining
+    }
+
+    fn pause(&mut self) {
+        if let Some(since) = self.running_since.take() {
+            self.remaining = self.remaining.saturating_sub(since.elapsed());
+        }
+    }
+
+    fn resume(&mut self) {
+        if self.running_since.is_none() && self.remaining > Duration::ZERO {
+            self.running_since = Some(Instant::now());
+        }
+    }
+
+    fn time_left(&self) -> Duration {
+        self.remaining.saturating_sub(self.elapsed())
+    }
 }
 
 #[derive(Clone, Default)]
@@ -40,10 +78,7 @@ pub fn report(ctx: &egui::Context, message: impl Into<String>) {
     ctx.data_mut(|data| {
         let state = data.get_temp_mut_or_default::<State>(state_id());
         state.seen.insert(message_id(&message));
-        state.current = Some(Notice {
-            message,
-            since: Instant::now(),
-        });
+        state.current = Some(Notice::new(message));
     });
     ctx.request_repaint();
 }
@@ -74,14 +109,10 @@ pub struct Action {
 /// entire area is clipped to the strip, including at narrow window widths.
 pub fn show(ctx: &egui::Context, rect: egui::Rect, fallback: Option<(&str, &str)>) -> Action {
     let rect = rect.intersect(ctx.content_rect());
-    // Warnings expire even while hovered.
+    // Hovering pauses the countdown; action notices live longer than plain errors.
     let current = ctx.data_mut(|data| {
         let state = data.get_temp_mut_or_default::<State>(state_id());
-        if state
-            .current
-            .as_ref()
-            .is_some_and(|notice| notice.since.elapsed() >= LIFETIME)
-        {
+        if state.current.as_ref().is_some_and(Notice::expired) {
             state.current = None;
         }
         state.current.clone()
@@ -90,6 +121,16 @@ pub fn show(ctx: &egui::Context, rect: egui::Rect, fallback: Option<(&str, &str)
     let Some(notice) = current else { return action };
     let fallback = fallback.filter(|(message, _)| *message == notice.message);
     action.voice = fallback.is_some();
+    if fallback.is_some() {
+        ctx.data_mut(|data| {
+            let state = data.get_temp_mut_or_default::<State>(state_id());
+            if let Some(current) = &mut state.current
+                && current.remaining == ERROR_LIFETIME
+            {
+                current.remaining = ACTION_LIFETIME;
+            }
+        });
+    }
     if rect.width() < 36.0 {
         return action;
     }
@@ -152,11 +193,15 @@ pub fn show(ctx: &egui::Context, rect: egui::Rect, fallback: Option<(&str, &str)
         if dismiss || action.hosted || action.setup {
             state.current = None;
             Some(Duration::ZERO)
+        } else if let Some(current) = &mut state.current {
+            if shown.response.hovered() {
+                current.pause();
+            } else {
+                current.resume();
+            }
+            Some(current.time_left())
         } else {
-            state
-                .current
-                .as_ref()
-                .map(|current| LIFETIME.saturating_sub(current.since.elapsed()))
+            None
         }
     });
     if let Some(after) = repaint {

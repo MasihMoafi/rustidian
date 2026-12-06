@@ -197,6 +197,7 @@ impl NotesApp {
             self.always_update_links,
             self.confirm_trash,
             self.home_note.clone(),
+            self.home_note_vault.clone(),
         );
         let mut changed = false;
         ui.horizontal_top(|ui| {
@@ -522,7 +523,7 @@ impl NotesApp {
                                 changed |= text(
                                     ui,
                                     "Home note",
-                                    "Existing Markdown note opened by the ribbon button, Ctrl+Alt+H and the command palette. Use a vault-relative path; .md is optional.",
+                                    "One existing Markdown note opened by the ribbon button, Ctrl+Alt+H and the command palette from every vault. Use a vault-relative path in this vault; .md is optional.",
                                     "settings-home-note",
                                     &mut self.home_note,
                                     "Notes/Home",
@@ -718,6 +719,7 @@ impl NotesApp {
                     self.always_update_links,
                     self.confirm_trash,
                     self.home_note,
+                    self.home_note_vault,
                 ) = before;
                 self.error = Some(format!("Settings weren’t saved: {error}"));
                 self.missing_fonts = theme::set_fonts(ctx, &self.fonts);
@@ -731,6 +733,9 @@ impl NotesApp {
                     theme::palette::remember_appearance(self.appearance);
                 }
                 self.settings_saved();
+                if self.home_note != before.13 {
+                    self.save_home_note();
+                }
             }
             ctx.set_zoom_factor(self.ui_zoom);
             ctx.request_repaint();

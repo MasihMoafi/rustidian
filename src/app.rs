@@ -248,6 +248,7 @@ pub struct NotesApp {
     html_browser: standalone_html::Browser,
     pub(crate) note_aids: rustidian::note_aids::Config,
     pub(crate) home_note: String,
+    pub(crate) home_note_vault: Option<PathBuf>,
     template_source: Option<(u64, String)>,
     template_choices: Result<rustidian::search::FileMatcher, String>,
     workspace_manager: crate::workspace_ui::Manager,
@@ -383,6 +384,7 @@ impl NotesApp {
             html_browser: Default::default(),
             note_aids: Default::default(),
             home_note: String::new(),
+            home_note_vault: None,
             template_source: None,
             template_choices: Err(String::new()),
             workspace_manager: Default::default(),
@@ -913,7 +915,6 @@ impl NotesApp {
                             });
                         self.editor_preferences = Default::default();
                         self.autosave_enabled = true;
-                        self.home_note.clear();
                         ctx.set_zoom_factor(1.0);
                         self.show_bookmarks = false;
                         self.sort_descending = false;
@@ -5543,6 +5544,44 @@ impl NotesApp {
             Dialog::QuickOpen | Dialog::Commands | Dialog::InsertTemplate
         ) && ctx
             .input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::ArrowUp));
+        let navigate_home = matches!(
+            dialog,
+            Dialog::QuickOpen | Dialog::Commands | Dialog::InsertTemplate
+        ) && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Home));
+        let navigate_end = matches!(
+            dialog,
+            Dialog::QuickOpen | Dialog::Commands | Dialog::InsertTemplate
+        ) && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::End));
+        let navigate_typeahead = |index, count| {
+            if navigate_down {
+                crate::shared_behavior::typeahead_move(
+                    index,
+                    count,
+                    crate::shared_behavior::TypeaheadMove::Down,
+                )
+            } else if navigate_up {
+                crate::shared_behavior::typeahead_move(
+                    index,
+                    count,
+                    crate::shared_behavior::TypeaheadMove::Up,
+                )
+            } else if navigate_home {
+                crate::shared_behavior::typeahead_move(
+                    index,
+                    count,
+                    crate::shared_behavior::TypeaheadMove::Home,
+                )
+            } else if navigate_end {
+                crate::shared_behavior::typeahead_move(
+                    index,
+                    count,
+                    crate::shared_behavior::TypeaheadMove::End,
+                )
+            } else {
+                None
+            }
+        };
+        let navigate_moved = navigate_down || navigate_up || navigate_home || navigate_end;
         let mut select = None;
         let mut create_note = false;
         let mut run_command = None;
@@ -5651,12 +5690,8 @@ impl NotesApp {
                     if input.changed() {
                         self.dialog_selected = 0;
                     }
-                    if navigate_down {
-                        self.dialog_selected =
-                            (self.dialog_selected + 1).min(matches.len().saturating_sub(1));
-                    }
-                    if navigate_up {
-                        self.dialog_selected = self.dialog_selected.saturating_sub(1);
+                    if let Some(selected) = navigate_typeahead(self.dialog_selected, matches.len()) {
+                        self.dialog_selected = selected;
                     }
                     self.dialog_selected =
                         self.dialog_selected.min(matches.len().saturating_sub(1));
@@ -5694,8 +5729,8 @@ impl NotesApp {
                             if row.clicked() {
                                 select = Some(path.clone());
                             }
-                            if is_selected && (enter || navigate_down || navigate_up) {
-                                row.scroll_to_me(Some(Align::Center));
+                            if is_selected && (enter || navigate_moved) {
+                                crate::shared_behavior::reveal_row(&row, ui.clip_rect());
                             }
                         }
                     });
@@ -5730,12 +5765,10 @@ impl NotesApp {
                             if input.changed() {
                                 self.dialog_selected = 0;
                             }
-                            if navigate_down {
-                                self.dialog_selected =
-                                    (self.dialog_selected + 1).min(matches.len().saturating_sub(1));
-                            }
-                            if navigate_up {
-                                self.dialog_selected = self.dialog_selected.saturating_sub(1);
+                            if let Some(selected) =
+                                navigate_typeahead(self.dialog_selected, matches.len())
+                            {
+                                self.dialog_selected = selected;
                             }
                             self.dialog_selected =
                                 self.dialog_selected.min(matches.len().saturating_sub(1));
@@ -5762,10 +5795,8 @@ impl NotesApp {
                                     {
                                         select = Some(path.clone());
                                     }
-                                    if index == self.dialog_selected
-                                        && (navigate_down || navigate_up)
-                                    {
-                                        row.scroll_to_me(Some(Align::Center));
+                                    if index == self.dialog_selected && navigate_moved {
+                                        crate::shared_behavior::reveal_row(&row, ui.clip_rect());
                                     }
                                 }
                             });
@@ -5821,12 +5852,8 @@ impl NotesApp {
                     if input.changed() {
                         self.dialog_selected = 0;
                     }
-                    if navigate_down {
-                        self.dialog_selected =
-                            (self.dialog_selected + 1).min(matches.len().saturating_sub(1));
-                    }
-                    if navigate_up {
-                        self.dialog_selected = self.dialog_selected.saturating_sub(1);
+                    if let Some(selected) = navigate_typeahead(self.dialog_selected, matches.len()) {
+                        self.dialog_selected = selected;
                     }
                     self.dialog_selected =
                         self.dialog_selected.min(matches.len().saturating_sub(1));
@@ -5849,8 +5876,8 @@ impl NotesApp {
                             if row.clicked() {
                                 run_command = Some(command.name);
                             }
-                            if index == self.dialog_selected && (navigate_down || navigate_up) {
-                                row.scroll_to_me(Some(Align::Center));
+                            if index == self.dialog_selected && navigate_moved {
+                                crate::shared_behavior::reveal_row(&row, ui.clip_rect());
                             }
                         }
                     });
@@ -6897,22 +6924,76 @@ impl NotesApp {
             }
         };
         let Some(path) = configured else {
-            self.error = Some("Set a home note in Settings → Home note first.".into());
+            self.ask(Dialog::Settings);
+            self.settings_page = settings_ui::Page::Home;
+            self.error =
+                Some("Choose the one home note once; it then opens from every vault.".into());
             return;
         };
         let Some(vault) = &self.vault else {
             self.error = Some("Open a vault first.".into());
             return;
         };
-        if !vault.root.join(&path).is_file() {
+        let home_vault = self
+            .home_note_vault
+            .clone()
+            .unwrap_or_else(|| vault.root.clone());
+        let file = home_vault.join(&path);
+        if !file.is_file() {
             self.error = Some(format!(
-                "Home note not found: {}",
-                rustidian::paths::display_path(&path)
+                "Home note not found: {} in {}",
+                rustidian::paths::display_path(&path),
+                home_vault.display()
             ));
             return;
         }
         self.error = None;
-        self.open_note(&path);
+        let same_vault = vault.root.canonicalize().ok() == home_vault.canonicalize().ok();
+        if same_vault {
+            self.open_note(&path);
+        } else {
+            self.open_guest_tab(&file);
+        }
+    }
+
+    pub(crate) fn restore_home_note(&mut self, vault_root: &Path, legacy: Option<&str>) {
+        match rustidian::home_note::load() {
+            Ok(rustidian::home_note::State::Note(home)) => {
+                self.home_note = home.note;
+                self.home_note_vault = Some(home.vault);
+            }
+            Ok(rustidian::home_note::State::Empty) => {
+                self.home_note.clear();
+                self.home_note_vault = None;
+            }
+            Ok(rustidian::home_note::State::Missing) => {
+                if self.home_note_vault.is_none()
+                    && let Some(legacy) = legacy.filter(|value| !value.trim().is_empty())
+                {
+                    self.home_note = legacy.to_owned();
+                    self.home_note_vault = Some(vault_root.to_owned());
+                    let _ = rustidian::home_note::save(vault_root, legacy);
+                }
+            }
+            Err(error) => self.error = Some(error),
+        }
+    }
+
+    pub(crate) fn save_home_note(&mut self) {
+        let Some(vault) = &self.vault else {
+            return;
+        };
+        match rustidian::home_note::save(&vault.root, &self.home_note) {
+            Ok(()) => {
+                self.home_note_vault = (!self.home_note.trim().is_empty()).then(|| {
+                    vault
+                        .root
+                        .canonicalize()
+                        .unwrap_or_else(|_| vault.root.clone())
+                });
+            }
+            Err(error) => self.error = Some(error),
+        }
     }
 
     fn open_daily(&mut self) {

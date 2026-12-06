@@ -11002,10 +11002,12 @@ int rename(const char *source, const char *destination) {
                 key("ctrl+alt+h")
                 title_contains("First steps")
                 control_bounds("tab-full:Notes/First steps.md")
+                control_bounds("settings-page:Home note")
                 assert control_bounds("error-notice") is not None
                 capture("native-home-note-empty.png")
                 assert dashboard.read_text() == original
-                results.append("The empty default left the current note open, showed a small setup error and created or opened no assumed home file")
+                results.append("The empty default left the current note open, opened the Home note setting with a small setup error and created or opened no assumed home file")
+                key("Escape")
 
                 command("Open settings")
                 click_control("settings-page:Home note")
@@ -11037,15 +11039,31 @@ int rename(const char *source, const char *destination) {
                 assert dashboard.read_text() == original
                 results.append("The left-ribbon home button opened the same note without changing its bytes")
 
+                other = base / "Home note other vault"
+                other.mkdir()
+                (other / "Other.md").write_text("# Other vault\n")
+                command("Open vault")
+                key("ctrl+a")
+                paste_text(str(other), held=True)
+                key("Return")
+                title_contains(other.name)
+                open_note("Other", title="Other")
+                key("ctrl+alt+h")
+                title_contains("Home dashboard")
+                assert dashboard.read_text() == original
+                capture("native-home-note-other-vault.png")
+                results.append("The same home note opened from another vault as a guest, without copying it into that vault")
+                assert not (other / "Notes/Home dashboard.md").exists()
+
                 confirm_quit(); app.wait(timeout=5)
                 app = launch_app(launch_command); window = ready_window()
-                open_note("First steps", title="First steps")
+                open_note("Other", title="Other")
                 key("ctrl+alt+h")
                 title_contains("Home dashboard")
                 assert json.loads(state_path.read_text())["home_note"] == "Notes/Home dashboard"
                 assert dashboard.read_text() == original
                 capture("native-home-note-restored.png")
-                results.append("A real restart kept the per-vault home note setting and hotkey behavior")
+                results.append("A real restart kept the application-wide home note setting and hotkey behavior")
 
             def settings_checks():
                 nonlocal app, window
