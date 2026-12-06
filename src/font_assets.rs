@@ -11,7 +11,7 @@ macro_rules! font_asset {
             Arc::clone(FONT.get_or_init(|| {
                 let compressed = include_bytes!(concat!(env!("OUT_DIR"), "/", $file));
                 let mut decompressed = Vec::with_capacity($size);
-                GzDecoder::new(compressed)
+                GzDecoder::new(&compressed[..])
                     .read_to_end(&mut decompressed)
                     .unwrap_or_else(|error| panic!("Bundled font {} is corrupt: {error}", $file));
                 assert_eq!(
