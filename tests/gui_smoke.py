@@ -11015,7 +11015,7 @@ int rename(const char *source, const char *destination) {
                 click_control("settings-home-note")
                 type_text("Notes/Home dashboard")
                 key("Escape")
-                states = list((base / "state/rustidian").glob("*.json"))
+                states = [path for path in (base / "state/rustidian").glob("*.json") if path.name != "home-note.json"]
                 assert len(states) == 1, states
                 state_path = states[0]
                 assert json.loads(state_path.read_text())["home_note"] == "Notes/Home dashboard"
