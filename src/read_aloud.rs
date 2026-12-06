@@ -7,7 +7,7 @@
 //! `RUSTIDIAN_KOKORO_VOICES`; the voice and speed from `RUSTIDIAN_KOKORO_VOICE` (af_heart)
 //! and `RUSTIDIAN_KOKORO_SPEED`. Settings → Read aloud can choose a hosted voice instead: the
 //! user's own OpenRouter key (`rustidian::voice_account`).
-use crate::plugins::read_aloud::{FloatingConfig, Status};
+use crate::read_aloud_service::{FloatingConfig, Status};
 use base64::Engine as _;
 use eframe::egui;
 use rustidian::voice_account;

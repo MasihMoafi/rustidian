@@ -1,6 +1,7 @@
 //! Microphone recording and transcription, kept off the UI thread.
+use crate::dictation_service::Transcriber;
 use eframe::egui;
-use rustidian::voice_account::{self, DictationBackend, Route};
+use rustidian::voice_account;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
@@ -10,11 +11,6 @@ pub struct Recording {
     child: Child,
     wav: NamedTempFile,
     transcriber: Option<Transcriber>,
-}
-
-pub enum Transcriber {
-    WhisperType(DictationBackend),
-    OpenRouter { route: Route, model: String },
 }
 
 fn executable(program: &std::ffi::OsStr) -> Option<PathBuf> {

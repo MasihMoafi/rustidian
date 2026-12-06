@@ -6,8 +6,9 @@
 //! Removing a plugin removes every capability it contributed; `unload` is the
 //! feature's place to stop external work before that happens.
 mod agent;
+mod dictation;
 mod drawing;
-pub(crate) mod read_aloud;
+mod read_aloud;
 
 use crate::theme;
 use eframe::egui;
@@ -15,6 +16,7 @@ use rustidian::vault::Document;
 use std::path::{Path, PathBuf};
 
 pub use agent::AgentPlugin;
+pub use dictation::DictationPlugin;
 pub use drawing::DrawingPlugin;
 pub use read_aloud::ReadAloudPlugin;
 
@@ -140,6 +142,7 @@ impl PluginHost {
         let mut host = Self::default();
         host.load(Box::new(DrawingPlugin::default()))?;
         host.load(Box::new(ReadAloudPlugin::default()))?;
+        host.load(Box::new(DictationPlugin::default()))?;
         host.load(Box::new(AgentPlugin::default()))?;
         Ok(host)
     }

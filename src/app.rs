@@ -166,9 +166,7 @@ pub struct NotesApp {
     /// Read aloud's voice choice and OpenRouter accounts (app-wide).
     voice: rustidian::voice_account::Settings,
     voice_form: voice_ui::VoiceForm,
-    recording: Option<crate::dictation::Recording>,
     dictation_target: Option<DictationTarget>,
-    dictation_result: Option<Receiver<Result<String, String>>>,
     files: rustidian::search::FileMatcher,
     /// Files outside the vault for Ctrl+O, with the vault they were listed for.
     elsewhere: Option<(PathBuf, rustidian::elsewhere::Index)>,
@@ -282,7 +280,7 @@ impl NotesApp {
             eprintln!("A built-in feature plugin did not start: {error}");
             Default::default()
         });
-        crate::plugins::read_aloud::install(&cc.egui_ctx);
+        crate::read_aloud_service::install(&cc.egui_ctx);
         crate::syntax::prepare();
         let mut app = Self {
             vault: None,
@@ -319,9 +317,7 @@ impl NotesApp {
                 .map(|base| rustidian::voice_account::Settings::load(&base))
                 .unwrap_or_default(),
             voice_form: Default::default(),
-            recording: None,
             dictation_target: None,
-            dictation_result: None,
             files: rustidian::search::FileMatcher::new(Vec::new()),
             elsewhere: None,
             open_history: rustidian::voice_account::state_base()
@@ -687,7 +683,7 @@ impl NotesApp {
 
     fn background(&mut self, ctx: &egui::Context) {
         self.poll_html_browser();
-        if let Some(cfg) = crate::plugins::read_aloud::take_floating_config_changed() {
+        if let Some(cfg) = crate::read_aloud_service::take_floating_config_changed() {
             let before = self.voice.clone();
             self.voice.floating_button_hidden = cfg.hidden;
             self.voice.floating_button_pinned = cfg.pinned;
@@ -699,8 +695,8 @@ impl NotesApp {
                 self.voice = before;
             }
         }
-        crate::plugins::read_aloud::sync_floating_config(&self.voice);
-        if let Some(error) = crate::plugins::read_aloud::take_error() {
+        crate::read_aloud_service::sync_floating_config(&self.voice);
+        if let Some(error) = crate::read_aloud_service::take_error() {
             crate::notices::report(ctx, error);
         }
         crate::ui_probe::metric(
@@ -2025,7 +2021,7 @@ impl NotesApp {
         };
         let full = &tab.document.text;
         let selected = if selection {
-            crate::plugins::read_aloud::selection(ctx).or_else(|| {
+            crate::read_aloud_service::selection(ctx).or_else(|| {
                 (tab.view != View::Read)
                     .then(|| self.editor.selected_text(tab))
                     .flatten()
@@ -2036,7 +2032,7 @@ impl NotesApp {
         let text = selected
             .map(|text| rustidian::speech_text::snap(full, &text))
             .unwrap_or_else(|| full.clone());
-        crate::plugins::read_aloud::speak(ctx, rustidian::speech_text::chunks(&text));
+        crate::read_aloud_service::speak(ctx, rustidian::speech_text::chunks(&text));
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
@@ -2053,7 +2049,7 @@ impl NotesApp {
             return;
         }
         if self.dialog.is_none() {
-            crate::plugins::read_aloud::space_shortcut(ctx);
+            crate::read_aloud_service::space_shortcut(ctx);
             self.deletion_shortcut(ctx);
             if ctx.input_mut(|input| {
                 input.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::R)
@@ -2351,9 +2347,9 @@ impl NotesApp {
     /// Remember which note a reading started in; after a click on the player, bring that
     /// note's tab forward so its editor can scroll to the sentence being heard.
     fn follow_reading(&mut self, ctx: &egui::Context) {
-        let status = crate::plugins::read_aloud::status();
+        let status = crate::read_aloud_service::status();
         if !status.active {
-            crate::plugins::read_aloud::take_jump();
+            crate::read_aloud_service::take_jump();
             return;
         }
         let id = egui::Id::unique("read-aloud-from");
@@ -2368,7 +2364,7 @@ impl NotesApp {
                 path
             }
         };
-        if crate::plugins::read_aloud::jump_pending()
+        if crate::read_aloud_service::jump_pending()
             && self
                 .tabs
                 .get(self.active)
@@ -4027,7 +4023,7 @@ impl NotesApp {
                                     egui::Sense::click(),
                                 );
                                 if speaker.hovered() {
-                                    crate::plugins::read_aloud::warm_up();
+                                    crate::read_aloud_service::warm_up();
                                 }
                                 theme::control_feedback(ui, &speaker);
                                 let speaker_color = if speaker.hovered() {
@@ -4035,7 +4031,7 @@ impl NotesApp {
                                 } else {
                                     ui.visuals().weak_text_color()
                                 };
-                                crate::plugins::read_aloud::paint_speaker(
+                                crate::read_aloud_service::paint_speaker(
                                     ui.painter(),
                                     egui::Rect::from_center_size(
                                         speaker_rect.center(),
@@ -4059,7 +4055,7 @@ impl NotesApp {
                                     egui::Sense::click(),
                                 );
                                 theme::control_feedback(ui, &mic);
-                                let color = if self.recording.is_some() {
+                                let color = if crate::plugins::dictation::recording() {
                                     theme::accent(ui)
                                 } else if mic.hovered() {
                                     ui.visuals().text_color()
@@ -4104,7 +4100,7 @@ impl NotesApp {
                                     Stroke::new(1.5, color),
                                 );
                                 crate::ui_probe::record(ui.ctx(), "dictation-toolbar", mic_rect);
-                                let tip = if self.recording.is_some() {
+                                let tip = if crate::plugins::dictation::recording() {
                                     "Stop recording and transcribe"
                                 } else {
                                     "Start dictation"
@@ -4197,11 +4193,10 @@ impl NotesApp {
     }
 
     fn toggle_dictation(&mut self) {
-        if let Some(recording) = self.recording.take() {
-            self.dictation_result = Some(recording.finish(self.ctx.clone()));
+        if crate::plugins::dictation::finish(self.ctx.clone()) {
             return;
         }
-        if self.dictation_result.is_some() {
+        if crate::plugins::dictation::transcribing() {
             self.error = Some("Transcription is still in progress.".into());
             return;
         }
@@ -4213,7 +4208,7 @@ impl NotesApp {
         };
         let transcriber = match choose_engine(
             preferred,
-            crate::dictation::available(),
+            crate::plugins::dictation::available(),
             self.voice.selected_account().is_some(),
         ) {
             VoiceChoice::Setup => {
@@ -4225,11 +4220,11 @@ impl NotesApp {
                 return;
             }
             VoiceChoice::Local => {
-                crate::dictation::Transcriber::WhisperType(self.voice.dictation_backend)
+                crate::dictation_service::Transcriber::WhisperType(self.voice.dictation_backend)
             }
             VoiceChoice::Hosted => {
                 match self.voice.route(rustidian::voice_account::Stores::app()) {
-                    Ok(route) => crate::dictation::Transcriber::OpenRouter {
+                    Ok(route) => crate::dictation_service::Transcriber::OpenRouter {
                         route,
                         model: self.voice.transcription_model.clone(),
                     },
@@ -4260,9 +4255,8 @@ impl NotesApp {
             source: tab.document.text.clone(),
             selection,
         };
-        match crate::dictation::Recording::start(transcriber) {
-            Ok(recording) => {
-                self.recording = Some(recording);
+        match crate::plugins::dictation::start(transcriber) {
+            Ok(()) => {
                 self.dictation_target = Some(target);
             }
             Err(error) => self.error = Some(error),
@@ -4304,7 +4298,7 @@ impl NotesApp {
                 match fallback {
                     VoiceFallback::Dictation => self.toggle_dictation(),
                     VoiceFallback::Speech(chunks) => {
-                        crate::plugins::read_aloud::speak(&self.ctx, chunks)
+                        crate::read_aloud_service::speak(&self.ctx, chunks)
                     }
                 }
             }
@@ -4420,9 +4414,9 @@ impl NotesApp {
         if let Some(offset) = self.selection_scroll.take() {
             area = area.vertical_scroll_offset(offset);
         }
-        if crate::plugins::read_aloud::player_visible() {
+        if crate::read_aloud_service::player_visible() {
             area = area.max_height(
-                (ui.available_height() - crate::plugins::read_aloud::PLAYER_STRIP).max(0.0),
+                (ui.available_height() - crate::read_aloud_service::PLAYER_STRIP).max(0.0),
             );
         }
         let scroll_id =
@@ -4528,11 +4522,8 @@ impl NotesApp {
         });
         crate::ui_probe::record(ui.ctx(), "document-viewport", scroll.inner_rect);
         let previous_speed = self.voice.speed;
-        if crate::plugins::read_aloud::player_bar(
-            ui.ctx(),
-            scroll.inner_rect,
-            &mut self.voice.speed,
-        ) {
+        if crate::read_aloud_service::player_bar(ui.ctx(), scroll.inner_rect, &mut self.voice.speed)
+        {
             let result = rustidian::voice_account::state_base()
                 .ok_or_else(|| "No voice settings folder is available.".to_string())
                 .and_then(|base| self.voice.save(&base));
@@ -4540,7 +4531,7 @@ impl NotesApp {
                 if !voice_ui::reload_voice_settings_on_conflict(&mut self.voice, &error) {
                     self.voice.speed = previous_speed;
                 }
-                crate::plugins::read_aloud::set_speed(self.voice.speed);
+                crate::read_aloud_service::set_speed(self.voice.speed);
                 self.error = Some(format!("Voice speed was not saved: {error}. Try again."));
             }
         }
@@ -6608,7 +6599,7 @@ impl NotesApp {
         match command {
             "Read aloud: read selection" => self.read_aloud(ctx, true),
             "Read aloud: read note" => self.read_aloud(ctx, false),
-            "Read aloud: stop" => crate::plugins::read_aloud::stop(ctx),
+            "Read aloud: stop" => crate::read_aloud_service::stop(ctx),
             "Read aloud: toggle floating button" => self.toggle_floating_button(ctx),
             rustidian::commands::OPEN_AGENT => self.open_agent(),
             rustidian::commands::OPEN_GRAPH => self.open_global_graph(),
@@ -7159,18 +7150,8 @@ impl eframe::App for NotesApp {
         if let Some(chunks) = speech_fallback {
             self.offer_voice_fallback(VoiceFallback::Speech(chunks));
         }
-        let dictated =
-            self.dictation_result
-                .as_ref()
-                .and_then(|receiver| match receiver.try_recv() {
-                    Ok(result) => Some(result),
-                    Err(mpsc::TryRecvError::Empty) => None,
-                    Err(mpsc::TryRecvError::Disconnected) => {
-                        Some(Err("Transcription was interrupted.".into()))
-                    }
-                });
+        let dictated = crate::plugins::dictation::take_result();
         if let Some(result) = dictated {
-            self.dictation_result = None;
             let target = self.dictation_target.take();
             match (result, target, self.tabs.get(self.active)) {
                 (Ok(text), Some(target), Some(tab))
@@ -7563,7 +7544,7 @@ impl NotesApp {
             self.voice = before;
             return;
         }
-        crate::plugins::read_aloud::sync_floating_config(&self.voice);
+        crate::read_aloud_service::sync_floating_config(&self.voice);
         self.status = if self.voice.floating_button_hidden {
             "Floating read aloud button hidden".into()
         } else {

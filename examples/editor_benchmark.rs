@@ -49,6 +49,10 @@ mod preview;
 mod read_aloud;
 #[cfg(not(test))]
 #[allow(dead_code, unused_imports)]
+#[path = "../src/read_aloud_service.rs"]
+mod read_aloud_service;
+#[cfg(not(test))]
+#[allow(dead_code, unused_imports)]
 #[path = "../src/svg_loader.rs"]
 mod svg_loader;
 #[cfg(not(test))]

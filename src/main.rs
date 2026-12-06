@@ -3,6 +3,7 @@ mod callout_ui;
 mod code_ui;
 mod diagrams;
 mod dictation;
+mod dictation_service;
 mod editor_ui;
 mod excalidraw_ui;
 mod explorer_selection;
@@ -24,6 +25,7 @@ mod plugins;
 mod preview;
 mod properties_ui;
 mod read_aloud;
+mod read_aloud_service;
 mod recovery_ui;
 mod session;
 mod svg_loader;
@@ -205,7 +207,7 @@ fn main() -> eframe::Result {
     // The socket file stays: the next launch finds nobody listening on it and
     // replaces it. Removing it here could remove a newer window's socket.
     // The window is gone; an agent that ignores SIGTERM still gets its SIGKILL.
-    plugins::read_aloud::wait_for_closing();
+    read_aloud_service::wait_for_closing();
     rustidian::terminal::wait_for_closing();
     result
 }
