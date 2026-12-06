@@ -4055,7 +4055,7 @@ impl NotesApp {
                                     egui::Sense::click(),
                                 );
                                 theme::control_feedback(ui, &mic);
-                                let color = if crate::plugins::dictation::recording() {
+                                let color = if crate::dictation_service::recording() {
                                     theme::accent(ui)
                                 } else if mic.hovered() {
                                     ui.visuals().text_color()
@@ -4100,7 +4100,7 @@ impl NotesApp {
                                     Stroke::new(1.5, color),
                                 );
                                 crate::ui_probe::record(ui.ctx(), "dictation-toolbar", mic_rect);
-                                let tip = if crate::plugins::dictation::recording() {
+                                let tip = if crate::dictation_service::recording() {
                                     "Stop recording and transcribe"
                                 } else {
                                     "Start dictation"
@@ -4193,10 +4193,10 @@ impl NotesApp {
     }
 
     fn toggle_dictation(&mut self) {
-        if crate::plugins::dictation::finish(self.ctx.clone()) {
+        if crate::dictation_service::finish(self.ctx.clone()) {
             return;
         }
-        if crate::plugins::dictation::transcribing() {
+        if crate::dictation_service::transcribing() {
             self.error = Some("Transcription is still in progress.".into());
             return;
         }
@@ -4208,7 +4208,7 @@ impl NotesApp {
         };
         let transcriber = match choose_engine(
             preferred,
-            crate::plugins::dictation::available(),
+            crate::dictation_service::available(),
             self.voice.selected_account().is_some(),
         ) {
             VoiceChoice::Setup => {
@@ -4255,7 +4255,7 @@ impl NotesApp {
             source: tab.document.text.clone(),
             selection,
         };
-        match crate::plugins::dictation::start(transcriber) {
+        match crate::dictation_service::start(transcriber) {
             Ok(()) => {
                 self.dictation_target = Some(target);
             }
@@ -7150,7 +7150,7 @@ impl eframe::App for NotesApp {
         if let Some(chunks) = speech_fallback {
             self.offer_voice_fallback(VoiceFallback::Speech(chunks));
         }
-        let dictated = crate::plugins::dictation::take_result();
+        let dictated = crate::dictation_service::take_result();
         if let Some(result) = dictated {
             let target = self.dictation_target.take();
             match (result, target, self.tabs.get(self.active)) {
