@@ -147,7 +147,7 @@ pub struct NotesApp {
     pub(crate) show_left: bool,
     pub(crate) show_right: bool,
     pub(crate) dark: bool,
-    plugins: crate::plugins::PluginHost,
+    pub(crate) plugins: crate::plugins::PluginHost,
     page_pan: crate::page_pan::PagePan,
     /// Target scroll offset while a selection drag auto-scrolls the document.
     selection_scroll: Option<f32>,
