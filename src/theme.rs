@@ -456,7 +456,34 @@ pub fn install_fonts(ctx: &egui::Context) {
 /// Install Rustidian's fonts with the chosen families in front; returns the
 /// chosen names that could not be loaded.
 pub fn set_fonts(ctx: &egui::Context, chosen: &fonts::Fonts) -> Vec<String> {
-    let mut fonts = egui::FontDefinitions::default();
+    let mut fonts = egui::FontDefinitions::empty();
+    for (name, bytes) in [
+        ("ubuntu-light", crate::font_assets::ubuntu_light()),
+        ("hack", crate::font_assets::hack_regular()),
+    ] {
+        fonts
+            .font_data
+            .insert(name.into(), egui::FontData::from_blob(bytes, 0).into());
+    }
+    fonts.font_data.insert(
+        "egui-icons".into(),
+        egui::FontData::from_blob(crate::font_assets::egui_icons(), 0)
+            .tweak(egui::FontTweak {
+                scale: 0.90,
+                ..Default::default()
+            })
+            .into(),
+    );
+    fonts
+        .families
+        .get_mut(&FontFamily::Proportional)
+        .unwrap()
+        .extend(["ubuntu-light".into(), "egui-icons".into()]);
+    fonts
+        .families
+        .get_mut(&FontFamily::Monospace)
+        .unwrap()
+        .extend(["hack".into(), "ubuntu-light".into(), "egui-icons".into()]);
     for (name, bytes) in [
         ("inter", crate::font_assets::inter_regular()),
         ("semibold", crate::font_assets::inter_semibold()),

@@ -33,6 +33,9 @@ font_asset!(inter_italic, "Inter-Italic.otf.gz", 589_784);
 font_asset!(dejavu_mono, "DejaVuSansMono.ttf.gz", 343_140);
 font_asset!(arabic_regular, "NotoSansArabic-Regular.ttf.gz", 244_072);
 font_asset!(arabic_bold, "NotoSansArabic-Bold.ttf.gz", 252_940);
+font_asset!(ubuntu_light, "Ubuntu-Light.ttf.gz", 361_676);
+font_asset!(hack_regular, "Hack-Regular.ttf.gz", 309_408);
+font_asset!(egui_icons, "egui-icons.ttf.gz", 3_484);
 
 #[cfg(test)]
 mod tests {
@@ -47,6 +50,9 @@ mod tests {
         assert_eq!(dejavu_mono().len(), 343_140);
         assert_eq!(arabic_regular().len(), 244_072);
         assert_eq!(arabic_bold().len(), 252_940);
+        assert_eq!(ubuntu_light().len(), 361_676);
+        assert_eq!(hack_regular().len(), 309_408);
+        assert_eq!(egui_icons().len(), 3_484);
         assert!(Arc::ptr_eq(&inter_regular(), &inter_regular()));
         assert!(!Arc::ptr_eq(&inter_regular(), &inter_bold()));
     }

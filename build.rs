@@ -54,6 +54,9 @@ fn main() -> io::Result<()> {
         "DejaVuSansMono.ttf",
         "NotoSansArabic-Regular.ttf",
         "NotoSansArabic-Bold.ttf",
+        "Ubuntu-Light.ttf",
+        "Hack-Regular.ttf",
+        "egui-icons.ttf",
     ] {
         compress_font(&root, &out, name)?;
     }
