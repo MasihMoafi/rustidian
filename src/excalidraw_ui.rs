@@ -73,6 +73,7 @@ pub struct ExcalidrawViewState {
     redo: Vec<Snapshot>,
     last_text: Option<String>,
     pub show_markdown: bool,
+    view_initialized: bool,
 }
 
 impl Default for ExcalidrawViewState {
@@ -99,6 +100,7 @@ impl Default for ExcalidrawViewState {
             redo: Vec::new(),
             last_text: None,
             show_markdown: false,
+            view_initialized: false,
         }
     }
 }
@@ -352,6 +354,23 @@ fn zoom_to_fit(elements: &[Value], size: Vec2) -> Option<(f32, Vec2)> {
         .min(available.y / bounds.height().max(1.0))
         .clamp(0.1, 10.0);
     Some((zoom, size / 2.0 - bounds.center().to_vec2() * zoom))
+}
+
+fn opening_view(elements: &[Value], size: Vec2) -> (f32, Vec2) {
+    let Some((fit_zoom, fit_pan)) = zoom_to_fit(elements, size) else {
+        return (1.0, size / 2.0);
+    };
+    if fit_zoom <= 1.0 {
+        return (fit_zoom, fit_pan);
+    }
+    let bounds = elements
+        .iter()
+        .filter(|e| visible(e))
+        .map(bounds)
+        .reduce(|a, b| a.union(b));
+    bounds.map_or((1.0, size / 2.0), |bounds| {
+        (1.0, size / 2.0 - bounds.center().to_vec2())
+    })
 }
 
 fn handles(r: Rect) -> [Pos2; 8] {
@@ -2217,6 +2236,12 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
     let mut changed = false;
     let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
     crate::ui_probe::record(ui.ctx(), "drawing-canvas", rect);
+    if !state.view_initialized {
+        state.view_initialized = true;
+        let (zoom, pan) = opening_view(&elements, rect.size());
+        state.zoom = zoom;
+        state.pan = pan;
+    }
     let mut pasted_image = None;
     let mut pasted_text = None;
     if !ui.ctx().text_edit_focused() {
@@ -3498,6 +3523,16 @@ mod tests {
             let after = (anchor - zoom_around_point(pan, old, new, anchor)) / new;
             assert!((before - after).length() < 0.001);
         }
+    }
+
+    #[test]
+    fn opening_view_zooms_out_to_fit_but_does_not_zoom_in() {
+        let small = [json!({"x":100,"y":100,"width":40,"height":30,"type":"rectangle"})];
+        let large = [json!({"x":0,"y":0,"width":1000,"height":700,"type":"rectangle"})];
+        let (small_zoom, _) = opening_view(&small, egui::vec2(600.0, 500.0));
+        let (large_zoom, _) = opening_view(&large, egui::vec2(600.0, 500.0));
+        assert_eq!(small_zoom, 1.0);
+        assert!(large_zoom < 1.0);
     }
 
     #[test]
