@@ -358,11 +358,15 @@ fn badge(uri: &str) -> bool {
         .any(|extension| path.ends_with(extension))
 }
 
-/// A named SVG file or web address. The app's own embedded icons (`bytes://`) stay with egui's
-/// loader: they are small, hold no text and must be ready in the first frame.
+fn embedded_icon(uri: &str) -> bool {
+    uri.starts_with("bytes://") && path_of(uri).ends_with(".svg")
+}
+
+/// A named SVG file or image. Embedded icons are included so Rustidian needs only
+/// its own SVG renderer; unlike ordinary document SVGs, they render synchronously
+/// because they are small and must be ready in the first frame.
 fn svg_named(uri: &str) -> bool {
-    (uri.starts_with("file://") || uri.starts_with("http://") || uri.starts_with("https://"))
-        && path_of(uri).ends_with(".svg")
+    path_of(uri).ends_with(".svg")
 }
 
 /// Sizes round up to 256 px steps, so a window being resized does not redraw the diagram at
@@ -444,6 +448,26 @@ impl ImageLoader for WebSvgLoader {
                         "SVG exceeds the 1 MiB source limit.".into(),
                     ));
                 }
+                if embedded_icon(uri) {
+                    let result = render(&bytes, hint).map(Arc::new);
+                    let stored_bytes = match &result {
+                        Ok(image) => image.pixels.len() * 4,
+                        Err(error) => error.len(),
+                    };
+                    let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+                    cache.trim(uri.len() + stored_bytes);
+                    cache.clock += 1;
+                    cache.entries.insert(
+                        key.clone(),
+                        Cached {
+                            state: State::Done(result.clone()),
+                            touched: cache.clock,
+                        },
+                    );
+                    return result
+                        .map(|image| ImagePoll::Ready { image })
+                        .map_err(LoadError::Loading);
+                }
                 let jobs = self.jobs().map_err(LoadError::Loading)?;
                 let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
                 if cache.generation != observed || cache.entries.contains_key(&key) {
@@ -513,10 +537,8 @@ mod tests {
             "a named SVG is drawn with the page's size, not as a badge"
         );
         assert!(svg_named("file:///vault/diagram.SVG?x=1") && !svg_named("file:///vault/a.png"));
-        assert!(
-            !svg_named("bytes://icons/folder.svg"),
-            "app icons stay with egui"
-        );
+        assert!(svg_named("bytes://icons/folder.svg"));
+        assert!(svg_named("data-image://0123456789abcdef.svg"));
         assert!(!badge("https://example.com/photo.PNG?x=1"));
         assert!(!badge("file:///vault/badge"));
         assert!(is_svg(Some("image/svg+xml;charset=utf-8"), b""));
