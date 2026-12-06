@@ -5554,28 +5554,28 @@ impl NotesApp {
         ) && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::End));
         let navigate_typeahead = |index, count| {
             if navigate_down {
-                crate::shared_behavior::typeahead_move(
+                rustidian::shared_behavior::typeahead_move(
                     index,
                     count,
-                    crate::shared_behavior::TypeaheadMove::Down,
+                    rustidian::shared_behavior::TypeaheadMove::Down,
                 )
             } else if navigate_up {
-                crate::shared_behavior::typeahead_move(
+                rustidian::shared_behavior::typeahead_move(
                     index,
                     count,
-                    crate::shared_behavior::TypeaheadMove::Up,
+                    rustidian::shared_behavior::TypeaheadMove::Up,
                 )
             } else if navigate_home {
-                crate::shared_behavior::typeahead_move(
+                rustidian::shared_behavior::typeahead_move(
                     index,
                     count,
-                    crate::shared_behavior::TypeaheadMove::Home,
+                    rustidian::shared_behavior::TypeaheadMove::Home,
                 )
             } else if navigate_end {
-                crate::shared_behavior::typeahead_move(
+                rustidian::shared_behavior::typeahead_move(
                     index,
                     count,
-                    crate::shared_behavior::TypeaheadMove::End,
+                    rustidian::shared_behavior::TypeaheadMove::End,
                 )
             } else {
                 None
@@ -5730,7 +5730,7 @@ impl NotesApp {
                                 select = Some(path.clone());
                             }
                             if is_selected && (enter || navigate_moved) {
-                                crate::shared_behavior::reveal_row(&row, ui.clip_rect());
+                                rustidian::shared_behavior::reveal_row(&row, ui.clip_rect());
                             }
                         }
                     });
@@ -5796,7 +5796,7 @@ impl NotesApp {
                                         select = Some(path.clone());
                                     }
                                     if index == self.dialog_selected && navigate_moved {
-                                        crate::shared_behavior::reveal_row(&row, ui.clip_rect());
+                                        rustidian::shared_behavior::reveal_row(&row, ui.clip_rect());
                                     }
                                 }
                             });
@@ -5877,7 +5877,7 @@ impl NotesApp {
                                 run_command = Some(command.name);
                             }
                             if index == self.dialog_selected && navigate_moved {
-                                crate::shared_behavior::reveal_row(&row, ui.clip_rect());
+                                rustidian::shared_behavior::reveal_row(&row, ui.clip_rect());
                             }
                         }
                     });

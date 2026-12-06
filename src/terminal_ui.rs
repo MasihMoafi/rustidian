@@ -72,6 +72,8 @@ struct Chat {
     session: Option<Session>,
     /// Start at its next show: a new chat, Restart or another agent.
     start: bool,
+    /// A launch failure kept visible in the terminal area after its notice expires.
+    start_error: Option<String>,
     wheel: f32,
     selection: Option<Selection>,
 }
@@ -84,6 +86,7 @@ impl Chat {
             backend,
             session: None,
             start: true,
+            start_error: None,
             wheel: 0.0,
             selection: None,
         }
@@ -578,6 +581,7 @@ impl Panel {
             let chat = &mut self.chats[active];
             chat.session = None;
             chat.selection = None;
+            chat.start_error = None;
             chat.start = true;
             self.focus = true;
             ui.ctx().request_repaint();
@@ -594,10 +598,13 @@ impl Panel {
             (area.height() / cell.y).floor().clamp(1.0, 500.0) as u16,
             (area.width() / cell.x).floor().clamp(2.0, 1000.0) as u16,
         );
+        if starting {
+            self.chats[active].start_error = None;
+        }
         if starting && current.is_none() {
             crate::notices::report(
                 ui.ctx(),
-                "No agent CLI found. Choose an installed agent, then Restart.",
+                "No agent CLI found. Notes and editing still work; install Elpis, Codex or Claude, then Restart.",
             );
         }
         if starting && let Some((backend, program)) = self.backend(current).cloned() {
@@ -611,10 +618,9 @@ impl Panel {
             match Session::start(&program, &args, root, size, repaint) {
                 Ok(session) => self.chats[active].session = Some(session),
                 Err(error) => {
-                    crate::notices::report(
-                        ui.ctx(),
-                        format!("Couldn’t start {}: {error}", backend.label()),
-                    );
+                    let message = format!("Couldn’t start {}: {error}", backend.label());
+                    self.chats[active].start_error = Some(message.clone());
+                    crate::notices::report(ui.ctx(), message);
                 }
             }
         }
@@ -732,11 +738,19 @@ impl Panel {
                 }
             }
             None => {
-                let message = if current.is_none() {
+                let message = if let Some(error) = &self.chats[active].start_error {
+                    error.clone()
+                } else if self.installed.is_empty() {
+                    "No agent CLI found. Notes, editing, drawing, read aloud and dictation still work. Install Elpis, Codex or Claude, then Restart.".to_owned()
+                } else if current.is_none() {
                     "Choose an installed agent to begin.".to_owned()
                 } else {
                     String::new()
                 };
+                if !message.is_empty() {
+                    ui_probe::record(ui.ctx(), "agent-empty-state", area);
+                    ui_probe::record(ui.ctx(), format!("agent-empty:{message}"), area);
+                }
                 let color = ui.visuals().weak_text_color();
                 let galley = painter.layout(
                     message,

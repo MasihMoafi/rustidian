@@ -27,6 +27,7 @@ pub mod query;
 pub mod recovery;
 pub mod recovery_capture;
 pub mod search;
+pub mod shared_behavior;
 pub mod speech_text;
 pub mod structure;
 pub mod tab;

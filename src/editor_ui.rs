@@ -1875,19 +1875,19 @@ impl Editor {
                         self.completion_dismissed = true;
                     }
                     if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::ArrowDown))
-                        && let Some(selected) = crate::shared_behavior::typeahead_move(
+                        && let Some(selected) = rustidian::shared_behavior::typeahead_move(
                             self.completion_selected,
                             candidates.len(),
-                            crate::shared_behavior::TypeaheadMove::Down,
+                            rustidian::shared_behavior::TypeaheadMove::Down,
                         )
                     {
                         self.completion_selected = selected;
                     }
                     if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::ArrowUp))
-                        && let Some(selected) = crate::shared_behavior::typeahead_move(
+                        && let Some(selected) = rustidian::shared_behavior::typeahead_move(
                             self.completion_selected,
                             candidates.len(),
-                            crate::shared_behavior::TypeaheadMove::Up,
+                            rustidian::shared_behavior::TypeaheadMove::Up,
                         )
                     {
                         self.completion_selected = selected;

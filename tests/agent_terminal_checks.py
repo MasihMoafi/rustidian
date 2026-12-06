@@ -506,9 +506,24 @@ def run(scope):
     shows("bye")
     h.capture("native-agent-terminal-exited.png")
     exited = pid()
+
+    # Without any agent executable the rest of the app remains usable and the
+    # tab explains the optional dependency instead of looking broken.
+    backup = base / "agent-terminal" / "bin-backup"
+    shutil.copytree(folder, backup)
+    for program in folder.iterdir():
+        program.unlink()
+    click("agent-restart")
+    wait(lambda: any(name.startswith("agent-empty:No agent CLI found") and "still work" in name and "Install Elpis, Codex or Claude" in name
+                     for name in controls()), "The no-agent empty state did not explain the optional dependency")
+    h.capture("native-agent-terminal-no-agent.png")
+    for program in backup.iterdir():
+        shutil.move(str(program), folder / program.name)
+    shutil.rmtree(backup)
     click("agent-restart")
     wait(lambda: banner() and banner()[1] != exited, "Restart after exit did not start a fresh agent")
     wait(lambda: status() == "Running", "The status did not return to Running")
+    h.results.append("Without Elpis, Codex or Claude the Agent tab explains that notes and editing still work and how to enable it; restoring an agent starts it again")
     h.results.append("After exit the last screen stayed with Exited (code 0); Restart started a fresh agent")
 
     # 16. Ctrl+Shift+A hides the tab from the terminal; the top-right button shows and hides it.

@@ -25,7 +25,6 @@ mod properties_ui;
 mod read_aloud;
 mod recovery_ui;
 mod session;
-mod shared_behavior;
 mod svg_loader;
 mod syntax;
 mod table_layout;

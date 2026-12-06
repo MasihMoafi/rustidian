@@ -733,7 +733,7 @@ impl NotesApp {
                     theme::palette::remember_appearance(self.appearance);
                 }
                 self.settings_saved();
-                if self.home_note != before.13 {
+                if self.home_note != before.12 {
                     self.save_home_note();
                 }
             }
