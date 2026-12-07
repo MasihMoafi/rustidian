@@ -2127,8 +2127,19 @@ fn show_blocks(
                     egui::pos2(x, response.rect.top() + row / 2.0),
                     egui::vec2(18.0, 18.0),
                 );
+                // A speaker never covers text: when neither the gutter nor the
+                // end of the first row has room, a packed paragraph shows none.
+                let first_width = galley.rows.first().map_or(0.0, |row| row.size.x);
+                let text_start = task_checkbox.map_or(response.rect.left(), |checkbox| {
+                    checkbox.left().min(response.rect.left())
+                });
+                let covers_text =
+                    rect.left() < response.rect.left() + first_width && rect.right() > text_start;
                 let pressing = ui.input(|input| input.pointer.primary_pressed());
-                if ui.rect_contains_pointer(response.rect.union(rect).expand2(egui::vec2(6.0, 2.0)))
+                if !covers_text
+                    && ui.rect_contains_pointer(
+                        response.rect.union(rect).expand2(egui::vec2(6.0, 2.0)),
+                    )
                     && (pressing || !ui.input(|input| input.pointer.any_down()))
                 {
                     crate::ui_probe::record(ui.ctx(), format!("read-aloud-block:{index}"), rect);
