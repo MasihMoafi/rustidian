@@ -13009,6 +13009,8 @@ int rename(const char *source, const char *destination) {
                 assert payload(path) == before_view_styles, "Ctrl+Alt+C/V changed drawing styles in view mode"
                 key("alt+r")
 
+                drawing_chord(("ctrl",), "a")
+                drawing_chord(("shift",), "3")
                 target = fit_target()
                 left, top, right, bottom = control_bounds("drawing-canvas")
                 zoom = drawing_metric("zoom")
@@ -13018,7 +13020,7 @@ int rename(const char *source, const char *destination) {
                 click_point(target_x, target_y)
                 wait_for(
                     lambda: drawing_metric("selection-count") == 1,
-                    "the controlled rectangle was not selected alone before hyperlink verification",
+                    ("the controlled rectangle was not selected alone before hyperlink verification", drawing_metric("selection-count"), target, (target_x, target_y), (left, top, right, bottom), drawing_camera()),
                 )
                 key("ctrl+k")
                 wait_for(
