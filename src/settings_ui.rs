@@ -114,7 +114,7 @@ impl NotesApp {
     fn load_plugin(&mut self, id: &str) -> Result<(), String> {
         let plugin = crate::plugins::built_in_plugin(id)
             .ok_or_else(|| format!("Unknown built-in plugin: {id}"))?;
-        self.plugins.load(plugin)
+        self.plugins.load_built_in(plugin)
     }
 
     fn unload_plugin(&mut self, id: &str) {

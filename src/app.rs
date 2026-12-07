@@ -2058,12 +2058,16 @@ impl NotesApp {
         if self.dialog.is_none() {
             crate::read_aloud_service::space_shortcut(ctx);
             self.deletion_shortcut(ctx);
-            if ctx.input_mut(|input| {
-                input.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::R)
-            }) {
+            if self.plugins.is_loaded("read-aloud")
+                && ctx.input_mut(|input| {
+                    input.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::R)
+                })
+            {
                 self.read_aloud(ctx, true);
             }
-            if consume_configured_shortcut(ctx, &self.voice.toggle_floating_button_shortcut) {
+            if self.plugins.is_loaded("read-aloud")
+                && consume_configured_shortcut(ctx, &self.voice.toggle_floating_button_shortcut)
+            {
                 self.toggle_floating_button(ctx);
             }
             if ctx.input_mut(|input| {
@@ -2248,7 +2252,9 @@ impl NotesApp {
                         self.error = Some("Open a note to insert a template.".into());
                     }
                 }
-                if icon_button(ui, Icon::Edit, "New Excalidraw drawing").clicked() {
+                if self.plugins.is_loaded("drawing")
+                    && icon_button(ui, Icon::Edit, "New Excalidraw drawing").clicked()
+                {
                     self.create_drawing();
                 }
                 ui.allocate_ui_with_layout(
@@ -4025,10 +4031,16 @@ impl NotesApp {
                                     });
                                     return;
                                 }
-                                let (speaker_rect, speaker) = ui.allocate_exact_size(
-                                    egui::Vec2::splat(theme::space::CONTROL),
-                                    egui::Sense::click(),
-                                );
+                                let read_aloud_enabled = self.plugins.is_loaded("read-aloud");
+                                let dictation_enabled = self.plugins.is_loaded("dictation");
+                                let (speaker_rect, speaker) = if read_aloud_enabled {
+                                    ui.allocate_exact_size(
+                                        egui::Vec2::splat(theme::space::CONTROL),
+                                        egui::Sense::click(),
+                                    )
+                                } else {
+                                    ui.allocate_exact_size(egui::Vec2::ZERO, egui::Sense::hover())
+                                };
                                 if speaker.hovered() {
                                     crate::read_aloud_service::warm_up();
                                 }
@@ -4046,74 +4058,98 @@ impl NotesApp {
                                     ),
                                     speaker_color,
                                 );
-                                crate::ui_probe::record(
-                                    ui.ctx(),
-                                    "read-aloud-toolbar",
-                                    speaker_rect,
-                                );
-                                if speaker
-                                    .on_hover_text("Read selection or note aloud · Ctrl+Shift+R")
-                                    .clicked()
+                                if read_aloud_enabled {
+                                    crate::ui_probe::record(
+                                        ui.ctx(),
+                                        "read-aloud-toolbar",
+                                        speaker_rect,
+                                    );
+                                }
+                                if read_aloud_enabled
+                                    && speaker
+                                        .on_hover_text(
+                                            "Read selection or note aloud · Ctrl+Shift+R",
+                                        )
+                                        .clicked()
                                 {
                                     self.read_aloud(ui.ctx(), true);
                                 }
-                                let (mic_rect, mic) = ui.allocate_exact_size(
-                                    egui::Vec2::splat(theme::space::CONTROL),
-                                    egui::Sense::click(),
-                                );
-                                theme::control_feedback(ui, &mic);
-                                let color = if crate::dictation_service::recording() {
-                                    theme::accent(ui)
-                                } else if mic.hovered() {
-                                    ui.visuals().text_color()
+                                let (mic_rect, mic) = if dictation_enabled {
+                                    ui.allocate_exact_size(
+                                        egui::Vec2::splat(theme::space::CONTROL),
+                                        egui::Sense::click(),
+                                    )
                                 } else {
-                                    ui.visuals().weak_text_color()
+                                    ui.allocate_exact_size(egui::Vec2::ZERO, egui::Sense::hover())
                                 };
-                                let center = mic_rect.center();
-                                let painter = ui.painter();
-                                painter.rect_stroke(
-                                    egui::Rect::from_center_size(
-                                        center + egui::vec2(0.0, -3.0),
-                                        egui::vec2(7.0, 10.0),
-                                    ),
-                                    3.0,
-                                    Stroke::new(1.5, color),
-                                    egui::StrokeKind::Middle,
-                                );
-                                painter.line_segment(
-                                    [
-                                        center + egui::vec2(-5.5, 0.0),
-                                        center + egui::vec2(-5.5, 2.0),
-                                    ],
-                                    Stroke::new(1.5, color),
-                                );
-                                painter.line_segment(
-                                    [center + egui::vec2(5.5, 0.0), center + egui::vec2(5.5, 2.0)],
-                                    Stroke::new(1.5, color),
-                                );
-                                painter.line_segment(
-                                    [
-                                        center + egui::vec2(-5.5, 2.0),
-                                        center + egui::vec2(0.0, 5.5),
-                                    ],
-                                    Stroke::new(1.5, color),
-                                );
-                                painter.line_segment(
-                                    [center + egui::vec2(0.0, 5.5), center + egui::vec2(5.5, 2.0)],
-                                    Stroke::new(1.5, color),
-                                );
-                                painter.line_segment(
-                                    [center + egui::vec2(0.0, 5.5), center + egui::vec2(0.0, 8.0)],
-                                    Stroke::new(1.5, color),
-                                );
-                                crate::ui_probe::record(ui.ctx(), "dictation-toolbar", mic_rect);
-                                let tip = if crate::dictation_service::recording() {
-                                    "Stop recording and transcribe"
-                                } else {
-                                    "Start dictation"
-                                };
-                                if mic.on_hover_text(tip).clicked() {
-                                    self.toggle_dictation();
+                                if dictation_enabled {
+                                    theme::control_feedback(ui, &mic);
+                                    let color = if crate::dictation_service::recording() {
+                                        theme::accent(ui)
+                                    } else if mic.hovered() {
+                                        ui.visuals().text_color()
+                                    } else {
+                                        ui.visuals().weak_text_color()
+                                    };
+                                    let center = mic_rect.center();
+                                    let painter = ui.painter();
+                                    painter.rect_stroke(
+                                        egui::Rect::from_center_size(
+                                            center + egui::vec2(0.0, -3.0),
+                                            egui::vec2(7.0, 10.0),
+                                        ),
+                                        3.0,
+                                        Stroke::new(1.5, color),
+                                        egui::StrokeKind::Middle,
+                                    );
+                                    painter.line_segment(
+                                        [
+                                            center + egui::vec2(-5.5, 0.0),
+                                            center + egui::vec2(-5.5, 2.0),
+                                        ],
+                                        Stroke::new(1.5, color),
+                                    );
+                                    painter.line_segment(
+                                        [
+                                            center + egui::vec2(5.5, 0.0),
+                                            center + egui::vec2(5.5, 2.0),
+                                        ],
+                                        Stroke::new(1.5, color),
+                                    );
+                                    painter.line_segment(
+                                        [
+                                            center + egui::vec2(-5.5, 2.0),
+                                            center + egui::vec2(0.0, 5.5),
+                                        ],
+                                        Stroke::new(1.5, color),
+                                    );
+                                    painter.line_segment(
+                                        [
+                                            center + egui::vec2(0.0, 5.5),
+                                            center + egui::vec2(5.5, 2.0),
+                                        ],
+                                        Stroke::new(1.5, color),
+                                    );
+                                    painter.line_segment(
+                                        [
+                                            center + egui::vec2(0.0, 5.5),
+                                            center + egui::vec2(0.0, 8.0),
+                                        ],
+                                        Stroke::new(1.5, color),
+                                    );
+                                    crate::ui_probe::record(
+                                        ui.ctx(),
+                                        "dictation-toolbar",
+                                        mic_rect,
+                                    );
+                                    let tip = if crate::dictation_service::recording() {
+                                        "Stop recording and transcribe"
+                                    } else {
+                                        "Start dictation"
+                                    };
+                                    if mic.on_hover_text(tip).clicked() {
+                                        self.toggle_dictation();
+                                    }
                                 }
                                 let reading = self.view() == View::Read;
                                 if icon_button(
@@ -5848,6 +5884,7 @@ impl NotesApp {
                         Scope::Document
                     };
                     let mut matches = rustidian::commands::ranked(&self.dialog_input, scope);
+                    matches.retain(|command| self.plugin_command_available(command.name));
                     if !self.local_graph_available() {
                         matches.retain(|command| {
                             command.name != rustidian::commands::OPEN_LOCAL_GRAPH
@@ -6570,6 +6607,10 @@ impl NotesApp {
     }
 
     fn command(&mut self, command: &str, ctx: &egui::Context) {
+        if !self.plugin_command_available(command) {
+            self.error = Some("That plugin is not installed or enabled.".into());
+            return;
+        }
         if let Some(color) = rustidian::highlight::NativeColor::ALL
             .into_iter()
             .find(|color| command == color.command())
@@ -7558,6 +7599,19 @@ impl NotesApp {
             "Floating read aloud button shown".into()
         };
         ctx.request_repaint();
+    }
+
+    fn plugin_command_available(&self, command: &str) -> bool {
+        if command == rustidian::commands::OPEN_AGENT {
+            return self.plugins.is_loaded("agent");
+        }
+        if command == "Excalidraw: Create new drawing" {
+            return self.plugins.is_loaded("drawing");
+        }
+        if command.starts_with("Read aloud:") {
+            return self.plugins.is_loaded("read-aloud");
+        }
+        true
     }
 
     /// Open a plugin panel in the right sidebar beside the open note.

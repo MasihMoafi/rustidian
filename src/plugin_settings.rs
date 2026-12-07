@@ -130,6 +130,7 @@ mod tests {
     #[test]
     fn old_disabled_only_state_still_loads() {
         let folder = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(file(folder.path()).parent().unwrap()).unwrap();
         std::fs::write(file(folder.path()), br#"{"disabled":["agent"]}"#).unwrap();
         let stored = read(folder.path()).unwrap();
         assert_eq!(stored.disabled, vec!["agent"]);

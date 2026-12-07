@@ -208,6 +208,34 @@ impl PluginHost {
         Ok(())
     }
 
+    /// Load a catalog plugin back into the catalog's explicit composition order.
+    pub fn load_built_in(&mut self, mut plugin: Box<dyn Plugin>) -> Result<(), String> {
+        let Some(order) = BUILT_IN_PLUGINS
+            .iter()
+            .position(|info| info.id == plugin.id())
+        else {
+            return self.load(plugin);
+        };
+        if let Err(error) = plugin.load() {
+            let error = format!("{} ({}): {error}", plugin.name(), plugin.id());
+            plugin.unload();
+            return Err(error);
+        }
+        fn catalog_order(id: &str) -> usize {
+            BUILT_IN_PLUGINS
+                .iter()
+                .position(|info| info.id == id)
+                .unwrap_or(usize::MAX)
+        }
+        let position = self
+            .plugins
+            .iter()
+            .position(|existing| catalog_order(existing.id()) > order)
+            .unwrap_or(self.plugins.len());
+        self.plugins.insert(position, plugin);
+        Ok(())
+    }
+
     pub fn is_loaded(&self, id: &str) -> bool {
         self.plugins.iter().any(|plugin| plugin.id() == id)
     }
@@ -398,6 +426,21 @@ mod tests {
             assert_eq!(plugin.name(), info.name);
         }
         assert!(built_in_plugin("unknown").is_none());
+    }
+
+    #[test]
+    fn built_in_reinsertion_restores_catalog_order() {
+        let _lifecycle = crate::plugins::lifecycle_test_lock();
+        let mut host = PluginHost::built_in(&[], &[]).unwrap();
+        assert!(host.unload("read-aloud"));
+        let plugin = built_in_plugin("read-aloud").unwrap();
+        host.load_built_in(plugin).unwrap();
+        let ids = host
+            .plugins
+            .iter()
+            .map(|plugin| plugin.id())
+            .collect::<Vec<_>>();
+        assert_eq!(ids, vec!["drawing", "read-aloud", "dictation", "agent"]);
     }
 
     #[test]
