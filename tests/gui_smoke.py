@@ -4832,6 +4832,17 @@ int rename(const char *source, const char *destination) {
                 capture("native-table-keys.png")
                 results.append("Ctrl+H/J/K/L moved left/down/up/right through Live table cells, carried queued typing to each destination, preserved exact Markdown and stopped at the table edges")
 
+                rows_note = fixture / "Notes/Table row heights.md"
+                rows_note.write_text("# Table row heights\n\n| A | B |\n| --- | --- |\n| w w w w w w w w | x |\n| [[Home|w]] [[Home|w]] [[Home|w]] [[Home|w]] [[Home|w]] [[Home|w]] [[Home|w]] [[Home|w]] | x |\n\nAfter\n")
+                time.sleep(.6)
+                open_note("Table row heights")
+                command("Live preview")
+                plain = control_bounds("edit-table-cell:0:1:0")
+                linked = control_bounds("edit-table-cell:0:2:0")
+                assert linked[3] - linked[1] > plain[3] - plain[1] + 20, ("A row whose raw source wraps wider than its rendered text must be tall enough to edit", plain, linked)
+                capture("native-table-row-heights.png")
+                results.append("A cell whose Markdown source wraps wider than its rendered text gets a row tall enough to edit without spilling into the rows below")
+
             def table_link_checks():
                 source = "# Table links\n\n| Destination | Literal |\n| --- | --- |\n| [[Home]] | `[[Never open]]` |\n"
                 note = fixture / "Notes/Table links.md"
@@ -6540,6 +6551,28 @@ int rename(const char *source, const char *destination) {
                 title_contains("Note04999")
                 capture("native-large-explorer.png")
                 results.append("The native explorer scrolled through 5,000 files and opened the final row; folder toggling retained the complete scroll range")
+                # Notes that share one name carry their parent folder; a long shared
+                # prefix keeps its distinguishing ending (middle ellipsis, inspected).
+                alpha, beta = fixture / "Alpha twin", fixture / "Beta twin"
+                alpha.mkdir(exist_ok=True); beta.mkdir(exist_ok=True)
+                (alpha / "Twin note.md").write_text("# Twin in Alpha\n")
+                (beta / "Twin note.md").write_text("# Twin in Beta\n")
+                (fixture / "Notes/High Output Management reading notes.md").write_text("# Reading\n")
+                (fixture / "Notes/High Output Management lecture notes.md").write_text("# Lecture\n")
+                (fixture / "Notes/Solo plain name.md").write_text("# Solo\n")
+                time.sleep(1.2)
+                for folder in ("Alpha twin", "Beta twin"):
+                    if not control_bounds("file:" + folder + "/Twin note.md", required=False):
+                        click_control("folder:" + folder)
+                        time.sleep(.3)
+                assert control_bounds("explorer-dup:Alpha twin/Twin note.md"), "The Alpha twin must carry its folder"
+                assert control_bounds("explorer-dup:Beta twin/Twin note.md"), "The Beta twin must carry its folder"
+                assert control_bounds("explorer-dup:Notes/Solo plain name.md", required=False) is None, "A unique name must not carry a folder"
+                capture("native-explorer-shared-names.png")
+                results.append("Notes sharing one name show their parent folder in the explorer while unique names stay plain; long shared prefixes keep their endings")
+                for folder in ("Alpha twin", "Beta twin"):
+                    click_control("folder:" + folder)
+                    time.sleep(.2)
             def watch_limit_checks():
                 # 27 Oct: re-registering a 44,104-folder vault on each folder change
                 # hit the system limit and fell back to re-reading every file.
@@ -8910,6 +8943,8 @@ int rename(const char *source, const char *destination) {
                     y = round((block[1] + block[3]) / 2)
                     xdo("mousemove", "--sync", str(round(block[0] + 20)), str(y))
                     pause()
+                    speaker = control_bounds("read-aloud-block:1")
+                    assert speaker[2] <= block[0] or speaker[0] >= block[2], ("The paragraph speaker must sit in the gutter or after the first row's text, never on top of it", view, speaker, block)
                     capture(f"native-read-aloud-{view.split()[0].lower()}-paragraph.png")
                     reset()
                     click_control("read-aloud-block:1")
