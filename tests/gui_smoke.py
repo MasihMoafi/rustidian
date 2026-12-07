@@ -11266,6 +11266,7 @@ int rename(const char *source, const char *destination) {
                 assert note.read_text()==original
                 results.append("Deleting Agent removed its launcher and installing restored it immediately without touching note bytes")
 
+                open_note("Settings controls")
                 size=round(control_bounds("document-font-size")[0])
                 for _ in range(abs(size-18)):command("Decrease font size" if size>18 else "Increase font size")
 
