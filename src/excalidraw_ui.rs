@@ -3155,7 +3155,6 @@ pub fn show(
                             }
                             separator(ui);
                             for (tool, hint, tip) in [
-                                (Tool::Hand, "", "Hand — H"),
                                 (Tool::Select, "1", "Select — V or 1"),
                                 (Tool::Rect, "2", "Rectangle — R or 2"),
                                 (Tool::Diamond, "3", "Diamond — D or 3"),
@@ -3737,7 +3736,7 @@ pub fn show(
                             ui.label(egui::RichText::new("Canvas").strong());
                             ui.checkbox(&mut state.zen_mode, "Zen mode");
                             ui.checkbox(&mut state.grid, "Grid");
-                            ui.checkbox(&mut state.snap_objects, "Snap to objects and grid");
+                            ui.checkbox(&mut state.snap_objects, "Snap to objects");
                             ui.horizontal(|ui| {
                                 ui.label("Background");
                                 for (index, color) in [
