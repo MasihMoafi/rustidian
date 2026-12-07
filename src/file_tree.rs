@@ -264,7 +264,7 @@ fn paint_ghost(ui: &egui::Ui, dragged: &Dragged, pointer: egui::Pos2) {
     let visuals = ui.visuals();
     painter.add(visuals.popup_shadow.as_shape(rect, 7));
     painter.rect_filled(rect, 7, visuals.window_fill());
-    paint_row(ui, &painter, rect, &dragged.title, true, false);
+    paint_row(ui, &painter, rect, &dragged.title, true, false, None);
     painter.rect_stroke(rect, 7, visuals.window_stroke(), egui::StrokeKind::Inside);
     crate::ui_probe::record(ui.ctx(), format!("drag:{}", dragged.path.display()), rect);
 }
@@ -440,7 +440,7 @@ fn middle_ellipsized(
     max_width: f32,
 ) -> String {
     let measure = |s: &str| {
-        ui.fonts(|fonts| {
+        ui.fonts_mut(|fonts| {
             fonts
                 .layout_no_wrap(s.to_owned(), font.clone(), color)
                 .size()
