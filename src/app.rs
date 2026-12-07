@@ -4065,14 +4065,14 @@ impl NotesApp {
                                         speaker_rect,
                                     );
                                 }
-                                if read_aloud_enabled
-                                    && speaker
-                                        .on_hover_text(
-                                            "Read selection or note aloud · Ctrl+Shift+R",
-                                        )
-                                        .clicked()
-                                {
+                                let speaker = speaker
+                                    .on_hover_text("Read selection or note aloud · Ctrl+Shift+R");
+                                if read_aloud_enabled && speaker.clicked() {
                                     self.read_aloud(ui.ctx(), true);
+                                }
+                                if read_aloud_enabled && plugin_disable_menu(&speaker, "read-aloud")
+                                {
+                                    self.set_plugin_enabled("read-aloud", false);
                                 }
                                 let (mic_rect, mic) = if dictation_enabled {
                                     ui.allocate_exact_size(
@@ -4147,8 +4147,12 @@ impl NotesApp {
                                     } else {
                                         "Start dictation"
                                     };
-                                    if mic.on_hover_text(tip).clicked() {
+                                    let mic = mic.on_hover_text(tip);
+                                    if mic.clicked() {
                                         self.toggle_dictation();
+                                    }
+                                    if plugin_disable_menu(&mic, "dictation") {
+                                        self.set_plugin_enabled("dictation", false);
                                     }
                                 }
                                 let reading = self.view() == View::Read;
@@ -5297,6 +5301,9 @@ impl NotesApp {
                                 } else {
                                     self.open_panel(spec.id);
                                 }
+                            }
+                            if plugin_disable_menu(&panel, spec.id) {
+                                self.set_plugin_enabled(spec.id, false);
                             }
                         }
                     });
@@ -7642,6 +7649,20 @@ impl NotesApp {
             self.error = Some("The Agent feature is not available.".into());
         }
     }
+}
+
+fn plugin_disable_menu(response: &egui::Response, id: &str) -> bool {
+    let mut disable = false;
+    response.context_menu(|ui| {
+        theme::menu_style(ui);
+        let item = theme::compact_text_button(ui, "Disable");
+        crate::ui_probe::record(ui.ctx(), format!("plugin-disable:{id}"), item.rect);
+        if item.clicked() {
+            disable = true;
+            ui.close();
+        }
+    });
+    disable
 }
 
 fn shortcut_key(key: &str) -> Option<Key> {
