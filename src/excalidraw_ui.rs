@@ -481,6 +481,20 @@ fn zoom_fit_shortcut_enabled(fit_key: u8, view_mode: bool) -> bool {
     fit_key == 1 || !view_mode
 }
 
+fn shifted_physical_key_pressed(input: &egui::InputState, desired_key: Key) -> bool {
+    input.events.iter().any(|event| {
+        matches!(
+            event,
+            egui::Event::Key {
+                physical_key: Some(key),
+                pressed: true,
+                modifiers,
+                ..
+            } if *key == desired_key && modifiers.shift && !modifiers.command && !modifiers.alt
+        )
+    })
+}
+
 fn opening_view(elements: &[Value], size: Vec2) -> (f32, Vec2) {
     let Some((fit_zoom, fit_pan)) = zoom_to_fit_region(elements, size, 110.0, 70.0) else {
         return (1.0, size / 2.0);
@@ -4324,11 +4338,11 @@ pub fn show(
             if !(i.modifiers.shift && !i.modifiers.command && !i.modifiers.alt) {
                 return None;
             }
-            if i.key_pressed(Key::Num1) {
+            if i.key_pressed(Key::Num1) || shifted_physical_key_pressed(i, Key::Num1) {
                 Some(1)
-            } else if i.key_pressed(Key::Num2) {
+            } else if i.key_pressed(Key::Num2) || shifted_physical_key_pressed(i, Key::Num2) {
                 Some(2)
-            } else if i.key_pressed(Key::Num3) {
+            } else if i.key_pressed(Key::Num3) || shifted_physical_key_pressed(i, Key::Num3) {
                 Some(3)
             } else {
                 None
@@ -5471,6 +5485,20 @@ mod tests {
         let tiny = vec![json!({"x": 10, "y": 20, "width": 1, "height": 1})];
         let (zoom, _) = zoom_to_fit(&tiny, egui::vec2(400.0, 300.0)).unwrap();
         assert_eq!(zoom, 30.0);
+    }
+
+    #[test]
+    fn zoom_fit_shortcut_uses_physical_digit_for_shifted_punctuation() {
+        let mut input = egui::InputState::default();
+        input.events.push(egui::Event::Key {
+            key: Key::Exclamationmark,
+            physical_key: Some(Key::Num1),
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::SHIFT,
+        });
+        assert!(shifted_physical_key_pressed(&input, Key::Num1));
+        assert!(!shifted_physical_key_pressed(&input, Key::Num2));
     }
 
     #[test]
