@@ -82,6 +82,7 @@ strip = true
 [patch.crates-io]
 epaint = { path = "vendor/epaint" }
 egui = { path = "vendor/egui" }
+ratex-katex-fonts = { path = "vendor/ratex-katex-fonts" }
 
 [build-dependencies]
 flate2 = "1.1.10"

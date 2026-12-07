@@ -1,0 +1,17 @@
+[package]
+name = "ratex-katex-fonts"
+version = "0.1.16"
+edition = "2021"
+description = "KaTeX TTF fonts embedded for RaTeX (optional embed-fonts support)"
+homepage = "https://github.com/erweixin/RaTeX"
+documentation = "https://github.com/erweixin/RaTeX#readme"
+readme = "README.md"
+license = "MIT"
+repository = "https://github.com/erweixin/RaTeX"
+
+[dependencies]
+flate2 = "1.1.10"
+
+[lib]
+name = "ratex_katex_fonts"
+path = "src/lib.rs"
