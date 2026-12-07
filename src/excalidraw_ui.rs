@@ -770,12 +770,20 @@ fn set_object_snap_mode(state: &mut ExcalidrawViewState, enabled: bool) {
     }
 }
 
-fn object_snap_action_available(state: &ExcalidrawViewState) -> bool {
+fn editing_action_available(state: &ExcalidrawViewState) -> bool {
     !state.view_mode
 }
 
+fn object_snap_action_available(state: &ExcalidrawViewState) -> bool {
+    editing_action_available(state)
+}
+
 fn element_lock_action_available(state: &ExcalidrawViewState) -> bool {
-    !state.view_mode && !state.selected.is_empty()
+    editing_action_available(state) && !state.selected.is_empty()
+}
+
+fn element_flip_action_available(state: &ExcalidrawViewState) -> bool {
+    editing_action_available(state)
 }
 
 fn model_box(rect: Rect) -> xgeometry::Box2 {
@@ -4063,8 +4071,10 @@ pub fn show(
                 changed = true;
             }
         }
-        let flip_horizontal = ui.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, Key::H));
-        let flip_vertical = ui.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, Key::V));
+        let flip_horizontal = element_flip_action_available(state)
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, Key::H));
+        let flip_vertical = element_flip_action_available(state)
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, Key::V));
         if (flip_horizontal || flip_vertical) && !state.selected.is_empty() {
             changed |= mutate_selection(&mut elements, &drawing, state, |elements, ids| {
                 xelements::flip_elements(elements, ids, flip_horizontal)
@@ -5556,6 +5566,14 @@ mod tests {
         set_object_snap_mode(&mut state, false);
         assert!(!state.snap_objects);
         assert!(!state.grid);
+    }
+
+    #[test]
+    fn element_flip_action_is_unavailable_in_view_mode() {
+        let mut state = ExcalidrawViewState::default();
+        assert!(element_flip_action_available(&state));
+        state.view_mode = true;
+        assert!(!element_flip_action_available(&state));
     }
 
     #[test]
