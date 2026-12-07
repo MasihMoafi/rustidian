@@ -128,7 +128,7 @@ impl NotesApp {
         self.plugins.unload(id);
     }
 
-    fn set_plugin_enabled(&mut self, id: &str, enabled: bool) {
+    pub(crate) fn set_plugin_enabled(&mut self, id: &str, enabled: bool) {
         if self.removed_plugins.iter().any(|removed| removed == id) {
             self.error = Some("Install the plugin before enabling it.".into());
             return;
