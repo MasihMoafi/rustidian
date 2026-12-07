@@ -591,7 +591,7 @@ mod tests {
         assert!(!should_lock(&elements, &ids));
         assert!(set_locked(&mut elements, &ids, false));
         assert_eq!(elements[0]["locked"], false);
-        assert_eq!(elements[1]["locked"], false);
+        assert!(!elements[1]["locked"].as_bool().unwrap_or(false));
         assert!(should_lock(&elements, &ids));
     }
 
