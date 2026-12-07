@@ -148,6 +148,7 @@ pub struct NotesApp {
     pub(crate) show_right: bool,
     pub(crate) dark: bool,
     pub(crate) plugins: crate::plugins::PluginHost,
+    pub(crate) removed_plugins: Vec<String>,
     page_pan: crate::page_pan::PagePan,
     /// Target scroll offset while a selection drag auto-scrolls the document.
     selection_scroll: Option<f32>,
@@ -276,13 +277,15 @@ impl NotesApp {
         crate::window::disable_builtin_quit(&cc.egui_ctx);
         theme::install_fonts(&cc.egui_ctx);
         theme::install_icons(&cc.egui_ctx);
-        let mut plugins = crate::plugins::PluginHost::built_in().unwrap_or_else(|error| {
+        let removed_plugins = crate::plugin_settings::removed_plugins();
+        let plugins = crate::plugins::PluginHost::built_in(
+            &removed_plugins,
+            &crate::plugin_settings::disabled_plugins(),
+        )
+        .unwrap_or_else(|error| {
             eprintln!("A built-in feature plugin did not start: {error}");
             Default::default()
         });
-        for id in crate::plugin_settings::disabled_plugins() {
-            plugins.unload(&id);
-        }
         crate::read_aloud_service::install(&cc.egui_ctx);
         crate::syntax::prepare();
         let mut app = Self {
@@ -302,6 +305,7 @@ impl NotesApp {
             show_right: false,
             dark: cc.egui_ctx.theme() == egui::Theme::Dark,
             plugins,
+            removed_plugins,
             page_pan: Default::default(),
             selection_scroll: None,
             appearance: theme::palette::app_wide_appearance(),

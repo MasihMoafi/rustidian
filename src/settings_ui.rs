@@ -111,43 +111,89 @@ impl Page {
 }
 
 impl NotesApp {
-    fn set_agent_plugin_enabled(&mut self, enabled: bool) {
-        let was_enabled = self.plugins.is_loaded("agent");
-        if was_enabled == enabled {
+    fn load_plugin(&mut self, id: &str) -> Result<(), String> {
+        let plugin = crate::plugins::built_in_plugin(id)
+            .ok_or_else(|| format!("Unknown built-in plugin: {id}"))?;
+        self.plugins.load(plugin)
+    }
+
+    fn unload_plugin(&mut self, id: &str) {
+        if self.plugins.panel_tab(id) == Some(self.right_tab) {
+            self.right_tab = 0;
+        }
+        self.plugins.unload(id);
+    }
+
+    fn set_plugin_enabled(&mut self, id: &str, enabled: bool) {
+        if self.removed_plugins.iter().any(|removed| removed == id) {
+            self.error = Some("Install the plugin before enabling it.".into());
+            return;
+        }
+        if self.plugins.is_loaded(id) == enabled {
             return;
         }
         let previous_tab = self.right_tab;
         if enabled {
-            if let Err(error) = self
-                .plugins
-                .load(Box::new(crate::plugins::AgentPlugin::default()))
-            {
-                self.error = Some(format!("The Agent plugin did not start: {error}"));
+            if let Err(error) = self.load_plugin(id) {
+                self.error = Some(format!("The plugin did not start: {error}"));
                 return;
             }
         } else {
-            if self.plugins.panel_tab("agent") == Some(self.right_tab) {
-                self.right_tab = 0;
-            }
-            self.plugins.unload("agent");
+            self.unload_plugin(id);
         }
-        if let Err(error) = crate::plugin_settings::set_disabled("agent", !enabled) {
+        if let Err(error) = crate::plugin_settings::set_disabled(id, !enabled) {
             if enabled {
-                self.plugins.unload("agent");
+                self.plugins.unload(id);
             } else {
-                let _ = self
-                    .plugins
-                    .load(Box::new(crate::plugins::AgentPlugin::default()));
+                let _ = self.load_plugin(id);
             }
             self.right_tab = previous_tab;
             self.error = Some(error);
             return;
         }
         self.status = if enabled {
-            "Agent plugin enabled".into()
+            "Plugin enabled"
         } else {
-            "Agent plugin disabled".into()
-        };
+            "Plugin disabled"
+        }
+        .into();
+        self.error = None;
+        self.persist_session();
+        self.ctx.request_repaint();
+    }
+
+    fn set_plugin_installed(&mut self, id: &str, installed: bool) {
+        let was_loaded = self.plugins.is_loaded(id);
+        let previous_tab = self.right_tab;
+        if installed {
+            if !was_loaded && let Err(error) = self.load_plugin(id) {
+                self.error = Some(format!("The plugin did not start: {error}"));
+                return;
+            }
+        } else if was_loaded {
+            self.unload_plugin(id);
+        }
+        if let Err(error) = crate::plugin_settings::set_removed(id, !installed) {
+            if installed {
+                self.plugins.unload(id);
+            } else if was_loaded {
+                let _ = self.load_plugin(id);
+            }
+            self.right_tab = previous_tab;
+            self.error = Some(error);
+            return;
+        }
+        self.removed_plugins.retain(|removed| removed != id);
+        if !installed {
+            self.removed_plugins.push(id.to_owned());
+            self.removed_plugins.sort();
+        }
+        self.status = if installed {
+            "Plugin installed"
+        } else {
+            "Plugin deleted"
+        }
+        .into();
         self.error = None;
         self.persist_session();
         self.ctx.request_repaint();
@@ -566,15 +612,55 @@ impl NotesApp {
                                 }
                             }
                             Page::Plugins => {
-                                let mut enabled = self.plugins.is_loaded("agent");
-                                if toggle(
-                                    ui,
-                                    "Agent",
-                                    "Show the coding-agent terminal in the right sidebar. Turning it off removes the tab and its launcher; turning it back on adds it again.",
-                                    "settings-plugin-agent",
-                                    &mut enabled,
-                                ) {
-                                    self.set_agent_plugin_enabled(enabled);
+                                for info in crate::plugins::BUILT_IN_PLUGINS {
+                                    let removed = self
+                                        .removed_plugins
+                                        .iter()
+                                        .any(|existing| existing == info.id);
+                                    let description = format!(
+                                        "{} Built-in version {}; installing always uses the latest version shipped with Rustidian.",
+                                        info.description, info.version
+                                    );
+                                    let action = row(ui, info.name, &description, |ui| {
+                                        if removed {
+                                            let install = ui.button("Install");
+                                            crate::ui_probe::record(
+                                                ui.ctx(),
+                                                format!("settings-plugin-install:{}", info.id),
+                                                install.rect,
+                                            );
+                                            if install.clicked() { 1 } else { 0 }
+                                        } else {
+                                            let delete = ui.button("Delete");
+                                            crate::ui_probe::record(
+                                                ui.ctx(),
+                                                format!("settings-plugin-delete:{}", info.id),
+                                                delete.rect,
+                                            );
+                                            let mut enabled = self.plugins.is_loaded(info.id);
+                                            let enabled_response = switch(ui, &mut enabled);
+                                            crate::ui_probe::record(
+                                                ui.ctx(),
+                                                format!("settings-plugin:{}", info.id),
+                                                enabled_response.rect,
+                                            );
+                                            if delete.clicked() {
+                                                2
+                                            } else if enabled_response.changed() {
+                                                if enabled { 3 } else { 4 }
+                                            } else {
+                                                0
+                                            }
+                                        }
+                                    });
+                                    match action {
+                                        1 => self.set_plugin_installed(info.id, true),
+                                        2 => self.set_plugin_installed(info.id, false),
+                                        3 => self.set_plugin_enabled(info.id, true),
+                                        4 => self.set_plugin_enabled(info.id, false),
+                                        _ => {}
+                                    }
+                                    ui.separator();
                                 }
                             }
                             Page::Home => {

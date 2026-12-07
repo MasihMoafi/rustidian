@@ -6,6 +6,8 @@ use std::path::PathBuf;
 struct Stored {
     #[serde(default)]
     disabled: Vec<String>,
+    #[serde(default)]
+    removed: Vec<String>,
 }
 
 fn state_base() -> Option<PathBuf> {
@@ -18,24 +20,20 @@ fn file(base: &std::path::Path) -> PathBuf {
     rustidian::paths::app_directory(base).join("plugins.json")
 }
 
-fn read(base: &std::path::Path) -> Result<Vec<String>, String> {
+fn read(base: &std::path::Path) -> Result<Stored, String> {
     let path = file(base);
     let bytes = match std::fs::read(&path) {
         Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Stored::default()),
         Err(error) => return Err(format!("Cannot read the plugin settings: {error}")),
     };
-    let stored: Stored = serde_json::from_slice(&bytes)
-        .map_err(|error| format!("Cannot understand the plugin settings: {error}"))?;
-    Ok(stored.disabled)
+    serde_json::from_slice(&bytes)
+        .map_err(|error| format!("Cannot understand the plugin settings: {error}"))
 }
 
-fn write(base: &std::path::Path, disabled: &[String]) -> Result<(), String> {
+fn write(base: &std::path::Path, stored: &Stored) -> Result<(), String> {
     let path = file(base);
-    let stored = Stored {
-        disabled: disabled.to_vec(),
-    };
-    let bytes = serde_json::to_vec_pretty(&stored)
+    let bytes = serde_json::to_vec_pretty(stored)
         .map_err(|error| format!("Cannot save the plugin settings: {error}"))?;
     if std::fs::read(&path).is_ok_and(|current| current == bytes) {
         return Ok(());
@@ -51,37 +49,62 @@ fn write(base: &std::path::Path, disabled: &[String]) -> Result<(), String> {
         .map_err(|error| format!("Cannot save the plugin settings: {error}"))
 }
 
-pub fn disabled_plugins() -> Vec<String> {
+fn state() -> Stored {
     let Some(base) = state_base() else {
-        return Vec::new();
+        return Stored::default();
     };
     read(&base).unwrap_or_else(|error| {
         eprintln!("{error}");
-        Vec::new()
+        Stored::default()
     })
 }
 
-pub fn save_disabled_plugins(disabled: &[String]) -> Result<(), String> {
+fn save_state(stored: &Stored) -> Result<(), String> {
     let Some(base) = state_base() else {
         return Err("Cannot locate the plugin settings.".into());
     };
-    write(&base, disabled)
+    write(&base, stored)
 }
 
-pub fn set_disabled(id: &str, disabled: bool) -> Result<Vec<String>, String> {
-    let mut disabled_plugins = state_base().map_or_else(Vec::new, |base| {
-        read(&base).unwrap_or_else(|error| {
-            eprintln!("{error}");
-            Vec::new()
-        })
-    });
-    disabled_plugins.retain(|existing| existing != id);
-    if disabled {
-        disabled_plugins.push(id.to_owned());
-        disabled_plugins.sort();
+fn change(id: &str, removed: Option<bool>, disabled: Option<bool>) -> Result<(), String> {
+    let mut stored = state();
+    if let Some(remove) = removed {
+        stored.removed.retain(|existing| existing != id);
+        if remove {
+            stored.removed.push(id.to_owned());
+            stored.removed.sort();
+        }
     }
-    save_disabled_plugins(&disabled_plugins)?;
-    Ok(disabled_plugins)
+    if remove_or_false(removed) {
+        stored.disabled.retain(|existing| existing != id);
+    } else if let Some(disable) = disabled {
+        stored.disabled.retain(|existing| existing != id);
+        if disable {
+            stored.disabled.push(id.to_owned());
+            stored.disabled.sort();
+        }
+    }
+    save_state(&stored)
+}
+
+fn remove_or_false(removed: Option<bool>) -> bool {
+    removed == Some(true)
+}
+
+pub fn disabled_plugins() -> Vec<String> {
+    state().disabled
+}
+
+pub fn removed_plugins() -> Vec<String> {
+    state().removed
+}
+
+pub fn set_disabled(id: &str, disabled: bool) -> Result<(), String> {
+    change(id, None, Some(disabled))
+}
+
+pub fn set_removed(id: &str, removed: bool) -> Result<(), String> {
+    change(id, Some(removed), None)
 }
 
 #[cfg(test)]
@@ -91,10 +114,25 @@ mod tests {
     #[test]
     fn plugin_choices_round_trip_without_duplicates() {
         let folder = tempfile::tempdir().unwrap();
-        assert!(read(folder.path()).unwrap().is_empty());
-        write(folder.path(), &["agent".into()]).unwrap();
-        assert_eq!(read(folder.path()).unwrap(), vec!["agent"]);
-        write(folder.path(), &[]).unwrap();
-        assert!(read(folder.path()).unwrap().is_empty());
+        assert_eq!(read(folder.path()).unwrap().disabled, Vec::<String>::new());
+        let stored = Stored {
+            disabled: vec!["agent".into()],
+            removed: vec!["drawing".into()],
+        };
+        write(folder.path(), &stored).unwrap();
+        let read_back = read(folder.path()).unwrap();
+        assert_eq!(read_back.disabled, vec!["agent"]);
+        assert_eq!(read_back.removed, vec!["drawing"]);
+        write(folder.path(), &Stored::default()).unwrap();
+        assert_eq!(read(folder.path()).unwrap().disabled, Vec::<String>::new());
+    }
+
+    #[test]
+    fn old_disabled_only_state_still_loads() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(file(folder.path()), br#"{"disabled":["agent"]}"#).unwrap();
+        let stored = read(folder.path()).unwrap();
+        assert_eq!(stored.disabled, vec!["agent"]);
+        assert!(stored.removed.is_empty());
     }
 }

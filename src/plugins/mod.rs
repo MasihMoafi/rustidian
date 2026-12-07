@@ -20,6 +20,53 @@ pub use dictation::DictationPlugin;
 pub use drawing::DrawingPlugin;
 pub use read_aloud::ReadAloudPlugin;
 
+/// Static built-in plugin catalog entry. Built-in versions move with the app,
+/// so installing one always installs the latest version shipped by Rustidian.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PluginInfo {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub description: &'static str,
+    pub version: &'static str,
+}
+
+pub const BUILT_IN_PLUGINS: [PluginInfo; 4] = [
+    PluginInfo {
+        id: "drawing",
+        name: "Drawing",
+        description: "Open and edit Excalidraw drawings inside the vault.",
+        version: env!("CARGO_PKG_VERSION"),
+    },
+    PluginInfo {
+        id: "read-aloud",
+        name: "Read aloud",
+        description: "Read notes aloud with local or connected voices.",
+        version: env!("CARGO_PKG_VERSION"),
+    },
+    PluginInfo {
+        id: "dictation",
+        name: "Dictation",
+        description: "Type into the editor with speech dictation.",
+        version: env!("CARGO_PKG_VERSION"),
+    },
+    PluginInfo {
+        id: "agent",
+        name: "Agent",
+        description: "Run coding-agent chats in the right sidebar.",
+        version: env!("CARGO_PKG_VERSION"),
+    },
+];
+
+pub fn built_in_plugin(id: &str) -> Option<Box<dyn Plugin>> {
+    match id {
+        "drawing" => Some(Box::new(DrawingPlugin::default())),
+        "read-aloud" => Some(Box::new(ReadAloudPlugin::default())),
+        "dictation" => Some(Box::new(DictationPlugin::default())),
+        "agent" => Some(Box::new(AgentPlugin::default())),
+        _ => None,
+    }
+}
+
 /// The shell's built-in Outline/Backlinks/Outgoing panels. Plugin panels are
 /// numbered after these so existing saved workspaces keep their meaning.
 pub const CORE_PANEL_COUNT: usize = 3;
@@ -138,12 +185,16 @@ impl Drop for PluginHost {
 impl PluginHost {
     /// The built-in feature layer. External/downloaded plugins will be a
     /// separate later layer rather than being interleaved with these.
-    pub fn built_in() -> Result<Self, String> {
+    pub fn built_in(removed: &[String], disabled: &[String]) -> Result<Self, String> {
         let mut host = Self::default();
-        host.load(Box::new(DrawingPlugin::default()))?;
-        host.load(Box::new(ReadAloudPlugin::default()))?;
-        host.load(Box::new(DictationPlugin::default()))?;
-        host.load(Box::new(AgentPlugin::default()))?;
+        for info in BUILT_IN_PLUGINS {
+            if removed.iter().any(|id| id == info.id) || disabled.iter().any(|id| id == info.id) {
+                continue;
+            }
+            if let Some(plugin) = built_in_plugin(info.id) {
+                host.load(plugin)?;
+            }
+        }
         Ok(host)
     }
 
@@ -338,9 +389,21 @@ mod tests {
     }
 
     #[test]
+    fn every_catalog_entry_builds_once() {
+        let mut ids = std::collections::HashSet::new();
+        for info in BUILT_IN_PLUGINS {
+            assert!(ids.insert(info.id));
+            let plugin = built_in_plugin(info.id).expect(info.id);
+            assert_eq!(plugin.id(), info.id);
+            assert_eq!(plugin.name(), info.name);
+        }
+        assert!(built_in_plugin("unknown").is_none());
+    }
+
+    #[test]
     fn built_in_agent_panel_keeps_the_existing_shell_position() {
         let _lifecycle = crate::plugins::lifecycle_test_lock();
-        let mut host = PluginHost::built_in().unwrap();
+        let mut host = PluginHost::built_in(&[], &[]).unwrap();
         let specs = host.panel_specs();
         assert_eq!(specs.len(), 1);
         assert_eq!(specs[0].id, "agent");
