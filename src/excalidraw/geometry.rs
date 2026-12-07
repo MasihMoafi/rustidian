@@ -461,7 +461,7 @@ mod tests {
     fn grid_and_object_snapping_are_deterministic() {
         assert_eq!(
             snap_to_grid(Point::new(31.0, 29.0), 20.0),
-            Point::new(40.0, 40.0)
+            Point::new(40.0, 20.0)
         );
         let moving = Box2::new(Point::new(10.0, 10.0), Point::new(30.0, 30.0));
         let target = Box2::new(Point::new(32.0, 0.0), Point::new(60.0, 40.0));
