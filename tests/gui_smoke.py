@@ -11275,6 +11275,41 @@ int rename(const char *source, const char *destination) {
                     assert control_bounds("settings-plugin:"+plugin), plugin
                 capture("native-settings-plugin-catalog.png")
 
+                click_control("toggle-agent")
+                assert control_bounds("agent-terminal",required=False)
+                click_control("toggle-agent","3")
+                menu_bounds=control_bounds("plugin-disable:agent")
+                assert 35<=menu_bounds[2]-menu_bounds[0]<=130 and menu_bounds[3]-menu_bounds[1]<=32,menu_bounds
+                capture("native-settings-plugin-agent-disable-menu.png")
+                click_control("plugin-disable:agent",hold=.15)
+                assert not control_bounds("toggle-agent",required=False)
+                assert not control_bounds("agent-terminal",required=False)
+                assert "agent" in json.loads(plugins_state.read_text())["disabled"]
+                capture("native-settings-plugin-agent-right-click-disabled.png")
+                command("Open settings");click_control("settings-page:Plugins")
+                click_control("settings-plugin:agent");key("Escape")
+                assert control_bounds("toggle-agent")
+                assert "agent" not in json.loads(plugins_state.read_text())["disabled"]
+                results.append("Right-clicking the Agent icon showed a compact Disable menu; disabling hid the open panel and launcher immediately, and Settings → Plugins re-enabled it")
+
+                def right_click_disable(icon,plugin):
+                    click_control(icon,"3")
+                    bounds=control_bounds("plugin-disable:"+plugin)
+                    assert 35<=bounds[2]-bounds[0]<=130 and bounds[3]-bounds[1]<=32,bounds
+                    capture(f"native-settings-plugin-{plugin}-disable-menu.png")
+                    click_control("plugin-disable:"+plugin,hold=.15)
+                    assert not control_bounds(icon,required=False)
+                    assert plugin in json.loads(plugins_state.read_text())["disabled"]
+                    command("Open settings");click_control("settings-page:Plugins")
+                    click_control("settings-plugin:"+plugin);key("Escape")
+                    assert control_bounds(icon)
+                    assert plugin not in json.loads(plugins_state.read_text())["disabled"]
+
+                right_click_disable("read-aloud-toolbar","read-aloud")
+                right_click_disable("dictation-toolbar","dictation")
+                capture("native-settings-plugin-toolbar-right-click-restored.png")
+                results.append("Right-clicking the Read aloud and Dictation icons showed the same compact Disable menu; each toolbar icon disappeared immediately and was re-enabled from Settings → Plugins")
+
                 click_control("settings-plugin:dictation")
                 click_control("settings-plugin:read-aloud")
                 key("Escape")
