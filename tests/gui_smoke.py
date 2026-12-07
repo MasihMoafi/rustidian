@@ -13008,7 +13008,32 @@ int rename(const char *source, const char *destination) {
                 time.sleep(.7)
                 assert payload(path) == before_view_styles, "Ctrl+Alt+C/V changed drawing styles in view mode"
                 key("alt+r")
-                results.append("Ctrl+Delete and Ctrl+Backspace opened the clear-canvas confirmation without changing the drawing; view mode hid Reset the canvas; Enter on the focused Confirm button soft-deleted elements and emptied files, then Undo restored them and new elements used reset default styles; Ctrl+0, Shift+0 and the zoom-percentage button restored 100% zoom while preserving the scene point at the viewport center; zoom-in and zoom-out buttons and Ctrl/Shift keyboard shortcuts used Excalidraw's additive 10% steps; Shift+3 selection zoom-to-fit floored to Excalidraw's 10% zoom steps; view mode kept Shift+1 zoom-to-fit while Shift+2 and Shift+3 stayed inactive; grid mode and object snapping stayed mutually exclusive from both keyboard shortcuts and menu controls; object snapping stayed inactive in view mode while grid mode remained available; Ctrl+Shift+L locked and unlocked the selection in normal mode but stayed inactive in view mode; Shift+H flipped the selection in normal mode while Shift+H and Shift+V stayed inactive in view mode; Ctrl+Alt+C/V copied and pasted styles in normal mode but stayed inactive in view mode")
+
+                target = fit_target()
+                left, top, right, bottom = control_bounds("drawing-canvas")
+                zoom = drawing_metric("zoom")
+                target_x = left + (target["x"] + target["width"] / 2) * zoom + drawing_metric("pan-x")
+                target_y = top + (target["y"] + target["height"] / 2) * zoom + drawing_metric("pan-y")
+                click_point(target_x, target_y)
+                wait_for(
+                    lambda: drawing_metric("selection-count") == 1,
+                    "the controlled rectangle was not selected alone before hyperlink verification",
+                )
+                key("ctrl+k")
+                wait_for(
+                    lambda: control_bounds("drawing-link-input", required=False),
+                    "Ctrl+K did not open the hyperlink editor in normal mode",
+                )
+                key("alt+r")
+                wait_for(
+                    lambda: control_bounds("drawing-link-input", required=False) is None,
+                    "entering view mode did not close the hyperlink editor",
+                )
+                key("ctrl+k")
+                pause()
+                assert control_bounds("drawing-link-input", required=False) is None, "Ctrl+K opened the hyperlink editor in view mode"
+                key("alt+r")
+                results.append("Ctrl+Delete and Ctrl+Backspace opened the clear-canvas confirmation without changing the drawing; view mode hid Reset the canvas; Enter on the focused Confirm button soft-deleted elements and emptied files, then Undo restored them and new elements used reset default styles; Ctrl+0, Shift+0 and the zoom-percentage button restored 100% zoom while preserving the scene point at the viewport center; zoom-in and zoom-out buttons and Ctrl/Shift keyboard shortcuts used Excalidraw's additive 10% steps; Shift+3 selection zoom-to-fit floored to Excalidraw's 10% zoom steps; view mode kept Shift+1 zoom-to-fit while Shift+2 and Shift+3 stayed inactive; grid mode and object snapping stayed mutually exclusive from both keyboard shortcuts and menu controls; object snapping stayed inactive in view mode while grid mode remained available; Ctrl+Shift+L locked and unlocked the selection in normal mode but stayed inactive in view mode; Shift+H flipped the selection in normal mode while Shift+H and Shift+V stayed inactive in view mode; Ctrl+Alt+C/V copied and pasted styles in normal mode but stayed inactive in view mode; Ctrl+K opened the hyperlink editor in normal mode but stayed inactive in view mode")
 
             def note_creator_checks():
                 nonlocal app, window

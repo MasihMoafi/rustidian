@@ -786,6 +786,10 @@ fn element_flip_action_available(state: &ExcalidrawViewState) -> bool {
     editing_action_available(state)
 }
 
+fn hyperlink_action_available(state: &ExcalidrawViewState) -> bool {
+    editing_action_available(state) && state.selected.len() == 1
+}
+
 fn model_box(rect: Rect) -> xgeometry::Box2 {
     xgeometry::Box2::new(model_point(rect.min), model_point(rect.max))
 }
@@ -4094,8 +4098,8 @@ pub fn show(
                 xelements::set_locked(elements, ids, lock)
             });
         }
-        if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::K))
-            && state.selected.len() == 1
+        if hyperlink_action_available(state)
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::K))
             && let Some(element) = elements.iter().find(|element| {
                 visible(element)
                     && element["id"].as_str() == state.selected.first().map(String::as_str)
@@ -5570,6 +5574,19 @@ mod tests {
         set_object_snap_mode(&mut state, false);
         assert!(!state.snap_objects);
         assert!(!state.grid);
+    }
+
+    #[test]
+    fn hyperlink_action_requires_normal_mode_and_one_selection() {
+        let mut state = ExcalidrawViewState::default();
+        assert!(!hyperlink_action_available(&state));
+        state.selected.push("shape".into());
+        assert!(hyperlink_action_available(&state));
+        state.selected.push("other".into());
+        assert!(!hyperlink_action_available(&state));
+        state.selected.pop();
+        state.view_mode = true;
+        assert!(!hyperlink_action_available(&state));
     }
 
     #[test]
