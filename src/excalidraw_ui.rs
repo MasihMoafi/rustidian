@@ -9,7 +9,10 @@ use rustidian::{
     vault::Document,
 };
 use serde_json::{Value, json};
-use std::{path::Path, time::Instant};
+use std::{
+    path::{Path, PathBuf},
+    time::Instant,
+};
 
 #[derive(Clone, Copy, Default, PartialEq)]
 enum Tool {
