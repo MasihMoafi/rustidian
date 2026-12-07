@@ -770,6 +770,10 @@ fn set_object_snap_mode(state: &mut ExcalidrawViewState, enabled: bool) {
     }
 }
 
+fn object_snap_action_available(state: &ExcalidrawViewState) -> bool {
+    !state.view_mode
+}
+
 fn model_box(rect: Rect) -> xgeometry::Box2 {
     xgeometry::Box2::new(model_point(rect.min), model_point(rect.max))
 }
@@ -3863,7 +3867,10 @@ pub fn show(
                                 set_grid_mode(state, grid);
                             }
                             let mut snap_objects = state.snap_objects;
-                            let snap_checkbox = ui.checkbox(&mut snap_objects, "Snap to objects");
+                            let snap_checkbox = ui.add_enabled(
+                                object_snap_action_available(state),
+                                egui::Checkbox::new(&mut snap_objects, "Snap to objects"),
+                            );
                             crate::ui_probe::record(
                                 ui.ctx(),
                                 "drawing-menu-snap-objects",
@@ -4083,7 +4090,9 @@ pub fn show(
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Quote)) {
             set_grid_mode(state, !state.grid);
         }
-        if ui.input_mut(|i| i.consume_key(egui::Modifiers::ALT, Key::S)) {
+        if object_snap_action_available(state)
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::ALT, Key::S))
+        {
             set_object_snap_mode(state, !state.snap_objects);
         }
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::ALT, Key::Z)) {
@@ -5544,6 +5553,14 @@ mod tests {
         set_object_snap_mode(&mut state, false);
         assert!(!state.snap_objects);
         assert!(!state.grid);
+    }
+
+    #[test]
+    fn object_snap_action_is_unavailable_in_view_mode() {
+        let mut state = ExcalidrawViewState::default();
+        assert!(object_snap_action_available(&state));
+        state.view_mode = true;
+        assert!(!object_snap_action_available(&state));
     }
 
     #[test]
