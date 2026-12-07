@@ -4899,7 +4899,7 @@ pub fn show(
         let target = elements
             .iter()
             .find(|element| element["id"].as_str() == Some(link_id.as_str()))
-            .map(|element| bounds(element));
+            .map(bounds);
         if let Some(target_bounds) = target {
             let anchor = screen_pos(
                 egui::pos2(
