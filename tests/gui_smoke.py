@@ -12983,7 +12983,32 @@ int rename(const char *source, const char *destination) {
                 time.sleep(.7)
                 assert payload(path) == before_view_flip, "Shift+H or Shift+V changed the drawing in view mode"
                 key("alt+r")
-                results.append("Ctrl+Delete and Ctrl+Backspace opened the clear-canvas confirmation without changing the drawing; view mode hid Reset the canvas; Enter on the focused Confirm button soft-deleted elements and emptied files, then Undo restored them and new elements used reset default styles; Ctrl+0, Shift+0 and the zoom-percentage button restored 100% zoom while preserving the scene point at the viewport center; zoom-in and zoom-out buttons and Ctrl/Shift keyboard shortcuts used Excalidraw's additive 10% steps; Shift+3 selection zoom-to-fit floored to Excalidraw's 10% zoom steps; view mode kept Shift+1 zoom-to-fit while Shift+2 and Shift+3 stayed inactive; grid mode and object snapping stayed mutually exclusive from both keyboard shortcuts and menu controls; object snapping stayed inactive in view mode while grid mode remained available; Ctrl+Shift+L locked and unlocked the selection in normal mode but stayed inactive in view mode; Shift+H flipped the selection in normal mode while Shift+H and Shift+V stayed inactive in view mode")
+
+                drawing_chord(("ctrl",), "a")
+                wait_for(
+                    lambda: drawing_metric("selection-count") == visible_count,
+                    "all visible drawing elements were not selected before style-copy verification",
+                )
+                before_styles = payload(path)
+                drawing_chord(("ctrl", "alt"), "c")
+                drawing_chord(("ctrl", "alt"), "v")
+                wait_for(
+                    lambda: payload(path) != before_styles,
+                    "Ctrl+Alt+C/V did not copy and paste element styles in normal mode",
+                )
+                key("ctrl+z")
+                wait_for(
+                    lambda: payload(path) == before_styles,
+                    "Undo did not restore the drawing after pasting styles",
+                )
+                key("alt+r")
+                before_view_styles = payload(path)
+                drawing_chord(("ctrl", "alt"), "c")
+                drawing_chord(("ctrl", "alt"), "v")
+                time.sleep(.7)
+                assert payload(path) == before_view_styles, "Ctrl+Alt+C/V changed drawing styles in view mode"
+                key("alt+r")
+                results.append("Ctrl+Delete and Ctrl+Backspace opened the clear-canvas confirmation without changing the drawing; view mode hid Reset the canvas; Enter on the focused Confirm button soft-deleted elements and emptied files, then Undo restored them and new elements used reset default styles; Ctrl+0, Shift+0 and the zoom-percentage button restored 100% zoom while preserving the scene point at the viewport center; zoom-in and zoom-out buttons and Ctrl/Shift keyboard shortcuts used Excalidraw's additive 10% steps; Shift+3 selection zoom-to-fit floored to Excalidraw's 10% zoom steps; view mode kept Shift+1 zoom-to-fit while Shift+2 and Shift+3 stayed inactive; grid mode and object snapping stayed mutually exclusive from both keyboard shortcuts and menu controls; object snapping stayed inactive in view mode while grid mode remained available; Ctrl+Shift+L locked and unlocked the selection in normal mode but stayed inactive in view mode; Shift+H flipped the selection in normal mode while Shift+H and Shift+V stayed inactive in view mode; Ctrl+Alt+C/V copied and pasted styles in normal mode but stayed inactive in view mode")
 
             def note_creator_checks():
                 nonlocal app, window

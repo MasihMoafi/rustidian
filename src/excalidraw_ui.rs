@@ -4046,8 +4046,10 @@ pub fn show(
         }
     }
     if ui.is_enabled() && !ui.ctx().text_edit_focused() {
-        let copy_styles = ui
-            .input_mut(|i| i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::ALT, Key::C));
+        let copy_styles = editing_action_available(state)
+            && ui.input_mut(|i| {
+                i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::ALT, Key::C)
+            });
         if copy_styles
             && let Some(element) = elements
                 .iter()
@@ -4055,8 +4057,10 @@ pub fn show(
         {
             state.copied_style = Some(xelements::copy_style(element));
         }
-        let paste_styles = ui
-            .input_mut(|i| i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::ALT, Key::V));
+        let paste_styles = editing_action_available(state)
+            && ui.input_mut(|i| {
+                i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::ALT, Key::V)
+            });
         if paste_styles && let Some(style) = state.copied_style.clone() {
             let before = elements.clone();
             let mut applied = false;
@@ -5566,6 +5570,14 @@ mod tests {
         set_object_snap_mode(&mut state, false);
         assert!(!state.snap_objects);
         assert!(!state.grid);
+    }
+
+    #[test]
+    fn editing_actions_are_unavailable_in_view_mode() {
+        let mut state = ExcalidrawViewState::default();
+        assert!(editing_action_available(&state));
+        state.view_mode = true;
+        assert!(!editing_action_available(&state));
     }
 
     #[test]
