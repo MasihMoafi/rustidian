@@ -12902,7 +12902,28 @@ int rename(const char *source, const char *destination) {
                 pause()
                 expect_zoom(1.0, "Shift+3 changed selection zoom in view mode")
                 key("alt+r")
-                results.append("Ctrl+Delete and Ctrl+Backspace opened the clear-canvas confirmation without changing the drawing; view mode hid Reset the canvas; Enter on the focused Confirm button soft-deleted elements and emptied files, then Undo restored them and new elements used reset default styles; Ctrl+0, Shift+0 and the zoom-percentage button restored 100% zoom while preserving the scene point at the viewport center; zoom-in and zoom-out buttons and Ctrl/Shift keyboard shortcuts used Excalidraw's additive 10% steps; Shift+3 selection zoom-to-fit floored to Excalidraw's 10% zoom steps; view mode kept Shift+1 zoom-to-fit while Shift+2 and Shift+3 stayed inactive")
+
+                def expect_snap_modes(grid, objects, label):
+                    wait_for(
+                        lambda: drawing_metric("grid-enabled") == grid and drawing_metric("snap-objects-enabled") == objects,
+                        (label, grid, objects, drawing_metric("grid-enabled"), drawing_metric("snap-objects-enabled")),
+                    )
+
+                key("alt+s")
+                expect_snap_modes(0.0, 1.0, "Alt+S did not enable object snapping")
+                key("ctrl+apostrophe")
+                expect_snap_modes(1.0, 0.0, "Ctrl+' did not enable grid mode and disable object snapping")
+                key("ctrl+apostrophe")
+                expect_snap_modes(0.0, 0.0, "the second Ctrl+' did not disable grid mode")
+                click_control("drawing-menu")
+                click_control("drawing-menu-grid")
+                expect_snap_modes(1.0, 0.0, "the Grid menu control did not enable grid mode")
+                click_control("drawing-menu-snap-objects")
+                expect_snap_modes(0.0, 1.0, "the Snap to objects menu control did not disable grid mode")
+                click_control("drawing-menu-snap-objects")
+                expect_snap_modes(0.0, 0.0, "the second Snap to objects menu click did not disable object snapping")
+                click_control("drawing-menu")
+                results.append("Ctrl+Delete and Ctrl+Backspace opened the clear-canvas confirmation without changing the drawing; view mode hid Reset the canvas; Enter on the focused Confirm button soft-deleted elements and emptied files, then Undo restored them and new elements used reset default styles; Ctrl+0, Shift+0 and the zoom-percentage button restored 100% zoom while preserving the scene point at the viewport center; zoom-in and zoom-out buttons and Ctrl/Shift keyboard shortcuts used Excalidraw's additive 10% steps; Shift+3 selection zoom-to-fit floored to Excalidraw's 10% zoom steps; view mode kept Shift+1 zoom-to-fit while Shift+2 and Shift+3 stayed inactive; grid mode and object snapping stayed mutually exclusive from both keyboard shortcuts and menu controls")
 
             def note_creator_checks():
                 nonlocal app, window

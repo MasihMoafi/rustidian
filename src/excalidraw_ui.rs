@@ -756,6 +756,20 @@ fn snap_point_to_grid(point: Pos2) -> Pos2 {
     egui_point(xgeometry::snap_to_grid(model_point(point), 20.0))
 }
 
+fn set_grid_mode(state: &mut ExcalidrawViewState, enabled: bool) {
+    state.grid = enabled;
+    if enabled {
+        state.snap_objects = false;
+    }
+}
+
+fn set_object_snap_mode(state: &mut ExcalidrawViewState, enabled: bool) {
+    state.snap_objects = enabled;
+    if enabled {
+        state.grid = false;
+    }
+}
+
 fn model_box(rect: Rect) -> xgeometry::Box2 {
     xgeometry::Box2::new(model_point(rect.min), model_point(rect.max))
 }
@@ -3838,8 +3852,26 @@ pub fn show(
                             ui.set_width(210.0);
                             ui.label(egui::RichText::new("Canvas").strong());
                             ui.checkbox(&mut state.zen_mode, "Zen mode");
-                            ui.checkbox(&mut state.grid, "Grid");
-                            ui.checkbox(&mut state.snap_objects, "Snap to objects");
+                            let mut grid = state.grid;
+                            let grid_checkbox = ui.checkbox(&mut grid, "Grid");
+                            crate::ui_probe::record(
+                                ui.ctx(),
+                                "drawing-menu-grid",
+                                grid_checkbox.rect,
+                            );
+                            if grid_checkbox.changed() {
+                                set_grid_mode(state, grid);
+                            }
+                            let mut snap_objects = state.snap_objects;
+                            let snap_checkbox = ui.checkbox(&mut snap_objects, "Snap to objects");
+                            crate::ui_probe::record(
+                                ui.ctx(),
+                                "drawing-menu-snap-objects",
+                                snap_checkbox.rect,
+                            );
+                            if snap_checkbox.changed() {
+                                set_object_snap_mode(state, snap_objects);
+                            }
                             ui.horizontal(|ui| {
                                 ui.label("Background");
                                 for (index, color) in [
@@ -3950,6 +3982,16 @@ pub fn show(
         }
     }
     crate::ui_probe::metric(ui.ctx(), "drawing-zoom", state.zoom);
+    crate::ui_probe::metric(
+        ui.ctx(),
+        "drawing-grid-enabled",
+        if state.grid { 1.0 } else { 0.0 },
+    );
+    crate::ui_probe::metric(
+        ui.ctx(),
+        "drawing-snap-objects-enabled",
+        if state.snap_objects { 1.0 } else { 0.0 },
+    );
     crate::ui_probe::metric(ui.ctx(), "drawing-pan-x", state.pan.x);
     crate::ui_probe::metric(ui.ctx(), "drawing-pan-y", state.pan.y);
     crate::ui_probe::metric(
@@ -4039,10 +4081,10 @@ pub fn show(
             state.link_text = element["link"].as_str().unwrap_or_default().to_owned();
         }
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Quote)) {
-            state.grid = !state.grid;
+            set_grid_mode(state, !state.grid);
         }
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::ALT, Key::S)) {
-            state.snap_objects = !state.snap_objects;
+            set_object_snap_mode(state, !state.snap_objects);
         }
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::ALT, Key::Z)) {
             state.zen_mode = !state.zen_mode;
@@ -5485,6 +5527,23 @@ mod tests {
         let tiny = vec![json!({"x": 10, "y": 20, "width": 1, "height": 1})];
         let (zoom, _) = zoom_to_fit(&tiny, egui::vec2(400.0, 300.0)).unwrap();
         assert_eq!(zoom, 30.0);
+    }
+
+    #[test]
+    fn grid_and_object_snap_modes_are_mutually_exclusive() {
+        let mut state = ExcalidrawViewState::default();
+        set_object_snap_mode(&mut state, true);
+        assert!(state.snap_objects);
+        assert!(!state.grid);
+        set_grid_mode(&mut state, true);
+        assert!(state.grid);
+        assert!(!state.snap_objects);
+        set_object_snap_mode(&mut state, true);
+        assert!(state.snap_objects);
+        assert!(!state.grid);
+        set_object_snap_mode(&mut state, false);
+        assert!(!state.snap_objects);
+        assert!(!state.grid);
     }
 
     #[test]
