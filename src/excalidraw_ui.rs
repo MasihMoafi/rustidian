@@ -3417,7 +3417,7 @@ pub fn show(
                                     ui.horizontal(|ui| {
                                         for (label, kind, probe) in [
                                             ("Sharp", xelements::ArrowType::Sharp, "sharp"),
-                                            ("Curved", xelements::ArrowType::Curved, "curve"),
+                                            ("Round", xelements::ArrowType::Curved, "curve"),
                                             ("Elbow", xelements::ArrowType::Elbow, "elbow"),
                                         ] {
                                             if choice_button(

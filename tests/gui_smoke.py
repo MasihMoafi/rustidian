@@ -12653,15 +12653,15 @@ int rename(const char *source, const char *destination) {
                 assert arrow["type"] == "arrow" and len(arrow.get("points") or []) == 3, arrow
                 assert arrow.get("startBinding", {}).get("elementId") == rectangle_id, arrow
                 assert arrow.get("roundness", {}).get("type") == 2, arrow
-                click_control("drawing-line-shape:curve")
+                click_control("drawing-line-shape:sharp")
                 data = wait_for(
                     lambda: (lambda d: d if d["elements"][-1].get("roundness") is None else None)(payload(path)),
-                    "the Curve control did not make the selected arrow sharp",
+                    "the Sharp control did not make the selected arrow sharp",
                 )
                 click_control("drawing-line-shape:curve")
                 data = wait_for(
                     lambda: (lambda d: d if (d["elements"][-1].get("roundness") or {}).get("type") == 2 else None)(payload(path)),
-                    "the Curve control did not restore the selected arrow's Excalidraw roundness",
+                    "the Round control did not restore the selected arrow's Excalidraw roundness",
                 )
                 arrow = data["elements"][-1]
                 assert any(item.get("id") == arrow["id"] and item.get("type") == "arrow" for item in data["elements"][0].get("boundElements") or [])
