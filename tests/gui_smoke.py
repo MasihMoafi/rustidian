@@ -12935,7 +12935,30 @@ int rename(const char *source, const char *destination) {
                 key("ctrl+apostrophe")
                 expect_snap_modes(0.0, 0.0, "the second Ctrl+' did not disable grid mode in view mode")
                 key("alt+r")
-                results.append("Ctrl+Delete and Ctrl+Backspace opened the clear-canvas confirmation without changing the drawing; view mode hid Reset the canvas; Enter on the focused Confirm button soft-deleted elements and emptied files, then Undo restored them and new elements used reset default styles; Ctrl+0, Shift+0 and the zoom-percentage button restored 100% zoom while preserving the scene point at the viewport center; zoom-in and zoom-out buttons and Ctrl/Shift keyboard shortcuts used Excalidraw's additive 10% steps; Shift+3 selection zoom-to-fit floored to Excalidraw's 10% zoom steps; view mode kept Shift+1 zoom-to-fit while Shift+2 and Shift+3 stayed inactive; grid mode and object snapping stayed mutually exclusive from both keyboard shortcuts and menu controls; object snapping stayed inactive in view mode while grid mode remained available")
+
+                def fit_target():
+                    return next(e for e in payload(path)["elements"] if e.get("id") == fit_rectangle["id"])
+
+                wait_for(
+                    lambda: drawing_metric("selection-count") == 1,
+                    "the controlled rectangle was not selected before lock verification",
+                )
+                key("ctrl+shift+l")
+                wait_for(
+                    lambda: fit_target().get("locked") is True,
+                    "Ctrl+Shift+L did not lock the selected element in normal mode",
+                )
+                key("ctrl+shift+l")
+                wait_for(
+                    lambda: fit_target().get("locked") is not True,
+                    "the second Ctrl+Shift+L did not unlock the selected element in normal mode",
+                )
+                key("alt+r")
+                key("ctrl+shift+l")
+                time.sleep(.7)
+                assert fit_target().get("locked") is not True, "Ctrl+Shift+L locked the selected element in view mode"
+                key("alt+r")
+                results.append("Ctrl+Delete and Ctrl+Backspace opened the clear-canvas confirmation without changing the drawing; view mode hid Reset the canvas; Enter on the focused Confirm button soft-deleted elements and emptied files, then Undo restored them and new elements used reset default styles; Ctrl+0, Shift+0 and the zoom-percentage button restored 100% zoom while preserving the scene point at the viewport center; zoom-in and zoom-out buttons and Ctrl/Shift keyboard shortcuts used Excalidraw's additive 10% steps; Shift+3 selection zoom-to-fit floored to Excalidraw's 10% zoom steps; view mode kept Shift+1 zoom-to-fit while Shift+2 and Shift+3 stayed inactive; grid mode and object snapping stayed mutually exclusive from both keyboard shortcuts and menu controls; object snapping stayed inactive in view mode while grid mode remained available; Ctrl+Shift+L locked and unlocked the selection in normal mode but stayed inactive in view mode")
 
             def note_creator_checks():
                 nonlocal app, window

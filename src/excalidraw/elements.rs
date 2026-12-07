@@ -372,11 +372,11 @@ pub fn set_locked(elements: &mut [Value], ids: &[String], locked: bool) -> bool 
     changed
 }
 
-pub fn any_unlocked(elements: &[Value], ids: &[String]) -> bool {
+pub fn should_lock(elements: &[Value], ids: &[String]) -> bool {
     elements
         .iter()
         .filter(|element| selected(element, ids))
-        .any(|element| !element["locked"].as_bool().unwrap_or(false))
+        .all(|element| !element["locked"].as_bool().unwrap_or(false))
 }
 
 fn swap_arrow_ends(element: &mut Value) {
@@ -578,6 +578,21 @@ mod tests {
         assert_eq!(target["elbowed"], true);
         assert!(target.get("link").is_none());
         assert_eq!(number(&target, "x"), 0.0);
+    }
+
+    #[test]
+    fn mixed_lock_selection_unlocks_instead_of_locking_the_rest() {
+        let mut elements = vec![
+            rect("locked", 0.0, 0.0, 10.0, 10.0),
+            rect("unlocked", 20.0, 0.0, 10.0, 10.0),
+        ];
+        elements[0]["locked"] = json!(true);
+        let ids = vec!["locked".into(), "unlocked".into()];
+        assert!(!should_lock(&elements, &ids));
+        assert!(set_locked(&mut elements, &ids, false));
+        assert_eq!(elements[0]["locked"], false);
+        assert_eq!(elements[1]["locked"], false);
+        assert!(should_lock(&elements, &ids));
     }
 
     #[test]

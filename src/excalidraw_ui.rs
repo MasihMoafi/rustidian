@@ -774,6 +774,10 @@ fn object_snap_action_available(state: &ExcalidrawViewState) -> bool {
     !state.view_mode
 }
 
+fn element_lock_action_available(state: &ExcalidrawViewState) -> bool {
+    !state.view_mode && !state.selected.is_empty()
+}
+
 fn model_box(rect: Rect) -> xgeometry::Box2 {
     xgeometry::Box2::new(model_point(rect.min), model_point(rect.max))
 }
@@ -3761,17 +3765,15 @@ pub fn show(
                                                 .unwrap_or_default()
                                                 .to_owned();
                                         }
-                                        let lock_label = if xelements::any_unlocked(
-                                            &elements,
-                                            &state.selected,
-                                        ) {
-                                            "Lock"
-                                        } else {
-                                            "Unlock"
-                                        };
+                                        let lock_label =
+                                            if xelements::should_lock(&elements, &state.selected) {
+                                                "Lock"
+                                            } else {
+                                                "Unlock"
+                                            };
                                         if ui.button(lock_label).clicked() {
                                             let lock =
-                                                xelements::any_unlocked(&elements, &state.selected);
+                                                xelements::should_lock(&elements, &state.selected);
                                             changed |= mutate_selection(
                                                 &mut elements,
                                                 &drawing,
@@ -4068,11 +4070,12 @@ pub fn show(
                 xelements::flip_elements(elements, ids, flip_horizontal)
             });
         }
-        if ui
-            .input_mut(|i| i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::L))
-            && !state.selected.is_empty()
+        if element_lock_action_available(state)
+            && ui.input_mut(|i| {
+                i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::L)
+            })
         {
-            let lock = xelements::any_unlocked(&elements, &state.selected);
+            let lock = xelements::should_lock(&elements, &state.selected);
             changed |= mutate_selection(&mut elements, &drawing, state, |elements, ids| {
                 xelements::set_locked(elements, ids, lock)
             });
@@ -5553,6 +5556,16 @@ mod tests {
         set_object_snap_mode(&mut state, false);
         assert!(!state.snap_objects);
         assert!(!state.grid);
+    }
+
+    #[test]
+    fn element_lock_action_requires_normal_mode_and_a_selection() {
+        let mut state = ExcalidrawViewState::default();
+        assert!(!element_lock_action_available(&state));
+        state.selected.push("shape".into());
+        assert!(element_lock_action_available(&state));
+        state.view_mode = true;
+        assert!(!element_lock_action_available(&state));
     }
 
     #[test]
