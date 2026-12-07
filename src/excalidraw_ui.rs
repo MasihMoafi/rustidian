@@ -298,17 +298,6 @@ fn linear_render_points(points: &[Pos2], element: &Value) -> Vec<Pos2> {
     }
 }
 
-fn set_linear_curve(element: &mut Value, curved: bool) {
-    xelements::set_arrow_type(
-        element,
-        if curved {
-            xelements::ArrowType::Curved
-        } else {
-            xelements::ArrowType::Sharp
-        },
-    );
-}
-
 fn transformed_point(element: &Value, p: Pos2) -> Pos2 {
     rotate_point(p, rotation_center(element), element_angle(element))
 }
@@ -693,9 +682,13 @@ fn load_style_from_element(
         _ => 0,
     };
     state.roughness = number(element, "roughness").round() as i64;
-    state.edges_round = !element["roundness"].is_null();
-    state.arrow_type = xelements::arrow_type(element);
-    state.curve = state.arrow_type == xelements::ArrowType::Curved;
+    if xelements::shape(element) || matches!(element["type"].as_str(), Some("line" | "arrow")) {
+        state.edges_round = !element["roundness"].is_null();
+    }
+    if matches!(element["type"].as_str(), Some("line" | "arrow")) {
+        state.arrow_type = xelements::arrow_type(element);
+        state.curve = state.arrow_type == xelements::ArrowType::Curved;
+    }
     if element["type"].as_str() == Some("arrow") {
         state.start_arrowhead = element["startArrowhead"]
             .as_str()
@@ -1220,7 +1213,7 @@ fn finish_linear_draft(
     let kind = if draft.arrow { "arrow" } else { "line" };
     let start = draft.points[0];
     let mut element = new_element(kind, start, draft.color, stroke_width);
-    set_linear_curve(&mut element, state.curve);
+    xelements::set_arrow_type(&mut element, state.arrow_type);
     write_linear_points(&mut element, draft.points);
     let id = element["id"].as_str().unwrap_or_default().to_owned();
     elements.push(element);
@@ -3283,7 +3276,7 @@ pub fn show(
                                 ui.spacing_mut().item_spacing.y = space::XS;
                                 ui.label(egui::RichText::new("Stroke").strong());
                                 ui.horizontal_wrapped(|ui| {
-                                    for (index, color) in colors.iter().take(5).enumerate() {
+                                    for (index, color) in colors.iter().enumerate() {
                                         if color_swatch(
                                             ui,
                                             Some(*color),
@@ -3312,7 +3305,7 @@ pub fn show(
                                             state.fill = 0;
                                             state.custom_fill = None;
                                         }
-                                        for (index, color) in fills.iter().take(5).enumerate() {
+                                        for (index, color) in fills.iter().enumerate() {
                                             let fill_index = index + 1;
                                             if color_swatch(
                                                 ui,
@@ -5461,6 +5454,20 @@ mod tests {
             text_font(&json!({"fontSize":20, "fontFamily":8}), 1.0).family,
             egui::FontFamily::Monospace
         );
+    }
+
+    #[test]
+    fn non_linear_selection_does_not_reset_the_arrow_type_control() {
+        let mut state = ExcalidrawViewState::default();
+        let colors = [Color32::BLACK];
+        let fills = [Color32::WHITE];
+        load_style_from_element(
+            &mut state,
+            &json!({"type":"image", "strokeWidth":2, "opacity":100}),
+            &colors,
+            &fills,
+        );
+        assert_eq!(state.arrow_type, xelements::ArrowType::Curved);
     }
 
     #[test]
