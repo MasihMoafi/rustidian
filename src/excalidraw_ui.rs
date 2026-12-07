@@ -2956,6 +2956,12 @@ fn zoom_around_point(pan: Vec2, old_zoom: f32, new_zoom: f32, anchor: Vec2) -> V
     anchor - (anchor - pan) * (new_zoom / old_zoom)
 }
 
+fn reset_zoom_at_center(state: &mut ExcalidrawViewState, viewport_size: Vec2) {
+    let old_zoom = state.zoom;
+    state.zoom = 1.0;
+    state.pan = zoom_around_point(state.pan, old_zoom, state.zoom, viewport_size / 2.0);
+}
+
 fn separator(ui: &mut egui::Ui) {
     let (r, _) = ui.allocate_exact_size(
         egui::vec2(space::HAIRLINE, space::ICON + space::XS / 2.0),
@@ -3911,6 +3917,9 @@ pub fn show(
             x += step;
         }
     }
+    crate::ui_probe::metric(ui.ctx(), "drawing-zoom", state.zoom);
+    crate::ui_probe::metric(ui.ctx(), "drawing-pan-x", state.pan.x);
+    crate::ui_probe::metric(ui.ctx(), "drawing-pan-y", state.pan.y);
     if response.hovered() {
         let (scroll, pinch, ctrl, shift) = ui.input(|i| {
             (
@@ -4270,15 +4279,17 @@ pub fn show(
                 }
             }
         }
-        let reset_zoom = ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Num0));
+        let reset_zoom = ui.input_mut(|i| {
+            i.consume_key(egui::Modifiers::COMMAND, Key::Num0)
+                || i.consume_key(egui::Modifiers::SHIFT, Key::Num0)
+        });
         let zoom_in = ui.input_mut(|i| {
             i.consume_key(egui::Modifiers::COMMAND, Key::Plus)
                 || i.consume_key(egui::Modifiers::COMMAND, Key::Equals)
         });
         let zoom_out = ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Minus));
         if reset_zoom {
-            state.zoom = 1.0;
-            state.pan = rect.size() / 2.0;
+            reset_zoom_at_center(state, rect.size());
         } else if zoom_in || zoom_out {
             let factor = if zoom_out { 1.0 / 1.2 } else { 1.2 };
             let old = state.zoom;
@@ -5160,7 +5171,9 @@ pub fn show(
                         ui.spacing_mut().item_spacing.x = 0.0;
                         ui.spacing_mut().interact_size.y = space::CONTROL_SM;
                         ui.horizontal(|ui| {
-                            if zoom_button(ui, false).clicked() {
+                            let zoom_out = zoom_button(ui, false);
+                            crate::ui_probe::record(ui.ctx(), "drawing-zoom-out", zoom_out.rect);
+                            if zoom_out.clicked() {
                                 let old = state.zoom;
                                 state.zoom = (old / 1.2).max(0.1);
                                 state.pan = zoom_around_point(
@@ -5170,11 +5183,18 @@ pub fn show(
                                     rect.size() / 2.0,
                                 );
                             }
-                            if zoom_percentage(ui, state.zoom).clicked() {
-                                state.zoom = 1.0;
-                                state.pan = rect.size() / 2.0;
+                            let reset_zoom = zoom_percentage(ui, state.zoom);
+                            crate::ui_probe::record(
+                                ui.ctx(),
+                                "drawing-zoom-reset",
+                                reset_zoom.rect,
+                            );
+                            if reset_zoom.clicked() {
+                                reset_zoom_at_center(state, rect.size());
                             }
-                            if zoom_button(ui, true).clicked() {
+                            let zoom_in = zoom_button(ui, true);
+                            crate::ui_probe::record(ui.ctx(), "drawing-zoom-in", zoom_in.rect);
+                            if zoom_in.clicked() {
                                 let old = state.zoom;
                                 state.zoom = (old * 1.2).min(10.0);
                                 state.pan = zoom_around_point(
@@ -5333,6 +5353,26 @@ mod tests {
             let after = (anchor - zoom_around_point(pan, old, new, anchor)) / new;
             assert!((before - after).length() < 0.001);
         }
+    }
+
+    #[test]
+    fn reset_zoom_preserves_the_scene_position_at_the_viewport_center() {
+        let mut state = ExcalidrawViewState {
+            zoom: 2.0,
+            pan: egui::vec2(-120.0, 75.0),
+            ..Default::default()
+        };
+        let viewport = egui::vec2(900.0, 600.0);
+        let center = viewport / 2.0;
+        let before = (center - state.pan) / state.zoom;
+        reset_zoom_at_center(&mut state, viewport);
+        assert_eq!(state.zoom, 1.0);
+        let after = center - state.pan;
+        assert!((before - after).length() < 0.001);
+
+        let pan = state.pan;
+        reset_zoom_at_center(&mut state, viewport);
+        assert_eq!(state.pan, pan);
     }
 
     #[test]

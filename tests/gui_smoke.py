@@ -12356,6 +12356,9 @@ int rename(const char *source, const char *destination) {
                         time.sleep(.1)
                     raise AssertionError(message)
 
+                def drawing_metric(name):
+                    return control_bounds("drawing-" + name)[0]
+
                 def wait_elements(path, count):
                     def ready():
                         data = payload(path)
@@ -12772,7 +12775,52 @@ int rename(const char *source, const char *destination) {
                 assert reset_rectangle.get("roughness") == 1, reset_rectangle
                 assert reset_rectangle.get("opacity") == 100, reset_rectangle
                 assert reset_rectangle.get("roundness", {}).get("type") == 3, reset_rectangle
-                results.append("Ctrl+Delete and Ctrl+Backspace opened the clear-canvas confirmation without changing the drawing; view mode hid Reset the canvas; Enter on the focused Confirm button soft-deleted elements and emptied files, then Undo restored them and new elements used reset default styles")
+
+                def drawing_camera():
+                    return [drawing_metric("pan-x"), drawing_metric("pan-y"), drawing_metric("zoom")]
+
+                def center_scene(camera):
+                    left, top, right, bottom = control_bounds("drawing-canvas")
+                    center_x = (right - left) / 2.0
+                    center_y = (bottom - top) / 2.0
+                    pan_x, pan_y, zoom = camera
+                    return ((center_x - pan_x) / zoom, (center_y - pan_y) / zoom)
+
+                def ctrl_wheel_zoom():
+                    before_zoom = drawing_metric("zoom")
+                    left, top, right, bottom = control_bounds("drawing-canvas")
+                    x = round(left + (right-left) * .68)
+                    y = round(top + (bottom-top) * .42)
+                    xdo("mousemove", "--sync", str(x), str(y))
+                    xdo("keydown", "ctrl")
+                    try:
+                        xdo("click", "4")
+                    finally:
+                        xdo("keyup", "ctrl")
+                    wait_for(
+                        lambda: drawing_metric("zoom") if abs(drawing_metric("zoom") - before_zoom) > .001 else None,
+                        "Ctrl+wheel did not change the drawing zoom",
+                    )
+
+                def assert_reset_zoom(trigger, label):
+                    ctrl_wheel_zoom()
+                    before = drawing_camera()
+                    before_center = center_scene(before)
+                    assert before[2] > 1.001, (label, before)
+                    trigger()
+                    wait_for(
+                        lambda: abs(drawing_metric("zoom") - 1.0) < .001,
+                        label + " did not reset the drawing zoom to 100%",
+                    )
+                    after = drawing_camera()
+                    after_center = center_scene(after)
+                    distance = sum((after_center[axis] - before_center[axis]) ** 2 for axis in (0, 1)) ** .5
+                    assert distance < .5, (label, before, after, before_center, after_center)
+
+                assert_reset_zoom(lambda: key("ctrl+0"), "Ctrl+0")
+                assert_reset_zoom(lambda: key("shift+0"), "Shift+0")
+                assert_reset_zoom(lambda: click_control("drawing-zoom-reset"), "the zoom percentage button")
+                results.append("Ctrl+Delete and Ctrl+Backspace opened the clear-canvas confirmation without changing the drawing; view mode hid Reset the canvas; Enter on the focused Confirm button soft-deleted elements and emptied files, then Undo restored them and new elements used reset default styles; Ctrl+0, Shift+0 and the zoom-percentage button restored 100% zoom while preserving the scene point at the viewport center")
 
             def note_creator_checks():
                 nonlocal app, window
