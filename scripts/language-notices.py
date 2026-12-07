@@ -63,7 +63,7 @@ def crate_archive(name, version, checksum):
 
 def local_crate_paths():
     metadata = subprocess.check_output(
-        ["cargo", "metadata", "--frozen", "--format-version", "1"], cwd=ROOT, text=True)
+        ["cargo", "metadata", "--locked", "--format-version", "1"], cwd=ROOT, text=True)
     return {(package["name"], package["version"]): Path(package["manifest_path"]).parent
             for package in json.loads(metadata)["packages"]}
 
