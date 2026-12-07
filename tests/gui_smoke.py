@@ -4833,7 +4833,7 @@ int rename(const char *source, const char *destination) {
                 results.append("Ctrl+H/J/K/L moved left/down/up/right through Live table cells, carried queued typing to each destination, preserved exact Markdown and stopped at the table edges")
 
                 rows_note = fixture / "Notes/Table row heights.md"
-                rows_note.write_text("# Table row heights\n\n| A | B |\n| --- | --- |\n| w w w w w w w w | x |\n| [[Home|w]] [[Home|w]] [[Home|w]] [[Home|w]] [[Home|w]] [[Home|w]] [[Home|w]] [[Home|w]] | x |\n\nAfter\n")
+                rows_note.write_text("# Table row heights\n\n| A | B |\n| --- | --- |\n| w w w w w w w w | x |\n| [w](Home.md) [w](Some rather long note name.md) [w](Folder/Another long note title.md) [w](Home.md) [w](Some rather long note name.md) [w](Folder/Another long note title.md) [w](Home.md) [w](Some rather long note name.md) | x |\n\nAfter\n")
                 time.sleep(.6)
                 open_note("Table row heights")
                 command("Live preview")
