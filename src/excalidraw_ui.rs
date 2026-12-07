@@ -1253,6 +1253,16 @@ fn write_linear_points(element: &mut Value, mut points: Vec<Pos2>) {
     );
 }
 
+fn push_linear_draft_point(draft: &mut LinearDraft, point: Pos2, zoom: f32) {
+    if draft
+        .points
+        .last()
+        .is_none_or(|last| last.distance(point) > 1.0 / zoom)
+    {
+        draft.points.push(point);
+    }
+}
+
 fn finish_linear_draft(
     elements: &mut Vec<Value>,
     drawing: &Drawing,
@@ -4935,6 +4945,9 @@ pub fn show(
                 Tool::Arrow | Tool::Line => {
                     let arrow = state.tool == Tool::Arrow;
                     if response.double_clicked() {
+                        if let Some(draft) = state.linear_draft.as_mut() {
+                            push_linear_draft_point(draft, p, state.zoom);
+                        }
                         if finish_linear_draft(&mut elements, &drawing, state, state.width) {
                             changed = true;
                         }
@@ -4949,13 +4962,8 @@ pub fn show(
                                 points: vec![p],
                                 color: colors[state.color],
                             });
-                        } else if let Some(draft) = state.linear_draft.as_mut()
-                            && draft
-                                .points
-                                .last()
-                                .is_none_or(|last| last.distance(p) > 1.0 / state.zoom)
-                        {
-                            draft.points.push(p);
+                        } else if let Some(draft) = state.linear_draft.as_mut() {
+                            push_linear_draft_point(draft, p, state.zoom);
                         }
                     }
                 }
@@ -5574,6 +5582,19 @@ mod tests {
         set_object_snap_mode(&mut state, false);
         assert!(!state.snap_objects);
         assert!(!state.grid);
+    }
+
+    #[test]
+    fn linear_draft_double_click_endpoint_is_added_once() {
+        let mut draft = LinearDraft {
+            arrow: true,
+            points: vec![egui::pos2(0.0, 0.0), egui::pos2(0.0, 138.0)],
+            color: Color32::BLACK,
+        };
+        push_linear_draft_point(&mut draft, egui::pos2(270.0, 288.0), 1.0);
+        assert_eq!(draft.points.len(), 3);
+        push_linear_draft_point(&mut draft, egui::pos2(270.0, 288.0), 1.0);
+        assert_eq!(draft.points.len(), 3);
     }
 
     #[test]
