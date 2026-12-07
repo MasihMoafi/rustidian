@@ -141,6 +141,7 @@ pub struct ExcalidrawViewState {
     help_open: bool,
     menu_open: bool,
     extras_open: bool,
+    guides: Vec<(Pos2, Pos2)>,
     laser_trail: Vec<(Pos2, Instant)>,
     image_picker: rustidian::native_picker::Picker,
     link_edit: Option<String>,
@@ -197,6 +198,7 @@ impl Default for ExcalidrawViewState {
             help_open: false,
             menu_open: false,
             extras_open: false,
+            guides: Vec::new(),
             laser_trail: Vec::new(),
             image_picker: Default::default(),
             link_edit: None,
@@ -733,6 +735,55 @@ fn sync_style_from_selection(
 fn set_state_arrow_type(state: &mut ExcalidrawViewState, arrow_type: xelements::ArrowType) {
     state.arrow_type = arrow_type;
     state.curve = arrow_type == xelements::ArrowType::Curved;
+}
+
+fn snap_point_to_grid(point: Pos2) -> Pos2 {
+    egui_point(xgeometry::snap_to_grid(model_point(point), 20.0))
+}
+
+fn model_box(rect: Rect) -> xgeometry::Box2 {
+    xgeometry::Box2::new(model_point(rect.min), model_point(rect.max))
+}
+
+fn snapped_selection_movement(
+    baseline: &[Value],
+    selected_ids: &[String],
+    movement: Vec2,
+    grid: bool,
+    object_snap: bool,
+    zoom: f32,
+) -> (Vec2, Vec<(Pos2, Pos2)>) {
+    let mut movement = movement;
+    let mut guides = Vec::new();
+    let Some(bounds) = selection_bounds(baseline, selected_ids) else {
+        return (movement, guides);
+    };
+    if grid {
+        let desired = bounds.min + movement;
+        let snapped = snap_point_to_grid(desired);
+        movement += snapped - desired;
+    }
+    let single_arrow = selected_ids.len() == 1
+        && baseline.iter().any(|element| {
+            element["id"].as_str() == selected_ids.first().map(String::as_str)
+                && element["type"].as_str() == Some("arrow")
+        });
+    if object_snap && !single_arrow {
+        let moving = Rect::from_min_max(bounds.min + movement, bounds.max + movement);
+        let targets: Vec<xgeometry::Box2> = baseline
+            .iter()
+            .filter(|element| visible(element) && !selected(element, selected_ids))
+            .map(|element| model_box(bounds(element)))
+            .collect();
+        let (offset, raw_guides) =
+            xgeometry::snap_box_offset(model_box(moving), &targets, 5.0 / zoom.max(0.1));
+        movement += egui::vec2(offset.x, offset.y);
+        guides = raw_guides
+            .chunks_exact(2)
+            .map(|pair| (egui_point(pair[0]), egui_point(pair[1])))
+            .collect();
+    }
+    (movement, guides)
 }
 
 fn ids_with_group_members(elements: &[Value], ids: &[String]) -> Vec<String> {
@@ -3769,7 +3820,7 @@ pub fn show(
     }
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0, canvas_background(state));
-    let step = 24.0 * state.zoom;
+    let step = 20.0 * state.zoom;
     if state.grid && step >= 6.0 {
         let mut x = rect.left() + state.pan.x.rem_euclid(step);
         while x < rect.right() {
@@ -4372,6 +4423,18 @@ pub fn show(
                 {
                     elements = drag.baseline.clone();
                     let movement = axis_locked(current - drag.move_origin, shift_locked);
+                    let ctrl = ui.input(|input| input.modifiers.ctrl);
+                    let object_snap = (state.snap_objects && !ctrl)
+                        || (!state.snap_objects && ctrl && !state.grid);
+                    let (movement, guides) = snapped_selection_movement(
+                        &drag.baseline,
+                        &state.selected,
+                        movement,
+                        state.grid,
+                        object_snap,
+                        state.zoom,
+                    );
+                    state.guides = guides;
                     for e in elements.iter_mut().filter(|e| selected(e, &state.selected)) {
                         e["x"] = json!(number(e, "x") + movement.x);
                         e["y"] = json!(number(e, "y") + movement.y);
@@ -4457,6 +4520,7 @@ pub fn show(
     if response.drag_stopped()
         && let Some(mut drag) = state.drag.take()
     {
+        state.guides.clear();
         if state.tool == Tool::Eraser && !drag.eraser_ids.is_empty() {
             let removal = deletion_ids(&elements, &drag.eraser_ids);
             elements.retain(|element| !selected(element, &removal));
@@ -4723,6 +4787,15 @@ pub fn show(
                 );
             }
         }
+    }
+    for (start, end) in &state.guides {
+        painter.line_segment(
+            [
+                screen_pos(*start, rect, state),
+                screen_pos(*end, rect, state),
+            ],
+            Stroke::new(1.0, Color32::from_rgb(105, 101, 219)),
+        );
     }
     for element in elements.iter().filter(|element| {
         matches!(element["type"].as_str(), Some("line" | "arrow"))
