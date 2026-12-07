@@ -11186,6 +11186,7 @@ int rename(const char *source, const char *destination) {
                 assert control_bounds("toggle-agent", required=False)
                 click_control("toggle-agent")
                 assert control_bounds("agent-terminal", required=False)
+                click_control("toggle-agent")
                 capture("native-settings-plugin-agent-restored.png")
                 assert note.read_text()==original
                 results.append("Settings → Plugins removed the Agent tab and launcher, blocked its shortcut across a real restart, then restored the panel without touching note bytes")

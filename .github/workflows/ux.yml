@@ -90,7 +90,9 @@ jobs:
           gh run view "$REUSE_RUN" --repo "$GITHUB_REPOSITORY" --json headSha,status,conclusion,url > "$RUNNER_TEMP/reused-run.json"
           source_commit=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["status"]=="completed"; print(d["headSha"])' "$RUNNER_TEMP/reused-run.json")
           python3 scripts/reuse-actions-candidate.py --source-commit "$source_commit" --check-source
-          gh run download "$REUSE_RUN" --repo "$GITHUB_REPOSITORY" --name "rustidian-candidate-$source_commit" --dir "$RUNNER_TEMP/reused-candidate"
+          if ! gh run download "$REUSE_RUN" --repo "$GITHUB_REPOSITORY" --name "rustidian-candidate-$source_commit" --dir "$RUNNER_TEMP/reused-candidate"; then
+            gh run download "$REUSE_RUN" --repo "$GITHUB_REPOSITORY" --name "rustidian-shard-bin-$REUSE_RUN" --dir "$RUNNER_TEMP/reused-candidate"
+          fi
           python3 scripts/reuse-actions-candidate.py --source-commit "$source_commit" --artifact-dir "$RUNNER_TEMP/reused-candidate" --run-metadata "$RUNNER_TEMP/reused-run.json"
       - name: Read aloud worker checks
         if: ${{ contains(inputs.sections, 'read-aloud') && inputs.reuse_run == '' }}
