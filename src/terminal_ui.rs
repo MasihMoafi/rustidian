@@ -1,7 +1,7 @@
 //! The Agent tab: a coding agent's own terminal interface, live, in the vault.
 use crate::{theme, ui_probe};
 use eframe::egui::{
-    self, Align, Align2, Color32, Event, FontId, Key, Layout, Modifiers, MouseWheelUnit, Pos2,
+    self, Align2, Color32, Event, FontId, Key, Modifiers, MouseWheelUnit, Pos2,
     Rect, RichText, Sense, Stroke, StrokeKind, Vec2,
     emath::GuiRounding as _,
     text::{LayoutJob, TextFormat},
@@ -555,19 +555,7 @@ impl Panel {
             let button = theme::icon_button(ui, theme::Icon::Recovery, "Restart");
             ui_probe::record(ui.ctx(), "agent-restart", button.rect);
             restart = button.clicked();
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let (dot_rect, dot) =
-                    ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
-                let dot_color = match status.as_str() {
-                    "Running" => theme::accent(ui),
-                    "Starting" | "Stopped" => ui.visuals().weak_text_color(),
-                    _ => ui.visuals().error_fg_color,
-                };
-                ui.painter()
-                    .circle_filled(dot_rect.center(), 4.0, dot_color);
-                dot.on_hover_text(&status);
-                ui_probe::record(ui.ctx(), format!("agent-status:{status}"), dot_rect);
-            });
+            ui_probe::record(ui.ctx(), format!("agent-status:{status}"), button.rect);
         });
         ui_probe::record(ui.ctx(), "agent-header", header.response.rect);
         if picked != current
