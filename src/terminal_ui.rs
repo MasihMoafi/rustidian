@@ -1,8 +1,8 @@
 //! The Agent tab: a coding agent's own terminal interface, live, in the vault.
 use crate::{theme, ui_probe};
 use eframe::egui::{
-    self, Align2, Color32, Event, FontId, Key, Modifiers, MouseWheelUnit, Pos2,
-    Rect, RichText, Sense, Stroke, StrokeKind, Vec2,
+    self, Align2, Color32, Event, FontId, Key, Modifiers, MouseWheelUnit, Pos2, Rect, RichText,
+    Sense, Stroke, StrokeKind, Vec2,
     emath::GuiRounding as _,
     text::{LayoutJob, TextFormat},
 };
