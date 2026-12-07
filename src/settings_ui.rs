@@ -114,7 +114,11 @@ impl NotesApp {
     fn load_plugin(&mut self, id: &str) -> Result<(), String> {
         let plugin = crate::plugins::built_in_plugin(id)
             .ok_or_else(|| format!("Unknown built-in plugin: {id}"))?;
-        self.plugins.load_built_in(plugin)
+        self.plugins.load_built_in(plugin)?;
+        if id == "read-aloud" {
+            crate::read_aloud_service::install(&self.ctx);
+        }
+        Ok(())
     }
 
     fn unload_plugin(&mut self, id: &str) {
