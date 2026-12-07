@@ -262,7 +262,15 @@ fn selection_bounds(elements: &[Value], ids: &[String]) -> Option<Rect> {
 fn marquee_select(elements: &[Value], area: Rect) -> Vec<String> {
     elements
         .iter()
-        .filter(|e| visible(e) && area.intersects(bounds(e)))
+        .filter(|e| {
+            visible(e) && {
+                let b = bounds(e);
+                area.min.x <= b.min.x
+                    && area.min.y <= b.min.y
+                    && b.max.x <= area.max.x
+                    && b.max.y <= area.max.y
+            }
+        })
         .filter_map(|e| e["id"].as_str().map(str::to_owned))
         .collect()
 }
@@ -2693,7 +2701,10 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
             None
         };
         if !pan && state.tool == Tool::Select && resize.is_none() && rotate.is_none() {
-            if let Some(index) = index {
+            if selection.is_some_and(|r| r.contains(start)) && !ui.input(|i| i.modifiers.shift) {
+                // Excalidraw gives the existing selection precedence inside its
+                // bounds, even where a newer unselected element overlaps it.
+            } else if let Some(index) = index {
                 let members = group_member_selection(&elements, index);
                 if !members.is_empty()
                     && !members
@@ -3329,16 +3340,23 @@ mod tests {
     }
 
     #[test]
-    fn marquee_finds_intersections_and_ignores_deleted_elements() {
+    fn marquee_contains_elements_and_ignores_deleted_elements() {
         let elements = vec![
             json!({"id":"a", "x":0, "y":0, "width":10, "height":10}),
             json!({"id":"b", "x":30, "y":30, "width":5, "height":5}),
             json!({"id":"c", "x":0, "y":0, "width":5, "height":5, "isDeleted":true}),
         ];
-        assert_eq!(
+        assert!(
             marquee_select(
                 &elements,
                 Rect::from_min_max(egui::pos2(9.0, 9.0), egui::pos2(12.0, 12.0))
+            )
+            .is_empty()
+        );
+        assert_eq!(
+            marquee_select(
+                &elements,
+                Rect::from_min_max(egui::pos2(-1.0, -1.0), egui::pos2(11.0, 11.0))
             ),
             vec!["a"]
         );
