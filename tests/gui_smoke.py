@@ -4944,6 +4944,41 @@ int rename(const char *source, const char *destination) {
                 capture("native-table-day-link-double-click.png")
                 results.append("Double-clicking the sole-link cell kept it open for editing")
 
+                # Escaped pipes in the source: aliased links and literal pipes stay inside
+                # their cells, render, navigate, and survive edits of the other cells.
+                escaped = fixture / "Notes/Escaped pipe table.md"
+                escaped_source = (
+                    "# Escaped pipe table\n\n"
+                    "| Name | Notes |\n"
+                    "| --- | --- |\n"
+                    "| plain | a b c |\n"
+                    "| aliased | [[Home\\|w]] |\n"
+                    "| literal | one\\|two |\n"
+                )
+                escaped.write_text(escaped_source)
+                time.sleep(.6)
+                open_note("Escaped pipe table")
+                command("Live preview")
+                missing = [(row, column) for row in (1, 2, 3) for column in (0, 1)
+                           if not control_bounds(f"edit-table-cell:0:{row}:{column}", required=False)]
+                assert not missing, ("Escaped pipes must not split table cells", missing)
+                click_control("edit-table-cell:0:1:1")
+                key("ctrl+a")
+                type_text("d e f")
+                key("ctrl+s")
+                time.sleep(.5)
+                edited = escaped_source.replace("a b c", "d e f")
+                assert escaped.read_text() == edited, repr(escaped.read_text())
+                open_note("Escaped pipe table")
+                command("Live preview")
+                cell = control_bounds("edit-table-cell:0:2:1")
+                xdo("mousemove", str(round(cell[0] + 12)), str(round(cell[1] + 10)), "keydown", "ctrl", "click", "1", "keyup", "ctrl")
+                pause()
+                title_contains("Home")
+                assert escaped.read_text() == edited, repr(escaped.read_text())
+                capture("native-table-escaped-pipes.png")
+                results.append("Escaped pipes stayed inside their cells, the aliased link navigated, and editing another cell kept every escape byte-exact")
+
             def table_edit_checks():
                 source = "# Visual table GUI\n\n| Item | Value |\n| :--- | ---: |\n| **Alpha** | 2 |\n| Beta | 1 |\n\nAfter table π\n"
                 note = fixture / "Notes/Visual table GUI.md"
