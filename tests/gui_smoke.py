@@ -12871,7 +12871,7 @@ int rename(const char *source, const char *destination) {
                 whole_steps = math.floor(fit_steps)
                 assert .05 < fit_steps - whole_steps < .95, (raw_fit_zoom, fit_rectangle, canvas_width, canvas_height)
                 expected_fit_zoom = min(max(whole_steps / 10.0, .1), 30.0)
-                key("shift+3")
+                drawing_chord(("shift",), "3")
                 expect_zoom(expected_fit_zoom, "Shift+3 did not floor selection zoom-to-fit to Excalidraw's 10% steps")
                 results.append("Ctrl+Delete and Ctrl+Backspace opened the clear-canvas confirmation without changing the drawing; view mode hid Reset the canvas; Enter on the focused Confirm button soft-deleted elements and emptied files, then Undo restored them and new elements used reset default styles; Ctrl+0, Shift+0 and the zoom-percentage button restored 100% zoom while preserving the scene point at the viewport center; zoom-in and zoom-out buttons and Ctrl/Shift keyboard shortcuts used Excalidraw's additive 10% steps; Shift+3 selection zoom-to-fit floored to Excalidraw's 10% zoom steps")
 
