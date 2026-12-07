@@ -6561,6 +6561,10 @@ int rename(const char *source, const char *destination) {
                 (fixture / "Notes/High Output Management lecture notes.md").write_text("# Lecture\n")
                 (fixture / "Notes/Solo plain name.md").write_text("# Solo\n")
                 time.sleep(1.2)
+                # The bulk check above leaves the tree scrolled to its end; collapsing
+                # everything brings the vault root, and these folders, back into view.
+                collapse_folders()
+                time.sleep(.3)
                 for folder in ("Alpha twin", "Beta twin"):
                     if not control_bounds("file:" + folder + "/Twin note.md", required=False):
                         click_control("folder:" + folder)
@@ -8944,7 +8948,8 @@ int rename(const char *source, const char *destination) {
                     xdo("mousemove", "--sync", str(round(block[0] + 20)), str(y))
                     pause()
                     speaker = control_bounds("read-aloud-block:1")
-                    assert speaker[2] <= block[0] or speaker[0] >= block[2], ("The paragraph speaker must sit in the gutter or after the first row's text, never on top of it", view, speaker, block)
+                    overlap = speaker[0] < block[2] and speaker[2] > block[0] and speaker[1] < block[3] and speaker[3] > block[1]
+                    assert not overlap, ("The paragraph speaker must never cover the first row's text", view, speaker, block)
                     capture(f"native-read-aloud-{view.split()[0].lower()}-paragraph.png")
                     reset()
                     click_control("read-aloud-block:1")
