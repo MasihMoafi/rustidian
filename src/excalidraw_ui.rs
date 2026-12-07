@@ -615,39 +615,48 @@ fn color_index(color: Color32, choices: &[Color32]) -> Option<usize> {
     choices.iter().position(|choice| *choice == color)
 }
 
+fn apply_style_controls(
+    element: &mut Value,
+    controls: &StyleControls,
+    stroke: Color32,
+    fill: Option<Color32>,
+) {
+    style_new_element(element, controls.width, controls.stroke_style, stroke, fill);
+    element["fillStyle"] = json!(["hachure", "cross-hatch", "solid"][controls.fill_style.min(2)]);
+    xelements::set_roughness(element, controls.roughness);
+    element["opacity"] = json!(controls.opacity.clamp(0.0, 100.0));
+    if xelements::shape(element) || matches!(element["type"].as_str(), Some("line" | "arrow")) {
+        xelements::set_edges(element, controls.edges_round);
+    }
+    if matches!(element["type"].as_str(), Some("line" | "arrow")) {
+        xelements::set_arrow_type(element, controls.arrow_type);
+    }
+    if element["type"].as_str() == Some("arrow") {
+        element["startArrowhead"] = if controls.start_arrowhead == "none" {
+            Value::Null
+        } else {
+            json!(controls.start_arrowhead)
+        };
+        element["endArrowhead"] = if controls.end_arrowhead == "none" {
+            Value::Null
+        } else {
+            json!(controls.end_arrowhead)
+        };
+    }
+    if element["type"].as_str() == Some("text") {
+        element["fontFamily"] = json!(controls.font_family);
+        element["fontSize"] = json!(controls.font_size);
+        element["textAlign"] = json!(controls.text_align);
+    }
+}
+
 fn apply_state_style(
     element: &mut Value,
     state: &ExcalidrawViewState,
     stroke: Color32,
     fill: Option<Color32>,
 ) {
-    style_new_element(element, state.width, state.stroke_style, stroke, fill);
-    element["fillStyle"] = json!(["hachure", "cross-hatch", "solid"][state.fill_style.min(2)]);
-    xelements::set_roughness(element, state.roughness);
-    element["opacity"] = json!(state.opacity.clamp(0.0, 100.0));
-    if xelements::shape(element) || matches!(element["type"].as_str(), Some("line" | "arrow")) {
-        xelements::set_edges(element, state.edges_round);
-    }
-    if matches!(element["type"].as_str(), Some("line" | "arrow")) {
-        xelements::set_arrow_type(element, state.arrow_type);
-    }
-    if element["type"].as_str() == Some("arrow") {
-        element["startArrowhead"] = if state.start_arrowhead == "none" {
-            Value::Null
-        } else {
-            json!(state.start_arrowhead)
-        };
-        element["endArrowhead"] = if state.end_arrowhead == "none" {
-            Value::Null
-        } else {
-            json!(state.end_arrowhead)
-        };
-    }
-    if element["type"].as_str() == Some("text") {
-        element["fontFamily"] = json!(state.font_family);
-        element["fontSize"] = json!(state.font_size);
-        element["textAlign"] = json!(state.text_align);
-    }
+    apply_style_controls(element, &StyleControls::from_state(state), stroke, fill);
 }
 
 fn load_style_from_element(
@@ -4223,9 +4232,9 @@ pub fn show(
     if let Some(p) = pointer {
         let current = canvas_pos(p, rect, state);
         let style_width = state.width;
-        let style_stroke_style = state.stroke_style;
         let style_stroke = active_stroke(state, &colors);
-        let style_curve = state.curve;
+        let style_fill = active_fill(state, &fills);
+        let style_controls = StyleControls::from_state(state);
         if let Some(drag) = state.drag.as_mut() {
             if drag.pan {
                 state.pan += response.drag_delta();
@@ -4360,15 +4369,11 @@ pub fn show(
                         egui::pos2(start.x.min(current.x), start.y.min(current.y))
                     };
                     let mut e = new_element(kind, origin, style_stroke, style_width);
-                    apply_state_style(
+                    apply_style_controls(
                         &mut e,
-                        state,
+                        &style_controls,
                         style_stroke,
-                        if kind == "frame" {
-                            None
-                        } else {
-                            active_fill(state, &fills)
-                        },
+                        if kind == "frame" { None } else { style_fill },
                     );
                     e["width"] = json!(if linear {
                         current.x - start.x
