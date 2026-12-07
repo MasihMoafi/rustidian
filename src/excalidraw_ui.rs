@@ -3526,9 +3526,22 @@ pub fn show(
                                             changed |=
                                                 delete_selection(&mut elements, &drawing, state);
                                         }
-                                        if ui.button("Link").clicked() {
-                                            state.link_edit = state.selected.first().cloned();
-                                            state.link_text.clear();
+                                        if ui
+                                            .add_enabled(
+                                                selection_len == 1,
+                                                egui::Button::new("Link"),
+                                            )
+                                            .clicked()
+                                            && let Some(element) = elements
+                                                .iter()
+                                                .find(|element| selected(element, &state.selected))
+                                        {
+                                            state.link_edit =
+                                                element["id"].as_str().map(str::to_owned);
+                                            state.link_text = element["link"]
+                                                .as_str()
+                                                .unwrap_or_default()
+                                                .to_owned();
                                         }
                                         let lock_label = if xelements::any_unlocked(
                                             &elements,
@@ -3803,6 +3816,16 @@ pub fn show(
             changed |= mutate_selection(&mut elements, &drawing, state, |elements, ids| {
                 xelements::set_locked(elements, ids, lock)
             });
+        }
+        if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::K))
+            && state.selected.len() == 1
+            && let Some(element) = elements.iter().find(|element| {
+                visible(element)
+                    && element["id"].as_str() == state.selected.first().map(String::as_str)
+            })
+        {
+            state.link_edit = element["id"].as_str().map(str::to_owned);
+            state.link_text = element["link"].as_str().unwrap_or_default().to_owned();
         }
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Quote)) {
             state.grid = !state.grid;
@@ -4826,6 +4849,86 @@ pub fn show(
             state.text_position = None;
             state.text_id = None;
             state.tool = Tool::Select;
+        }
+    }
+    let mut close_link_editor = false;
+    let mut save_link_editor = false;
+    let mut remove_link = false;
+    if let Some(link_id) = state.link_edit.clone() {
+        let target = elements
+            .iter()
+            .find(|element| element["id"].as_str() == Some(link_id.as_str()))
+            .map(|element| bounds(element));
+        if let Some(target_bounds) = target {
+            let anchor = screen_pos(
+                egui::pos2(
+                    (target_bounds.min.x + target_bounds.max.x) / 2.0,
+                    target_bounds.max.y,
+                ),
+                rect,
+                state,
+            );
+            egui::Area::new(ui.scope_id().with("drawing-link-editor"))
+                .order(egui::Order::Foreground)
+                .pivot(egui::Align2::CENTER_TOP)
+                .fixed_pos(anchor + egui::vec2(0.0, space::S))
+                .show(ui.ctx(), |ui| {
+                    egui::Frame::popup(ui.style())
+                        .inner_margin(space::margin(space::XS, space::XS))
+                        .show(ui, |ui| {
+                            ui.set_width(380.0);
+                            ui.horizontal(|ui| {
+                                let response = ui.add(
+                                    egui::TextEdit::singleline(&mut state.link_text)
+                                        .id_salt("drawing-link")
+                                        .hint_text("Type or paste your link here")
+                                        .desired_width(230.0),
+                                );
+                                crate::ui_probe::record(
+                                    ui.ctx(),
+                                    "drawing-link-input",
+                                    response.rect,
+                                );
+                                if response.lost_focus()
+                                    && ui.input(|input| input.key_pressed(Key::Enter))
+                                {
+                                    save_link_editor = true;
+                                }
+                                if ui.button("Save").clicked() {
+                                    save_link_editor = true;
+                                }
+                                if ui.button("Remove").clicked() {
+                                    remove_link = true;
+                                }
+                                if ui.button("Close").clicked() {
+                                    save_link_editor = true;
+                                }
+                            });
+                        });
+                });
+        } else {
+            close_link_editor = true;
+        }
+        if save_link_editor || remove_link {
+            let before = elements.clone();
+            if let Some(element) = elements
+                .iter_mut()
+                .find(|element| element["id"].as_str() == Some(link_id.as_str()))
+            {
+                let link = state.link_text.trim().to_owned();
+                element["link"] = if remove_link || link.is_empty() {
+                    Value::Null
+                } else {
+                    json!(link)
+                };
+                remember(state, snapshot(&before, &drawing));
+                changed = true;
+            }
+            close_link_editor = true;
+        }
+        if close_link_editor {
+            state.link_edit = None;
+            state.link_text.clear();
         }
     }
     egui::Area::new(ui.scope_id().with("drawing-controls"))
