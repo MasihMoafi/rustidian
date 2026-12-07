@@ -3090,7 +3090,9 @@ pub fn show(
         });
     }
     let paste_center = canvas_pos(rect.center(), rect, state);
-    if let Some(image) = pasted_image {
+    if !state.view_mode
+        && let Some(image) = pasted_image
+    {
         match insert_pasted_image(&mut elements, &mut drawing, state, &image, paste_center) {
             Ok(()) => changed = true,
             Err(error) => crate::notices::once(ui.ctx(), "drawing-paste-image", error),
@@ -3103,16 +3105,21 @@ pub fn show(
     if let Some(result) = state.image_picker.poll() {
         match result {
             Ok(Some(path)) => {
-                match insert_image_file(&mut elements, &mut drawing, state, &path, paste_center) {
-                    Ok(()) => changed = true,
-                    Err(error) => crate::notices::once(ui.ctx(), "drawing-image", error),
+                if !state.view_mode {
+                    match insert_image_file(&mut elements, &mut drawing, state, &path, paste_center)
+                    {
+                        Ok(()) => changed = true,
+                        Err(error) => crate::notices::once(ui.ctx(), "drawing-image", error),
+                    }
                 }
             }
             Ok(None) => {}
             Err(error) => crate::notices::once(ui.ctx(), "drawing-image-picker", error),
         }
     }
-    if let Some(text) = pasted_text {
+    if !state.view_mode
+        && let Some(text) = pasted_text
+    {
         let inserted = parse_clipboard(&text).is_some_and(|(copies, files)| {
             insert_clipboard_elements(
                 &mut elements,
@@ -3132,64 +3139,66 @@ pub fn show(
         );
         changed |= inserted;
     }
-    egui::Area::new(ui.scope_id().with("drawing-tools"))
-        .order(egui::Order::Foreground)
-        .pivot(egui::Align2::CENTER_TOP)
-        .fixed_pos(rect.center_top() + egui::vec2(0.0, space::M))
-        .show(ui.ctx(), |ui| {
-            egui::Frame::popup(ui.style())
-                .inner_margin(space::margin(space::XS, space::XS))
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.x = space::XS / 2.0;
-                    ui.horizontal_centered(|ui| {
-                        if lock_button(ui, state.tool_locked) {
-                            state.tool_locked = !state.tool_locked;
-                        }
-                        separator(ui);
-                        for (tool, hint, tip) in [
-                            (Tool::Hand, "", "Hand — H"),
-                            (Tool::Select, "1", "Select — V or 1"),
-                            (Tool::Rect, "2", "Rectangle — R or 2"),
-                            (Tool::Diamond, "3", "Diamond — D or 3"),
-                            (Tool::Ellipse, "4", "Ellipse — O or 4"),
-                            (Tool::Arrow, "5", "Arrow — A or 5"),
-                            (Tool::Line, "6", "Line — L or 6"),
-                            (Tool::Freedraw, "7", "Draw — P or 7"),
-                            (Tool::Text, "8", "Text — T or 8"),
-                            (Tool::Image, "9", "Image — 9"),
-                            (Tool::Eraser, "0", "Eraser — E or 0"),
-                        ] {
-                            if tool_button(ui, tool, state.tool == tool, hint, tip) {
-                                state.tool = tool;
-                                if tool == Tool::Image && !state.image_picker.active() {
-                                    let initial = root.join(
-                                        document.path.parent().unwrap_or_else(|| Path::new("")),
-                                    );
-                                    if let Err(error) = state.image_picker.start(
-                                        rustidian::native_picker::Kind::File,
-                                        Some(&initial),
-                                        "Choose an image",
-                                    ) {
-                                        crate::notices::once(
-                                            ui.ctx(),
-                                            "drawing-image-picker",
-                                            error,
+    if !state.view_mode {
+        egui::Area::new(ui.scope_id().with("drawing-tools"))
+            .order(egui::Order::Foreground)
+            .pivot(egui::Align2::CENTER_TOP)
+            .fixed_pos(rect.center_top() + egui::vec2(0.0, space::M))
+            .show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style())
+                    .inner_margin(space::margin(space::XS, space::XS))
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.x = space::XS / 2.0;
+                        ui.horizontal_centered(|ui| {
+                            if lock_button(ui, state.tool_locked) {
+                                state.tool_locked = !state.tool_locked;
+                            }
+                            separator(ui);
+                            for (tool, hint, tip) in [
+                                (Tool::Hand, "", "Hand — H"),
+                                (Tool::Select, "1", "Select — V or 1"),
+                                (Tool::Rect, "2", "Rectangle — R or 2"),
+                                (Tool::Diamond, "3", "Diamond — D or 3"),
+                                (Tool::Ellipse, "4", "Ellipse — O or 4"),
+                                (Tool::Arrow, "5", "Arrow — A or 5"),
+                                (Tool::Line, "6", "Line — L or 6"),
+                                (Tool::Freedraw, "7", "Draw — P or 7"),
+                                (Tool::Text, "8", "Text — T or 8"),
+                                (Tool::Image, "9", "Image — 9"),
+                                (Tool::Eraser, "0", "Eraser — E or 0"),
+                            ] {
+                                if tool_button(ui, tool, state.tool == tool, hint, tip) {
+                                    state.tool = tool;
+                                    if tool == Tool::Image && !state.image_picker.active() {
+                                        let initial = root.join(
+                                            document.path.parent().unwrap_or_else(|| Path::new("")),
                                         );
+                                        if let Err(error) = state.image_picker.start(
+                                            rustidian::native_picker::Kind::File,
+                                            Some(&initial),
+                                            "Choose an image",
+                                        ) {
+                                            crate::notices::once(
+                                                ui.ctx(),
+                                                "drawing-image-picker",
+                                                error,
+                                            );
+                                        }
                                     }
                                 }
                             }
-                        }
-                        separator(ui);
-                        let extra_active = matches!(state.tool, Tool::Frame | Tool::Laser);
-                        let extra = ui.selectable_label(extra_active, "＋");
-                        crate::ui_probe::record(ui.ctx(), "drawing-extra-tools", extra.rect);
-                        if extra.on_hover_text("Extra tools").clicked() {
-                            state.extras_open = !state.extras_open;
-                        }
+                            separator(ui);
+                            let extra_active = matches!(state.tool, Tool::Frame | Tool::Laser);
+                            let extra = ui.selectable_label(extra_active, "＋");
+                            crate::ui_probe::record(ui.ctx(), "drawing-extra-tools", extra.rect);
+                            if extra.on_hover_text("Extra tools").clicked() {
+                                state.extras_open = !state.extras_open;
+                            }
+                        });
                     });
-                });
-        });
-    if state.extras_open {
+            });
+    }
+    if !state.view_mode && state.extras_open {
         egui::Area::new(ui.scope_id().with("drawing-extra-tools-popup"))
             .order(egui::Order::Foreground)
             .pivot(egui::Align2::CENTER_TOP)
@@ -3256,7 +3265,7 @@ pub fn show(
             | Tool::Image
             | Tool::Frame
     );
-    if !state.zen_mode && (selection_len > 0 || drawing_tool) {
+    if !state.zen_mode && !state.view_mode && (selection_len > 0 || drawing_tool) {
         egui::Area::new(ui.scope_id().with("drawing-properties"))
             .order(egui::Order::Foreground)
             .pivot(egui::Align2::LEFT_TOP)
@@ -3928,249 +3937,262 @@ pub fn show(
         }
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::ALT, Key::R)) {
             state.view_mode = !state.view_mode;
+            if state.view_mode {
+                state.link_edit = None;
+                state.linear_draft = None;
+                state.point_edit = None;
+                state.selected_point = None;
+            }
         }
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Questionmark)) {
             state.help_open = !state.help_open;
         }
-        if state.linear_draft.is_some() {
-            if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
-                state.linear_draft = None;
-            } else if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter))
-                && finish_linear_draft(&mut elements, &drawing, state, state.width)
-            {
-                changed = true;
-            }
-        }
-        for (key, tool) in [
-            (Key::Num1, Tool::Select),
-            (Key::V, Tool::Select),
-            (Key::H, Tool::Hand),
-            (Key::Num2, Tool::Rect),
-            (Key::R, Tool::Rect),
-            (Key::Num3, Tool::Diamond),
-            (Key::D, Tool::Diamond),
-            (Key::Num4, Tool::Ellipse),
-            (Key::O, Tool::Ellipse),
-            (Key::Num5, Tool::Arrow),
-            (Key::A, Tool::Arrow),
-            (Key::Num6, Tool::Line),
-            (Key::L, Tool::Line),
-            (Key::Num7, Tool::Freedraw),
-            (Key::P, Tool::Freedraw),
-            (Key::X, Tool::Freedraw),
-            (Key::Num8, Tool::Text),
-            (Key::T, Tool::Text),
-            (Key::Num9, Tool::Image),
-            (Key::Num0, Tool::Eraser),
-            (Key::E, Tool::Eraser),
-            (Key::F, Tool::Frame),
-            (Key::K, Tool::Laser),
-            (Key::Escape, Tool::Select),
-        ] {
-            if ui.input(|i| {
-                i.key_pressed(key) && !i.modifiers.command && !i.modifiers.alt && !i.modifiers.shift
-            }) {
-                state.tool = tool;
-            }
-        }
-        let redo = ui.input_mut(|i| {
-            i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::Z)
-        }) || ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Y));
-        if redo && let Some(next) = state.redo.pop() {
-            state.undo.push(snapshot(&elements, &drawing));
-            elements = next.elements;
-            drawing.data["files"] = next.files;
-            changed = true;
-        } else if !redo
-            && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Z))
-            && let Some(previous) = state.undo.pop()
-        {
-            state.redo.push(snapshot(&elements, &drawing));
-            elements = previous.elements;
-            drawing.data["files"] = previous.files;
-            changed = true;
-        }
-        if ui.input(|i| i.key_pressed(Key::Escape)) {
-            state.selected.clear();
-        }
-        if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::A)) {
-            state.selected = elements
-                .iter()
-                .filter(|e| visible(e))
-                .filter_map(|e| e["id"].as_str().map(str::to_owned))
-                .collect();
-        }
-        let copy = ui.input(|i| {
-            i.events
-                .iter()
-                .any(|event| matches!(event, egui::Event::Copy))
-        }) || ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::C));
-        let cut = ui.input(|i| {
-            i.events
-                .iter()
-                .any(|event| matches!(event, egui::Event::Cut))
-        }) || ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::X));
-        let clipboard_ids = deletion_ids(&elements, &state.selected);
-        if (copy || cut)
-            && let Some(payload) =
-                clipboard_payload(&elements, &drawing.data["files"], &clipboard_ids)
-        {
-            ui.ctx().copy_text(payload);
-            if cut {
-                let before = elements.clone();
-                elements.retain(|e| !selected(e, &clipboard_ids));
-                drop_bindings_to(&mut elements, &clipboard_ids);
-                state.selected.clear();
-                remember(state, snapshot(&before, &drawing));
-                changed = true;
-            }
-        }
-        let ungroup = ui.input_mut(|i| {
-            i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::G)
-        });
-        if ungroup && !state.selected.is_empty() {
-            let before = elements.clone();
-            for element in elements.iter_mut().filter(|e| selected(e, &state.selected)) {
-                if let Some(groups) = element["groupIds"].as_array().cloned()
-                    && !groups.is_empty()
+        let editing_input = !state.view_mode;
+        if editing_input {
+            if state.linear_draft.is_some() {
+                if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
+                    state.linear_draft = None;
+                } else if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter))
+                    && finish_linear_draft(&mut elements, &drawing, state, state.width)
                 {
-                    element["groupIds"] = json!(groups[..groups.len() - 1].to_vec());
+                    changed = true;
                 }
             }
-            remember(state, snapshot(&before, &drawing));
-            changed = true;
-        } else if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::G))
-            && state.selected.len() > 1
-        {
-            let selected_elements: Vec<&Value> = elements
-                .iter()
-                .filter(|e| selected(e, &state.selected))
-                .collect();
-            let existing = selected_elements
-                .first()
-                .and_then(|element| element["groupIds"].as_array())
-                .and_then(|groups| groups.last())
-                .and_then(Value::as_str);
-            let already_grouped = existing.is_some_and(|group| {
-                selected_elements.iter().all(|element| {
-                    element["groupIds"]
-                        .as_array()
-                        .and_then(|groups| groups.last())
-                        .and_then(Value::as_str)
-                        == Some(group)
-                })
+            for (key, tool) in [
+                (Key::Num1, Tool::Select),
+                (Key::V, Tool::Select),
+                (Key::H, Tool::Hand),
+                (Key::Num2, Tool::Rect),
+                (Key::R, Tool::Rect),
+                (Key::Num3, Tool::Diamond),
+                (Key::D, Tool::Diamond),
+                (Key::Num4, Tool::Ellipse),
+                (Key::O, Tool::Ellipse),
+                (Key::Num5, Tool::Arrow),
+                (Key::A, Tool::Arrow),
+                (Key::Num6, Tool::Line),
+                (Key::L, Tool::Line),
+                (Key::Num7, Tool::Freedraw),
+                (Key::P, Tool::Freedraw),
+                (Key::X, Tool::Freedraw),
+                (Key::Num8, Tool::Text),
+                (Key::T, Tool::Text),
+                (Key::Num9, Tool::Image),
+                (Key::Num0, Tool::Eraser),
+                (Key::E, Tool::Eraser),
+                (Key::F, Tool::Frame),
+                (Key::K, Tool::Laser),
+                (Key::Escape, Tool::Select),
+            ] {
+                if ui.input(|i| {
+                    i.key_pressed(key)
+                        && !i.modifiers.command
+                        && !i.modifiers.alt
+                        && !i.modifiers.shift
+                }) {
+                    state.tool = tool;
+                }
+            }
+            let redo = ui.input_mut(|i| {
+                i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::Z)
+            }) || ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Y));
+            if redo && let Some(next) = state.redo.pop() {
+                state.undo.push(snapshot(&elements, &drawing));
+                elements = next.elements;
+                drawing.data["files"] = next.files;
+                changed = true;
+            } else if !redo
+                && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Z))
+                && let Some(previous) = state.undo.pop()
+            {
+                state.redo.push(snapshot(&elements, &drawing));
+                elements = previous.elements;
+                drawing.data["files"] = previous.files;
+                changed = true;
+            }
+            if ui.input(|i| i.key_pressed(Key::Escape)) {
+                state.selected.clear();
+            }
+            if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::A)) {
+                state.selected = elements
+                    .iter()
+                    .filter(|e| visible(e))
+                    .filter_map(|e| e["id"].as_str().map(str::to_owned))
+                    .collect();
+            }
+            let copy = ui.input(|i| {
+                i.events
+                    .iter()
+                    .any(|event| matches!(event, egui::Event::Copy))
+            }) || ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::C));
+            let cut = ui.input(|i| {
+                i.events
+                    .iter()
+                    .any(|event| matches!(event, egui::Event::Cut))
+            }) || ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::X));
+            let clipboard_ids = deletion_ids(&elements, &state.selected);
+            if (copy || cut)
+                && let Some(payload) =
+                    clipboard_payload(&elements, &drawing.data["files"], &clipboard_ids)
+            {
+                ui.ctx().copy_text(payload);
+                if cut {
+                    let before = elements.clone();
+                    elements.retain(|e| !selected(e, &clipboard_ids));
+                    drop_bindings_to(&mut elements, &clipboard_ids);
+                    state.selected.clear();
+                    remember(state, snapshot(&before, &drawing));
+                    changed = true;
+                }
+            }
+            let ungroup = ui.input_mut(|i| {
+                i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::G)
             });
-            if !already_grouped {
+            if ungroup && !state.selected.is_empty() {
                 let before = elements.clone();
-                let group = format!("group-{:016x}", fastrand::u64(..));
                 for element in elements.iter_mut().filter(|e| selected(e, &state.selected)) {
-                    let mut groups: Vec<String> = element["groupIds"]
-                        .as_array()
-                        .map(|values| {
-                            values
-                                .iter()
-                                .filter_map(Value::as_str)
-                                .map(str::to_owned)
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    if !groups.iter().any(|id| id == &group) {
-                        groups.push(group.clone());
+                    if let Some(groups) = element["groupIds"].as_array().cloned()
+                        && !groups.is_empty()
+                    {
+                        element["groupIds"] = json!(groups[..groups.len() - 1].to_vec());
                     }
-                    element["groupIds"] = json!(groups);
                 }
                 remember(state, snapshot(&before, &drawing));
                 changed = true;
+            } else if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::G))
+                && state.selected.len() > 1
+            {
+                let selected_elements: Vec<&Value> = elements
+                    .iter()
+                    .filter(|e| selected(e, &state.selected))
+                    .collect();
+                let existing = selected_elements
+                    .first()
+                    .and_then(|element| element["groupIds"].as_array())
+                    .and_then(|groups| groups.last())
+                    .and_then(Value::as_str);
+                let already_grouped = existing.is_some_and(|group| {
+                    selected_elements.iter().all(|element| {
+                        element["groupIds"]
+                            .as_array()
+                            .and_then(|groups| groups.last())
+                            .and_then(Value::as_str)
+                            == Some(group)
+                    })
+                });
+                if !already_grouped {
+                    let before = elements.clone();
+                    let group = format!("group-{:016x}", fastrand::u64(..));
+                    for element in elements.iter_mut().filter(|e| selected(e, &state.selected)) {
+                        let mut groups: Vec<String> = element["groupIds"]
+                            .as_array()
+                            .map(|values| {
+                                values
+                                    .iter()
+                                    .filter_map(Value::as_str)
+                                    .map(str::to_owned)
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        if !groups.iter().any(|id| id == &group) {
+                            groups.push(group.clone());
+                        }
+                        element["groupIds"] = json!(groups);
+                    }
+                    remember(state, snapshot(&before, &drawing));
+                    changed = true;
+                }
             }
-        }
-        if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::D)) && state.drag.is_none()
-        {
-            let before = elements.clone();
-            let copy_ids = duplication_ids(&elements, &state.selected);
-            let mut copies: Vec<Value> = elements
-                .iter()
-                .filter(|e| selected(e, &copy_ids))
-                .cloned()
-                .collect();
-            state.selected = remap_copied_elements(&mut copies);
-            for e in &mut copies {
-                e["x"] = json!(number(e, "x") + 12.0);
-                e["y"] = json!(number(e, "y") + 12.0);
+            if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::D))
+                && state.drag.is_none()
+            {
+                let before = elements.clone();
+                let copy_ids = duplication_ids(&elements, &state.selected);
+                let mut copies: Vec<Value> = elements
+                    .iter()
+                    .filter(|e| selected(e, &copy_ids))
+                    .cloned()
+                    .collect();
+                state.selected = remap_copied_elements(&mut copies);
+                for e in &mut copies {
+                    e["x"] = json!(number(e, "x") + 12.0);
+                    e["y"] = json!(number(e, "y") + 12.0);
+                }
+                if !copies.is_empty() {
+                    elements.extend(copies);
+                    remember(state, snapshot(&before, &drawing));
+                    changed = true;
+                }
             }
-            if !copies.is_empty() {
-                elements.extend(copies);
-                remember(state, snapshot(&before, &drawing));
-                changed = true;
+            let z_action = if ui.input_mut(|i| {
+                i.consume_key(
+                    egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                    Key::CloseBracket,
+                )
+            }) {
+                Some("front")
+            } else if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::CloseBracket)) {
+                Some("forward")
+            } else if ui.input_mut(|i| {
+                i.consume_key(
+                    egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                    Key::OpenBracket,
+                )
+            }) {
+                Some("back")
+            } else if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::OpenBracket)) {
+                Some("backward")
+            } else {
+                None
+            };
+            if let Some(action) = z_action {
+                let before = snapshot(&elements, &drawing);
+                if reorder_selected(&mut elements, &state.selected, action) {
+                    remember(state, before);
+                    changed = true;
+                }
             }
-        }
-        let z_action = if ui.input_mut(|i| {
-            i.consume_key(
-                egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
-                Key::CloseBracket,
-            )
-        }) {
-            Some("front")
-        } else if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::CloseBracket)) {
-            Some("forward")
-        } else if ui.input_mut(|i| {
-            i.consume_key(
-                egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
-                Key::OpenBracket,
-            )
-        }) {
-            Some("back")
-        } else if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::OpenBracket)) {
-            Some("backward")
-        } else {
-            None
-        };
-        if let Some(action) = z_action {
-            let before = snapshot(&elements, &drawing);
-            if reorder_selected(&mut elements, &state.selected, action) {
-                remember(state, before);
-                changed = true;
+            let mut delta = Vec2::ZERO;
+            let step = if ui.input(|i| i.modifiers.shift) {
+                5.0
+            } else {
+                1.0
+            };
+            for (key, d) in [
+                (Key::ArrowLeft, egui::vec2(-step, 0.0)),
+                (Key::ArrowRight, egui::vec2(step, 0.0)),
+                (Key::ArrowUp, egui::vec2(0.0, -step)),
+                (Key::ArrowDown, egui::vec2(0.0, step)),
+            ] {
+                if ui.input(|i| i.key_pressed(key) && !i.modifiers.command) {
+                    delta += d;
+                }
             }
-        }
-        let mut delta = Vec2::ZERO;
-        let step = if ui.input(|i| i.modifiers.shift) {
-            5.0
-        } else {
-            1.0
-        };
-        for (key, d) in [
-            (Key::ArrowLeft, egui::vec2(-step, 0.0)),
-            (Key::ArrowRight, egui::vec2(step, 0.0)),
-            (Key::ArrowUp, egui::vec2(0.0, -step)),
-            (Key::ArrowDown, egui::vec2(0.0, step)),
-        ] {
-            if ui.input(|i| i.key_pressed(key) && !i.modifiers.command) {
-                delta += d;
+            if delta != Vec2::ZERO && !state.selected.is_empty() {
+                let before = elements.clone();
+                for e in elements.iter_mut().filter(|e| selected(e, &state.selected)) {
+                    e["x"] = json!(number(e, "x") + delta.x);
+                    e["y"] = json!(number(e, "y") + delta.y);
+                }
+                translate_bound_arrows(&mut elements, &state.selected, delta, &state.selected);
+                sync_container_texts(&mut elements);
+                if elements != before {
+                    remember(state, snapshot(&before, &drawing));
+                    changed = true;
+                }
             }
-        }
-        if delta != Vec2::ZERO && !state.selected.is_empty() {
-            let before = elements.clone();
-            for e in elements.iter_mut().filter(|e| selected(e, &state.selected)) {
-                e["x"] = json!(number(e, "x") + delta.x);
-                e["y"] = json!(number(e, "y") + delta.y);
-            }
-            translate_bound_arrows(&mut elements, &state.selected, delta, &state.selected);
-            sync_container_texts(&mut elements);
-            if elements != before {
-                remember(state, snapshot(&before, &drawing));
-                changed = true;
-            }
-        }
-        if ui.input(|i| i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace))
-            && !state.selected.is_empty()
-        {
-            let before = elements.clone();
-            let removal = deletion_ids(&elements, &state.selected);
-            elements.retain(|e| !selected(e, &removal));
-            drop_bindings_to(&mut elements, &removal);
-            state.selected.clear();
-            if elements != before {
-                remember(state, snapshot(&before, &drawing));
-                changed = true;
+            if ui.input(|i| i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace))
+                && !state.selected.is_empty()
+            {
+                let before = elements.clone();
+                let removal = deletion_ids(&elements, &state.selected);
+                elements.retain(|e| !selected(e, &removal));
+                drop_bindings_to(&mut elements, &removal);
+                state.selected.clear();
+                if elements != before {
+                    remember(state, snapshot(&before, &drawing));
+                    changed = true;
+                }
             }
         }
         let reset_zoom = ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Num0));
@@ -4235,7 +4257,8 @@ pub fn show(
             rect,
             state,
         );
-        let pan = state.tool == Tool::Hand
+        let pan = state.view_mode
+            || state.tool == Tool::Hand
             || ui.input(|i| i.pointer.middle_down() || i.key_down(Key::Space));
         let linear_point = if !pan && state.tool == Tool::Select {
             hit_linear_control(&elements, state, start)
@@ -4592,7 +4615,8 @@ pub fn show(
             state.point_edit = elements[index]["id"].as_str().map(str::to_owned);
         }
     }
-    if !linear_click_consumed
+    if !state.view_mode
+        && !linear_click_consumed
         && (response.clicked() || response.double_clicked())
         && let Some(p) = pointer
     {
