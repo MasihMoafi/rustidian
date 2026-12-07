@@ -453,9 +453,9 @@ fn zoom_to_fit_region(
         .map(bounds)
         .reduce(|a, b| a.union(b))?;
     let available = (size - egui::vec2(80.0, top_margin + bottom_margin)).max(egui::vec2(1.0, 1.0));
-    let zoom = (available.x / bounds.width().max(1.0))
-        .min(available.y / bounds.height().max(1.0))
-        .clamp(0.1, 10.0);
+    let adjusted =
+        (available.x / bounds.width().max(1.0)).min(available.y / bounds.height().max(1.0));
+    let zoom = normalized_zoom(((adjusted / ZOOM_STEP) + 0.001).floor() * ZOOM_STEP);
     let region_center = egui::vec2(size.x / 2.0, top_margin + available.y / 2.0);
     Some((zoom, region_center - bounds.center().to_vec2() * zoom))
 }
@@ -3934,6 +3934,11 @@ pub fn show(
     crate::ui_probe::metric(ui.ctx(), "drawing-zoom", state.zoom);
     crate::ui_probe::metric(ui.ctx(), "drawing-pan-x", state.pan.x);
     crate::ui_probe::metric(ui.ctx(), "drawing-pan-y", state.pan.y);
+    crate::ui_probe::metric(
+        ui.ctx(),
+        "drawing-selection-count",
+        state.selected.len() as f32,
+    );
     if response.hovered() {
         let (scroll, pinch, ctrl, shift) = ui.input(|i| {
             (
@@ -5449,6 +5454,17 @@ mod tests {
         let (zoom, pan) = zoom_to_fit(&elements, egui::vec2(400.0, 300.0)).unwrap();
         assert!((zoom - 3.2).abs() < 0.001);
         assert!((pan + egui::vec2(60.0, 45.0) * zoom - egui::vec2(200.0, 150.0)).length() < 0.001);
+    }
+
+    #[test]
+    fn zoom_fit_floors_to_excalidraw_steps_and_uses_upstream_bounds() {
+        let elements = vec![json!({"x": 10, "y": 20, "width": 105, "height": 10})];
+        let (zoom, _) = zoom_to_fit(&elements, egui::vec2(400.0, 300.0)).unwrap();
+        assert!((zoom - 3.0).abs() < 0.001, "{zoom}");
+
+        let tiny = vec![json!({"x": 10, "y": 20, "width": 1, "height": 1})];
+        let (zoom, _) = zoom_to_fit(&tiny, egui::vec2(400.0, 300.0)).unwrap();
+        assert_eq!(zoom, 30.0);
     }
 
     #[test]

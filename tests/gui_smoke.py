@@ -5,6 +5,7 @@ from datetime import datetime
 import fcntl
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -12592,7 +12593,6 @@ int rename(const char *source, const char *destination) {
                 center_x = rectangle["x"] + rectangle["width"] / 2
                 center_y = rectangle["y"] + rectangle["height"] / 2
                 angle = rectangle.get("angle", 0)
-                import math
                 hit_x = center_x - rectangle["width"] * .32 * math.cos(angle) + rectangle["height"] * .25 * math.sin(angle)
                 hit_y = center_y - rectangle["width"] * .32 * math.sin(angle) - rectangle["height"] * .25 * math.cos(angle)
                 original_group = rectangle["groupIds"][-1]
@@ -12843,7 +12843,37 @@ int rename(const char *source, const char *destination) {
                 expect_zoom(1.1, "the zoom-out button did not subtract Excalidraw's 10% step")
                 click_control("drawing-zoom-out")
                 expect_zoom(1.0, "the second zoom-out click did not return to 100%")
-                results.append("Ctrl+Delete and Ctrl+Backspace opened the clear-canvas confirmation without changing the drawing; view mode hid Reset the canvas; Enter on the focused Confirm button soft-deleted elements and emptied files, then Undo restored them and new elements used reset default styles; Ctrl+0, Shift+0 and the zoom-percentage button restored 100% zoom while preserving the scene point at the viewport center; zoom-in and zoom-out buttons and Ctrl/Shift keyboard shortcuts used Excalidraw's additive 10% steps")
+
+                before_fit_count = len(payload(path)["elements"])
+                click_control("drawing-tool:rectangle")
+                left, top, right, bottom = control_bounds("drawing-canvas")
+                fit_start = (round(left + (right-left) * .55), round(top + (bottom-top) * .48))
+                fit_end = (fit_start[0] + 97, fit_start[1] + 17)
+                drag(fit_start, fit_end)
+                data = wait_for(
+                    lambda: (lambda d: d if len(d.get("elements", [])) == before_fit_count + 1 else None)(payload(path)),
+                    "the controlled rectangle for zoom-fit verification was not created",
+                )
+                fit_rectangle = data["elements"][-1]
+                click_control("drawing-tool:select")
+                click_point((fit_start[0] + fit_end[0]) / 2, (fit_start[1] + fit_end[1]) / 2)
+                wait_for(
+                    lambda: drawing_metric("selection-count") == 1,
+                    "the controlled rectangle was not the only selected element before Shift+3",
+                )
+                canvas_width = right - left
+                canvas_height = bottom - top
+                raw_fit_zoom = min(
+                    (canvas_width - 80.0) / max(fit_rectangle["width"], 1.0),
+                    (canvas_height - 80.0) / max(fit_rectangle["height"], 1.0),
+                )
+                fit_steps = raw_fit_zoom * 10.0
+                whole_steps = math.floor(fit_steps)
+                assert .05 < fit_steps - whole_steps < .95, (raw_fit_zoom, fit_rectangle, canvas_width, canvas_height)
+                expected_fit_zoom = min(max(whole_steps / 10.0, .1), 30.0)
+                key("shift+3")
+                expect_zoom(expected_fit_zoom, "Shift+3 did not floor selection zoom-to-fit to Excalidraw's 10% steps")
+                results.append("Ctrl+Delete and Ctrl+Backspace opened the clear-canvas confirmation without changing the drawing; view mode hid Reset the canvas; Enter on the focused Confirm button soft-deleted elements and emptied files, then Undo restored them and new elements used reset default styles; Ctrl+0, Shift+0 and the zoom-percentage button restored 100% zoom while preserving the scene point at the viewport center; zoom-in and zoom-out buttons and Ctrl/Shift keyboard shortcuts used Excalidraw's additive 10% steps; Shift+3 selection zoom-to-fit floored to Excalidraw's 10% zoom steps")
 
             def note_creator_checks():
                 nonlocal app, window
