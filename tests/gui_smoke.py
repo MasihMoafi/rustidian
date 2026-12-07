@@ -11311,6 +11311,7 @@ int rename(const char *source, const char *destination) {
                 capture("native-settings-plugin-toolbar-right-click-restored.png")
                 results.append("Right-clicking the Read aloud and Dictation icons showed the same compact Disable menu; each toolbar icon disappeared immediately and was re-enabled from Settings → Plugins")
 
+                command("Open settings");click_control("settings-page:Plugins")
                 click_control("settings-plugin:dictation")
                 click_control("settings-plugin:read-aloud")
                 key("Escape")
