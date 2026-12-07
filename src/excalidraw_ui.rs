@@ -140,7 +140,6 @@ pub struct ExcalidrawViewState {
     canvas_background: usize,
     help_open: bool,
     menu_open: bool,
-    guides: Vec<(Pos2, Pos2)>,
     laser_trail: Vec<(Pos2, Instant)>,
     image_picker: rustidian::native_picker::Picker,
     link_edit: Option<String>,
@@ -196,7 +195,6 @@ impl Default for ExcalidrawViewState {
             canvas_background: 0,
             help_open: false,
             menu_open: false,
-            guides: Vec::new(),
             laser_trail: Vec::new(),
             image_picker: Default::default(),
             link_edit: None,
@@ -305,10 +303,6 @@ fn set_linear_curve(element: &mut Value, curved: bool) {
             xelements::ArrowType::Sharp
         },
     );
-}
-
-fn set_linear_arrow_type(element: &mut Value, arrow_type: xelements::ArrowType) {
-    xelements::set_arrow_type(element, arrow_type);
 }
 
 fn transformed_point(element: &Value, p: Pos2) -> Pos2 {
@@ -739,13 +733,6 @@ fn set_state_arrow_type(state: &mut ExcalidrawViewState, arrow_type: xelements::
     state.curve = arrow_type == xelements::ArrowType::Curved;
 }
 
-fn snap_canvas_point(state: &ExcalidrawViewState, point: Pos2) -> Pos2 {
-    if !state.snap_objects {
-        return point;
-    }
-    egui_point(xgeometry::snap_to_grid(model_point(point), 20.0))
-}
-
 fn ids_with_group_members(elements: &[Value], ids: &[String]) -> Vec<String> {
     let mut out: Vec<String> = ids.to_vec();
     loop {
@@ -1081,9 +1068,7 @@ fn hit_linear_control(
         for (index, point) in points.iter().enumerate() {
             let endpoint = index == 0 || index + 1 == points.len();
             if (editing || endpoint) && point.distance(at) <= tolerance {
-                if endpoint || editing {
-                    return Some((id.to_owned(), index));
-                }
+                return Some((id.to_owned(), index));
             }
         }
     }
@@ -1132,9 +1117,9 @@ fn move_linear_control(element: &mut Value, control: &(String, usize), at: Pos2)
 
 fn insert_linear_midpoint(element: &mut Value, segment: usize) -> Option<usize> {
     let absolute = linear_absolute_points(element);
-    let mut model: Vec<xgeometry::Point> = model_points(&absolute);
+    let model: Vec<xgeometry::Point> = model_points(&absolute);
     let curved = xelements::arrow_type(element) == xelements::ArrowType::Curved;
-    let (inserted, index) = xgeometry::insert_midpoint(&mut model, segment, curved)?;
+    let (inserted, index) = xgeometry::insert_midpoint(&model, segment, curved)?;
     write_linear_points(element, inserted.into_iter().map(egui_point).collect());
     Some(index)
 }
