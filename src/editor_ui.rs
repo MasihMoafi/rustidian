@@ -4109,16 +4109,28 @@ fn editor_speakers(
             format!("editor-speech-block:{}", block.index),
             first,
         );
-        // The heading disclosure occupies the left gutter.
-        let x = if block.heading > 0 {
-            (first.right() + 12.0).min(clip.right() - 12.0)
+        // The heading disclosure occupies the left gutter. A paragraph speaker
+        // takes the gutter when it fits, else the end of the first or last row,
+        // and never covers text: a packed paragraph shows no speaker.
+        let (x, y) = if block.heading > 0 {
+            (
+                (first.right() + 12.0).min(clip.right() - 12.0),
+                first.center().y,
+            )
         } else if first.left() - 28.0 >= clip.left() {
-            first.left() - 20.0
+            (first.left() - 20.0, first.center().y)
+        } else if first.right() + 33.0 <= clip.right() {
+            (first.right() + 12.0, first.center().y)
+        } else if let Some(last) = rects
+            .last()
+            .copied()
+            .filter(|last| last != &first && last.right() + 33.0 <= clip.right())
+        {
+            (last.right() + 12.0, last.center().y)
         } else {
-            (first.right() + 12.0).min(clip.right() - 12.0)
+            continue;
         };
-        let speaker =
-            egui::Rect::from_center_size(egui::pos2(x, first.center().y), egui::vec2(18.0, 18.0));
+        let speaker = egui::Rect::from_center_size(egui::pos2(x, y), egui::vec2(18.0, 18.0));
         if block_bounds
             .union(speaker)
             .expand2(egui::vec2(6.0, 2.0))
