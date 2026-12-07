@@ -12695,6 +12695,23 @@ int rename(const char *source, const char *destination) {
                 assert sample.read_bytes() == sample_bytes
                 results.append("A real restart reopened the edited drawing exactly; the bundled Swarm-inspired board rendered with fills, arrows, text and an embedded image")
 
+                open_note(path.stem)
+                title_contains(path.stem)
+                before_clear = payload(path)
+                key("ctrl+Delete")
+                data = wait_for(
+                    lambda: (lambda d: d if d.get("elements") and all(e.get("isDeleted") is True for e in d["elements"]) and d.get("files") == {} else None)(payload(path)),
+                    "Ctrl+Delete did not soft-delete every drawing element and clear embedded files",
+                )
+                capture("native-drawing-cleared.png")
+                key("ctrl+z")
+                data = wait_for(
+                    lambda: (lambda d: d if any(e.get("isDeleted") is not True for e in d.get("elements", [])) and d.get("files") else None)(payload(path)),
+                    "Undo did not restore the cleared drawing elements and embedded files",
+                )
+                assert len(data["elements"]) == len(before_clear["elements"])
+                results.append("Ctrl+Delete cleared the canvas with Excalidraw soft-deleted elements and empty embedded files, then Undo restored them")
+
             def note_creator_checks():
                 nonlocal app, window
                 close_tabs()

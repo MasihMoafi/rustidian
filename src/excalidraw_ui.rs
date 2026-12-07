@@ -1366,6 +1366,36 @@ fn drop_bindings_to(elements: &mut [Value], removed_ids: &[String]) {
     }
 }
 
+fn clear_canvas(
+    elements: &mut Vec<Value>,
+    drawing: &mut Drawing,
+    state: &mut ExcalidrawViewState,
+) -> bool {
+    let has_files = drawing.data["files"]
+        .as_object()
+        .is_some_and(|files| !files.is_empty());
+    if elements.is_empty() && !has_files {
+        return false;
+    }
+    for element in elements.iter_mut() {
+        element["isDeleted"] = json!(true);
+    }
+    drawing.data["files"] = json!({});
+    state.selected.clear();
+    state.point_edit = None;
+    state.selected_point = None;
+    state.linear_draft = None;
+    state.text_position = None;
+    state.text_id = None;
+    state.text_container = None;
+    state.link_edit = None;
+    state.link_text.clear();
+    if state.tool == Tool::Image {
+        state.tool = Tool::Select;
+    }
+    true
+}
+
 fn remap_copied_elements(copies: &mut [Value]) -> Vec<String> {
     let mut ids = std::collections::HashMap::new();
     let mut groups = std::collections::HashMap::new();
@@ -3803,12 +3833,9 @@ pub fn show(
                             }
                             ui.separator();
                             if ui.button("Clear canvas").clicked() {
-                                if !elements.is_empty() {
-                                    remember(state, snapshot(&elements, &drawing));
-                                    elements.clear();
-                                    state.selected.clear();
-                                    state.point_edit = None;
-                                    state.selected_point = None;
+                                let before = snapshot(&elements, &drawing);
+                                if clear_canvas(&mut elements, &mut drawing, state) {
+                                    remember(state, before);
                                     changed = true;
                                 }
                                 state.menu_open = false;
@@ -4177,8 +4204,18 @@ pub fn show(
                     changed = true;
                 }
             }
-            if ui.input(|i| i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace))
-                && !state.selected.is_empty()
+            let clear_canvas_key =
+                ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Delete));
+            if clear_canvas_key {
+                let before = snapshot(&elements, &drawing);
+                if clear_canvas(&mut elements, &mut drawing, state) {
+                    remember(state, before);
+                    changed = true;
+                }
+            } else if ui.input(|i| {
+                (i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace))
+                    && !i.modifiers.command
+            }) && !state.selected.is_empty()
             {
                 let before = elements.clone();
                 let removal = deletion_ids(&elements, &state.selected);
@@ -5169,6 +5206,7 @@ pub fn show(
                                 "A arrow · L line · P/X draw · T text · 9 image · E/0 eraser",
                                 "F frame · K laser · Ctrl+Z/Ctrl+Y undo/redo",
                                 "Ctrl+A select all · Ctrl+D duplicate · Ctrl+G/Ctrl+Shift+G group",
+                                "Ctrl+Delete clear canvas · Delete remove selection",
                                 "Alt+click a curved/elbow midpoint inserts a point",
                                 "Double-click a line or arrow to edit every point",
                                 "Ctrl+Alt+C/V copy and paste styles · Shift constrains movement",
@@ -5455,6 +5493,32 @@ mod tests {
             text_font(&json!({"fontSize":20, "fontFamily":8}), 1.0).family,
             egui::FontFamily::Monospace
         );
+    }
+
+    #[test]
+    fn clear_canvas_soft_deletes_elements_and_removes_embedded_files() {
+        let mut elements = vec![
+            json!({"id":"shape", "type":"rectangle", "isDeleted":false}),
+            json!({"id":"old", "type":"line", "isDeleted":true}),
+        ];
+        let mut drawing = Drawing::parse(
+            r#"{"elements":[],"files":{"image":{"id":"image","mimeType":"image/png"}}}"#,
+        )
+        .unwrap();
+        let mut state = ExcalidrawViewState {
+            tool: Tool::Image,
+            selected: vec!["shape".into()],
+            ..Default::default()
+        };
+        assert!(clear_canvas(&mut elements, &mut drawing, &mut state));
+        assert!(
+            elements
+                .iter()
+                .all(|element| element["isDeleted"].as_bool() == Some(true))
+        );
+        assert_eq!(drawing.data["files"], json!({}));
+        assert!(state.selected.is_empty());
+        assert!(matches!(state.tool, Tool::Select));
     }
 
     #[test]
