@@ -12554,7 +12554,11 @@ int rename(const char *source, const char *destination) {
                     for modifier in modifiers:
                         xdo("keydown", modifier)
                     try:
-                        xdo("key", "--delay", "40", key_name)
+                        xdo("keydown", key_name)
+                        try:
+                            time.sleep(.08)
+                        finally:
+                            xdo("keyup", key_name)
                     finally:
                         for modifier in reversed(modifiers):
                             xdo("keyup", modifier)
