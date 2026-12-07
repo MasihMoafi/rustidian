@@ -157,6 +157,10 @@ impl PluginHost {
         Ok(())
     }
 
+    pub fn is_loaded(&self, id: &str) -> bool {
+        self.plugins.iter().any(|plugin| plugin.id() == id)
+    }
+
     /// Unload and remove one plugin. Because panels/renderers are borrowed
     /// capabilities of the object, removing it reverses every contribution.
     pub fn unload(&mut self, id: &str) -> bool {

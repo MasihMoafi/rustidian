@@ -144,6 +144,8 @@ enum TableAction {
     EnterDown,
     ArrowUp,
     ArrowDown,
+    ArrowLeft,
+    ArrowRight,
     Left,
     Right,
     Up,
@@ -155,6 +157,7 @@ fn take_action(
     events: &mut Vec<egui::Event>,
     deferred: &mut Vec<egui::Event>,
     vertical: (bool, bool),
+    horizontal: (bool, bool),
 ) -> Option<TableAction> {
     let (index, key, modifiers) = events.iter().enumerate().find_map(|(index, event)| {
         if let egui::Event::Key {
@@ -166,8 +169,24 @@ fn take_action(
         {
             match key {
                 Key::Tab | Key::Enter => Some((index, *key, *modifiers)),
-                Key::ArrowUp if vertical.0 => Some((index, *key, *modifiers)),
-                Key::ArrowDown if vertical.1 => Some((index, *key, *modifiers)),
+                Key::ArrowUp if vertical.0 || modifiers.matches_exact(egui::Modifiers::COMMAND) => {
+                    Some((index, *key, *modifiers))
+                }
+                Key::ArrowDown
+                    if vertical.1 || modifiers.matches_exact(egui::Modifiers::COMMAND) =>
+                {
+                    Some((index, *key, *modifiers))
+                }
+                Key::ArrowLeft
+                    if horizontal.0 || modifiers.matches_exact(egui::Modifiers::COMMAND) =>
+                {
+                    Some((index, *key, *modifiers))
+                }
+                Key::ArrowRight
+                    if horizontal.1 || modifiers.matches_exact(egui::Modifiers::COMMAND) =>
+                {
+                    Some((index, *key, *modifiers))
+                }
                 Key::H | Key::J | Key::K | Key::L
                     if modifiers.matches_exact(egui::Modifiers::COMMAND) =>
                 {
@@ -185,14 +204,16 @@ fn take_action(
             Key::Enter => TableAction::EnterDown,
             Key::ArrowUp => TableAction::ArrowUp,
             Key::ArrowDown => TableAction::ArrowDown,
+            Key::ArrowLeft => TableAction::ArrowLeft,
+            Key::ArrowRight => TableAction::ArrowRight,
             _ => return None,
         }
     } else if modifiers.matches_exact(egui::Modifiers::COMMAND) {
         match key {
-            Key::H => TableAction::Left,
-            Key::J => TableAction::Down,
-            Key::K => TableAction::Up,
-            Key::L => TableAction::Right,
+            Key::H | Key::ArrowLeft => TableAction::Left,
+            Key::J | Key::ArrowDown => TableAction::Down,
+            Key::K | Key::ArrowUp => TableAction::Up,
+            Key::L | Key::ArrowRight => TableAction::Right,
             Key::Enter => TableAction::Follow,
             _ => return None,
         }
@@ -341,26 +362,30 @@ fn cell_edit_galley(
     ui.fonts_mut(|fonts| fonts.layout_job(job))
 }
 
-fn vertical_navigation(
+fn navigation_boundaries(
     ui: &egui::Ui,
     field_id: egui::Id,
     text: &str,
     width: f32,
     header: bool,
-) -> (bool, bool) {
+) -> ((bool, bool), (bool, bool)) {
     let Some(range) =
         TextEditState::load(ui.ctx(), field_id).and_then(|state| state.cursor.char_range())
     else {
-        return (true, true);
+        return ((true, true), (true, true));
     };
     if range.primary.index != range.secondary.index {
-        return (true, true);
+        return ((true, true), (false, false));
     }
     let galley = cell_edit_galley(ui, text, width, header);
     let layout = galley.layout_from_cursor(range.primary);
     let up = !(0..layout.row).any(|row| galley.rows[row].height() > 0.0);
     let down = !(layout.row + 1..galley.rows.len()).any(|row| galley.rows[row].height() > 0.0);
-    (up, down)
+    let end = text.chars().count();
+    (
+        (up, down),
+        (range.primary.index == 0, range.primary.index == end),
+    )
 }
 
 impl Tables {
@@ -861,8 +886,8 @@ impl Tables {
                                 {
                                     exit = Some(placement.characters.end);
                                 }
-                                let vertical = focused.then(|| {
-                                    vertical_navigation(
+                                let boundaries = focused.then(|| {
+                                    navigation_boundaries(
                                         ui,
                                         field_id,
                                         &cell.text,
@@ -875,7 +900,12 @@ impl Tables {
                                         take_action(
                                             &mut input.events,
                                             &mut self.deferred,
-                                            vertical.unwrap_or((false, false)),
+                                            boundaries
+                                                .map(|(vertical, _)| vertical)
+                                                .unwrap_or((false, false)),
+                                            boundaries
+                                                .map(|(_, horizontal)| horizontal)
+                                                .unwrap_or((false, false)),
                                         )
                                     })
                                 } else {
@@ -1785,6 +1815,21 @@ impl Tables {
                         });
                     None
                 }
+                TableAction::ArrowLeft if column > 0 => Some((table, row, column - 1)),
+                TableAction::ArrowRight if column + 1 < columns => Some((table, row, column + 1)),
+                TableAction::ArrowLeft | TableAction::ArrowRight => {
+                    exit = placements
+                        .iter()
+                        .find(|placement| placement.ordinal == table)
+                        .map(|placement| {
+                            if direction == TableAction::ArrowLeft {
+                                placement.characters.start.saturating_sub(1)
+                            } else {
+                                placement.characters.end
+                            }
+                        });
+                    None
+                }
                 TableAction::Left if column > 0 => Some((table, row, column - 1)),
                 TableAction::Right if column + 1 < columns => Some((table, row, column + 1)),
                 TableAction::Up if row > 0 => Some((table, row - 1, column)),
@@ -2079,14 +2124,14 @@ mod tests {
         ];
         let mut deferred = Vec::new();
         assert_eq!(
-            take_action(&mut events, &mut deferred, (false, false)),
+            take_action(&mut events, &mut deferred, (false, false), (false, false)),
             Some(TableAction::Next)
         );
         assert_eq!(events, vec![egui::Event::Text("first".into())]);
         assert_eq!(deferred.len(), 4);
         events = std::mem::take(&mut deferred);
         assert_eq!(
-            take_action(&mut events, &mut deferred, (false, false)),
+            take_action(&mut events, &mut deferred, (false, false), (false, false)),
             Some(TableAction::EnterDown)
         );
         assert_eq!(events, vec![egui::Event::Text("second".into())]);
@@ -2100,12 +2145,36 @@ mod tests {
     }
 
     #[test]
-    fn boundary_arrow_keys_become_vertical_table_actions() {
-        for (key_value, vertical, expected) in [
-            (Key::ArrowUp, (true, false), Some(TableAction::ArrowUp)),
-            (Key::ArrowDown, (false, true), Some(TableAction::ArrowDown)),
-            (Key::ArrowUp, (false, true), None),
-            (Key::ArrowDown, (true, false), None),
+    fn boundary_arrow_keys_become_directional_table_actions() {
+        for (key_value, vertical, horizontal, expected) in [
+            (
+                Key::ArrowUp,
+                (true, false),
+                (false, false),
+                Some(TableAction::ArrowUp),
+            ),
+            (
+                Key::ArrowDown,
+                (false, true),
+                (false, false),
+                Some(TableAction::ArrowDown),
+            ),
+            (
+                Key::ArrowLeft,
+                (false, false),
+                (true, false),
+                Some(TableAction::ArrowLeft),
+            ),
+            (
+                Key::ArrowRight,
+                (false, false),
+                (false, true),
+                Some(TableAction::ArrowRight),
+            ),
+            (Key::ArrowUp, (false, true), (false, false), None),
+            (Key::ArrowDown, (true, false), (false, false), None),
+            (Key::ArrowLeft, (false, false), (false, true), None),
+            (Key::ArrowRight, (false, false), (true, false), None),
         ] {
             let mut events = vec![
                 key(key_value, egui::Modifiers::NONE),
@@ -2113,7 +2182,10 @@ mod tests {
             ];
             let original = events.clone();
             let mut deferred = Vec::new();
-            assert_eq!(take_action(&mut events, &mut deferred, vertical), expected);
+            assert_eq!(
+                take_action(&mut events, &mut deferred, vertical, horizontal),
+                expected
+            );
             if expected.is_some() {
                 assert!(events.is_empty());
                 assert_eq!(deferred, vec![egui::Event::Text("after".into())]);
@@ -2121,6 +2193,28 @@ mod tests {
                 assert_eq!(events, original);
                 assert!(deferred.is_empty());
             }
+        }
+    }
+
+    #[test]
+    fn command_arrow_keys_become_directional_table_movement_anywhere_in_a_cell() {
+        for (key_value, expected) in [
+            (Key::ArrowLeft, TableAction::Left),
+            (Key::ArrowDown, TableAction::Down),
+            (Key::ArrowUp, TableAction::Up),
+            (Key::ArrowRight, TableAction::Right),
+        ] {
+            let mut events = vec![
+                key(key_value, egui::Modifiers::COMMAND),
+                egui::Event::Text("after".into()),
+            ];
+            let mut deferred = Vec::new();
+            assert_eq!(
+                take_action(&mut events, &mut deferred, (false, false), (false, false)),
+                Some(expected)
+            );
+            assert!(events.is_empty());
+            assert_eq!(deferred, vec![egui::Event::Text("after".into())]);
         }
     }
 
@@ -2138,7 +2232,7 @@ mod tests {
             ];
             let mut deferred = Vec::new();
             assert_eq!(
-                take_action(&mut events, &mut deferred, (false, false)),
+                take_action(&mut events, &mut deferred, (false, false), (false, false)),
                 Some(expected)
             );
             assert!(events.is_empty());
@@ -2156,7 +2250,7 @@ mod tests {
         ];
         let mut deferred = Vec::new();
         assert_eq!(
-            take_action(&mut events, &mut deferred, (false, false)),
+            take_action(&mut events, &mut deferred, (false, false), (false, false)),
             Some(TableAction::Next)
         );
         assert_eq!(
@@ -2175,7 +2269,7 @@ mod tests {
         let original = events.clone();
         let mut deferred = Vec::new();
         assert_eq!(
-            take_action(&mut events, &mut deferred, (false, false)),
+            take_action(&mut events, &mut deferred, (false, false), (false, false)),
             None
         );
         assert_eq!(events, original);
@@ -2210,7 +2304,7 @@ mod tests {
             let original = events.clone();
             let mut deferred = Vec::new();
             assert_eq!(
-                take_action(&mut events, &mut deferred, (false, false)),
+                take_action(&mut events, &mut deferred, (false, false), (false, false)),
                 expected
             );
             if expected.is_none() {

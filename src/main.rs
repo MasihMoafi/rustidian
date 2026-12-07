@@ -22,6 +22,7 @@ mod note_embed_ui;
 mod notices;
 mod page_pan;
 mod page_preview;
+mod plugin_settings;
 mod plugins;
 mod preview;
 mod properties_ui;

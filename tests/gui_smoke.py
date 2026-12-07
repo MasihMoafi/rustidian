@@ -4752,6 +4752,41 @@ int rename(const char *source, const char *destination) {
                 assert arrows.read_text() == expected_arrows, repr(arrows.read_text())
                 results.append("Up and Down moved vertically between table cells in Live preview without disturbing surrounding Markdown")
 
+                uniform = fixture / "Notes/Table uniform arrows.md"
+                uniform_source = "# Table uniform arrows\n\n| A | B |\n| --- | --- |\n| one | two |\n| three | four |\n\nAfter\n"
+                uniform.write_text(uniform_source)
+                time.sleep(.6)
+                open_note("Table uniform arrows")
+                command("Live preview")
+                click_control("edit-table-cell:0:2:1")
+                queued_steps(
+                    ("key", "ctrl+Up"), ("text", "CU"),
+                    ("key", "ctrl+Down"), ("text", "CD"),
+                    ("key", "ctrl+Left"), ("text", "CL"),
+                    ("key", "ctrl+Right"), ("text", "CR"),
+                    ("key", "ctrl+s"),
+                )
+                time.sleep(.5)
+                expected_uniform = uniform_source.replace("two", "CU").replace("three", "CL").replace("four", "CR")
+                assert uniform.read_text() == expected_uniform, repr(uniform.read_text())
+
+                click_control("edit-table-cell:0:1:0")
+                key("End")
+                key("Right")
+                type_text("BR")
+                key("ctrl+s")
+                expected_uniform = expected_uniform.replace("CU", "BR")
+                assert uniform.read_text() == expected_uniform, repr(uniform.read_text())
+                click_control("edit-table-cell:0:1:1")
+                key("Home")
+                key("Left")
+                type_text("BL")
+                key("ctrl+s")
+                expected_uniform = expected_uniform.replace("one", "BL")
+                assert uniform.read_text() == expected_uniform, repr(uniform.read_text())
+                capture("native-table-uniform-arrows.png")
+                results.append("Plain Left/Right at cell text edges and Ctrl+arrow keys anywhere in a cell moved uniformly through Live table cells while preserving exact Markdown")
+
                 keys_note = fixture / "Notes/Table keys.md"
                 key_source = "# Table keys\n\n| A | B | C |\n| --- | --- | --- |\n| one | two | three |\n| four | five | six |\n| seven | eight | nine |\n\nAfter\n"
                 keys_note.write_text(key_source)
@@ -11133,6 +11168,28 @@ int rename(const char *source, const char *destination) {
                 appearance("Light");editor_settings();capture("native-settings-editor-light.png");key("Escape");appearance("Dark")
                 assert note.read_text()==original
                 results.append("Actual Appearance dropdown clicks applied and saved both themes; the Editor page stayed readable and original Markdown stayed unchanged")
+
+                assert control_bounds("toggle-agent", required=False)
+                command("Open settings");click_control("settings-page:Plugins")
+                click_control("settings-plugin-agent");key("Escape")
+                assert not control_bounds("toggle-agent", required=False)
+                key("ctrl+shift+a")
+                assert not control_bounds("agent-terminal", required=False)
+                plugins_state=base/"state/rustidian/plugins.json"
+                assert "agent" in json.loads(plugins_state.read_text())["disabled"]
+                capture("native-settings-plugin-agent-disabled.png")
+                confirm_quit();app.wait(timeout=5)
+                app=launch_app(launch_command);window=ready_window()
+                assert not control_bounds("toggle-agent", required=False)
+                command("Open settings");click_control("settings-page:Plugins")
+                click_control("settings-plugin-agent");key("Escape")
+                assert control_bounds("toggle-agent", required=False)
+                click_control("toggle-agent")
+                assert control_bounds("agent-terminal", required=False)
+                capture("native-settings-plugin-agent-restored.png")
+                assert note.read_text()==original
+                results.append("Settings → Plugins removed the Agent tab and launcher, blocked its shortcut across a real restart, then restored the panel without touching note bytes")
+
                 size=round(control_bounds("document-font-size")[0])
                 for _ in range(abs(size-18)):command("Decrease font size" if size>18 else "Increase font size")
 

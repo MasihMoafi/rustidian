@@ -45,6 +45,7 @@ pub(super) enum Page {
     Editor,
     Files,
     Hotkeys,
+    Plugins,
     Home,
     Daily,
     Templates,
@@ -54,12 +55,13 @@ pub(super) enum Page {
 }
 
 impl Page {
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 12] = [
         Self::Appearance,
         Self::Interface,
         Self::Editor,
         Self::Files,
         Self::Hotkeys,
+        Self::Plugins,
         Self::Home,
         Self::Daily,
         Self::Templates,
@@ -75,6 +77,7 @@ impl Page {
             Self::Editor => "Editor",
             Self::Files => "Files and links",
             Self::Hotkeys => "Hotkeys",
+            Self::Plugins => "Plugins",
             Self::Home => "Home note",
             Self::Daily => "Daily notes",
             Self::Templates => "Templates",
@@ -95,6 +98,7 @@ impl Page {
             }
             Self::Files => "files and links automatically update move folder trash default vault",
             Self::Hotkeys => "hotkeys keyboard shortcuts commands",
+            Self::Plugins => "plugins core features agent terminal enable disable add remove",
             Self::Home => "home note start dashboard path",
             Self::Daily => "daily notes date format folder template new file location",
             Self::Templates => "templates date time format folder location",
@@ -107,6 +111,48 @@ impl Page {
 }
 
 impl NotesApp {
+    fn set_agent_plugin_enabled(&mut self, enabled: bool) {
+        let was_enabled = self.plugins.is_loaded("agent");
+        if was_enabled == enabled {
+            return;
+        }
+        let previous_tab = self.right_tab;
+        if enabled {
+            if let Err(error) = self
+                .plugins
+                .load(Box::new(crate::plugins::AgentPlugin::default()))
+            {
+                self.error = Some(format!("The Agent plugin did not start: {error}"));
+                return;
+            }
+        } else {
+            if self.plugins.panel_tab("agent") == Some(self.right_tab) {
+                self.right_tab = 0;
+            }
+            self.plugins.unload("agent");
+        }
+        if let Err(error) = crate::plugin_settings::set_disabled("agent", !enabled) {
+            if enabled {
+                self.plugins.unload("agent");
+            } else {
+                let _ = self
+                    .plugins
+                    .load(Box::new(crate::plugins::AgentPlugin::default()));
+            }
+            self.right_tab = previous_tab;
+            self.error = Some(error);
+            return;
+        }
+        self.status = if enabled {
+            "Agent plugin enabled".into()
+        } else {
+            "Agent plugin disabled".into()
+        };
+        self.error = None;
+        self.persist_session();
+        self.ctx.request_repaint();
+    }
+
     fn editor_settings(&mut self, ui: &mut egui::Ui) -> bool {
         let mut changed = false;
         group(ui, |ui| {
@@ -250,7 +296,7 @@ impl NotesApp {
                                         ui.weak("Options");
                                         ui.add_space(crate::theme::space::XS);
                                     }
-                                    if page == Page::Home {
+                                    if page == Page::Plugins {
                                         ui.add_space(crate::theme::space::M);
                                         ui.weak("Core plugins");
                                         ui.add_space(crate::theme::space::XS);
@@ -485,7 +531,7 @@ impl NotesApp {
                             Page::Hotkeys => {
                                 let before_voice = self.voice.clone();
                                 row(ui, "Move within a table", "", |ui| {
-                                    ui.weak("Ctrl+H/J/K/L");
+                                    ui.weak("Ctrl+arrow keys or Ctrl+H/J/K/L");
                                     false
                                 });
                                 ui.separator();
@@ -517,6 +563,18 @@ impl NotesApp {
                                     )
                                 {
                                     self.voice = before_voice;
+                                }
+                            }
+                            Page::Plugins => {
+                                let mut enabled = self.plugins.is_loaded("agent");
+                                if toggle(
+                                    ui,
+                                    "Agent",
+                                    "Show the coding-agent terminal in the right sidebar. Turning it off removes the tab and its launcher; turning it back on adds it again.",
+                                    "settings-plugin-agent",
+                                    &mut enabled,
+                                ) {
+                                    self.set_agent_plugin_enabled(enabled);
                                 }
                             }
                             Page::Home => {

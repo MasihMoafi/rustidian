@@ -276,10 +276,13 @@ impl NotesApp {
         crate::window::disable_builtin_quit(&cc.egui_ctx);
         theme::install_fonts(&cc.egui_ctx);
         theme::install_icons(&cc.egui_ctx);
-        let plugins = crate::plugins::PluginHost::built_in().unwrap_or_else(|error| {
+        let mut plugins = crate::plugins::PluginHost::built_in().unwrap_or_else(|error| {
             eprintln!("A built-in feature plugin did not start: {error}");
             Default::default()
         });
+        for id in crate::plugin_settings::disabled_plugins() {
+            plugins.unload(&id);
+        }
         crate::read_aloud_service::install(&cc.egui_ctx);
         crate::syntax::prepare();
         let mut app = Self {
