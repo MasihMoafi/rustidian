@@ -350,11 +350,12 @@ pub fn copy_style(element: &Value) -> Value {
 pub fn apply_style(element: &mut Value, style: &Value) -> bool {
     let mut changed = false;
     for key in STYLE_KEYS {
-        if !style[key].is_null() || matches!(key, "roundness" | "startArrowhead" | "endArrowhead") {
-            if style.get(key).is_some() && element[key] != style[key] {
-                element[key] = style[key].clone();
-                changed = true;
-            }
+        if (!style[key].is_null() || matches!(key, "roundness" | "startArrowhead" | "endArrowhead"))
+            && style.get(key).is_some()
+            && element[key] != style[key]
+        {
+            element[key] = style[key].clone();
+            changed = true;
         }
     }
     changed
@@ -449,7 +450,7 @@ pub fn frame_at(elements: &[Value], point: Point) -> Option<String> {
                 && bounds(element).contains(point)
         })
         .filter_map(|element| id(element).map(str::to_owned))
-        .last()
+        .next_back()
 }
 
 pub fn refresh_frame_membership(elements: &mut [Value]) -> bool {

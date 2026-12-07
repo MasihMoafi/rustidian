@@ -259,26 +259,24 @@ pub fn refresh_bound_arrows(elements: &mut [Value], target_ids: &[String]) -> bo
         return false;
     }
     let mut changed = false;
-    for index in 0..elements.len() {
-        if elements[index]["type"].as_str() != Some("arrow") {
+    for element in elements.iter_mut() {
+        if element["type"].as_str() != Some("arrow") {
             continue;
         }
         let bindings = [
             (
                 true,
-                elements[index]["startBinding"]["elementId"]
+                element["startBinding"]["elementId"]
                     .as_str()
                     .map(str::to_owned),
-                elements[index]["startBinding"]["gap"]
-                    .as_f64()
-                    .unwrap_or(4.0) as f32,
+                element["startBinding"]["gap"].as_f64().unwrap_or(4.0) as f32,
             ),
             (
                 false,
-                elements[index]["endBinding"]["elementId"]
+                element["endBinding"]["elementId"]
                     .as_str()
                     .map(str::to_owned),
-                elements[index]["endBinding"]["gap"].as_f64().unwrap_or(4.0) as f32,
+                element["endBinding"]["gap"].as_f64().unwrap_or(4.0) as f32,
             ),
         ];
         if !bindings.iter().any(|(_, target, _)| {
@@ -288,7 +286,7 @@ pub fn refresh_bound_arrows(elements: &mut [Value], target_ids: &[String]) -> bo
         }) {
             continue;
         }
-        let mut points = linear_points(&elements[index]);
+        let mut points = linear_points(element);
         if points.len() < 2 {
             continue;
         }
@@ -313,7 +311,7 @@ pub fn refresh_bound_arrows(elements: &mut [Value], target_ids: &[String]) -> bo
             }
         }
         if points != original {
-            write_linear_points(&mut elements[index], points);
+            write_linear_points(element, points);
             changed = true;
         }
     }

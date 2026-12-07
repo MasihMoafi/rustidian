@@ -449,8 +449,8 @@ pub fn png(
         .map_err(|error| format!("Cannot parse exported SVG: {error}"))?;
     let size = tree.size();
     let scale = scale.clamp(0.25, 4.0);
-    let width = (size.width() * scale).ceil().max(1.0).min(8192.0) as u32;
-    let height = (size.height() * scale).ceil().max(1.0).min(8192.0) as u32;
+    let width = (size.width() * scale).ceil().clamp(1.0, 8192.0) as u32;
+    let height = (size.height() * scale).ceil().clamp(1.0, 8192.0) as u32;
     let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height)
         .ok_or_else(|| "Cannot allocate the exported image.".to_owned())?;
     resvg::render(
