@@ -2772,9 +2772,10 @@ fn canvas_background(state: &ExcalidrawViewState) -> Color32 {
         [
             Color32::from_rgb(255, 255, 255),
             Color32::from_rgb(248, 249, 250),
-            Color32::from_rgb(245, 243, 239),
-            Color32::from_rgb(240, 244, 255),
-        ][state.canvas_background.min(3)]
+            Color32::from_rgb(245, 250, 255),
+            Color32::from_rgb(255, 252, 232),
+            Color32::from_rgb(253, 248, 246),
+        ][state.canvas_background.min(4)]
     }
 }
 
@@ -2997,20 +2998,17 @@ pub fn show(
         return false;
     };
     let colors = [
-        ui.visuals().text_color(),
+        Color32::from_rgb(30, 30, 30),
         Color32::from_rgb(224, 49, 49),
         Color32::from_rgb(47, 158, 68),
         Color32::from_rgb(25, 113, 194),
         Color32::from_rgb(240, 140, 0),
-        Color32::from_rgb(190, 75, 170),
     ];
     let fills = [
-        Color32::from_rgb(248, 249, 250),
         Color32::from_rgb(255, 201, 201),
         Color32::from_rgb(178, 242, 187),
         Color32::from_rgb(165, 216, 255),
         Color32::from_rgb(255, 236, 153),
-        Color32::from_rgb(238, 190, 250),
     ];
     let mut changed = false;
     sync_style_from_selection(state, &elements, &colors, &fills);
@@ -3685,8 +3683,9 @@ pub fn show(
                                 for (index, color) in [
                                     Color32::from_rgb(255, 255, 255),
                                     Color32::from_rgb(248, 249, 250),
-                                    Color32::from_rgb(245, 243, 239),
-                                    Color32::from_rgb(240, 244, 255),
+                                    Color32::from_rgb(245, 250, 255),
+                                    Color32::from_rgb(255, 252, 232),
+                                    Color32::from_rgb(253, 248, 246),
                                 ]
                                 .into_iter()
                                 .enumerate()
