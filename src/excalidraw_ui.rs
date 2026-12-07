@@ -1367,7 +1367,7 @@ fn drop_bindings_to(elements: &mut [Value], removed_ids: &[String]) {
 }
 
 fn clear_canvas(
-    elements: &mut Vec<Value>,
+    elements: &mut [Value],
     drawing: &mut Drawing,
     state: &mut ExcalidrawViewState,
 ) -> bool {
