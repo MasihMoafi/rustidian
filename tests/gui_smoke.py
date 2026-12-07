@@ -11274,6 +11274,7 @@ int rename(const char *source, const char *destination) {
                 for plugin in ("drawing","read-aloud","dictation","agent"):
                     assert control_bounds("settings-plugin:"+plugin), plugin
                 capture("native-settings-plugin-catalog.png")
+                key("Escape")
 
                 click_control("toggle-agent")
                 assert control_bounds("agent-terminal",required=False)
