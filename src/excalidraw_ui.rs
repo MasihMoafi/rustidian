@@ -343,21 +343,31 @@ fn resize_element(element: &mut Value, from: Rect, to: Rect) {
     }
 }
 
-fn zoom_to_fit(elements: &[Value], size: Vec2) -> Option<(f32, Vec2)> {
+fn zoom_to_fit_region(
+    elements: &[Value],
+    size: Vec2,
+    top_margin: f32,
+    bottom_margin: f32,
+) -> Option<(f32, Vec2)> {
     let bounds = elements
         .iter()
         .filter(|e| visible(e))
         .map(bounds)
         .reduce(|a, b| a.union(b))?;
-    let available = (size - egui::vec2(80.0, 80.0)).max(egui::vec2(1.0, 1.0));
+    let available = (size - egui::vec2(80.0, top_margin + bottom_margin)).max(egui::vec2(1.0, 1.0));
     let zoom = (available.x / bounds.width().max(1.0))
         .min(available.y / bounds.height().max(1.0))
         .clamp(0.1, 10.0);
-    Some((zoom, size / 2.0 - bounds.center().to_vec2() * zoom))
+    let region_center = egui::vec2(size.x / 2.0, top_margin + available.y / 2.0);
+    Some((zoom, region_center - bounds.center().to_vec2() * zoom))
+}
+
+fn zoom_to_fit(elements: &[Value], size: Vec2) -> Option<(f32, Vec2)> {
+    zoom_to_fit_region(elements, size, 40.0, 40.0)
 }
 
 fn opening_view(elements: &[Value], size: Vec2) -> (f32, Vec2) {
-    let Some((fit_zoom, fit_pan)) = zoom_to_fit(elements, size) else {
+    let Some((fit_zoom, fit_pan)) = zoom_to_fit_region(elements, size, 110.0, 70.0) else {
         return (1.0, size / 2.0);
     };
     if fit_zoom <= 1.0 {
@@ -368,8 +378,10 @@ fn opening_view(elements: &[Value], size: Vec2) -> (f32, Vec2) {
         .filter(|e| visible(e))
         .map(bounds)
         .reduce(|a, b| a.union(b));
+    let available = (size.y - 180.0).max(1.0);
+    let region_center = egui::vec2(size.x / 2.0, 110.0 + available / 2.0);
     bounds.map_or((1.0, size / 2.0), |bounds| {
-        (1.0, size / 2.0 - bounds.center().to_vec2())
+        (1.0, region_center - bounds.center().to_vec2())
     })
 }
 
@@ -3587,6 +3599,13 @@ mod tests {
         let (large_zoom, _) = opening_view(&large, egui::vec2(600.0, 500.0));
         assert_eq!(small_zoom, 1.0);
         assert!(large_zoom < 1.0);
+    }
+
+    #[test]
+    fn opening_view_leaves_room_for_floating_canvas_controls() {
+        let elements = [json!({"x":0,"y":0,"width":1000,"height":650,"type":"rectangle"})];
+        let (_, pan) = opening_view(&elements, egui::vec2(1200.0, 800.0));
+        assert!(pan.y > 40.0);
     }
 
     #[test]
