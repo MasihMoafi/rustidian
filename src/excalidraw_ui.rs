@@ -172,7 +172,7 @@ impl Default for ExcalidrawViewState {
             custom_fill: None,
             width: 2.0,
             stroke_style: 0,
-            fill_style: 0,
+            fill_style: 2,
             roughness: 1,
             edges_round: true,
             curve: true,
@@ -703,7 +703,7 @@ fn load_style_from_element(
             .to_owned();
     }
     if element["type"].as_str() == Some("text") {
-        state.font_family = element["fontFamily"].as_i64().unwrap_or(1);
+        state.font_family = element["fontFamily"].as_i64().unwrap_or(5);
         state.font_size = element["fontSize"].as_f64().unwrap_or(20.0) as f32;
         state.text_align = element["textAlign"].as_str().unwrap_or("left").to_owned();
     }
@@ -1472,8 +1472,8 @@ fn insert_pasted_text(
     let mut element = new_element("text", center, stroke, state.width);
     element["text"] = json!(text);
     element["originalText"] = json!(text);
-    element["fontSize"] = json!(20);
-    element["fontFamily"] = json!(1);
+    element["fontSize"] = json!(state.font_size);
+    element["fontFamily"] = json!(state.font_family);
     update_text_metrics(&mut element);
     element["x"] = json!(center.x - number(&element, "width") / 2.0);
     element["y"] = json!(center.y - number(&element, "height") / 2.0);
@@ -1549,8 +1549,8 @@ fn finish_text(
     e["text"] = json!(state.text);
     e["originalText"] = json!(state.text);
     if existing.is_none() {
-        e["fontSize"] = json!(20);
-        e["fontFamily"] = json!(1);
+        e["fontSize"] = json!(state.font_size);
+        e["fontFamily"] = json!(state.font_family);
         if let Some(container_id) = text_container {
             e["containerId"] = json!(container_id);
         }
@@ -1674,7 +1674,7 @@ fn new_element(kind: &str, p: Pos2, color: Color32, width: f32) -> Value {
     match kind {
         "text" => {
             element["fontSize"] = json!(20);
-            element["fontFamily"] = json!(1);
+            element["fontFamily"] = json!(5);
             element["text"] = json!("");
             element["textAlign"] = json!("left");
             element["verticalAlign"] = json!("top");
@@ -2052,11 +2052,11 @@ fn text_font(element: &Value, zoom: f32) -> egui::FontId {
         .as_str()
         .map(str::to_ascii_lowercase)
         .unwrap_or_default();
-    let monospace = family == Some(3)
+    let monospace = matches!(family, Some(3 | 8))
         || family_name.contains("cascadia")
         || family_name.contains("mono")
         || family_name.contains("code");
-    let plain = family == Some(2)
+    let plain = matches!(family, Some(2 | 6))
         || family_name.contains("nunito")
         || family_name.contains("helvetica")
         || family_name.contains("normal");
@@ -3385,7 +3385,7 @@ pub fn show(
                                     ui.label(egui::RichText::new("Text").strong());
                                     ui.horizontal(|ui| {
                                         for (label, family) in
-                                            [("Hand", 1), ("Normal", 2), ("Code", 3)]
+                                            [("Hand-drawn", 5), ("Normal", 6), ("Code", 8)]
                                         {
                                             if choice_button(
                                                 ui,
@@ -3844,6 +3844,7 @@ pub fn show(
             (Key::L, Tool::Line),
             (Key::Num7, Tool::Freedraw),
             (Key::P, Tool::Freedraw),
+            (Key::X, Tool::Freedraw),
             (Key::Num8, Tool::Text),
             (Key::T, Tool::Text),
             (Key::Num9, Tool::Image),
@@ -4019,7 +4020,7 @@ pub fn show(
         }
         let mut delta = Vec2::ZERO;
         let step = if ui.input(|i| i.modifiers.shift) {
-            10.0
+            5.0
         } else {
             1.0
         };
@@ -4929,7 +4930,7 @@ pub fn show(
                             ui.add_space(space::XS);
                             for line in [
                                 "V/1 select · H hand · R rectangle · D diamond · O ellipse",
-                                "A arrow · L line · P draw · T text · I or 9 image · E/0 eraser",
+                                "A arrow · L line · P/X draw · T text · 9 image · E/0 eraser",
                                 "F frame · K laser · Ctrl+Z/Ctrl+Y undo/redo",
                                 "Ctrl+A select all · Ctrl+D duplicate · Ctrl+G/Ctrl+Shift+G group",
                                 "Alt+click a curved/elbow midpoint inserts a point",
@@ -5205,17 +5206,17 @@ mod tests {
 
     #[test]
     fn excalidraw_default_text_uses_the_handwritten_font() {
-        let hand = text_font(&json!({"fontSize":20, "fontFamily":1}), 1.0);
+        let hand = text_font(&json!({"fontSize":20, "fontFamily":5}), 1.0);
         assert_eq!(
             hand.family,
             egui::FontFamily::Name("excalidraw-hand".into())
         );
         assert_eq!(
-            text_font(&json!({"fontSize":20, "fontFamily":2}), 1.0).family,
+            text_font(&json!({"fontSize":20, "fontFamily":6}), 1.0).family,
             egui::FontFamily::Proportional
         );
         assert_eq!(
-            text_font(&json!({"fontSize":20, "fontFamily":3}), 1.0).family,
+            text_font(&json!({"fontSize":20, "fontFamily":8}), 1.0).family,
             egui::FontFamily::Monospace
         );
     }
