@@ -1393,6 +1393,7 @@ fn clear_canvas(
     state.text.clear();
     state.style_selection.clear();
     state.last_click = None;
+    state.drag = None;
     state.color = 0;
     state.fill = 0;
     state.custom_stroke = None;
@@ -5570,6 +5571,21 @@ mod tests {
             canvas_background: 2,
             zoom: 2.0,
             pan: egui::vec2(100.0, 80.0),
+            drag: Some(Drag {
+                start: Pos2::ZERO,
+                move_origin: Pos2::ZERO,
+                original: Vec::new(),
+                baseline: Vec::new(),
+                copied: false,
+                index: None,
+                points: Vec::new(),
+                pan: true,
+                resize: None,
+                rotate: None,
+                selection_bounds: None,
+                linear_point: None,
+                eraser_ids: Vec::new(),
+            }),
             grid: true,
             tool_locked: true,
             text: "editing".into(),
@@ -5594,6 +5610,7 @@ mod tests {
         assert_eq!(state.canvas_background, 0);
         assert_eq!(state.zoom, 1.0);
         assert_eq!(state.pan, Vec2::ZERO);
+        assert!(state.drag.is_none());
         assert!(state.text.is_empty());
         assert!(state.grid);
         assert!(state.tool_locked);
