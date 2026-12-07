@@ -141,6 +141,8 @@ pub struct ExcalidrawViewState {
     help_open: bool,
     menu_open: bool,
     extras_open: bool,
+    confirm_clear: bool,
+    confirm_clear_focus: bool,
     guides: Vec<(Pos2, Pos2)>,
     laser_trail: Vec<(Pos2, Instant)>,
     image_picker: rustidian::native_picker::Picker,
@@ -198,6 +200,8 @@ impl Default for ExcalidrawViewState {
             help_open: false,
             menu_open: false,
             extras_open: false,
+            confirm_clear: false,
+            confirm_clear_focus: false,
             guides: Vec::new(),
             laser_trail: Vec::new(),
             image_picker: Default::default(),
@@ -1419,6 +1423,8 @@ fn clear_canvas(
     state.help_open = false;
     state.menu_open = false;
     state.extras_open = false;
+    state.confirm_clear = false;
+    state.confirm_clear_focus = false;
     state.guides.clear();
     state.zoom = 1.0;
     state.pan = Vec2::ZERO;
@@ -3864,13 +3870,18 @@ pub fn show(
                                 state.menu_open = false;
                             }
                             ui.separator();
-                            if ui.button("Clear canvas").clicked() {
-                                let before = snapshot(&elements, &drawing);
-                                if clear_canvas(&mut elements, &mut drawing, state) {
-                                    remember(state, before);
-                                    changed = true;
+                            if !state.view_mode {
+                                let clear = ui.button("Reset the canvas");
+                                crate::ui_probe::record(
+                                    ui.ctx(),
+                                    "drawing-clear-canvas",
+                                    clear.rect,
+                                );
+                                if clear.clicked() {
+                                    state.confirm_clear = true;
+                                    state.confirm_clear_focus = true;
+                                    state.menu_open = false;
                                 }
-                                state.menu_open = false;
                             }
                             let markdown = ui.button("Markdown");
                             crate::ui_probe::record(ui.ctx(), "drawing-markdown", markdown.rect);
@@ -4002,7 +4013,7 @@ pub fn show(
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Questionmark)) {
             state.help_open = !state.help_open;
         }
-        let editing_input = !state.view_mode;
+        let editing_input = !state.view_mode && !state.confirm_clear;
         if editing_input {
             if state.linear_draft.is_some() {
                 if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
@@ -4236,14 +4247,13 @@ pub fn show(
                     changed = true;
                 }
             }
-            let clear_canvas_key =
-                ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Delete));
+            let clear_canvas_key = ui.input_mut(|i| {
+                i.consume_key(egui::Modifiers::COMMAND, Key::Delete)
+                    || i.consume_key(egui::Modifiers::COMMAND, Key::Backspace)
+            });
             if clear_canvas_key {
-                let before = snapshot(&elements, &drawing);
-                if clear_canvas(&mut elements, &mut drawing, state) {
-                    remember(state, before);
-                    changed = true;
-                }
+                state.confirm_clear = true;
+                state.confirm_clear_focus = true;
             } else if ui.input(|i| {
                 (i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace))
                     && !i.modifiers.command
@@ -5253,6 +5263,54 @@ pub fn show(
                 });
         }
     }
+    if state.confirm_clear {
+        let mut cancel_clear = false;
+        let mut clear_confirmed = false;
+        let mut confirm_has_focus = false;
+        let focus_confirm = state.confirm_clear_focus;
+        let dialog = egui::Modal::new(ui.scope_id().with("drawing-clear-confirm"))
+            .frame(crate::theme::dialog_frame(ui.ctx()));
+        let modal = dialog.show(ui.ctx(), |ui| {
+            crate::theme::dialog_style(ui);
+            ui.set_width(470.0);
+            ui.label(egui::RichText::new("Clear canvas").size(20.0).strong());
+            ui.separator();
+            ui.label("This will clear the whole canvas. Are you sure?");
+            let (confirm, cancel) = crate::theme::dialog_actions(ui, "Confirm", true);
+            if focus_confirm && !confirm.has_focus() {
+                confirm.request_focus();
+            }
+            confirm_has_focus = confirm.has_focus();
+            let activation_key = ui.input_mut(|input| {
+                input.consume_key(egui::Modifiers::NONE, Key::Enter)
+                    || input.consume_key(egui::Modifiers::NONE, Key::Space)
+            });
+            crate::ui_probe::record(ui.ctx(), "drawing-clear-confirm", confirm.rect);
+            if confirm.has_focus() {
+                crate::ui_probe::record(ui.ctx(), "drawing-clear-confirm-focused", confirm.rect);
+            }
+            crate::ui_probe::record(ui.ctx(), "drawing-clear-cancel", cancel.rect);
+            clear_confirmed = confirm.clicked() || (activation_key && confirm.has_focus());
+            cancel_clear = cancel.clicked() || (activation_key && cancel.has_focus());
+        });
+        crate::ui_probe::record(ui.ctx(), "drawing-clear-dialog", modal.response.rect);
+        if confirm_has_focus {
+            state.confirm_clear_focus = false;
+        }
+        if clear_confirmed {
+            state.confirm_clear = false;
+            state.confirm_clear_focus = false;
+            let before = snapshot(&elements, &drawing);
+            if clear_canvas(&mut elements, &mut drawing, state) {
+                remember(state, before);
+                changed = true;
+            }
+        } else if cancel_clear || modal.should_close() {
+            state.confirm_clear = false;
+            state.confirm_clear_focus = false;
+            state.menu_open = false;
+        }
+    }
     let saved = changed && save(document, &mut drawing, &elements);
     if saved {
         state.last_text = Some(document.text.clone());
@@ -5569,6 +5627,8 @@ mod tests {
             zen_mode: true,
             canvas_dark: true,
             canvas_background: 2,
+            confirm_clear: true,
+            confirm_clear_focus: true,
             zoom: 2.0,
             pan: egui::vec2(100.0, 80.0),
             drag: Some(Drag {
@@ -5608,6 +5668,8 @@ mod tests {
         assert!(!state.zen_mode);
         assert!(!state.canvas_dark);
         assert_eq!(state.canvas_background, 0);
+        assert!(!state.confirm_clear);
+        assert!(!state.confirm_clear_focus);
         assert_eq!(state.zoom, 1.0);
         assert_eq!(state.pan, Vec2::ZERO);
         assert!(state.drag.is_none());

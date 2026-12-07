@@ -12706,9 +12706,39 @@ int rename(const char *source, const char *destination) {
                 )
                 before_clear = payload(path)
                 key("ctrl+Delete")
+                control_bounds("drawing-clear-dialog")
+                control_bounds("drawing-clear-cancel")
+                control_bounds("drawing-clear-confirm")
+                assert payload(path) == before_clear, "Ctrl+Delete cleared the canvas before its confirmation dialog was answered"
+                capture("native-drawing-clear-confirm.png")
+                click_control("drawing-clear-cancel")
+                wait_for(
+                    lambda: control_bounds("drawing-clear-dialog", required=False) is None,
+                    "the clear-canvas Cancel button did not close its confirmation dialog",
+                )
+                assert payload(path) == before_clear, "the clear-canvas Cancel button changed the drawing"
+
+                key("ctrl+BackSpace")
+                control_bounds("drawing-clear-dialog")
+                key("Escape")
+                wait_for(
+                    lambda: control_bounds("drawing-clear-dialog", required=False) is None,
+                    "Escape did not close the clear-canvas confirmation dialog",
+                )
+                assert payload(path) == before_clear, "Escape after Ctrl+Backspace changed the drawing"
+
+                key("alt+r")
+                click_control("drawing-menu")
+                assert not control_bounds("drawing-clear-canvas", required=False), "view mode still offered the clear-canvas menu action"
+                key("alt+r")
+
+                click_control("drawing-clear-canvas")
+                control_bounds("drawing-clear-dialog")
+                control_bounds("drawing-clear-confirm-focused")
+                key("Return")
                 data = wait_for(
                     lambda: (lambda d: d if d.get("elements") and all(e.get("isDeleted") is True for e in d["elements"]) and d.get("files") == {} else None)(payload(path)),
-                    "Ctrl+Delete did not soft-delete every drawing element and clear embedded files",
+                    "confirming the clear-canvas dialog did not soft-delete every drawing element and clear embedded files",
                 )
                 capture("native-drawing-cleared.png")
                 key("ctrl+z")
@@ -12735,7 +12765,7 @@ int rename(const char *source, const char *destination) {
                 assert reset_rectangle.get("roughness") == 1, reset_rectangle
                 assert reset_rectangle.get("opacity") == 100, reset_rectangle
                 assert reset_rectangle.get("roundness", {}).get("type") == 3, reset_rectangle
-                results.append("Ctrl+Delete cleared the canvas with Excalidraw soft-deleted elements and empty embedded files, then Undo restored them and new elements used reset default styles")
+                results.append("Ctrl+Delete and Ctrl+Backspace opened the clear-canvas confirmation without changing the drawing; view mode hid Reset the canvas; Enter on the focused Confirm button soft-deleted elements and emptied files, then Undo restored them and new elements used reset default styles")
 
             def note_creator_checks():
                 nonlocal app, window
