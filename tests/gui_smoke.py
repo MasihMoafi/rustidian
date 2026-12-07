@@ -12467,6 +12467,11 @@ int rename(const char *source, const char *destination) {
                 rectangle_id = rectangle["id"]
                 rectangle_x = rectangle["x"]
                 rectangle_y = rectangle["y"]
+                view_x = 420 - rectangle_x
+                view_y = 260 - rectangle_y
+
+                def document_point(x, y):
+                    return canvas_point(x + view_x, y + view_y)
 
                 def assert_copy_drag():
                     data = wait_elements(path, 2)
@@ -12588,7 +12593,7 @@ int rename(const char *source, const char *destination) {
                 hit_x = center_x - rectangle["width"] * .32 * math.cos(angle) + rectangle["height"] * .25 * math.sin(angle)
                 hit_y = center_y - rectangle["width"] * .32 * math.sin(angle) - rectangle["height"] * .25 * math.cos(angle)
                 original_group = rectangle["groupIds"][-1]
-                modified_drag(canvas_point(hit_x, hit_y), canvas_point(hit_x + 70, hit_y + 50), ("ctrl", "alt"))
+                modified_drag(document_point(hit_x, hit_y), document_point(hit_x + 70, hit_y + 50), ("ctrl", "alt"))
                 data = wait_elements(path, 8)
                 assert sum(e.get("type") == "rectangle" for e in data["elements"]) == 2
                 assert sum(e.get("type") == "image" for e in data["elements"]) == 4
@@ -12623,7 +12628,7 @@ int rename(const char *source, const char *destination) {
                 angle = rectangle.get("angle", 0)
                 hit_x = center_x - rectangle["width"] * .32 * math.cos(angle) + rectangle["height"] * .25 * math.sin(angle)
                 hit_y = center_y - rectangle["width"] * .32 * math.sin(angle) - rectangle["height"] * .25 * math.cos(angle)
-                modified_drag(canvas_point(hit_x, hit_y), canvas_point(hit_x + 70, hit_y + 50), ("ctrl", "alt"))
+                modified_drag(document_point(hit_x, hit_y), document_point(hit_x + 70, hit_y + 50), ("ctrl", "alt"))
                 data = wait_elements(path, 7)
                 copied_rectangle = next(e for e in data["elements"] if e.get("type") == "rectangle" and e.get("id") != rectangle_id)
                 original_rectangle = next(e for e in data["elements"] if e.get("id") == rectangle_id)
