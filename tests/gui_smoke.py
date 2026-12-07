@@ -12697,6 +12697,13 @@ int rename(const char *source, const char *destination) {
 
                 open_note(path.stem)
                 title_contains(path.stem)
+                drawing_chord(("ctrl",), "a")
+                click_control("drawing-fill:4")
+                click_control("drawing-stroke-style:dashed")
+                wait_for(
+                    lambda: (lambda d: d if d["elements"][0].get("backgroundColor", "transparent") != "transparent" and d["elements"][0].get("strokeStyle") == "dashed" else None)(payload(path)),
+                    "the drawing could not be put into a non-default style state before clearing",
+                )
                 before_clear = payload(path)
                 key("ctrl+Delete")
                 data = wait_for(
@@ -12710,7 +12717,25 @@ int rename(const char *source, const char *destination) {
                     "Undo did not restore the cleared drawing elements and embedded files",
                 )
                 assert len(data["elements"]) == len(before_clear["elements"])
-                results.append("Ctrl+Delete cleared the canvas with Excalidraw soft-deleted elements and empty embedded files, then Undo restored them")
+                click_control("drawing-tool:rectangle")
+                left, top, right, bottom = control_bounds("drawing-canvas")
+                start = (round(left + (right-left) * .72), round(top + (bottom-top) * .70))
+                end = (round(left + (right-left) * .82), round(top + (bottom-top) * .80))
+                drag(start, end)
+                data = wait_for(
+                    lambda: (lambda d: d if len(d.get("elements", [])) == len(before_clear["elements"]) + 1 and d["elements"][-1].get("type") == "rectangle" else None)(payload(path)),
+                    "a rectangle could not be created after the clear-canvas Undo",
+                )
+                reset_rectangle = data["elements"][-1]
+                assert reset_rectangle.get("strokeColor") == "#1e1e1e", reset_rectangle
+                assert reset_rectangle.get("backgroundColor") == "transparent", reset_rectangle
+                assert reset_rectangle.get("fillStyle") == "solid", reset_rectangle
+                assert reset_rectangle.get("strokeWidth") == 2, reset_rectangle
+                assert reset_rectangle.get("strokeStyle") == "solid", reset_rectangle
+                assert reset_rectangle.get("roughness") == 1, reset_rectangle
+                assert reset_rectangle.get("opacity") == 100, reset_rectangle
+                assert reset_rectangle.get("roundness", {}).get("type") == 3, reset_rectangle
+                results.append("Ctrl+Delete cleared the canvas with Excalidraw soft-deleted elements and empty embedded files, then Undo restored them and new elements used reset default styles")
 
             def note_creator_checks():
                 nonlocal app, window

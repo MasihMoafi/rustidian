@@ -1390,6 +1390,37 @@ fn clear_canvas(
     state.text_container = None;
     state.link_edit = None;
     state.link_text.clear();
+    state.text.clear();
+    state.style_selection.clear();
+    state.last_click = None;
+    state.color = 0;
+    state.fill = 0;
+    state.custom_stroke = None;
+    state.custom_fill = None;
+    state.width = 2.0;
+    state.stroke_style = 0;
+    state.fill_style = 2;
+    state.roughness = 1;
+    state.edges_round = true;
+    state.curve = true;
+    state.arrow_type = xelements::ArrowType::Curved;
+    state.start_arrowhead = "none".into();
+    state.end_arrowhead = "arrow".into();
+    state.font_family = 5;
+    state.font_size = 20.0;
+    state.text_align = "left".into();
+    state.opacity = 100.0;
+    state.snap_objects = false;
+    state.zen_mode = false;
+    state.view_mode = false;
+    state.canvas_dark = false;
+    state.canvas_background = 0;
+    state.help_open = false;
+    state.menu_open = false;
+    state.extras_open = false;
+    state.guides.clear();
+    state.zoom = 1.0;
+    state.pan = Vec2::ZERO;
     if state.tool == Tool::Image {
         state.tool = Tool::Select;
     }
@@ -5519,6 +5550,53 @@ mod tests {
         assert_eq!(drawing.data["files"], json!({}));
         assert!(state.selected.is_empty());
         assert!(matches!(state.tool, Tool::Select));
+
+        let mut state = ExcalidrawViewState {
+            color: 2,
+            fill: 3,
+            width: 4.0,
+            stroke_style: 1,
+            fill_style: 0,
+            roughness: 2,
+            edges_round: false,
+            arrow_type: xelements::ArrowType::Elbow,
+            font_family: 8,
+            font_size: 32.0,
+            text_align: "right".into(),
+            opacity: 40.0,
+            snap_objects: true,
+            zen_mode: true,
+            canvas_dark: true,
+            canvas_background: 2,
+            zoom: 2.0,
+            pan: egui::vec2(100.0, 80.0),
+            grid: true,
+            tool_locked: true,
+            text: "editing".into(),
+            ..Default::default()
+        };
+        assert!(clear_canvas(&mut elements, &mut drawing, &mut state));
+        assert_eq!(state.color, 0);
+        assert_eq!(state.fill, 0);
+        assert_eq!(state.width, 2.0);
+        assert_eq!(state.stroke_style, 0);
+        assert_eq!(state.fill_style, 2);
+        assert_eq!(state.roughness, 1);
+        assert!(state.edges_round);
+        assert_eq!(state.arrow_type, xelements::ArrowType::Curved);
+        assert_eq!(state.font_family, 5);
+        assert_eq!(state.font_size, 20.0);
+        assert_eq!(state.text_align, "left");
+        assert_eq!(state.opacity, 100.0);
+        assert!(!state.snap_objects);
+        assert!(!state.zen_mode);
+        assert!(!state.canvas_dark);
+        assert_eq!(state.canvas_background, 0);
+        assert_eq!(state.zoom, 1.0);
+        assert_eq!(state.pan, Vec2::ZERO);
+        assert!(state.text.is_empty());
+        assert!(state.grid);
+        assert!(state.tool_locked);
     }
 
     #[test]
