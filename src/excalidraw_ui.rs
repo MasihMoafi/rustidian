@@ -477,6 +477,10 @@ fn zoom_to_fit_capped(elements: &[Value], size: Vec2) -> Option<(f32, Vec2)> {
     Some((1.0, size / 2.0 - bounds.center().to_vec2()))
 }
 
+fn zoom_fit_shortcut_enabled(fit_key: u8, view_mode: bool) -> bool {
+    fit_key == 1 || !view_mode
+}
+
 fn opening_view(elements: &[Value], size: Vec2) -> (f32, Vec2) {
     let Some((fit_zoom, fit_pan)) = zoom_to_fit_region(elements, size, 110.0, 70.0) else {
         return (1.0, size / 2.0);
@@ -4340,15 +4344,17 @@ pub fn show(
             } else {
                 elements.clone()
             };
-            let fit_to_viewport = fit_key == 3;
-            let fitted = if fit_to_viewport {
-                zoom_to_fit(&target, rect.size())
-            } else {
-                zoom_to_fit_capped(&target, rect.size())
-            };
-            if let Some((zoom, pan)) = fitted {
-                state.zoom = zoom;
-                state.pan = pan;
+            if zoom_fit_shortcut_enabled(fit_key, state.view_mode) {
+                let fit_to_viewport = fit_key == 3;
+                let fitted = if fit_to_viewport {
+                    zoom_to_fit(&target, rect.size())
+                } else {
+                    zoom_to_fit_capped(&target, rect.size())
+                };
+                if let Some((zoom, pan)) = fitted {
+                    state.zoom = zoom;
+                    state.pan = pan;
+                }
             }
         }
     }
@@ -5465,6 +5471,16 @@ mod tests {
         let tiny = vec![json!({"x": 10, "y": 20, "width": 1, "height": 1})];
         let (zoom, _) = zoom_to_fit(&tiny, egui::vec2(400.0, 300.0)).unwrap();
         assert_eq!(zoom, 30.0);
+    }
+
+    #[test]
+    fn view_mode_allows_only_zoom_to_fit_all_shortcut() {
+        assert!(zoom_fit_shortcut_enabled(1, true));
+        assert!(!zoom_fit_shortcut_enabled(2, true));
+        assert!(!zoom_fit_shortcut_enabled(3, true));
+        assert!(zoom_fit_shortcut_enabled(1, false));
+        assert!(zoom_fit_shortcut_enabled(2, false));
+        assert!(zoom_fit_shortcut_enabled(3, false));
     }
 
     #[test]

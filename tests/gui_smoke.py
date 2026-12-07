@@ -12873,7 +12873,32 @@ int rename(const char *source, const char *destination) {
                 expected_fit_zoom = min(max(whole_steps / 10.0, .1), 30.0)
                 drawing_chord(("shift",), "3")
                 expect_zoom(expected_fit_zoom, "Shift+3 did not floor selection zoom-to-fit to Excalidraw's 10% steps")
-                results.append("Ctrl+Delete and Ctrl+Backspace opened the clear-canvas confirmation without changing the drawing; view mode hid Reset the canvas; Enter on the focused Confirm button soft-deleted elements and emptied files, then Undo restored them and new elements used reset default styles; Ctrl+0, Shift+0 and the zoom-percentage button restored 100% zoom while preserving the scene point at the viewport center; zoom-in and zoom-out buttons and Ctrl/Shift keyboard shortcuts used Excalidraw's additive 10% steps; Shift+3 selection zoom-to-fit floored to Excalidraw's 10% zoom steps")
+
+                key("alt+r")
+                drawing_chord(("shift",), "1")
+                wait_for(
+                    lambda: drawing_metric("zoom") <= 1.0,
+                    "Shift+1 did not remain available as zoom-to-fit in view mode",
+                )
+                fit_all_zoom = drawing_metric("zoom")
+                click_control("drawing-zoom-out")
+                wait_for(
+                    lambda: abs(drawing_metric("zoom") - fit_all_zoom) > .05,
+                    "the zoom-out button did not change zoom in view mode",
+                )
+                view_mode_zoom = drawing_metric("zoom")
+                drawing_chord(("shift",), "2")
+                pause()
+                assert abs(drawing_metric("zoom") - view_mode_zoom) < .01, (
+                    "Shift+2 changed zoom in view mode", view_mode_zoom, drawing_metric("zoom"),
+                )
+                key("ctrl+0")
+                expect_zoom(1.0, "Ctrl+0 did not reset zoom in view mode")
+                drawing_chord(("shift",), "3")
+                pause()
+                expect_zoom(1.0, "Shift+3 changed selection zoom in view mode")
+                key("alt+r")
+                results.append("Ctrl+Delete and Ctrl+Backspace opened the clear-canvas confirmation without changing the drawing; view mode hid Reset the canvas; Enter on the focused Confirm button soft-deleted elements and emptied files, then Undo restored them and new elements used reset default styles; Ctrl+0, Shift+0 and the zoom-percentage button restored 100% zoom while preserving the scene point at the viewport center; zoom-in and zoom-out buttons and Ctrl/Shift keyboard shortcuts used Excalidraw's additive 10% steps; Shift+3 selection zoom-to-fit floored to Excalidraw's 10% zoom steps; view mode kept Shift+1 zoom-to-fit while Shift+2 and Shift+3 stayed inactive")
 
             def note_creator_checks():
                 nonlocal app, window
