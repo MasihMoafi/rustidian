@@ -1641,6 +1641,38 @@ fn text_font(element: &Value, zoom: f32) -> egui::FontId {
     }
 }
 
+fn rounded_rectangle_points(origin: Pos2, size: Vec2, radius: f32) -> Vec<Pos2> {
+    let min_x = origin.x.min(origin.x + size.x);
+    let min_y = origin.y.min(origin.y + size.y);
+    let max_x = origin.x.max(origin.x + size.x);
+    let max_y = origin.y.max(origin.y + size.y);
+    let width = max_x - min_x;
+    let height = max_y - min_y;
+    if radius <= 0.0 || width <= 0.0 || height <= 0.0 {
+        return vec![
+            egui::pos2(min_x, min_y),
+            egui::pos2(max_x, min_y),
+            egui::pos2(max_x, max_y),
+            egui::pos2(min_x, max_y),
+        ];
+    }
+    let radius = radius.min(width / 2.0).min(height / 2.0);
+    let corners = [
+        (egui::pos2(max_x - radius, min_y + radius), -90.0),
+        (egui::pos2(max_x - radius, max_y - radius), 0.0),
+        (egui::pos2(min_x + radius, max_y - radius), 90.0),
+        (egui::pos2(min_x + radius, min_y + radius), 180.0),
+    ];
+    let mut points = Vec::new();
+    for (center, start_degrees) in corners {
+        for step in 0..=5 {
+            let angle = (start_degrees + step as f32 * 90.0 / 5.0).to_radians();
+            points.push(center + egui::vec2(angle.cos() * radius, angle.sin() * radius));
+        }
+    }
+    points
+}
+
 fn paint_hatch_fill(painter: &egui::Painter, r: Rect, color: Color32, cross: bool) {
     let clipped = painter.with_clip_rect(r);
     let stroke = Stroke::new(1.0, color);
@@ -1707,26 +1739,26 @@ fn paint(ui: &egui::Ui, rect: Rect, state: &ExcalidrawViewState, element: &Value
             let rounding = if element["roundness"].is_null() {
                 0.0
             } else {
-                (r.width().min(r.height()) * 0.16).min(18.0 * state.zoom)
+                (size.x.abs().min(size.y.abs()) * 0.16).min(18.0)
             };
-            if angle.abs() < f32::EPSILON {
-                let fill_style = element["fillStyle"].as_str().unwrap_or("solid");
-                if let Some(fill) = fill {
-                    if matches!(fill_style, "hachure" | "cross-hatch") {
-                        paint_hatch_fill(painter, r, fill, fill_style == "cross-hatch");
-                    } else {
-                        painter.rect_filled(r, rounding, fill);
-                    }
+            let outline_local = rounded_rectangle_points(origin, size, rounding);
+            let outline: Vec<Pos2> = outline_local
+                .into_iter()
+                .map(|p| screen_element_point(element, p, rect, state))
+                .collect();
+            let fill_style = element["fillStyle"].as_str().unwrap_or("solid");
+            if let Some(fill) = fill {
+                if matches!(fill_style, "hachure" | "cross-hatch") && angle.abs() < f32::EPSILON {
+                    paint_hatch_fill(painter, r, fill, fill_style == "cross-hatch");
+                } else {
+                    painter.add(egui::Shape::convex_polygon(
+                        outline.clone(),
+                        fill,
+                        Stroke::NONE,
+                    ));
                 }
-                paint_rough_outline(painter, &corners, stroke, element, state.zoom);
-            } else {
-                painter.add(egui::Shape::convex_polygon(
-                    corners.clone(),
-                    fill.unwrap_or(Color32::TRANSPARENT),
-                    Stroke::NONE,
-                ));
-                paint_rough_outline(painter, &corners, stroke, element, state.zoom);
             }
+            paint_rough_outline(painter, &outline, stroke, element, state.zoom);
         }
         "diamond" => {
             let local = [
@@ -3403,16 +3435,25 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
     if let Some(p) = state.text_position {
         let pos = screen_pos(p, rect, state);
         let lines = state.text.lines().count().max(1) as f32;
-        let height = (lines * 24.0 + 12.0).clamp(34.0, 180.0);
+        let longest = state
+            .text
+            .lines()
+            .map(|line| line.chars().count())
+            .max()
+            .unwrap_or(1) as f32;
+        let font_size = 20.0 * state.zoom;
+        let max_width = (rect.width() - space::XL).max(180.0);
+        let width = (longest * font_size * 0.56 + 24.0).clamp(180.0, max_width);
+        let height = (lines * font_size * 1.25 + 12.0).clamp(34.0, 180.0);
         let response = ui.put(
-            Rect::from_min_size(pos, egui::vec2(240.0, height)),
+            Rect::from_min_size(pos, egui::vec2(width, height)),
             egui::TextEdit::multiline(&mut state.text)
                 .id_salt("drawing-text")
                 .font(egui::FontId::new(
-                    20.0 * state.zoom,
+                    font_size,
                     egui::FontFamily::Name("excalidraw-hand".into()),
                 ))
-                .desired_width(232.0),
+                .desired_width(width - 16.0),
         );
         if !response.has_focus() && !response.lost_focus() {
             response.request_focus();
@@ -3523,6 +3564,19 @@ mod tests {
             let after = (anchor - zoom_around_point(pan, old, new, anchor)) / new;
             assert!((before - after).length() < 0.001);
         }
+    }
+
+    #[test]
+    fn rounded_rectangle_points_follow_each_corner() {
+        let points = rounded_rectangle_points(egui::pos2(10.0, 20.0), egui::vec2(100.0, 50.0), 8.0);
+        assert!(points.len() > 16);
+        assert!(points.iter().all(|p| (10.0..=110.0).contains(&p.x)));
+        assert!(points.iter().all(|p| (20.0..=70.0).contains(&p.y)));
+        assert!(
+            points
+                .iter()
+                .any(|p| (p.x - 102.0).abs() < 0.1 && (p.y - 20.0).abs() < 0.1)
+        );
     }
 
     #[test]
