@@ -5398,7 +5398,7 @@ mod tests {
         state.zoom = 0.14;
         step_zoom_at_center(&mut state, viewport, -1.0);
         assert_eq!(state.zoom, 0.1);
-        assert!((normalized_zoom(1.23456789) - 1.234568).abs() < 0.000001);
+        assert!((normalized_zoom(1.2345679) - 1.234568).abs() < 0.000001);
     }
 
     #[test]
