@@ -427,6 +427,19 @@ fn zoom_to_fit(elements: &[Value], size: Vec2) -> Option<(f32, Vec2)> {
     zoom_to_fit_region(elements, size, 40.0, 40.0)
 }
 
+fn zoom_to_fit_capped(elements: &[Value], size: Vec2) -> Option<(f32, Vec2)> {
+    let (zoom, pan) = zoom_to_fit(elements, size)?;
+    if zoom <= 1.0 {
+        return Some((zoom, pan));
+    }
+    let bounds = elements
+        .iter()
+        .filter(|e| visible(e))
+        .map(bounds)
+        .reduce(|a, b| a.union(b))?;
+    Some((1.0, size / 2.0 - bounds.center().to_vec2()))
+}
+
 fn opening_view(elements: &[Value], size: Vec2) -> (f32, Vec2) {
     let Some((fit_zoom, fit_pan)) = zoom_to_fit_region(elements, size, 110.0, 70.0) else {
         return (1.0, size / 2.0);
@@ -3746,6 +3759,62 @@ pub fn show(
         }
     }
     if ui.is_enabled() && !ui.ctx().text_edit_focused() {
+        let copy_styles = ui
+            .input_mut(|i| i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::ALT, Key::C));
+        if copy_styles
+            && let Some(element) = elements
+                .iter()
+                .find(|element| selected(element, &state.selected))
+        {
+            state.copied_style = Some(xelements::copy_style(element));
+        }
+        let paste_styles = ui
+            .input_mut(|i| i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::ALT, Key::V));
+        if paste_styles && let Some(style) = state.copied_style.clone() {
+            let before = elements.clone();
+            let mut applied = false;
+            for element in elements
+                .iter_mut()
+                .filter(|element| selected(element, &state.selected))
+            {
+                applied |= xelements::apply_style(element, &style);
+            }
+            if applied {
+                remember(state, snapshot(&before, &drawing));
+                changed = true;
+            }
+        }
+        let flip_horizontal = ui.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, Key::H));
+        let flip_vertical = ui.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, Key::V));
+        if (flip_horizontal || flip_vertical) && !state.selected.is_empty() {
+            changed |= mutate_selection(&mut elements, &drawing, state, |elements, ids| {
+                xelements::flip_elements(elements, ids, flip_horizontal)
+            });
+        }
+        if ui
+            .input_mut(|i| i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::L))
+            && !state.selected.is_empty()
+        {
+            let lock = xelements::any_unlocked(&elements, &state.selected);
+            changed |= mutate_selection(&mut elements, &drawing, state, |elements, ids| {
+                xelements::set_locked(elements, ids, lock)
+            });
+        }
+        if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Quote)) {
+            state.grid = !state.grid;
+        }
+        if ui.input_mut(|i| i.consume_key(egui::Modifiers::ALT, Key::S)) {
+            state.snap_objects = !state.snap_objects;
+        }
+        if ui.input_mut(|i| i.consume_key(egui::Modifiers::ALT, Key::Z)) {
+            state.zen_mode = !state.zen_mode;
+        }
+        if ui.input_mut(|i| i.consume_key(egui::Modifiers::ALT, Key::R)) {
+            state.view_mode = !state.view_mode;
+        }
+        if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Questionmark)) {
+            state.help_open = !state.help_open;
+        }
         if state.linear_draft.is_some() {
             if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
                 state.linear_draft = None;
@@ -3780,7 +3849,9 @@ pub fn show(
             (Key::K, Tool::Laser),
             (Key::Escape, Tool::Select),
         ] {
-            if ui.input(|i| i.key_pressed(key) && !i.modifiers.command) {
+            if ui.input(|i| {
+                i.key_pressed(key) && !i.modifiers.command && !i.modifiers.alt && !i.modifiers.shift
+            }) {
                 state.tool = tool;
             }
         }
@@ -3998,11 +4069,40 @@ pub fn show(
             let old = state.zoom;
             state.zoom = (old * factor).clamp(0.1, 10.0);
             state.pan = zoom_around_point(state.pan, old, state.zoom, rect.size() / 2.0);
-        } else if ui.input(|i| i.modifiers.shift && i.key_pressed(Key::Num1))
-            && let Some((zoom, pan)) = zoom_to_fit(&elements, rect.size())
-        {
-            state.zoom = zoom;
-            state.pan = pan;
+        } else if let Some(fit_key) = ui.input(|i| {
+            if !(i.modifiers.shift && !i.modifiers.command && !i.modifiers.alt) {
+                return None;
+            }
+            if i.key_pressed(Key::Num1) {
+                Some(1)
+            } else if i.key_pressed(Key::Num2) {
+                Some(2)
+            } else if i.key_pressed(Key::Num3) {
+                Some(3)
+            } else {
+                None
+            }
+        }) {
+            let fit_selection = fit_key != 1 && !state.selected.is_empty();
+            let target: Vec<Value> = if fit_selection {
+                elements
+                    .iter()
+                    .filter(|element| selected(element, &state.selected))
+                    .cloned()
+                    .collect()
+            } else {
+                elements.clone()
+            };
+            let fit_to_viewport = fit_key == 3;
+            let fitted = if fit_to_viewport {
+                zoom_to_fit(&target, rect.size())
+            } else {
+                zoom_to_fit_capped(&target, rect.size())
+            };
+            if let Some((zoom, pan)) = fitted {
+                state.zoom = zoom;
+                state.pan = pan;
+            }
         }
     }
     let pointer = response.interact_pointer_pos();
@@ -4918,6 +5018,14 @@ mod tests {
         let (zoom, pan) = zoom_to_fit(&elements, egui::vec2(400.0, 300.0)).unwrap();
         assert!((zoom - 3.2).abs() < 0.001);
         assert!((pan + egui::vec2(60.0, 45.0) * zoom - egui::vec2(200.0, 150.0)).length() < 0.001);
+    }
+
+    #[test]
+    fn capped_zoom_fit_centers_without_zooming_beyond_one_hundred_percent() {
+        let elements = vec![json!({"x": 10, "y": 20, "width": 100, "height": 50})];
+        let (zoom, pan) = zoom_to_fit_capped(&elements, egui::vec2(400.0, 300.0)).unwrap();
+        assert_eq!(zoom, 1.0);
+        assert!((pan + egui::vec2(60.0, 45.0) - egui::vec2(200.0, 150.0)).length() < 0.001);
     }
 
     #[test]
