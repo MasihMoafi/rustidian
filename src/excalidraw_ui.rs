@@ -3151,6 +3151,7 @@ pub fn show(
                             }
                             separator(ui);
                             for (tool, hint, tip) in [
+                                (Tool::Hand, "H", "Hand — H"),
                                 (Tool::Select, "1", "Select — V or 1"),
                                 (Tool::Rect, "2", "Rectangle — R or 2"),
                                 (Tool::Diamond, "3", "Diamond — D or 3"),
