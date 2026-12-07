@@ -13014,6 +13014,7 @@ int rename(const char *source, const char *destination) {
                 zoom = drawing_metric("zoom")
                 target_x = left + (target["x"] + target["width"] / 2) * zoom + drawing_metric("pan-x")
                 target_y = top + (target["y"] + target["height"] / 2) * zoom + drawing_metric("pan-y")
+                key("Escape")
                 click_point(target_x, target_y)
                 wait_for(
                     lambda: drawing_metric("selection-count") == 1,
