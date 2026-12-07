@@ -4115,7 +4115,7 @@ fn editor_speakers(
         } else if first.left() - 28.0 >= clip.left() {
             first.left() - 20.0
         } else {
-            clip.left() + 10.0
+            (first.right() + 12.0).min(clip.right() - 12.0)
         };
         let speaker =
             egui::Rect::from_center_size(egui::pos2(x, first.center().y), egui::vec2(18.0, 18.0));

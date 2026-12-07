@@ -3,8 +3,9 @@ use crate::theme;
 use eframe::egui::{self, Color32, FontId, RichText, Stroke};
 use rustidian::{explorer_order::Order, vault::Vault};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 pub enum FileAction {
@@ -395,16 +396,87 @@ pub fn finish_drag(
 pub struct Tree {
     folders: BTreeMap<String, Tree>,
     files: Vec<PathBuf>,
+    duplicate_titles: Arc<BTreeSet<String>>,
 }
 
 pub fn file_row(ui: &mut egui::Ui, path: &Path, title: &str, selected: bool) -> egui::Response {
+    file_row_detail(ui, path, title, selected, None)
+}
+
+fn file_row_detail(
+    ui: &mut egui::Ui,
+    path: &Path,
+    title: &str,
+    selected: bool,
+    detail: Option<&str>,
+) -> egui::Response {
     let (_, outer) = ui.allocate_space(egui::vec2(ui.available_width(), 31.0));
     let mut rect = outer.shrink2(egui::vec2(0.0, 1.0));
     rect.max.x -= 6.0;
     let response = ui.interact(rect, ui.make_persistent_id(path), egui::Sense::click());
-    paint_row(ui, ui.painter(), rect, title, selected, response.hovered());
+    paint_row(
+        ui,
+        ui.painter(),
+        rect,
+        title,
+        selected,
+        response.hovered(),
+        detail,
+    );
+    if detail.is_some() {
+        crate::ui_probe::record(ui.ctx(), format!("explorer-dup:{}", path.display()), rect);
+    }
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), title));
     response
+}
+
+/// A title shortened in the middle, so the ending that tells same-prefix
+/// notes apart stays visible; Finder-style truncation for file names.
+fn middle_ellipsized(
+    ui: &egui::Ui,
+    text: &str,
+    font: &FontId,
+    color: Color32,
+    max_width: f32,
+) -> String {
+    let measure = |s: &str| {
+        ui.fonts(|fonts| {
+            fonts
+                .layout_no_wrap(s.to_owned(), font.clone(), color)
+                .size()
+                .x
+        })
+    };
+    if measure(text) <= max_width {
+        return text.to_owned();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() < 3 {
+        return text.to_owned();
+    }
+    let mut best = "…".to_owned();
+    let mut lo = 0usize;
+    let mut hi = chars.len() - 1;
+    while lo <= hi {
+        let mid = (lo + hi) / 2;
+        let head = mid / 2 + mid % 2;
+        let tail = mid - head;
+        let mut candidate: String = chars[..head].iter().collect();
+        candidate.push('…');
+        candidate.extend(chars[chars.len() - tail..].iter());
+        if measure(&candidate) <= max_width {
+            best = candidate;
+            if mid == chars.len() - 1 {
+                break;
+            }
+            lo = mid + 1;
+        } else if mid == 0 {
+            break;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    best
 }
 
 /// An explorer row's frame and title; the dragged row's ghost reuses it.
@@ -415,6 +487,7 @@ fn paint_row(
     title: &str,
     selected: bool,
     hovered: bool,
+    detail: Option<&str>,
 ) {
     if selected || hovered {
         let fill = if hovered {
@@ -431,20 +504,39 @@ fn paint_row(
     } else {
         ui.visuals().weak_text_color()
     };
-    let title_text = RichText::new(title).size(13.0).color(color);
-    let text = egui::WidgetText::from(if selected {
-        title_text.font(FontId::new(13.0, egui::FontFamily::Name("semibold".into())))
+    let font = if selected {
+        FontId::new(13.0, egui::FontFamily::Name("semibold".into()))
     } else {
-        title_text
+        FontId::proportional(13.0)
+    };
+    let detail_galley = detail.map(|detail| {
+        egui::WidgetText::from(RichText::new(detail).size(11.0).weak()).into_galley(
+            ui,
+            Some(egui::TextWrapMode::Truncate),
+            (rect.width() * 0.42).max(32.0),
+            FontId::proportional(11.0),
+        )
     });
-    let galley = text.into_galley(
+    let detail_width = detail_galley
+        .as_ref()
+        .map_or(0.0, |galley| galley.size().x + 14.0);
+    let title_width = (rect.width() - 18.0 - detail_width).max(1.0);
+    let title = middle_ellipsized(ui, title, &font, color, title_width);
+    let galley = egui::WidgetText::from(RichText::new(title).size(13.0).color(color)).into_galley(
         ui,
         Some(egui::TextWrapMode::Truncate),
-        (rect.width() - 18.0).max(1.0),
-        FontId::proportional(13.0),
+        title_width,
+        font,
     );
     let position = egui::pos2(rect.left() + 9.0, rect.center().y - galley.size().y * 0.5);
     painter.galley(position, galley, color);
+    if let Some(galley) = detail_galley {
+        let position = egui::pos2(
+            rect.right() - 8.0 - galley.size().x,
+            rect.center().y - galley.size().y * 0.5,
+        );
+        painter.galley(position, galley, ui.visuals().weak_text_color());
+    }
     if selected {
         painter.line_segment(
             [
@@ -481,12 +573,16 @@ impl Tree {
                     .or_default();
             }
         }
+        let mut title_counts = BTreeMap::<String, usize>::new();
         for path in vault
             .notes
             .iter()
             .map(|note| &note.path)
             .chain(vault.attachments.iter())
         {
+            *title_counts
+                .entry(rustidian::vault::file_title(path))
+                .or_default() += 1;
             let mut branch = &mut tree;
             if let Some(parent) = path.parent() {
                 for part in parent.components() {
@@ -498,7 +594,35 @@ impl Tree {
             }
             branch.files.push(path.clone());
         }
+        let duplicates = Arc::new(
+            title_counts
+                .into_iter()
+                .filter(|(_, count)| *count > 1)
+                .map(|(title, _)| title)
+                .collect::<BTreeSet<_>>(),
+        );
+        tree.set_duplicate_titles(&duplicates);
         tree
+    }
+
+    fn set_duplicate_titles(&mut self, duplicates: &Arc<BTreeSet<String>>) {
+        self.duplicate_titles = duplicates.clone();
+        for folder in self.folders.values_mut() {
+            folder.set_duplicate_titles(duplicates);
+        }
+    }
+
+    fn duplicate_detail(&self, path: &Path) -> Option<String> {
+        let title = rustidian::vault::file_title(path);
+        if !self.duplicate_titles.contains(&title) {
+            return None;
+        }
+        Some(
+            path.parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .map(|parent| parent.display().to_string())
+                .unwrap_or_else(|| "Vault root".into()),
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -554,7 +678,12 @@ impl Tree {
             if let Some(paths) = visible_files.as_mut() {
                 paths.push(index.clone());
             }
-            let response = file_entry(ui, index, &mut open);
+            let response = file_entry(
+                ui,
+                index,
+                &mut open,
+                self.duplicate_detail(index).as_deref(),
+            );
             paint_badge(ui, response.rect, "index");
             if pending_reveal(ui.ctx()).as_deref() == Some(index.as_path()) {
                 reveal_note_row(ui, index, response.rect);
@@ -799,7 +928,7 @@ impl Tree {
         }
         ui.add_space(first as f32 * row_height);
         for path in &files[first..last] {
-            let response = file_entry(ui, path, &mut open);
+            let response = file_entry(ui, path, &mut open, self.duplicate_detail(path).as_deref());
             find_slot(
                 ui,
                 drop,
@@ -828,10 +957,15 @@ fn name_of(path: &Path) -> String {
 }
 
 /// One file row: selection, opening, dragging and its context menu.
-fn file_entry(ui: &mut egui::Ui, path: &Path, open: &mut Option<FileAction>) -> egui::Response {
+fn file_entry(
+    ui: &mut egui::Ui,
+    path: &Path,
+    open: &mut Option<FileAction>,
+    detail: Option<&str>,
+) -> egui::Response {
     let title = rustidian::vault::file_title(path);
     let selected = selection::contains(ui.ctx(), path);
-    let response = file_row(ui, path, &title, selected);
+    let response = file_row_detail(ui, path, &title, selected, detail);
     let selection_click = selection::row(ui, &response, path);
     start_drag(&response, path, &title);
     crate::ui_probe::record(ui.ctx(), format!("file:{}", path.display()), response.rect);
