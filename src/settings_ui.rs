@@ -1006,6 +1006,7 @@ fn navigation_row(ui: &mut egui::Ui, page: Page, selected: bool) -> egui::Respon
         Page::Editor => Icon::Edit,
         Page::Files => Icon::Files,
         Page::Hotkeys => Icon::Commands,
+        Page::Plugins => Icon::Agent,
         Page::Home => Icon::Home,
         Page::Daily => Icon::DailyNote,
         Page::Templates => Icon::Templates,

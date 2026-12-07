@@ -384,7 +384,7 @@ fn navigation_boundaries(
     let end = text.chars().count();
     (
         (up, down),
-        (range.primary.index == 0, range.primary.index == end),
+        (range.primary.index.0 == 0, range.primary.index.0 == end),
     )
 }
 
