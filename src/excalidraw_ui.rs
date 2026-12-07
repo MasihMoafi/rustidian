@@ -140,6 +140,7 @@ pub struct ExcalidrawViewState {
     canvas_background: usize,
     help_open: bool,
     menu_open: bool,
+    extras_open: bool,
     laser_trail: Vec<(Pos2, Instant)>,
     image_picker: rustidian::native_picker::Picker,
     link_edit: Option<String>,
@@ -195,6 +196,7 @@ impl Default for ExcalidrawViewState {
             canvas_background: 0,
             help_open: false,
             menu_open: false,
+            extras_open: false,
             laser_trail: Vec::new(),
             image_picker: Default::default(),
             link_edit: None,
@@ -3107,8 +3109,6 @@ pub fn show(
                             (Tool::Text, "8", "Text — T or 8"),
                             (Tool::Image, "9", "Image — 9"),
                             (Tool::Eraser, "0", "Eraser — E or 0"),
-                            (Tool::Frame, "F", "Frame — F"),
-                            (Tool::Laser, "K", "Laser pointer — K"),
                         ] {
                             if tool_button(ui, tool, state.tool == tool, hint, tip) {
                                 state.tool = tool;
@@ -3130,9 +3130,49 @@ pub fn show(
                                 }
                             }
                         }
+                        separator(ui);
+                        let extra_active = matches!(state.tool, Tool::Frame | Tool::Laser);
+                        let extra = ui.selectable_label(extra_active, "＋");
+                        crate::ui_probe::record(ui.ctx(), "drawing-extra-tools", extra.rect);
+                        if extra.on_hover_text("Extra tools").clicked() {
+                            state.extras_open = !state.extras_open;
+                        }
                     });
                 });
         });
+    if state.extras_open {
+        egui::Area::new(ui.scope_id().with("drawing-extra-tools-popup"))
+            .order(egui::Order::Foreground)
+            .pivot(egui::Align2::CENTER_TOP)
+            .fixed_pos(rect.center_top() + egui::vec2(150.0, space::CONTROL + space::M))
+            .show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style())
+                    .inner_margin(space::margin(space::XS, space::XS))
+                    .show(ui, |ui| {
+                        ui.set_width(180.0);
+                        for (tool, label) in [
+                            (Tool::Frame, "Frame                    F"),
+                            (Tool::Laser, "Laser pointer          K"),
+                        ] {
+                            let row = ui.selectable_label(state.tool == tool, label);
+                            let name = if tool == Tool::Frame {
+                                "frame"
+                            } else {
+                                "laser"
+                            };
+                            crate::ui_probe::record(
+                                ui.ctx(),
+                                format!("drawing-tool:{name}"),
+                                row.rect,
+                            );
+                            if row.clicked() {
+                                state.tool = tool;
+                                state.extras_open = false;
+                            }
+                        }
+                    });
+            });
+    }
     let style_before = StyleControls::from_state(state);
     let selected_elements: Vec<&Value> = elements
         .iter()
@@ -4139,6 +4179,7 @@ pub fn show(
     if response.drag_started()
         && let Some(p) = pointer
     {
+        state.extras_open = false;
         let start = canvas_pos(
             ui.input(|i| i.pointer.press_origin()).unwrap_or(p),
             rect,
