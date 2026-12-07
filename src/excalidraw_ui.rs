@@ -2952,8 +2952,22 @@ fn export_scene(
     Ok(path)
 }
 
+const MIN_ZOOM: f32 = 0.1;
+const MAX_ZOOM: f32 = 30.0;
+const ZOOM_STEP: f32 = 0.1;
+
+fn normalized_zoom(zoom: f32) -> f32 {
+    ((zoom * 1_000_000.0).round() / 1_000_000.0).clamp(MIN_ZOOM, MAX_ZOOM)
+}
+
 fn zoom_around_point(pan: Vec2, old_zoom: f32, new_zoom: f32, anchor: Vec2) -> Vec2 {
     anchor - (anchor - pan) * (new_zoom / old_zoom)
+}
+
+fn step_zoom_at_center(state: &mut ExcalidrawViewState, viewport_size: Vec2, direction: f32) {
+    let old_zoom = state.zoom;
+    state.zoom = normalized_zoom(old_zoom + ZOOM_STEP * direction);
+    state.pan = zoom_around_point(state.pan, old_zoom, state.zoom, viewport_size / 2.0);
 }
 
 fn reset_zoom_at_center(state: &mut ExcalidrawViewState, viewport_size: Vec2) {
@@ -3932,13 +3946,13 @@ pub fn show(
         if ctrl || pinch != 1.0 {
             let anchor = ui.input(|i| i.pointer.hover_pos()).unwrap_or(rect.center());
             let old = state.zoom;
-            state.zoom = (old
-                * if pinch != 1.0 {
+            state.zoom = normalized_zoom(
+                old * if pinch != 1.0 {
                     pinch
                 } else {
                     (scroll.y * 0.002).exp()
-                })
-            .clamp(0.1, 10.0);
+                },
+            );
             state.pan = zoom_around_point(state.pan, old, state.zoom, anchor - rect.min);
         } else if shift {
             state.pan += egui::vec2(scroll.x + scroll.y, 0.0);
@@ -4286,15 +4300,17 @@ pub fn show(
         let zoom_in = ui.input_mut(|i| {
             i.consume_key(egui::Modifiers::COMMAND, Key::Plus)
                 || i.consume_key(egui::Modifiers::COMMAND, Key::Equals)
+                || i.consume_key(egui::Modifiers::SHIFT, Key::Plus)
+                || i.consume_key(egui::Modifiers::SHIFT, Key::Equals)
         });
-        let zoom_out = ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Minus));
+        let zoom_out = ui.input_mut(|i| {
+            i.consume_key(egui::Modifiers::COMMAND, Key::Minus)
+                || i.consume_key(egui::Modifiers::SHIFT, Key::Minus)
+        });
         if reset_zoom {
             reset_zoom_at_center(state, rect.size());
         } else if zoom_in || zoom_out {
-            let factor = if zoom_out { 1.0 / 1.2 } else { 1.2 };
-            let old = state.zoom;
-            state.zoom = (old * factor).clamp(0.1, 10.0);
-            state.pan = zoom_around_point(state.pan, old, state.zoom, rect.size() / 2.0);
+            step_zoom_at_center(state, rect.size(), if zoom_in { 1.0 } else { -1.0 });
         } else if let Some(fit_key) = ui.input(|i| {
             if !(i.modifiers.shift && !i.modifiers.command && !i.modifiers.alt) {
                 return None;
@@ -5174,14 +5190,7 @@ pub fn show(
                             let zoom_out = zoom_button(ui, false);
                             crate::ui_probe::record(ui.ctx(), "drawing-zoom-out", zoom_out.rect);
                             if zoom_out.clicked() {
-                                let old = state.zoom;
-                                state.zoom = (old / 1.2).max(0.1);
-                                state.pan = zoom_around_point(
-                                    state.pan,
-                                    old,
-                                    state.zoom,
-                                    rect.size() / 2.0,
-                                );
+                                step_zoom_at_center(state, rect.size(), -1.0);
                             }
                             let reset_zoom = zoom_percentage(ui, state.zoom);
                             crate::ui_probe::record(
@@ -5195,14 +5204,7 @@ pub fn show(
                             let zoom_in = zoom_button(ui, true);
                             crate::ui_probe::record(ui.ctx(), "drawing-zoom-in", zoom_in.rect);
                             if zoom_in.clicked() {
-                                let old = state.zoom;
-                                state.zoom = (old * 1.2).min(10.0);
-                                state.pan = zoom_around_point(
-                                    state.pan,
-                                    old,
-                                    state.zoom,
-                                    rect.size() / 2.0,
-                                );
+                                step_zoom_at_center(state, rect.size(), 1.0);
                             }
                         });
                     });
@@ -5373,6 +5375,30 @@ mod tests {
         let pan = state.pan;
         reset_zoom_at_center(&mut state, viewport);
         assert_eq!(state.pan, pan);
+    }
+
+    #[test]
+    fn stepped_zoom_matches_excalidraw_increments_and_bounds() {
+        let mut state = ExcalidrawViewState {
+            zoom: 1.0,
+            pan: egui::vec2(100.0, 60.0),
+            ..Default::default()
+        };
+        let viewport = egui::vec2(900.0, 600.0);
+        step_zoom_at_center(&mut state, viewport, 1.0);
+        assert!((state.zoom - 1.1).abs() < 0.0001, "{}", state.zoom);
+        step_zoom_at_center(&mut state, viewport, 1.0);
+        assert!((state.zoom - 1.2).abs() < 0.0001, "{}", state.zoom);
+        step_zoom_at_center(&mut state, viewport, -1.0);
+        assert!((state.zoom - 1.1).abs() < 0.0001, "{}", state.zoom);
+
+        state.zoom = 29.95;
+        step_zoom_at_center(&mut state, viewport, 1.0);
+        assert_eq!(state.zoom, 30.0);
+        state.zoom = 0.14;
+        step_zoom_at_center(&mut state, viewport, -1.0);
+        assert_eq!(state.zoom, 0.1);
+        assert!((normalized_zoom(1.23456789) - 1.234568).abs() < 0.000001);
     }
 
     #[test]

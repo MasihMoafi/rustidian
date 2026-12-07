@@ -12820,7 +12820,30 @@ int rename(const char *source, const char *destination) {
                 assert_reset_zoom(lambda: key("ctrl+0"), "Ctrl+0")
                 assert_reset_zoom(lambda: key("shift+0"), "Shift+0")
                 assert_reset_zoom(lambda: click_control("drawing-zoom-reset"), "the zoom percentage button")
-                results.append("Ctrl+Delete and Ctrl+Backspace opened the clear-canvas confirmation without changing the drawing; view mode hid Reset the canvas; Enter on the focused Confirm button soft-deleted elements and emptied files, then Undo restored them and new elements used reset default styles; Ctrl+0, Shift+0 and the zoom-percentage button restored 100% zoom while preserving the scene point at the viewport center")
+
+                def expect_zoom(expected, label):
+                    wait_for(
+                        lambda: abs(drawing_metric("zoom") - expected) < .01,
+                        (label, expected, drawing_metric("zoom")),
+                    )
+
+                click_control("drawing-zoom-in")
+                expect_zoom(1.1, "the zoom-in button did not use Excalidraw's additive 10% step")
+                click_control("drawing-zoom-in")
+                expect_zoom(1.2, "the second zoom-in click did not reach 120%")
+                key("ctrl+equal")
+                expect_zoom(1.3, "Ctrl+= did not use Excalidraw's additive 10% zoom step")
+                key("ctrl+minus")
+                expect_zoom(1.2, "Ctrl+- did not subtract Excalidraw's 10% zoom step")
+                key("shift+equal")
+                expect_zoom(1.3, "Shift+= did not use Excalidraw's additive 10% zoom step")
+                key("shift+minus")
+                expect_zoom(1.2, "Shift+- did not subtract Excalidraw's 10% zoom step")
+                click_control("drawing-zoom-out")
+                expect_zoom(1.1, "the zoom-out button did not subtract Excalidraw's 10% step")
+                click_control("drawing-zoom-out")
+                expect_zoom(1.0, "the second zoom-out click did not return to 100%")
+                results.append("Ctrl+Delete and Ctrl+Backspace opened the clear-canvas confirmation without changing the drawing; view mode hid Reset the canvas; Enter on the focused Confirm button soft-deleted elements and emptied files, then Undo restored them and new elements used reset default styles; Ctrl+0, Shift+0 and the zoom-percentage button restored 100% zoom while preserving the scene point at the viewport center; zoom-in and zoom-out buttons and Ctrl/Shift keyboard shortcuts used Excalidraw's additive 10% steps")
 
             def note_creator_checks():
                 nonlocal app, window
