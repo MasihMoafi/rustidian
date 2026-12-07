@@ -755,11 +755,11 @@ fn snapped_selection_movement(
 ) -> (Vec2, Vec<(Pos2, Pos2)>) {
     let mut movement = movement;
     let mut guides = Vec::new();
-    let Some(bounds) = selection_bounds(baseline, selected_ids) else {
+    let Some(selected_bounds) = selection_bounds(baseline, selected_ids) else {
         return (movement, guides);
     };
     if grid {
-        let desired = bounds.min + movement;
+        let desired = selected_bounds.min + movement;
         let snapped = snap_point_to_grid(desired);
         movement += snapped - desired;
     }
@@ -769,7 +769,10 @@ fn snapped_selection_movement(
                 && element["type"].as_str() == Some("arrow")
         });
     if object_snap && !single_arrow {
-        let moving = Rect::from_min_max(bounds.min + movement, bounds.max + movement);
+        let moving = Rect::from_min_max(
+            selected_bounds.min + movement,
+            selected_bounds.max + movement,
+        );
         let targets: Vec<xgeometry::Box2> = baseline
             .iter()
             .filter(|element| visible(element) && !selected(element, selected_ids))
