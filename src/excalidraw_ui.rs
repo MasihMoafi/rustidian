@@ -1358,6 +1358,9 @@ fn new_element(kind: &str, p: Pos2, color: Color32, width: f32) -> Value {
             element["simulatePressure"] = json!(true);
             element["lastCommittedPoint"] = Value::Null;
         }
+        "rectangle" | "diamond" => {
+            element["roundness"] = json!({"type": 3});
+        }
         "frame" | "magicframe" => {
             element["name"] = Value::Null;
         }
@@ -3575,6 +3578,14 @@ mod tests {
             let before = (anchor - pan) / old;
             let after = (anchor - zoom_around_point(pan, old, new, anchor)) / new;
             assert!((before - after).length() < 0.001);
+        }
+    }
+
+    #[test]
+    fn new_rectangles_and_diamonds_use_excalidraw_rounded_edges() {
+        for kind in ["rectangle", "diamond"] {
+            let element = new_element(kind, egui::pos2(10.0, 20.0), Color32::BLACK, 2.0);
+            assert_eq!(element["roundness"]["type"].as_i64(), Some(3));
         }
     }
 
