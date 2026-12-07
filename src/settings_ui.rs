@@ -621,7 +621,8 @@ impl NotesApp {
                                         "{} Built-in version {}; installing always uses the latest version shipped with Rustidian.",
                                         info.description, info.version
                                     );
-                                    let action = row(ui, info.name, &description, |ui| {
+                                    let mut action = 0;
+                                    row(ui, info.name, &description, |ui| {
                                         if removed {
                                             let install = ui.button("Install");
                                             crate::ui_probe::record(
@@ -629,7 +630,10 @@ impl NotesApp {
                                                 format!("settings-plugin-install:{}", info.id),
                                                 install.rect,
                                             );
-                                            if install.clicked() { 1 } else { 0 }
+                                            if install.clicked() {
+                                                action = 1;
+                                            }
+                                            false
                                         } else {
                                             let delete = ui.button("Delete");
                                             crate::ui_probe::record(
@@ -645,12 +649,11 @@ impl NotesApp {
                                                 enabled_response.rect,
                                             );
                                             if delete.clicked() {
-                                                2
+                                                action = 2;
                                             } else if enabled_response.changed() {
-                                                if enabled { 3 } else { 4 }
-                                            } else {
-                                                0
+                                                action = if enabled { 3 } else { 4 };
                                             }
+                                            false
                                         }
                                     });
                                     match action {
