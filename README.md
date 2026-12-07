@@ -38,8 +38,8 @@ I built Rustidian for myself because every note editor I tried felt too slow. **
 
 <img src="docs/images/rustidian-graph.gif" width="100%" alt="Rustidian's graph animation revealing linked notes and highlighting their connections">
 
-<img src="docs/images/rustidian-drawing.gif" width="100%" alt="Creating an Excalidraw drawing in Rustidian with linked shapes, container text, an inserted image, undo/redo and portable Markdown">
-<p align="center"><sub>Excalidraw-format drawings open as an editable native canvas with linked shapes, container text and embedded images, and remain portable Markdown files.</sub></p>
+<video src="docs/images/rustidian-drawing.mp4" width="100%" autoplay loop muted playsinline controls title="Creating an Excalidraw-format drawing in Rustidian with shapes, container text, curved arrows and portable Markdown"></video>
+<p align="center"><sub>Excalidraw-format drawings open as an editable native canvas with rounded shapes, container text, curved arrows and embedded images, and remain portable Markdown files.</sub></p>
 
 ## New in 0.1.7: listen and dictate
 
