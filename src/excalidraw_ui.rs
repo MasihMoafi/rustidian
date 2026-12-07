@@ -56,6 +56,49 @@ struct LinearDraft {
     color: Color32,
 }
 
+#[derive(PartialEq)]
+struct StyleControls {
+    color: usize,
+    fill: usize,
+    custom_stroke: Option<Color32>,
+    custom_fill: Option<Color32>,
+    width: f32,
+    stroke_style: usize,
+    fill_style: usize,
+    roughness: i64,
+    edges_round: bool,
+    arrow_type: xelements::ArrowType,
+    start_arrowhead: String,
+    end_arrowhead: String,
+    font_family: i64,
+    font_size: f32,
+    text_align: String,
+    opacity: f32,
+}
+
+impl StyleControls {
+    fn from_state(state: &ExcalidrawViewState) -> Self {
+        Self {
+            color: state.color,
+            fill: state.fill,
+            custom_stroke: state.custom_stroke,
+            custom_fill: state.custom_fill,
+            width: state.width,
+            stroke_style: state.stroke_style,
+            fill_style: state.fill_style,
+            roughness: state.roughness,
+            edges_round: state.edges_round,
+            arrow_type: state.arrow_type,
+            start_arrowhead: state.start_arrowhead.clone(),
+            end_arrowhead: state.end_arrowhead.clone(),
+            font_family: state.font_family,
+            font_size: state.font_size,
+            text_align: state.text_align.clone(),
+            opacity: state.opacity,
+        }
+    }
+}
+
 #[derive(Clone)]
 struct Snapshot {
     elements: Vec<Value>,
@@ -1050,13 +1093,11 @@ fn hit_linear_midpoint(
             continue;
         }
         let points = linear_absolute_points(element);
-        for segment in 0..points.len().saturating_sub(1) {
-            if xgeometry::segment_midpoint(
-                model_point(points[segment]),
-                model_point(points[segment + 1]),
-            )
-            .distance(model_point(at))
-                <= tolerance
+        let model = model_points(&points);
+        let curved = xelements::arrow_type(element) == xelements::ArrowType::Curved;
+        for segment in 0..model.len().saturating_sub(1) {
+            if let Some(mid) = xgeometry::segment_midpoint(&model, segment, curved)
+                && mid.distance(model_point(at)) <= tolerance
             {
                 return Some((
                     element["id"].as_str().unwrap_or_default().to_owned(),
@@ -3095,24 +3136,7 @@ pub fn show(
                     });
                 });
         });
-    let style_before = (
-        state.color,
-        state.fill,
-        state.custom_stroke,
-        state.custom_fill,
-        state.width,
-        state.stroke_style,
-        state.fill_style,
-        state.roughness,
-        state.edges_round,
-        state.arrow_type,
-        state.start_arrowhead.clone(),
-        state.end_arrowhead.clone(),
-        state.font_family,
-        state.font_size,
-        state.text_align.clone(),
-        state.opacity,
-    );
+    let style_before = StyleControls::from_state(state);
     let selected_elements: Vec<&Value> = elements
         .iter()
         .filter(|element| selected(element, &state.selected))
@@ -3174,7 +3198,7 @@ pub fn show(
                                         }
                                     }
                                     let mut rgb = rgb01(active_stroke(state, &colors));
-                                    if ui.color_edit_button_srgb(&mut rgb).changed() {
+                                    if ui.color_edit_button_rgb(&mut rgb).changed() {
                                         state.custom_stroke = Some(color_from_rgb01(rgb));
                                     }
                                 });
@@ -3206,7 +3230,7 @@ pub fn show(
                                         }
                                         let mut rgb =
                                             rgb01(active_fill(state, &fills).unwrap_or(fills[0]));
-                                        if ui.color_edit_button_srgb(&mut rgb).changed() {
+                                        if ui.color_edit_button_rgb(&mut rgb).changed() {
                                             state.custom_fill = Some(color_from_rgb01(rgb));
                                         }
                                     });
@@ -3563,24 +3587,7 @@ pub fn show(
                     });
             });
     }
-    let style_after = (
-        state.color,
-        state.fill,
-        state.custom_stroke,
-        state.custom_fill,
-        state.width,
-        state.stroke_style,
-        state.fill_style,
-        state.roughness,
-        state.edges_round,
-        state.arrow_type,
-        state.start_arrowhead.clone(),
-        state.end_arrowhead.clone(),
-        state.font_family,
-        state.font_size,
-        state.text_align.clone(),
-        state.opacity,
-    );
+    let style_after = StyleControls::from_state(state);
     if style_before != style_after && !state.selected.is_empty() {
         let before = elements.clone();
         let stroke = active_stroke(state, &colors);
@@ -4690,14 +4697,14 @@ pub fn show(
             );
         }
         if arrow && !editing && arrow_type != xelements::ArrowType::Sharp {
-            for segment in 0..points.len().saturating_sub(1) {
-                let mid = xgeometry::segment_midpoint(
-                    model_point(points[segment]),
-                    model_point(points[segment + 1]),
-                );
-                let screen = screen_pos(egui_point(mid), rect, state);
-                painter.circle_filled(screen, 3.5, Color32::WHITE);
-                painter.circle_stroke(screen, 3.5, Stroke::new(1.2, accent));
+            let model = model_points(&points);
+            let curved = arrow_type == xelements::ArrowType::Curved;
+            for segment in 0..model.len().saturating_sub(1) {
+                if let Some(mid) = xgeometry::segment_midpoint(&model, segment, curved) {
+                    let screen = screen_pos(egui_point(mid), rect, state);
+                    painter.circle_filled(screen, 3.5, Color32::WHITE);
+                    painter.circle_stroke(screen, 3.5, Stroke::new(1.2, accent));
+                }
             }
         }
     }
