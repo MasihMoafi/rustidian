@@ -424,25 +424,30 @@ impl Panel {
         if let Some((index, mut value)) = self.rename.take() {
             let mut accept = false;
             let mut cancel = false;
-            egui::Window::new("Rename chat")
-                .id(egui::Id::unique("agent-rename-dialog"))
-                .collapsible(false)
-                .resizable(false)
-                .show(ui.ctx(), |ui| {
-                    let response = ui
-                        .add(egui::TextEdit::singleline(&mut value).id_salt("agent-rename-input"));
-                    ui_probe::record(ui.ctx(), "agent-rename-input", response.rect);
+            let ctx = ui.ctx().clone();
+            let response = egui::Modal::new(egui::Id::unique("agent-rename-dialog"))
+                .frame(theme::dialog_frame(&ctx))
+                .show(&ctx, |ui| {
+                    ui.set_width(360.0f32.min((ctx.content_rect().width() - 48.0).max(220.0)));
+                    theme::dialog_style(ui);
+                    cancel = theme::dialog_header(ui, "Rename chat", "Cancel").clicked();
+                    ui.add_space(theme::space::S);
+                    let input = ui.add(theme::text_field(
+                        egui::TextEdit::singleline(&mut value)
+                            .id_salt("agent-rename-input")
+                            .desired_width(f32::INFINITY),
+                    ));
+                    ui_probe::record(ui.ctx(), "agent-rename-input", input.rect);
                     if std::mem::take(&mut self.rename_focus) {
-                        response.request_focus();
+                        input.request_focus();
                     }
-                    accept = (response.has_focus() || response.lost_focus())
-                        && ui.input(|i| i.key_pressed(Key::Enter));
-                    cancel = ui.input(|i| i.key_pressed(Key::Escape));
-                    ui.horizontal(|ui| {
-                        accept |= ui.button("Rename").clicked();
-                        cancel |= ui.button("Cancel").clicked();
-                    });
+                    let (submit, cancel_button) = theme::dialog_actions(ui, "Rename", false);
+                    accept = submit.clicked()
+                        || (input.has_focus() || input.lost_focus())
+                            && ui.input(|i| i.key_pressed(Key::Enter));
+                    cancel |= cancel_button.clicked();
                 });
+            cancel |= response.should_close();
             if accept {
                 if let Some(chat) = self.chats.get_mut(index) {
                     let name = value.trim();

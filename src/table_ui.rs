@@ -594,6 +594,16 @@ impl Tables {
                                     .layout(ui, row == 0, widths[column] - 17.0)
                                     .size()
                                     .y
+                                    .max(
+                                        cell_edit_galley(
+                                            ui,
+                                            &cell.text,
+                                            widths[column] - 17.0,
+                                            row == 0,
+                                        )
+                                        .size()
+                                        .y,
+                                    )
                                     + 9.0
                             })
                             .fold(32.4_f32, f32::max)

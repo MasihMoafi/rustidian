@@ -2104,7 +2104,12 @@ fn show_blocks(
                 let row = galley.rows.first().map_or(18.0, |row| row.height());
                 let clip = ui.clip_rect();
                 let x = if let Some(checkbox) = task_checkbox {
-                    (checkbox.left() - 16.0).max(clip.left() + 10.0)
+                    if checkbox.left() - 25.0 >= clip.left() {
+                        checkbox.left() - 16.0
+                    } else {
+                        let first_width = galley.rows.first().map_or(0.0, |row| row.size.x);
+                        (response.rect.left() + first_width + 14.0).min(clip.right() - 12.0)
+                    }
                 } else if block.heading > 0 {
                     if response.rect.left() - 44.0 >= clip.left() {
                         response.rect.left() - 34.0
@@ -2112,8 +2117,11 @@ fn show_blocks(
                         let first_width = galley.rows.first().map_or(0.0, |row| row.size.x);
                         (response.rect.left() + first_width + 14.0).min(clip.right() - 12.0)
                     }
+                } else if response.rect.left() - 25.0 >= clip.left() {
+                    response.rect.left() - 16.0
                 } else {
-                    (response.rect.left() - 16.0).max(clip.left() + 10.0)
+                    let first_width = galley.rows.first().map_or(0.0, |row| row.size.x);
+                    (response.rect.left() + first_width + 14.0).min(clip.right() - 12.0)
                 };
                 let rect = egui::Rect::from_center_size(
                     egui::pos2(x, response.rect.top() + row / 2.0),
