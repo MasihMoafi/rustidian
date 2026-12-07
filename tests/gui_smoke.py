@@ -12729,9 +12729,16 @@ int rename(const char *source, const char *destination) {
 
                 key("alt+r")
                 click_control("drawing-menu")
+                control_bounds("drawing-markdown")
                 assert not control_bounds("drawing-clear-canvas", required=False), "view mode still offered the clear-canvas menu action"
+                click_control("drawing-menu")
+                wait_for(
+                    lambda: control_bounds("drawing-markdown", required=False) is None,
+                    "the drawing menu did not close before leaving view mode",
+                )
                 key("alt+r")
 
+                click_control("drawing-menu")
                 click_control("drawing-clear-canvas")
                 control_bounds("drawing-clear-dialog")
                 control_bounds("drawing-clear-confirm-focused")
