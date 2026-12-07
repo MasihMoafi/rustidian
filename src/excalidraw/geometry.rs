@@ -342,8 +342,8 @@ pub fn clip_segment_to_polygon(a: Point, b: Point, polygon: &[Point]) -> Option<
         return None;
     }
     let direction = b - a;
-    let mut enter = 0.0;
-    let mut exit = 1.0;
+    let mut enter: f32 = 0.0;
+    let mut exit: f32 = 1.0;
     let center = polygon
         .iter()
         .copied()
