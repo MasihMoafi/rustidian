@@ -1,9 +1,15 @@
 //! An editable vector canvas for Excalidraw documents.
 use crate::theme::{self, space};
 use eframe::egui::{self, Color32, Key, Pos2, Rect, Sense, Stroke, Vec2};
-use rustidian::{excalidraw::Drawing, vault::Document};
+use rustidian::{
+    excalidraw::{
+        Drawing, binding as xbinding, elements as xelements, export as xexport,
+        geometry as xgeometry,
+    },
+    vault::Document,
+};
 use serde_json::{Value, json};
-use std::time::Instant;
+use std::{path::Path, time::Instant};
 
 #[derive(Clone, Copy, Default, PartialEq)]
 enum Tool {
@@ -17,7 +23,10 @@ enum Tool {
     Line,
     Freedraw,
     Text,
+    Image,
     Eraser,
+    Frame,
+    Laser,
 }
 
 struct RotateDrag {
@@ -37,6 +46,8 @@ struct Drag {
     resize: Option<usize>,
     rotate: Option<RotateDrag>,
     selection_bounds: Option<Rect>,
+    linear_point: Option<(String, usize)>,
+    eraser_ids: Vec<String>,
 }
 
 struct LinearDraft {
@@ -56,9 +67,38 @@ pub struct ExcalidrawViewState {
     tool_locked: bool,
     color: usize,
     fill: usize,
+    custom_stroke: Option<Color32>,
+    custom_fill: Option<Color32>,
     width: f32,
     stroke_style: usize,
+    fill_style: usize,
+    roughness: i64,
+    edges_round: bool,
     curve: bool,
+    arrow_type: xelements::ArrowType,
+    start_arrowhead: String,
+    end_arrowhead: String,
+    font_family: i64,
+    font_size: f32,
+    text_align: String,
+    opacity: f32,
+    style_selection: Vec<String>,
+    point_edit: Option<String>,
+    selected_point: Option<usize>,
+    copied_style: Option<Value>,
+    grid: bool,
+    snap_objects: bool,
+    zen_mode: bool,
+    view_mode: bool,
+    canvas_dark: bool,
+    canvas_background: usize,
+    help_open: bool,
+    menu_open: bool,
+    guides: Vec<(Pos2, Pos2)>,
+    laser_trail: Vec<(Pos2, Instant)>,
+    image_picker: rustidian::native_picker::Picker,
+    link_edit: Option<String>,
+    link_text: String,
     pan: Vec2,
     zoom: f32,
     selected: Vec<String>,
@@ -83,9 +123,38 @@ impl Default for ExcalidrawViewState {
             tool_locked: false,
             color: 0,
             fill: 0,
+            custom_stroke: None,
+            custom_fill: None,
             width: 2.0,
             stroke_style: 0,
+            fill_style: 0,
+            roughness: 1,
+            edges_round: true,
             curve: true,
+            arrow_type: xelements::ArrowType::Curved,
+            start_arrowhead: "none".into(),
+            end_arrowhead: "arrow".into(),
+            font_family: 5,
+            font_size: 20.0,
+            text_align: "left".into(),
+            opacity: 100.0,
+            style_selection: Vec::new(),
+            point_edit: None,
+            selected_point: None,
+            copied_style: None,
+            grid: false,
+            snap_objects: false,
+            zen_mode: false,
+            view_mode: false,
+            canvas_dark: false,
+            canvas_background: 0,
+            help_open: false,
+            menu_open: false,
+            guides: Vec::new(),
+            laser_trail: Vec::new(),
+            image_picker: Default::default(),
+            link_edit: None,
+            link_text: String::new(),
             pan: Vec2::ZERO,
             zoom: 1.0,
             selected: Vec::new(),
@@ -149,46 +218,31 @@ fn axis_locked(delta: Vec2, locked: bool) -> Vec2 {
     }
 }
 
+fn model_point(p: Pos2) -> xgeometry::Point {
+    xgeometry::Point::new(p.x, p.y)
+}
+
+fn egui_point(p: xgeometry::Point) -> Pos2 {
+    egui::pos2(p.x, p.y)
+}
+
+fn model_points(points: &[Pos2]) -> Vec<xgeometry::Point> {
+    points.iter().copied().map(model_point).collect()
+}
+
+fn egui_points(points: &[xgeometry::Point]) -> Vec<Pos2> {
+    points.iter().copied().map(egui_point).collect()
+}
+
 fn curved_points(points: &[Pos2]) -> Vec<Pos2> {
-    if points.len() < 3 {
-        return points.to_vec();
-    }
-    let mut curved = Vec::with_capacity(points.len() * 8);
-    curved.push(points[0]);
-    for index in 0..points.len() - 1 {
-        let p0 = if index == 0 {
-            points[0]
-        } else {
-            points[index - 1]
-        };
-        let p1 = points[index];
-        let p2 = points[index + 1];
-        let p3 = if index + 2 < points.len() {
-            points[index + 2]
-        } else {
-            p2
-        };
-        for step in 1..=8 {
-            let t = step as f32 / 8.0;
-            let t2 = t * t;
-            let t3 = t2 * t;
-            curved.push(egui::pos2(
-                0.5 * ((2.0 * p1.x)
-                    + (-p0.x + p2.x) * t
-                    + (2.0 * p0.x - 5.0 * p1.x + 4.0 * p2.x - p3.x) * t2
-                    + (-p0.x + 3.0 * p1.x - 3.0 * p2.x + p3.x) * t3),
-                0.5 * ((2.0 * p1.y)
-                    + (-p0.y + p2.y) * t
-                    + (2.0 * p0.y - 5.0 * p1.y + 4.0 * p2.y - p3.y) * t2
-                    + (-p0.y + 3.0 * p1.y - 3.0 * p2.y + p3.y) * t3),
-            ));
-        }
-    }
-    curved
+    egui_points(&xgeometry::catmull_rom(&model_points(points), 8))
 }
 
 fn linear_render_points(points: &[Pos2], element: &Value) -> Vec<Pos2> {
-    if matches!(element["type"].as_str(), Some("line" | "arrow")) && !element["roundness"].is_null()
+    if element["elbowed"].as_bool().unwrap_or(false) {
+        egui_points(&xgeometry::elbow_route(&model_points(points)))
+    } else if matches!(element["type"].as_str(), Some("line" | "arrow"))
+        && !element["roundness"].is_null()
     {
         curved_points(points)
     } else {
@@ -197,11 +251,18 @@ fn linear_render_points(points: &[Pos2], element: &Value) -> Vec<Pos2> {
 }
 
 fn set_linear_curve(element: &mut Value, curved: bool) {
-    element["roundness"] = if curved {
-        json!({"type": 2})
-    } else {
-        Value::Null
-    };
+    xelements::set_arrow_type(
+        element,
+        if curved {
+            xelements::ArrowType::Curved
+        } else {
+            xelements::ArrowType::Sharp
+        },
+    );
+}
+
+fn set_linear_arrow_type(element: &mut Value, arrow_type: xelements::ArrowType) {
+    xelements::set_arrow_type(element, arrow_type);
 }
 
 fn transformed_point(element: &Value, p: Pos2) -> Pos2 {
@@ -476,6 +537,145 @@ fn style_new_element(
         element["backgroundColor"] =
             json!(fill.map(color_hex).unwrap_or_else(|| "transparent".into()));
     }
+}
+
+fn active_stroke(state: &ExcalidrawViewState, colors: &[Color32]) -> Color32 {
+    state
+        .custom_stroke
+        .unwrap_or(colors[state.color.min(colors.len().saturating_sub(1))])
+}
+
+fn active_fill(state: &ExcalidrawViewState, fills: &[Color32]) -> Option<Color32> {
+    if state.custom_fill.is_some() {
+        return state.custom_fill;
+    }
+    (state.fill > 0).then(|| fills[(state.fill - 1).min(fills.len().saturating_sub(1))])
+}
+
+fn color_index(color: Color32, choices: &[Color32]) -> Option<usize> {
+    choices.iter().position(|choice| *choice == color)
+}
+
+fn apply_state_style(
+    element: &mut Value,
+    state: &ExcalidrawViewState,
+    stroke: Color32,
+    fill: Option<Color32>,
+) {
+    style_new_element(element, state.width, state.stroke_style, stroke, fill);
+    element["fillStyle"] = json!(["hachure", "cross-hatch", "solid"][state.fill_style.min(2)]);
+    xelements::set_roughness(element, state.roughness);
+    element["opacity"] = json!(state.opacity.clamp(0.0, 100.0));
+    if xelements::shape(element) || matches!(element["type"].as_str(), Some("line" | "arrow")) {
+        xelements::set_edges(element, state.edges_round);
+    }
+    if matches!(element["type"].as_str(), Some("line" | "arrow")) {
+        xelements::set_arrow_type(element, state.arrow_type);
+    }
+    if element["type"].as_str() == Some("arrow") {
+        element["startArrowhead"] = if state.start_arrowhead == "none" {
+            Value::Null
+        } else {
+            json!(state.start_arrowhead)
+        };
+        element["endArrowhead"] = if state.end_arrowhead == "none" {
+            Value::Null
+        } else {
+            json!(state.end_arrowhead)
+        };
+    }
+    if element["type"].as_str() == Some("text") {
+        element["fontFamily"] = json!(state.font_family);
+        element["fontSize"] = json!(state.font_size);
+        element["textAlign"] = json!(state.text_align);
+    }
+}
+
+fn load_style_from_element(
+    state: &mut ExcalidrawViewState,
+    element: &Value,
+    colors: &[Color32],
+    fills: &[Color32],
+) {
+    let stroke = color(element, colors[0]);
+    if let Some(index) = color_index(stroke, colors) {
+        state.color = index;
+        state.custom_stroke = None;
+    } else {
+        state.custom_stroke = Some(stroke);
+    }
+    if let Some(fill) = fill_color(element) {
+        if let Some(index) = color_index(fill, fills) {
+            state.fill = index + 1;
+            state.custom_fill = None;
+        } else {
+            state.custom_fill = Some(fill);
+        }
+    } else {
+        state.fill = 0;
+        state.custom_fill = None;
+    }
+    state.width = number(element, "strokeWidth").max(1.0);
+    state.stroke_style = match element["strokeStyle"].as_str().unwrap_or("solid") {
+        "dashed" => 1,
+        "dotted" => 2,
+        _ => 0,
+    };
+    state.fill_style = match element["fillStyle"].as_str().unwrap_or("solid") {
+        "cross-hatch" => 1,
+        "solid" => 2,
+        _ => 0,
+    };
+    state.roughness = number(element, "roughness").round() as i64;
+    state.edges_round = !element["roundness"].is_null();
+    state.arrow_type = xelements::arrow_type(element);
+    state.curve = state.arrow_type == xelements::ArrowType::Curved;
+    if element["type"].as_str() == Some("arrow") {
+        state.start_arrowhead = element["startArrowhead"]
+            .as_str()
+            .unwrap_or("none")
+            .to_owned();
+        state.end_arrowhead = element["endArrowhead"]
+            .as_str()
+            .unwrap_or("arrow")
+            .to_owned();
+    }
+    if element["type"].as_str() == Some("text") {
+        state.font_family = element["fontFamily"].as_i64().unwrap_or(1);
+        state.font_size = element["fontSize"].as_f64().unwrap_or(20.0) as f32;
+        state.text_align = element["textAlign"].as_str().unwrap_or("left").to_owned();
+    }
+    state.opacity = number(element, "opacity").clamp(0.0, 100.0);
+}
+
+fn sync_style_from_selection(
+    state: &mut ExcalidrawViewState,
+    elements: &[Value],
+    colors: &[Color32],
+    fills: &[Color32],
+) {
+    if state.style_selection == state.selected {
+        return;
+    }
+    if let Some(element) = elements
+        .iter()
+        .find(|element| selected(element, &state.selected))
+    {
+        load_style_from_element(state, element, colors, fills);
+    }
+    state.style_selection = state.selected.clone();
+}
+
+fn set_state_arrow_type(state: &mut ExcalidrawViewState, arrow_type: xelements::ArrowType) {
+    state.arrow_type = arrow_type;
+    state.curve = arrow_type == xelements::ArrowType::Curved;
+}
+
+fn snap_canvas_point(state: &ExcalidrawViewState, point: Pos2) -> Pos2 {
+    if !state.snap_objects {
+        return point;
+    }
+    egui_point(xgeometry::snap_to_grid(model_point(point), 20.0))
 }
 
 fn ids_with_group_members(elements: &[Value], ids: &[String]) -> Vec<String> {
@@ -791,6 +991,86 @@ fn linear_absolute_points(element: &Value) -> Vec<Pos2> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+fn hit_linear_control(
+    elements: &[Value],
+    state: &ExcalidrawViewState,
+    at: Pos2,
+) -> Option<(String, usize)> {
+    let tolerance = 9.0 / state.zoom;
+    for element in elements.iter().rev() {
+        if !matches!(element["type"].as_str(), Some("line" | "arrow")) || !visible(element) {
+            continue;
+        }
+        let id = element["id"].as_str()?;
+        let editing = state.point_edit.as_deref() == Some(id);
+        let selected_element = selected(element, &state.selected);
+        if !editing && !selected_element {
+            continue;
+        }
+        let points = linear_absolute_points(element);
+        for (index, point) in points.iter().enumerate() {
+            let endpoint = index == 0 || index + 1 == points.len();
+            if (editing || endpoint) && point.distance(at) <= tolerance {
+                if endpoint || editing {
+                    return Some((id.to_owned(), index));
+                }
+            }
+        }
+    }
+    None
+}
+
+fn hit_linear_midpoint(
+    elements: &[Value],
+    state: &ExcalidrawViewState,
+    at: Pos2,
+) -> Option<(String, usize)> {
+    let tolerance = 8.0 / state.zoom;
+    for element in elements.iter().rev() {
+        if element["type"].as_str() != Some("arrow")
+            || xelements::arrow_type(element) == xelements::ArrowType::Sharp
+            || !visible(element)
+            || !selected(element, &state.selected)
+        {
+            continue;
+        }
+        let points = linear_absolute_points(element);
+        for segment in 0..points.len().saturating_sub(1) {
+            if xgeometry::segment_midpoint(
+                model_point(points[segment]),
+                model_point(points[segment + 1]),
+            )
+            .distance(model_point(at))
+                <= tolerance
+            {
+                return Some((
+                    element["id"].as_str().unwrap_or_default().to_owned(),
+                    segment,
+                ));
+            }
+        }
+    }
+    None
+}
+
+fn move_linear_control(element: &mut Value, control: &(String, usize), at: Pos2) {
+    let mut points = linear_absolute_points(element);
+    if control.1 >= points.len() {
+        return;
+    }
+    points[control.1] = at;
+    write_linear_points(element, points);
+}
+
+fn insert_linear_midpoint(element: &mut Value, segment: usize) -> Option<usize> {
+    let absolute = linear_absolute_points(element);
+    let mut model: Vec<xgeometry::Point> = model_points(&absolute);
+    let curved = xelements::arrow_type(element) == xelements::ArrowType::Curved;
+    let (inserted, index) = xgeometry::insert_midpoint(&mut model, segment, curved)?;
+    write_linear_points(element, inserted.into_iter().map(egui_point).collect());
+    Some(index)
 }
 
 fn write_linear_points(element: &mut Value, mut points: Vec<Pos2>) {
@@ -1316,6 +1596,24 @@ fn insert_pasted_image(
     remember(state, before);
     Ok(())
 }
+fn insert_image_file(
+    elements: &mut Vec<Value>,
+    drawing: &mut Drawing,
+    state: &mut ExcalidrawViewState,
+    path: &Path,
+    center: Pos2,
+) -> Result<(), String> {
+    let bytes =
+        std::fs::read(path).map_err(|error| format!("Cannot read {}: {error}", path.display()))?;
+    let image = image::load_from_memory(&bytes)
+        .map_err(|error| format!("Cannot decode {}: {error}", path.display()))?
+        .to_rgba8();
+    let (width, height) = image.dimensions();
+    let color_image =
+        egui::ColorImage::from_rgba_unmultiplied([width as usize, height as usize], image.as_raw());
+    insert_pasted_image(elements, drawing, state, &color_image, center)
+}
+
 fn new_element(kind: &str, p: Pos2, color: Color32, width: f32) -> Value {
     let mut element = json!({"id": format!("{:016x}", fastrand::u64(..)), "type": kind, "x": p.x, "y": p.y,
         "width": 0, "height": 0, "angle": 0, "strokeColor": format!("#{:02x}{:02x}{:02x}", color.r(), color.g(), color.b()),
@@ -1362,7 +1660,7 @@ fn new_element(kind: &str, p: Pos2, color: Color32, width: f32) -> Value {
             element["roundness"] = json!({"type": 3});
         }
         "frame" | "magicframe" => {
-            element["name"] = Value::Null;
+            element["name"] = json!("Frame");
         }
         _ => {}
     }
@@ -1427,8 +1725,24 @@ fn noise_unit(seed: u64, index: u64) -> f32 {
     ((x as f64 / u64::MAX as f64) as f32) * 2.0 - 1.0
 }
 
-fn rough_amplitude(zoom: f32) -> f32 {
-    (1.05 * zoom).clamp(0.45, 2.1)
+fn roughness_scale(element: &Value) -> f32 {
+    match number(element, "roughness").round() as i64 {
+        0 => 0.18,
+        2 => 1.75,
+        _ => 1.0,
+    }
+}
+
+fn rough_pass_count(element: &Value) -> usize {
+    match number(element, "roughness").round() as i64 {
+        0 => 1,
+        2 => 3,
+        _ => 2,
+    }
+}
+
+fn rough_amplitude(zoom: f32, scale: f32) -> f32 {
+    (1.05 * zoom * scale).clamp(0.08, 3.8)
 }
 
 fn smooth_noise(seed: u64, sample: usize, salt: u64) -> f32 {
@@ -1445,12 +1759,12 @@ fn smooth_noise_vec(seed: u64, sample: usize) -> Vec2 {
     )
 }
 
-fn rough_open_path(points: &[Pos2], seed: u64, pass: u64, zoom: f32) -> Vec<Pos2> {
+fn rough_open_path(points: &[Pos2], seed: u64, pass: u64, zoom: f32, element: &Value) -> Vec<Pos2> {
     if points.len() < 2 {
         return points.to_vec();
     }
     let seed = pass_seed(seed, pass);
-    let amplitude = rough_amplitude(zoom);
+    let amplitude = rough_amplitude(zoom, roughness_scale(element));
     let mut out = Vec::new();
     let mut sample = 0;
     for (segment, pair) in points.windows(2).enumerate() {
@@ -1474,12 +1788,18 @@ fn rough_open_path(points: &[Pos2], seed: u64, pass: u64, zoom: f32) -> Vec<Pos2
     out
 }
 
-fn rough_closed_path(points: &[Pos2], seed: u64, pass: u64, zoom: f32) -> Vec<Pos2> {
+fn rough_closed_path(
+    points: &[Pos2],
+    seed: u64,
+    pass: u64,
+    zoom: f32,
+    element: &Value,
+) -> Vec<Pos2> {
     if points.len() < 3 {
-        return rough_open_path(points, seed, pass, zoom);
+        return rough_open_path(points, seed, pass, zoom, element);
     }
     let seed = pass_seed(seed, pass);
-    let amplitude = rough_amplitude(zoom);
+    let amplitude = rough_amplitude(zoom, roughness_scale(element));
     let mut out = Vec::new();
     let mut sample = 0;
     for segment in 0..points.len() {
@@ -1503,6 +1823,13 @@ fn second_pass(stroke: Stroke) -> Stroke {
     Stroke::new(
         (stroke.width * 0.72).max(1.0),
         stroke.color.gamma_multiply(0.55),
+    )
+}
+
+fn third_pass(stroke: Stroke) -> Stroke {
+    Stroke::new(
+        (stroke.width * 0.55).max(1.0),
+        stroke.color.gamma_multiply(0.34),
     )
 }
 
@@ -1537,17 +1864,22 @@ fn paint_polyline(
     }
     let solid = element["strokeStyle"].as_str().unwrap_or("solid") == "solid";
     let hand_drawn = element["type"].as_str() != Some("freedraw");
-    if solid && hand_drawn {
+    if hand_drawn {
         let seed = element_seed(element);
-        painter.line(rough_open_path(&points, seed, 0, zoom), stroke);
-        painter.line(rough_open_path(&points, seed, 1, zoom), second_pass(stroke));
-    } else if hand_drawn {
-        paint_styled_path(
-            painter,
-            rough_open_path(&points, element_seed(element), 0, zoom),
-            stroke,
-            element,
-        );
+        let passes = rough_pass_count(element);
+        for pass in 0..passes {
+            let pass_stroke = match pass {
+                0 => stroke,
+                1 => second_pass(stroke),
+                _ => third_pass(stroke),
+            };
+            let rough = rough_open_path(&points, seed, pass as u64, zoom, element);
+            if solid {
+                painter.line(rough, pass_stroke);
+            } else {
+                paint_styled_path(painter, rough, pass_stroke, element);
+            }
+        }
     } else {
         paint_styled_path(painter, points, stroke, element);
     }
@@ -1564,19 +1896,19 @@ fn paint_rough_outline(
         return;
     }
     let seed = element_seed(element);
-    if element["strokeStyle"].as_str().unwrap_or("solid") == "solid" {
-        painter.line(rough_closed_path(points, seed, 0, zoom), stroke);
-        painter.line(
-            rough_closed_path(points, seed, 1, zoom),
-            second_pass(stroke),
-        );
-    } else {
-        paint_styled_path(
-            painter,
-            rough_closed_path(points, seed, 0, zoom),
-            stroke,
-            element,
-        );
+    let solid = element["strokeStyle"].as_str().unwrap_or("solid") == "solid";
+    for pass in 0..rough_pass_count(element) {
+        let pass_stroke = match pass {
+            0 => stroke,
+            1 => second_pass(stroke),
+            _ => third_pass(stroke),
+        };
+        let rough = rough_closed_path(points, seed, pass as u64, zoom, element);
+        if solid {
+            painter.line(rough, pass_stroke);
+        } else {
+            paint_styled_path(painter, rough, pass_stroke, element);
+        }
     }
 }
 
@@ -1587,10 +1919,9 @@ fn paint_arrowhead(
     kind: Option<&str>,
     stroke: Stroke,
 ) {
-    let Some(kind) = kind else { return };
-    if matches!(kind, "none" | "null") {
+    let Some(kind) = xelements::normalized_arrowhead(kind) else {
         return;
-    }
+    };
     let direction = tip - before;
     if direction.length_sq() <= f32::EPSILON {
         return;
@@ -1598,33 +1929,64 @@ fn paint_arrowhead(
     let direction = direction.normalized();
     let side = egui::vec2(-direction.y, direction.x);
     let size = (10.0 + stroke.width * 2.0).max(12.0);
-    let left = tip - direction * size + side * size * 0.48;
-    let right = tip - direction * size - side * size * 0.48;
-    match kind {
-        "triangle" => {
+    let half = size * 0.48;
+    let back = tip - direction * size;
+    let left = back + side * half;
+    let right = back - side * half;
+    let triangle = |fill: Option<Color32>| {
+        if let Some(fill) = fill {
             painter.add(egui::Shape::convex_polygon(
                 vec![tip, left, right],
-                stroke.color,
+                fill,
                 Stroke::NONE,
             ));
+        } else {
+            painter.line(vec![left, tip, right, left], stroke);
         }
-        "circle" => {
-            painter.circle_filled(tip - direction * size * 0.5, size * 0.32, stroke.color);
+    };
+    match kind {
+        "bar" => {
+            painter.line_segment([tip + side * half, tip - side * half], stroke);
         }
-        "diamond" => {
-            painter.add(egui::Shape::convex_polygon(
-                vec![
-                    tip,
-                    tip - direction * size * 0.55 + side * size * 0.34,
-                    tip - direction * size * 1.1,
-                    tip - direction * size * 0.55 - side * size * 0.34,
-                ],
-                stroke.color,
-                Stroke::NONE,
-            ));
+        "dot" | "circle" => {
+            painter.circle_filled(tip - direction * size * 0.45, size * 0.25, stroke.color);
         }
-        "line" => {
-            painter.line_segment([tip + side * size * 0.42, tip - side * size * 0.42], stroke);
+        "circle_outline" => {
+            painter.circle_stroke(tip - direction * size * 0.45, size * 0.25, stroke);
+        }
+        "triangle" => triangle(Some(stroke.color)),
+        "triangle_outline" => triangle(None),
+        "diamond" | "diamond_outline" => {
+            let points = vec![
+                tip,
+                tip - direction * size * 0.55 + side * size * 0.32,
+                tip - direction * size * 1.1,
+                tip - direction * size * 0.55 - side * size * 0.32,
+            ];
+            if kind == "diamond" {
+                painter.add(egui::Shape::convex_polygon(
+                    points,
+                    stroke.color,
+                    Stroke::NONE,
+                ));
+            } else {
+                painter.line(points.into_iter().chain([tip]).collect(), stroke);
+            }
+        }
+        "crowfoot_one" => {
+            painter.line_segment([back, tip], stroke);
+            painter.line_segment([back + side * half, back - side * half], stroke);
+        }
+        "crowfoot_many" => {
+            painter.line_segment([back, tip], stroke);
+            painter.line_segment([back + side * half, tip], stroke);
+            painter.line_segment([back - side * half, tip], stroke);
+        }
+        "crowfoot_one_or_many" => {
+            let bar = tip - direction * size * 0.82;
+            painter.line_segment([bar + side * half, bar - side * half], stroke);
+            painter.line_segment([back + side * half, tip], stroke);
+            painter.line_segment([back - side * half, tip], stroke);
         }
         _ => {
             painter.line(vec![left, tip, right], stroke);
@@ -1688,22 +2050,49 @@ fn rounded_rectangle_points(origin: Pos2, size: Vec2, radius: f32) -> Vec<Pos2> 
     points
 }
 
-fn paint_hatch_fill(painter: &egui::Painter, r: Rect, color: Color32, cross: bool) {
-    let clipped = painter.with_clip_rect(r);
+fn paint_hatch_fill(painter: &egui::Painter, polygon: &[Pos2], color: Color32, cross: bool) {
+    if polygon.len() < 3 {
+        return;
+    }
+    let mut bounds = Rect::NOTHING;
+    for point in polygon {
+        bounds.extend_with(*point);
+    }
+    if !bounds.is_finite() {
+        return;
+    }
+    let polygon_model = model_points(polygon);
     let stroke = Stroke::new(1.0, color);
     let spacing = 9.0;
-    let height = r.height().max(1.0);
-    let mut x = r.left() - height;
-    while x < r.right() {
-        clipped.line_segment(
-            [egui::pos2(x, r.bottom()), egui::pos2(x + height, r.top())],
-            stroke,
-        );
-        if cross {
-            clipped.line_segment(
-                [egui::pos2(x, r.top()), egui::pos2(x + height, r.bottom())],
-                stroke,
+    let height = bounds.height().max(1.0);
+    let width = bounds.width().max(1.0);
+    let mut x = bounds.left() - height - width;
+    while x < bounds.right() + height {
+        for reverse in [false, true] {
+            if reverse && !cross {
+                continue;
+            }
+            let a = egui::pos2(
+                x,
+                if reverse {
+                    bounds.top()
+                } else {
+                    bounds.bottom()
+                },
             );
+            let b = egui::pos2(
+                x + height,
+                if reverse {
+                    bounds.bottom()
+                } else {
+                    bounds.top()
+                },
+            );
+            if let Some((start, end)) =
+                xgeometry::clip_segment_to_polygon(model_point(a), model_point(b), &polygon_model)
+            {
+                painter.line_segment([egui_point(start), egui_point(end)], stroke);
+            }
         }
         x += spacing;
     }
@@ -1725,6 +2114,24 @@ fn paint_frame(painter: &egui::Painter, points: &[Pos2], name: &str, stroke: Str
         egui::FontId::proportional(13.0),
         stroke.color,
     );
+}
+
+fn paint_shape_fill(
+    painter: &egui::Painter,
+    points: &[Pos2],
+    fill: Option<Color32>,
+    fill_style: &str,
+) {
+    let Some(fill) = fill else { return };
+    if matches!(fill_style, "hachure" | "cross-hatch") {
+        paint_hatch_fill(painter, points, fill, fill_style == "cross-hatch");
+    } else {
+        painter.add(egui::Shape::convex_polygon(
+            points.to_vec(),
+            fill,
+            Stroke::NONE,
+        ));
+    }
 }
 
 fn paint(ui: &egui::Ui, rect: Rect, state: &ExcalidrawViewState, element: &Value, files: &Value) {
@@ -1761,18 +2168,12 @@ fn paint(ui: &egui::Ui, rect: Rect, state: &ExcalidrawViewState, element: &Value
                 .into_iter()
                 .map(|p| screen_element_point(element, p, rect, state))
                 .collect();
-            let fill_style = element["fillStyle"].as_str().unwrap_or("solid");
-            if let Some(fill) = fill {
-                if matches!(fill_style, "hachure" | "cross-hatch") && angle.abs() < f32::EPSILON {
-                    paint_hatch_fill(painter, r, fill, fill_style == "cross-hatch");
-                } else {
-                    painter.add(egui::Shape::convex_polygon(
-                        outline.clone(),
-                        fill,
-                        Stroke::NONE,
-                    ));
-                }
-            }
+            paint_shape_fill(
+                painter,
+                &outline,
+                fill,
+                element["fillStyle"].as_str().unwrap_or("solid"),
+            );
             paint_rough_outline(painter, &outline, stroke, element, state.zoom);
         }
         "diamond" => {
@@ -1786,11 +2187,12 @@ fn paint(ui: &egui::Ui, rect: Rect, state: &ExcalidrawViewState, element: &Value
                 .into_iter()
                 .map(|p| screen_element_point(element, p, rect, state))
                 .collect();
-            painter.add(egui::Shape::convex_polygon(
-                points.clone(),
-                fill.unwrap_or(Color32::TRANSPARENT),
-                Stroke::NONE,
-            ));
+            paint_shape_fill(
+                painter,
+                &points,
+                fill,
+                element["fillStyle"].as_str().unwrap_or("solid"),
+            );
             paint_rough_outline(painter, &points, stroke, element, state.zoom);
         }
         "ellipse" => {
@@ -1809,11 +2211,12 @@ fn paint(ui: &egui::Ui, rect: Rect, state: &ExcalidrawViewState, element: &Value
                     )
                 })
                 .collect();
-            painter.add(egui::Shape::convex_polygon(
-                points.clone(),
-                fill.unwrap_or(Color32::TRANSPARENT),
-                Stroke::NONE,
-            ));
+            paint_shape_fill(
+                painter,
+                &points,
+                fill,
+                element["fillStyle"].as_str().unwrap_or("solid"),
+            );
             paint_rough_outline(painter, &points, stroke, element, state.zoom);
         }
         "image" => {
@@ -2069,6 +2472,33 @@ fn tool_button(ui: &mut egui::Ui, tool: Tool, active: bool, hint: &str, tip: &st
             painter.line_segment([p(14., 6.), p(21., 23.)], stroke);
             painter.line_segment([p(10., 17.), p(18., 17.)], stroke);
         }
+        Tool::Image => {
+            painter.rect_stroke(
+                Rect::from_min_max(p(6., 7.), p(24., 22.)),
+                2,
+                stroke,
+                egui::StrokeKind::Middle,
+            );
+            painter.circle_stroke(p(11., 12.), 1.8 * space::ICON / 20.0, stroke);
+            painter.line_segment([p(7., 21.), p(13., 15.)], stroke);
+            painter.line_segment([p(13., 15.), p(17., 19.)], stroke);
+            painter.line_segment([p(17., 19.), p(23., 12.)], stroke);
+        }
+        Tool::Frame => {
+            painter.rect_stroke(
+                Rect::from_min_max(p(6., 9.), p(24., 23.)),
+                1,
+                stroke,
+                egui::StrokeKind::Middle,
+            );
+            painter.line_segment([p(6., 9.), p(6., 5.)], stroke);
+            painter.line_segment([p(6., 5.), p(20., 5.)], stroke);
+        }
+        Tool::Laser => {
+            painter.circle_filled(p(8., 22.), 2.0 * space::ICON / 20.0, color);
+            painter.line_segment([p(10., 20.), p(23., 7.)], stroke);
+            painter.circle_stroke(p(23., 7.), 2.2 * space::ICON / 20.0, stroke);
+        }
         Tool::Eraser => {
             painter.add(egui::Shape::closed_line(
                 vec![
@@ -2103,10 +2533,254 @@ fn tool_button(ui: &mut egui::Ui, tool: Tool, active: bool, hint: &str, tip: &st
         Tool::Line => "line",
         Tool::Freedraw => "draw",
         Tool::Text => "text",
+        Tool::Image => "image",
         Tool::Eraser => "eraser",
+        Tool::Frame => "frame",
+        Tool::Laser => "laser",
     };
     crate::ui_probe::record(ui.ctx(), format!("drawing-tool:{name}"), rect);
     response.on_hover_text(tip).clicked()
+}
+
+fn choice_button(ui: &mut egui::Ui, label: &str, selected: bool, probe: &str) -> bool {
+    let response = ui.selectable_label(selected, label);
+    crate::ui_probe::record(ui.ctx(), probe, response.rect);
+    response.clicked()
+}
+
+fn color_swatch(ui: &mut egui::Ui, color: Option<Color32>, selected: bool, probe: &str) -> bool {
+    let (r, response) = ui.allocate_exact_size(Vec2::splat(space::CONTROL_SM), Sense::click());
+    theme::control_feedback(ui, &response);
+    if selected {
+        ui.painter().circle_stroke(
+            r.center(),
+            space::ICON / 2.0 + space::XS / 2.0,
+            Stroke::new(space::HAIRLINE, theme::interactive(ui)),
+        );
+    }
+    if let Some(color) = color {
+        ui.painter()
+            .circle_filled(r.center(), space::ICON_SM / 2.0, color);
+    } else {
+        ui.painter()
+            .circle_filled(r.center(), space::ICON_SM / 2.0, ui.visuals().window_fill());
+        ui.painter().line_segment(
+            [
+                r.center() - egui::vec2(space::ICON_SM / 2.0, space::ICON_SM / 2.0),
+                r.center() + egui::vec2(space::ICON_SM / 2.0, space::ICON_SM / 2.0),
+            ],
+            Stroke::new(1.5, Color32::from_rgb(224, 49, 49)),
+        );
+    }
+    crate::ui_probe::record(ui.ctx(), probe, r);
+    response.clicked()
+}
+
+fn rgb01(color: Color32) -> [f32; 3] {
+    [
+        color.r() as f32 / 255.0,
+        color.g() as f32 / 255.0,
+        color.b() as f32 / 255.0,
+    ]
+}
+
+fn color_from_rgb01(rgb: [f32; 3]) -> Color32 {
+    Color32::from_rgb(
+        (rgb[0] * 255.0).round() as u8,
+        (rgb[1] * 255.0).round() as u8,
+        (rgb[2] * 255.0).round() as u8,
+    )
+}
+
+fn delete_selection(
+    elements: &mut Vec<Value>,
+    drawing: &Drawing,
+    state: &mut ExcalidrawViewState,
+) -> bool {
+    if state.selected.is_empty() {
+        return false;
+    }
+    let before = elements.clone();
+    let removal = deletion_ids(elements, &state.selected);
+    elements.retain(|element| !selected(element, &removal));
+    xbinding::drop_bindings_to(elements, &removal);
+    state.selected.clear();
+    state.point_edit = None;
+    state.selected_point = None;
+    if *elements == before {
+        return false;
+    }
+    remember(state, snapshot(&before, drawing));
+    true
+}
+
+fn duplicate_selection(
+    elements: &mut Vec<Value>,
+    drawing: &Drawing,
+    state: &mut ExcalidrawViewState,
+) -> bool {
+    if state.selected.is_empty() {
+        return false;
+    }
+    let before = elements.clone();
+    let copy_ids = duplication_ids(elements, &state.selected);
+    let mut copies: Vec<Value> = elements
+        .iter()
+        .filter(|element| selected(element, &copy_ids))
+        .cloned()
+        .collect();
+    state.selected = remap_copied_elements(&mut copies);
+    for element in &mut copies {
+        element["x"] = json!(number(element, "x") + 12.0);
+        element["y"] = json!(number(element, "y") + 12.0);
+    }
+    if copies.is_empty() {
+        return false;
+    }
+    elements.extend(copies);
+    remember(state, snapshot(&before, drawing));
+    true
+}
+
+fn group_selection(
+    elements: &mut [Value],
+    drawing: &Drawing,
+    state: &mut ExcalidrawViewState,
+) -> bool {
+    if state.selected.len() < 2 {
+        return false;
+    }
+    let before = elements.to_vec();
+    let group = format!("group-{:016x}", fastrand::u64(..));
+    for element in elements.iter_mut().filter(|e| selected(e, &state.selected)) {
+        let mut groups: Vec<String> = element["groupIds"]
+            .as_array()
+            .map(|values| {
+                values
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !groups.iter().any(|id| id == &group) {
+            groups.push(group.clone());
+        }
+        element["groupIds"] = json!(groups);
+    }
+    if *elements == before {
+        return false;
+    }
+    remember(state, snapshot(&before, drawing));
+    true
+}
+
+fn ungroup_selection(
+    elements: &mut [Value],
+    drawing: &Drawing,
+    state: &mut ExcalidrawViewState,
+) -> bool {
+    if state.selected.is_empty() {
+        return false;
+    }
+    let before = elements.to_vec();
+    for element in elements.iter_mut().filter(|e| selected(e, &state.selected)) {
+        if let Some(groups) = element["groupIds"].as_array().cloned()
+            && !groups.is_empty()
+        {
+            element["groupIds"] = json!(groups[..groups.len() - 1].to_vec());
+        }
+    }
+    if *elements == before {
+        return false;
+    }
+    remember(state, snapshot(&before, drawing));
+    true
+}
+
+fn mutate_selection(
+    elements: &mut [Value],
+    drawing: &Drawing,
+    state: &mut ExcalidrawViewState,
+    mutate: impl FnOnce(&mut [Value], &[String]) -> bool,
+) -> bool {
+    let before = elements.to_vec();
+    if !mutate(elements, &state.selected) {
+        return false;
+    }
+    remember(state, snapshot(&before, drawing));
+    true
+}
+
+fn canvas_background(state: &ExcalidrawViewState) -> Color32 {
+    if state.canvas_dark {
+        Color32::from_rgb(18, 18, 18)
+    } else {
+        [
+            Color32::from_rgb(255, 255, 255),
+            Color32::from_rgb(248, 249, 250),
+            Color32::from_rgb(245, 243, 239),
+            Color32::from_rgb(240, 244, 255),
+        ][state.canvas_background.min(3)]
+    }
+}
+
+fn export_stem(path: &Path) -> String {
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("drawing");
+    name.trim_end_matches(".excalidraw.md")
+        .trim_end_matches(".excalidraw")
+        .trim_end_matches(".md")
+        .to_owned()
+}
+
+fn unique_export_path(root: &Path, document: &Document, extension: &str) -> PathBuf {
+    let folder = document.path.parent().unwrap_or_else(|| Path::new(""));
+    let stem = export_stem(&document.path);
+    for index in 0..1000 {
+        let suffix = if index == 0 {
+            String::new()
+        } else {
+            format!("-{index}")
+        };
+        let path = root
+            .join(folder)
+            .join(format!("{stem}{suffix}.{extension}"));
+        if !path.exists() {
+            return path;
+        }
+    }
+    root.join(folder)
+        .join(format!("{stem}-{}.{}", fastrand::u32(..), extension))
+}
+
+fn export_scene(
+    elements: &[Value],
+    drawing: &Drawing,
+    state: &ExcalidrawViewState,
+    document: &Document,
+    root: &Path,
+    png: bool,
+) -> Result<PathBuf, String> {
+    let background = color_hex(canvas_background(state));
+    let path = unique_export_path(root, document, if png { "png" } else { "svg" });
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("Cannot create export folder: {error}"))?;
+    }
+    if png {
+        let bytes = xexport::png(elements, &drawing.data["files"], &background, 2.0)?;
+        std::fs::write(&path, bytes)
+    } else {
+        std::fs::write(
+            &path,
+            xexport::svg(elements, &drawing.data["files"], &background),
+        )
+    }
+    .map_err(|error| format!("Cannot write export: {error}"))?;
+    Ok(path)
 }
 
 fn zoom_around_point(pan: Vec2, old_zoom: f32, new_zoom: f32, anchor: Vec2) -> Vec2 {
@@ -2231,7 +2905,12 @@ fn history_button(ui: &mut egui::Ui, redo: bool) -> bool {
 }
 
 /// Returns true when the document's serialized drawing changed.
-pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawViewState) -> bool {
+pub fn show(
+    ui: &mut egui::Ui,
+    document: &mut Document,
+    root: &Path,
+    state: &mut ExcalidrawViewState,
+) -> bool {
     if state
         .last_text
         .as_deref()
@@ -2281,6 +2960,7 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
         Color32::from_rgb(238, 190, 250),
     ];
     let mut changed = false;
+    sync_style_from_selection(state, &elements, &colors, &fills);
     let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
     crate::ui_probe::record(ui.ctx(), "drawing-canvas", rect);
     if !state.view_initialized {
@@ -2312,6 +2992,22 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
         match insert_pasted_image(&mut elements, &mut drawing, state, &image, paste_center) {
             Ok(()) => changed = true,
             Err(error) => crate::notices::once(ui.ctx(), "drawing-paste-image", error),
+        }
+    }
+    if state.image_picker.active() {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(100));
+    }
+    if let Some(result) = state.image_picker.poll() {
+        match result {
+            Ok(Some(path)) => {
+                match insert_image_file(&mut elements, &mut drawing, state, &path, paste_center) {
+                    Ok(()) => changed = true,
+                    Err(error) => crate::notices::once(ui.ctx(), "drawing-image", error),
+                }
+            }
+            Ok(None) => {}
+            Err(error) => crate::notices::once(ui.ctx(), "drawing-image-picker", error),
         }
     }
     if let Some(text) = pasted_text {
@@ -2358,10 +3054,29 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
                             (Tool::Line, "6", "Line — L or 6"),
                             (Tool::Freedraw, "7", "Draw — P or 7"),
                             (Tool::Text, "8", "Text — T or 8"),
+                            (Tool::Image, "9", "Image — 9"),
                             (Tool::Eraser, "0", "Eraser — E or 0"),
+                            (Tool::Frame, "F", "Frame — F"),
+                            (Tool::Laser, "K", "Laser pointer — K"),
                         ] {
                             if tool_button(ui, tool, state.tool == tool, hint, tip) {
                                 state.tool = tool;
+                                if tool == Tool::Image && !state.image_picker.active() {
+                                    let initial = root.join(
+                                        document.path.parent().unwrap_or_else(|| Path::new("")),
+                                    );
+                                    if let Err(error) = state.image_picker.start(
+                                        rustidian::native_picker::Kind::File,
+                                        Some(&initial),
+                                        "Choose an image",
+                                    ) {
+                                        crate::notices::once(
+                                            ui.ctx(),
+                                            "drawing-image-picker",
+                                            error,
+                                        );
+                                    }
+                                }
                             }
                         }
                     });
@@ -2370,242 +3085,623 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
     let style_before = (
         state.color,
         state.fill,
+        state.custom_stroke,
+        state.custom_fill,
         state.width,
         state.stroke_style,
-        state.curve,
+        state.fill_style,
+        state.roughness,
+        state.edges_round,
+        state.arrow_type,
+        state.start_arrowhead.clone(),
+        state.end_arrowhead.clone(),
+        state.font_family,
+        state.font_size,
+        state.text_align.clone(),
+        state.opacity,
     );
-    egui::Area::new(ui.scope_id().with("drawing-style"))
-        .order(egui::Order::Foreground)
-        .pivot(egui::Align2::CENTER_TOP)
-        .fixed_pos(
-            rect.center_top()
-                + egui::vec2(
-                    0.0,
-                    space::M + space::CONTROL + space::XS * 3.0 + space::XS / 2.0,
-                ),
-        )
-        .show(ui.ctx(), |ui| {
-            egui::Frame::popup(ui.style())
-                .inner_margin(space::margin(space::XS, space::XS))
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.x = space::XS / 2.0;
-                    ui.horizontal_centered(|ui| {
-                        ui.set_min_height(space::CONTROL);
-                        for (i, color) in colors.iter().enumerate() {
-                            let (r, response) = ui.allocate_exact_size(
-                                Vec2::splat(space::CONTROL_SM),
-                                Sense::click(),
-                            );
-                            theme::control_feedback(ui, &response);
-                            if state.color == i {
-                                ui.painter().circle_stroke(
-                                    r.center(),
-                                    space::ICON / 2.0 + space::XS / 2.0,
-                                    Stroke::new(space::HAIRLINE, theme::interactive(ui)),
-                                );
-                            }
-                            ui.painter()
-                                .circle_filled(r.center(), space::ICON_SM / 2.0, *color);
-                            if response.on_hover_text("Stroke color").clicked() {
-                                state.color = i;
-                            }
-                        }
-                        separator(ui);
-                        for i in 0..=colors.len() {
-                            let (r, response) = ui.allocate_exact_size(
-                                Vec2::splat(space::CONTROL_SM),
-                                Sense::click(),
-                            );
-                            theme::control_feedback(ui, &response);
-                            if state.fill == i {
-                                ui.painter().circle_stroke(
-                                    r.center(),
-                                    space::ICON / 2.0 + space::XS / 2.0,
-                                    Stroke::new(space::HAIRLINE, theme::interactive(ui)),
-                                );
-                            }
-                            if i == 0 {
-                                ui.painter().circle_filled(
-                                    r.center(),
-                                    space::ICON_SM / 2.0,
-                                    ui.visuals().window_fill,
-                                );
-                                ui.painter().line_segment(
-                                    [
-                                        r.center()
-                                            - egui::vec2(
-                                                space::ICON_SM / 2.0,
-                                                space::ICON_SM / 2.0,
+    let selected_elements: Vec<&Value> = elements
+        .iter()
+        .filter(|element| selected(element, &state.selected))
+        .collect();
+    let selection_len = selected_elements.len();
+    let linear_context = matches!(state.tool, Tool::Arrow | Tool::Line)
+        || selected_elements
+            .iter()
+            .any(|element| matches!(element["type"].as_str(), Some("line" | "arrow")));
+    let arrow_context = state.tool == Tool::Arrow
+        || selected_elements
+            .iter()
+            .any(|element| element["type"].as_str() == Some("arrow"));
+    let shape_context = matches!(state.tool, Tool::Rect | Tool::Diamond | Tool::Ellipse)
+        || selected_elements
+            .iter()
+            .any(|element| xelements::shape(element));
+    let text_context = state.tool == Tool::Text
+        || selected_elements
+            .iter()
+            .any(|element| element["type"].as_str() == Some("text"));
+    let drawing_tool = matches!(
+        state.tool,
+        Tool::Rect
+            | Tool::Diamond
+            | Tool::Ellipse
+            | Tool::Arrow
+            | Tool::Line
+            | Tool::Freedraw
+            | Tool::Text
+            | Tool::Image
+            | Tool::Frame
+    );
+    if !state.zen_mode && (selection_len > 0 || drawing_tool) {
+        egui::Area::new(ui.scope_id().with("drawing-properties"))
+            .order(egui::Order::Foreground)
+            .pivot(egui::Align2::LEFT_TOP)
+            .fixed_pos(rect.left_top() + egui::vec2(space::M, space::M + space::CONTROL + space::M))
+            .show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style())
+                    .inner_margin(space::margin(space::S, space::S))
+                    .show(ui, |ui| {
+                        ui.set_width(184.0);
+                        egui::ScrollArea::vertical()
+                            .max_height((rect.height() - 120.0).max(240.0))
+                            .show(ui, |ui| {
+                                ui.spacing_mut().item_spacing.y = space::XS;
+                                ui.label(egui::RichText::new("Stroke").strong());
+                                ui.horizontal_wrapped(|ui| {
+                                    for (index, color) in colors.iter().take(5).enumerate() {
+                                        if color_swatch(
+                                            ui,
+                                            Some(*color),
+                                            state.custom_stroke.is_none() && state.color == index,
+                                            &format!("drawing-stroke:{index}"),
+                                        ) {
+                                            state.color = index;
+                                            state.custom_stroke = None;
+                                        }
+                                    }
+                                    let mut rgb = rgb01(active_stroke(state, &colors));
+                                    if ui.color_edit_button_srgb(&mut rgb).changed() {
+                                        state.custom_stroke = Some(color_from_rgb01(rgb));
+                                    }
+                                });
+                                if shape_context {
+                                    ui.add_space(space::XS);
+                                    ui.label(egui::RichText::new("Background").strong());
+                                    ui.horizontal_wrapped(|ui| {
+                                        if color_swatch(
+                                            ui,
+                                            None,
+                                            state.custom_fill.is_none() && state.fill == 0,
+                                            "drawing-fill:0",
+                                        ) {
+                                            state.fill = 0;
+                                            state.custom_fill = None;
+                                        }
+                                        for (index, color) in fills.iter().take(5).enumerate() {
+                                            let fill_index = index + 1;
+                                            if color_swatch(
+                                                ui,
+                                                Some(*color),
+                                                state.custom_fill.is_none()
+                                                    && state.fill == fill_index,
+                                                &format!("drawing-fill:{fill_index}"),
+                                            ) {
+                                                state.fill = fill_index;
+                                                state.custom_fill = None;
+                                            }
+                                        }
+                                        let mut rgb =
+                                            rgb01(active_fill(state, &fills).unwrap_or(fills[0]));
+                                        if ui.color_edit_button_srgb(&mut rgb).changed() {
+                                            state.custom_fill = Some(color_from_rgb01(rgb));
+                                        }
+                                    });
+                                    ui.add_space(space::XS);
+                                    ui.label(egui::RichText::new("Fill").strong());
+                                    ui.horizontal(|ui| {
+                                        for (index, label) in
+                                            ["Hachure", "Cross", "Solid"].iter().enumerate()
+                                        {
+                                            if choice_button(
+                                                ui,
+                                                label,
+                                                state.fill_style == index,
+                                                &format!("drawing-fill-style:{label}"),
+                                            ) {
+                                                state.fill_style = index;
+                                            }
+                                        }
+                                    });
+                                }
+                                ui.add_space(space::XS);
+                                ui.label(egui::RichText::new("Stroke width").strong());
+                                ui.horizontal(|ui| {
+                                    for (label, width) in
+                                        [("Thin", 1.0), ("Bold", 2.0), ("Extra", 4.0)]
+                                    {
+                                        if choice_button(
+                                            ui,
+                                            label,
+                                            (state.width - width).abs() < 0.01,
+                                            &format!("drawing-width:{label}"),
+                                        ) {
+                                            state.width = width;
+                                        }
+                                    }
+                                });
+                                ui.label(egui::RichText::new("Stroke style").strong());
+                                ui.horizontal(|ui| {
+                                    for (index, label) in
+                                        ["Solid", "Dashed", "Dotted"].iter().enumerate()
+                                    {
+                                        if choice_button(
+                                            ui,
+                                            label,
+                                            state.stroke_style == index,
+                                            &format!(
+                                                "drawing-stroke-style:{}",
+                                                label.to_ascii_lowercase()
                                             ),
-                                        r.center()
-                                            + egui::vec2(
-                                                space::ICON_SM / 2.0,
-                                                space::ICON_SM / 2.0,
-                                            ),
-                                    ],
-                                    Stroke::new(1.5, Color32::from_rgb(224, 49, 49)),
-                                );
-                            } else {
-                                ui.painter().circle_filled(
-                                    r.center(),
-                                    space::ICON_SM / 2.0,
-                                    fills[i - 1],
-                                );
-                            }
-                            crate::ui_probe::record(ui.ctx(), format!("drawing-fill:{i}"), r);
-                            if response
-                                .on_hover_text(if i == 0 {
-                                    "Transparent fill"
-                                } else {
-                                    "Fill color"
-                                })
-                                .clicked()
-                            {
-                                state.fill = i;
-                            }
-                        }
-                        separator(ui);
-                        for (i, style) in ["solid", "dashed", "dotted"].iter().enumerate() {
-                            let (r, response) = ui.allocate_exact_size(
-                                Vec2::splat(space::CONTROL_SM),
-                                Sense::click(),
-                            );
-                            theme::control_feedback(ui, &response);
-                            if state.stroke_style == i {
-                                ui.painter().rect_filled(
-                                    r,
-                                    theme::radius::ROW,
-                                    ui.visuals().widgets.active.weak_bg_fill,
-                                );
-                            }
-                            let y = r.center().y;
-                            let stroke = Stroke::new(1.6, ui.visuals().text_color());
-                            match *style {
-                                "dashed" => {
-                                    for x in [-7.0, 0.0, 7.0] {
-                                        ui.painter().line_segment(
-                                            [
-                                                r.center() + egui::vec2(x - 2.0, 0.0),
-                                                egui::pos2(r.center().x + x + 2.0, y),
-                                            ],
-                                            stroke,
-                                        );
+                                        ) {
+                                            state.stroke_style = index;
+                                        }
+                                    }
+                                });
+                                ui.label(egui::RichText::new("Sloppiness").strong());
+                                ui.horizontal(|ui| {
+                                    for (label, value) in
+                                        [("Architect", 0), ("Artist", 1), ("Cartoonist", 2)]
+                                    {
+                                        if choice_button(
+                                            ui,
+                                            label,
+                                            state.roughness == value,
+                                            &format!("drawing-roughness:{value}"),
+                                        ) {
+                                            state.roughness = value;
+                                        }
+                                    }
+                                });
+                                if shape_context || linear_context {
+                                    ui.label(egui::RichText::new("Edges").strong());
+                                    ui.horizontal(|ui| {
+                                        if choice_button(
+                                            ui,
+                                            "Sharp",
+                                            !state.edges_round,
+                                            "drawing-edges:sharp",
+                                        ) {
+                                            state.edges_round = false;
+                                        }
+                                        if choice_button(
+                                            ui,
+                                            "Round",
+                                            state.edges_round,
+                                            "drawing-edges:round",
+                                        ) {
+                                            state.edges_round = true;
+                                        }
+                                    });
+                                }
+                                if linear_context {
+                                    ui.label(egui::RichText::new("Arrow type").strong());
+                                    ui.horizontal(|ui| {
+                                        for (label, kind, probe) in [
+                                            ("Sharp", xelements::ArrowType::Sharp, "sharp"),
+                                            ("Curved", xelements::ArrowType::Curved, "curve"),
+                                            ("Elbow", xelements::ArrowType::Elbow, "elbow"),
+                                        ] {
+                                            if choice_button(
+                                                ui,
+                                                label,
+                                                state.arrow_type == kind,
+                                                &format!("drawing-line-shape:{probe}"),
+                                            ) {
+                                                set_state_arrow_type(state, kind);
+                                            }
+                                        }
+                                    });
+                                }
+                                if arrow_context {
+                                    ui.label(egui::RichText::new("Arrowheads").strong());
+                                    for (start, label) in [(true, "Start"), (false, "End")] {
+                                        ui.horizontal(|ui| {
+                                            ui.label(label);
+                                            let current = if start {
+                                                state.start_arrowhead.clone()
+                                            } else {
+                                                state.end_arrowhead.clone()
+                                            };
+                                            egui::ComboBox::from_id_salt((
+                                                "drawing-arrowhead",
+                                                start,
+                                            ))
+                                            .selected_text(current)
+                                            .show_ui(
+                                                ui,
+                                                |ui| {
+                                                    for kind in xelements::ARROWHEADS {
+                                                        let mut value = if start {
+                                                            state.start_arrowhead.clone()
+                                                        } else {
+                                                            state.end_arrowhead.clone()
+                                                        };
+                                                        if ui
+                                                            .selectable_value(
+                                                                &mut value,
+                                                                kind.to_owned(),
+                                                                kind,
+                                                            )
+                                                            .changed()
+                                                        {
+                                                            if start {
+                                                                state.start_arrowhead = value;
+                                                            } else {
+                                                                state.end_arrowhead = value;
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                            );
+                                        });
                                     }
                                 }
-                                "dotted" => {
-                                    for x in [-6.0, 0.0, 6.0] {
-                                        ui.painter().circle_filled(
-                                            r.center() + egui::vec2(x, 0.0),
-                                            1.5,
-                                            ui.visuals().text_color(),
-                                        );
-                                    }
+                                if text_context {
+                                    ui.label(egui::RichText::new("Text").strong());
+                                    ui.horizontal(|ui| {
+                                        for (label, family) in
+                                            [("Hand", 1), ("Normal", 2), ("Code", 3)]
+                                        {
+                                            if choice_button(
+                                                ui,
+                                                label,
+                                                state.font_family == family,
+                                                &format!("drawing-font:{family}"),
+                                            ) {
+                                                state.font_family = family;
+                                            }
+                                        }
+                                    });
+                                    ui.horizontal(|ui| {
+                                        for (label, size) in
+                                            [("S", 16.0), ("M", 20.0), ("L", 28.0), ("XL", 36.0)]
+                                        {
+                                            if choice_button(
+                                                ui,
+                                                label,
+                                                (state.font_size - size).abs() < 0.01,
+                                                &format!("drawing-font-size:{label}"),
+                                            ) {
+                                                state.font_size = size;
+                                            }
+                                        }
+                                    });
+                                    ui.horizontal(|ui| {
+                                        for (label, align) in [
+                                            ("Left", "left"),
+                                            ("Center", "center"),
+                                            ("Right", "right"),
+                                        ] {
+                                            if choice_button(
+                                                ui,
+                                                label,
+                                                state.text_align == align,
+                                                &format!("drawing-text-align:{align}"),
+                                            ) {
+                                                state.text_align = align.to_owned();
+                                            }
+                                        }
+                                    });
                                 }
-                                _ => {
-                                    ui.painter().line_segment(
-                                        [
-                                            r.center() - egui::vec2(space::ICON / 2.0, 0.0),
-                                            r.center() + egui::vec2(space::ICON / 2.0, 0.0),
-                                        ],
-                                        stroke,
-                                    );
-                                }
-                            }
-                            crate::ui_probe::record(
-                                ui.ctx(),
-                                format!("drawing-stroke-style:{style}"),
-                                r,
-                            );
-                            if response.on_hover_text("Stroke style").clicked() {
-                                state.stroke_style = i;
-                            }
-                        }
-                        separator(ui);
-                        for (width, thickness) in [(1.0, 1.2), (2.0, 2.2), (4.0, 3.4)] {
-                            let (r, response) = ui.allocate_exact_size(
-                                Vec2::splat(space::CONTROL_SM),
-                                Sense::click(),
-                            );
-                            if state.width == width {
-                                ui.painter().rect_filled(
-                                    r,
-                                    theme::radius::ROW,
-                                    ui.visuals().widgets.active.weak_bg_fill,
+                                ui.label(egui::RichText::new("Opacity").strong());
+                                ui.add(
+                                    egui::Slider::new(&mut state.opacity, 0.0..=100.0)
+                                        .suffix("%")
+                                        .show_value(true),
                                 );
-                            }
-                            theme::control_feedback(ui, &response);
-                            ui.painter().line_segment(
-                                [
-                                    r.center() - egui::vec2(space::ICON / 2.0, 0.0),
-                                    r.center() + egui::vec2(space::ICON / 2.0, 0.0),
-                                ],
-                                Stroke::new(thickness, ui.visuals().text_color()),
-                            );
-                            if response.on_hover_text("Stroke width").clicked() {
-                                state.width = width;
-                            }
-                        }
-                        separator(ui);
-                        let response = ui.selectable_label(state.curve, "Curve");
-                        crate::ui_probe::record(
-                            ui.ctx(),
-                            "drawing-line-shape:curve",
-                            response.rect,
-                        );
-                        if response.on_hover_text("Curve lines and arrows").clicked() {
-                            state.curve = !state.curve;
-                        }
+                                if selection_len > 0 {
+                                    ui.separator();
+                                    ui.label(egui::RichText::new("Layers").strong());
+                                    ui.horizontal_wrapped(|ui| {
+                                        for (label, action) in [
+                                            ("Back", "back"),
+                                            ("Backward", "backward"),
+                                            ("Forward", "forward"),
+                                            ("Front", "front"),
+                                        ] {
+                                            if ui.button(label).clicked() {
+                                                let before = snapshot(&elements, &drawing);
+                                                if reorder_selected(
+                                                    &mut elements,
+                                                    &state.selected,
+                                                    action,
+                                                ) {
+                                                    remember(state, before);
+                                                    changed = true;
+                                                }
+                                            }
+                                        }
+                                    });
+                                }
+                                if selection_len > 1 {
+                                    ui.label(egui::RichText::new("Align").strong());
+                                    ui.horizontal_wrapped(|ui| {
+                                        for (label, align) in [
+                                            ("Left", xelements::Align::Left),
+                                            ("Center", xelements::Align::Center),
+                                            ("Right", xelements::Align::Right),
+                                            ("Top", xelements::Align::Top),
+                                            ("Middle", xelements::Align::Middle),
+                                            ("Bottom", xelements::Align::Bottom),
+                                        ] {
+                                            if ui.button(label).clicked() {
+                                                changed |= mutate_selection(
+                                                    &mut elements,
+                                                    &drawing,
+                                                    state,
+                                                    |elements, ids| {
+                                                        xelements::align_elements(
+                                                            elements, ids, align,
+                                                        )
+                                                    },
+                                                );
+                                            }
+                                        }
+                                    });
+                                    if selection_len > 2 {
+                                        ui.horizontal(|ui| {
+                                            if ui.button("Distribute H").clicked() {
+                                                changed |= mutate_selection(
+                                                    &mut elements,
+                                                    &drawing,
+                                                    state,
+                                                    |elements, ids| {
+                                                        xelements::distribute_elements(
+                                                            elements,
+                                                            ids,
+                                                            xelements::Distribute::Horizontally,
+                                                        )
+                                                    },
+                                                );
+                                            }
+                                            if ui.button("Distribute V").clicked() {
+                                                changed |= mutate_selection(
+                                                    &mut elements,
+                                                    &drawing,
+                                                    state,
+                                                    |elements, ids| {
+                                                        xelements::distribute_elements(
+                                                            elements,
+                                                            ids,
+                                                            xelements::Distribute::Vertically,
+                                                        )
+                                                    },
+                                                );
+                                            }
+                                        });
+                                    }
+                                    ui.separator();
+                                    ui.label(egui::RichText::new("Actions").strong());
+                                    ui.horizontal_wrapped(|ui| {
+                                        if ui.button("Duplicate").clicked() {
+                                            changed |=
+                                                duplicate_selection(&mut elements, &drawing, state);
+                                        }
+                                        if ui.button("Delete").clicked() {
+                                            changed |=
+                                                delete_selection(&mut elements, &drawing, state);
+                                        }
+                                        if ui.button("Link").clicked() {
+                                            state.link_edit = state.selected.first().cloned();
+                                            state.link_text.clear();
+                                        }
+                                        let lock_label = if xelements::any_unlocked(
+                                            &elements,
+                                            &state.selected,
+                                        ) {
+                                            "Lock"
+                                        } else {
+                                            "Unlock"
+                                        };
+                                        if ui.button(lock_label).clicked() {
+                                            let lock =
+                                                xelements::any_unlocked(&elements, &state.selected);
+                                            changed |= mutate_selection(
+                                                &mut elements,
+                                                &drawing,
+                                                state,
+                                                |elements, ids| {
+                                                    xelements::set_locked(elements, ids, lock)
+                                                },
+                                            );
+                                        }
+                                        if ui.button("Group").clicked() {
+                                            changed |=
+                                                group_selection(&mut elements, &drawing, state);
+                                        }
+                                        if ui.button("Ungroup").clicked() {
+                                            changed |=
+                                                ungroup_selection(&mut elements, &drawing, state);
+                                        }
+                                        if ui.button("Flip H").clicked() {
+                                            changed |= mutate_selection(
+                                                &mut elements,
+                                                &drawing,
+                                                state,
+                                                |elements, ids| {
+                                                    xelements::flip_elements(elements, ids, true)
+                                                },
+                                            );
+                                        }
+                                        if ui.button("Flip V").clicked() {
+                                            changed |= mutate_selection(
+                                                &mut elements,
+                                                &drawing,
+                                                state,
+                                                |elements, ids| {
+                                                    xelements::flip_elements(elements, ids, false)
+                                                },
+                                            );
+                                        }
+                                    });
+                                }
+                            });
                     });
-                });
-        });
-    if style_before
-        != (
-            state.color,
-            state.fill,
-            state.width,
-            state.stroke_style,
-            state.curve,
-        )
-        && !state.selected.is_empty()
-    {
+            });
+    }
+    let style_after = (
+        state.color,
+        state.fill,
+        state.custom_stroke,
+        state.custom_fill,
+        state.width,
+        state.stroke_style,
+        state.fill_style,
+        state.roughness,
+        state.edges_round,
+        state.arrow_type,
+        state.start_arrowhead.clone(),
+        state.end_arrowhead.clone(),
+        state.font_family,
+        state.font_size,
+        state.text_align.clone(),
+        state.opacity,
+    );
+    if style_before != style_after && !state.selected.is_empty() {
         let before = elements.clone();
-        let fill = (state.fill > 0).then(|| fills[state.fill - 1]);
-        for element in elements.iter_mut().filter(|e| selected(e, &state.selected)) {
-            style_new_element(
-                element,
-                state.width,
-                state.stroke_style,
-                colors[state.color],
-                fill,
-            );
-            if matches!(element["type"].as_str(), Some("line" | "arrow")) {
-                set_linear_curve(element, state.curve);
-            }
+        let stroke = active_stroke(state, &colors);
+        let fill = active_fill(state, &fills);
+        for element in elements
+            .iter_mut()
+            .filter(|element| selected(element, &state.selected))
+        {
+            apply_state_style(element, state, stroke, fill);
         }
+        sync_container_texts(&mut elements);
         remember(state, snapshot(&before, &drawing));
         changed = true;
     }
-    egui::Area::new(ui.scope_id().with("drawing-markdown"))
-        .order(egui::Order::Foreground)
-        .pivot(egui::Align2::RIGHT_TOP)
-        .fixed_pos(rect.right_top() + egui::vec2(-space::M, space::M))
-        .show(ui.ctx(), |ui| {
-            egui::Frame::popup(ui.style())
-                .inner_margin(space::margin(space::XS, 0.0))
-                .show(ui, |ui| {
-                    let button = ui.add_sized(
-                        [space::CONTROL * 3.0, space::CONTROL],
-                        egui::Button::new("Markdown").frame_when_inactive(false),
-                    );
-                    crate::ui_probe::record(ui.ctx(), "drawing-markdown", button.rect);
-                    if button.clicked() {
-                        state.show_markdown = true;
-                    }
+    if !state.zen_mode {
+        let menu_pos = rect.left_top() + egui::vec2(space::M, space::M);
+        egui::Area::new(ui.scope_id().with("drawing-menu-button"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(menu_pos)
+            .show(ui.ctx(), |ui| {
+                let button = ui.add_sized(
+                    [space::CONTROL, space::CONTROL],
+                    egui::Button::new("☰").frame_when_inactive(false),
+                );
+                crate::ui_probe::record(ui.ctx(), "drawing-menu", button.rect);
+                if button.clicked() {
+                    state.menu_open = !state.menu_open;
+                }
+            });
+        if state.menu_open {
+            egui::Area::new(ui.scope_id().with("drawing-menu-popup"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(menu_pos + egui::vec2(0.0, space::CONTROL + space::XS))
+                .show(ui.ctx(), |ui| {
+                    egui::Frame::popup(ui.style())
+                        .inner_margin(space::margin(space::S, space::S))
+                        .show(ui, |ui| {
+                            ui.set_width(210.0);
+                            ui.label(egui::RichText::new("Canvas").strong());
+                            ui.checkbox(&mut state.zen_mode, "Zen mode");
+                            ui.checkbox(&mut state.grid, "Grid");
+                            ui.checkbox(&mut state.snap_objects, "Snap to objects and grid");
+                            ui.horizontal(|ui| {
+                                ui.label("Background");
+                                for (index, color) in [
+                                    Color32::from_rgb(255, 255, 255),
+                                    Color32::from_rgb(248, 249, 250),
+                                    Color32::from_rgb(245, 243, 239),
+                                    Color32::from_rgb(240, 244, 255),
+                                ]
+                                .into_iter()
+                                .enumerate()
+                                {
+                                    if color_swatch(
+                                        ui,
+                                        Some(color),
+                                        !state.canvas_dark && state.canvas_background == index,
+                                        &format!("drawing-canvas-bg:{index}"),
+                                    ) {
+                                        state.canvas_background = index;
+                                        state.canvas_dark = false;
+                                    }
+                                }
+                            });
+                            if ui
+                                .button(if state.canvas_dark {
+                                    "Light canvas"
+                                } else {
+                                    "Dark canvas"
+                                })
+                                .clicked()
+                            {
+                                state.canvas_dark = !state.canvas_dark;
+                            }
+                            ui.separator();
+                            if ui.button("Export PNG").clicked() {
+                                match export_scene(&elements, &drawing, state, document, root, true)
+                                {
+                                    Ok(path) => {
+                                        crate::notices::once(
+                                            ui.ctx(),
+                                            "drawing-export",
+                                            format!("Exported {}", path.display()),
+                                        );
+                                    }
+                                    Err(error) => {
+                                        crate::notices::once(ui.ctx(), "drawing-export", error);
+                                    }
+                                }
+                                state.menu_open = false;
+                            }
+                            if ui.button("Export SVG").clicked() {
+                                match export_scene(
+                                    &elements, &drawing, state, document, root, false,
+                                ) {
+                                    Ok(path) => {
+                                        crate::notices::once(
+                                            ui.ctx(),
+                                            "drawing-export",
+                                            format!("Exported {}", path.display()),
+                                        );
+                                    }
+                                    Err(error) => {
+                                        crate::notices::once(ui.ctx(), "drawing-export", error);
+                                    }
+                                }
+                                state.menu_open = false;
+                            }
+                            ui.separator();
+                            if ui.button("Clear canvas").clicked() {
+                                if !elements.is_empty() {
+                                    remember(state, snapshot(&elements, &drawing));
+                                    elements.clear();
+                                    state.selected.clear();
+                                    state.point_edit = None;
+                                    state.selected_point = None;
+                                    changed = true;
+                                }
+                                state.menu_open = false;
+                            }
+                            let markdown = ui.button("Markdown");
+                            crate::ui_probe::record(ui.ctx(), "drawing-markdown", markdown.rect);
+                            if markdown.clicked() {
+                                state.show_markdown = true;
+                                state.menu_open = false;
+                            }
+                        });
                 });
-        });
+        }
+    }
     let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 0, canvas_background(state));
     let step = 24.0 * state.zoom;
-    if step >= 6.0 {
+    if state.grid && step >= 6.0 {
         let mut x = rect.left() + state.pan.x.rem_euclid(step);
         while x < rect.right() {
             let mut y = rect.top() + state.pan.y.rem_euclid(step);
@@ -2677,8 +3773,11 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
             (Key::P, Tool::Freedraw),
             (Key::Num8, Tool::Text),
             (Key::T, Tool::Text),
+            (Key::Num9, Tool::Image),
             (Key::Num0, Tool::Eraser),
             (Key::E, Tool::Eraser),
+            (Key::F, Tool::Frame),
+            (Key::K, Tool::Laser),
             (Key::Escape, Tool::Select),
         ] {
             if ui.input(|i| i.key_pressed(key) && !i.modifiers.command) {
@@ -2919,6 +4018,11 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
         );
         let pan = state.tool == Tool::Hand
             || ui.input(|i| i.pointer.middle_down() || i.key_down(Key::Space));
+        let linear_point = if !pan && state.tool == Tool::Select {
+            hit_linear_control(&elements, state, start)
+        } else {
+            None
+        };
         let index = elements
             .iter()
             .rposition(|e| visible(e) && hit(e, start, state.zoom));
@@ -3002,13 +4106,15 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
             resize,
             rotate,
             selection_bounds: selection,
+            linear_point,
+            eraser_ids: Vec::new(),
         });
     }
     if let Some(p) = pointer {
         let current = canvas_pos(p, rect, state);
         let style_width = state.width;
         let style_stroke_style = state.stroke_style;
-        let style_stroke = colors[state.color];
+        let style_stroke = active_stroke(state, &colors);
         let style_curve = state.curve;
         if let Some(drag) = state.drag.as_mut() {
             if drag.pan {
@@ -3030,15 +4136,29 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
                         shift_locked,
                     );
                 }
-                if state.tool == Tool::Eraser {
-                    let hit_ids: Vec<String> = elements
+                if state.tool == Tool::Laser {
+                    drag.points.push(current);
+                    state.laser_trail.push((current, Instant::now()));
+                    ui.ctx().request_repaint();
+                } else if state.tool == Tool::Eraser {
+                    for id in elements
                         .iter()
                         .filter(|element| visible(element) && hit(element, current, state.zoom))
                         .filter_map(|element| element["id"].as_str().map(str::to_owned))
-                        .collect();
-                    if !hit_ids.is_empty() {
-                        let removal = deletion_ids(&elements, &hit_ids);
-                        elements.retain(|element| !selected(element, &removal));
+                    {
+                        if !drag.eraser_ids.iter().any(|existing| existing == &id) {
+                            drag.eraser_ids.push(id);
+                        }
+                    }
+                } else if state.tool == Tool::Select
+                    && let Some(control) = drag.linear_point.clone()
+                {
+                    elements = drag.baseline.clone();
+                    if let Some(element) = elements
+                        .iter_mut()
+                        .find(|element| element["id"].as_str() == Some(control.0.as_str()))
+                    {
+                        move_linear_control(element, &control, current);
                     }
                 } else if state.tool == Tool::Select
                     && let Some(rotate) = &drag.rotate
@@ -3108,6 +4228,7 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
                         | Tool::Arrow
                         | Tool::Line
                         | Tool::Freedraw
+                        | Tool::Frame
                 ) {
                     if state.tool == Tool::Freedraw {
                         drag.points.push(current);
@@ -3119,6 +4240,7 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
                         Tool::Ellipse => "ellipse",
                         Tool::Arrow => "arrow",
                         Tool::Line => "line",
+                        Tool::Frame => "frame",
                         _ => "freedraw",
                     };
                     let linear = matches!(state.tool, Tool::Arrow | Tool::Line | Tool::Freedraw);
@@ -3128,11 +4250,16 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
                         egui::pos2(start.x.min(current.x), start.y.min(current.y))
                     };
                     let mut e = new_element(kind, origin, style_stroke, style_width);
-                    let fill = (state.fill > 0).then(|| fills[state.fill - 1]);
-                    style_new_element(&mut e, style_width, style_stroke_style, style_stroke, fill);
-                    if matches!(state.tool, Tool::Arrow | Tool::Line) {
-                        set_linear_curve(&mut e, style_curve);
-                    }
+                    apply_state_style(
+                        &mut e,
+                        state,
+                        style_stroke,
+                        if kind == "frame" {
+                            None
+                        } else {
+                            active_fill(state, &fills)
+                        },
+                    );
                     e["width"] = json!(if linear {
                         current.x - start.x
                     } else {
@@ -3164,27 +4291,81 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
         }
     }
     if response.drag_stopped()
-        && let Some(drag) = state.drag.take()
-        && elements != drag.original
+        && let Some(mut drag) = state.drag.take()
     {
-        if state.tool == Tool::Arrow
-            && let Some(arrow_id) = state.selected.first().cloned()
-        {
-            bind_arrow_endpoints(&mut elements, &arrow_id, state.zoom);
+        if state.tool == Tool::Eraser && !drag.eraser_ids.is_empty() {
+            let removal = deletion_ids(&elements, &drag.eraser_ids);
+            elements.retain(|element| !selected(element, &removal));
+            drop_bindings_to(&mut elements, &removal);
+            drag.eraser_ids.clear();
         }
-        remember(
-            state,
-            Snapshot {
-                elements: drag.original,
-                files: drawing.data["files"].clone(),
-            },
-        );
-        changed = true;
-        if !state.tool_locked && state.tool != Tool::Select {
-            state.tool = Tool::Select;
+        if elements != drag.original {
+            if state.tool == Tool::Arrow
+                && let Some(arrow_id) = state.selected.first().cloned()
+            {
+                bind_arrow_endpoints(&mut elements, &arrow_id, state.zoom);
+            }
+            if let Some((arrow_id, point_index)) = &drag.linear_point
+                && drag
+                    .original
+                    .iter()
+                    .find(|element| element["id"].as_str() == Some(arrow_id.as_str()))
+                    .and_then(|element| element["points"].as_array())
+                    .is_some_and(|points| *point_index == 0 || *point_index + 1 == points.len())
+            {
+                bind_arrow_endpoints(&mut elements, arrow_id, state.zoom);
+            }
+            remember(
+                state,
+                Snapshot {
+                    elements: drag.original,
+                    files: drawing.data["files"].clone(),
+                },
+            );
+            changed = true;
+            if !state.tool_locked && state.tool != Tool::Select {
+                state.tool = Tool::Select;
+            }
         }
     }
-    if (response.clicked() || response.double_clicked())
+    let mut linear_click_consumed = false;
+    if response.clicked()
+        && state.tool == Tool::Select
+        && ui.input(|i| i.modifiers.alt)
+        && let Some(p) = pointer
+    {
+        let at = canvas_pos(p, rect, state);
+        if let Some((id, segment)) = hit_linear_midpoint(&elements, state, at) {
+            let before = elements.clone();
+            if let Some(element) = elements
+                .iter_mut()
+                .find(|element| element["id"].as_str() == Some(id.as_str()))
+                && let Some(index) = insert_linear_midpoint(element, segment)
+            {
+                state.point_edit = Some(id.clone());
+                state.selected_point = Some(index);
+                state.selected = vec![id];
+                remember(state, snapshot(&before, &drawing));
+                changed = true;
+                linear_click_consumed = true;
+            }
+        }
+    }
+    if response.double_clicked()
+        && state.tool == Tool::Select
+        && let Some(p) = pointer
+    {
+        let at = canvas_pos(p, rect, state);
+        if let Some(index) = elements.iter().rposition(|element| {
+            matches!(element["type"].as_str(), Some("line" | "arrow"))
+                && visible(element)
+                && hit(element, at, state.zoom)
+        }) {
+            state.point_edit = elements[index]["id"].as_str().map(str::to_owned);
+        }
+    }
+    if !linear_click_consumed
+        && (response.clicked() || response.double_clicked())
         && let Some(p) = pointer
     {
         let p = canvas_pos(p, rect, state);
@@ -3336,6 +4517,26 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
             paint(ui, rect, state, element, &drawing.data["files"]);
         }
     }
+    state
+        .laser_trail
+        .retain(|(_, when)| when.elapsed().as_secs_f32() < 1.1);
+    if state.laser_trail.len() > 1 {
+        ui.ctx().request_repaint();
+        for segment in state.laser_trail.windows(2) {
+            let age = segment[1].1.elapsed().as_secs_f32();
+            let alpha = ((1.1 - age) / 1.1 * 220.0).clamp(0.0, 220.0) as u8;
+            painter.line_segment(
+                [
+                    screen_pos(segment[0].0, rect, state),
+                    screen_pos(segment[1].0, rect, state),
+                ],
+                Stroke::new(
+                    4.0 * state.zoom,
+                    Color32::from_rgba_unmultiplied(240, 62, 62, alpha),
+                ),
+            );
+        }
+    }
     if let Some(draft) = &state.linear_draft {
         let mut points: Vec<Pos2> = draft
             .points
@@ -3356,6 +4557,47 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
                     Some("arrow"),
                     stroke,
                 );
+            }
+        }
+    }
+    for element in elements.iter().filter(|element| {
+        matches!(element["type"].as_str(), Some("line" | "arrow"))
+            && visible(element)
+            && selected(element, &state.selected)
+    }) {
+        let id = element["id"].as_str().unwrap_or_default();
+        let editing = state.point_edit.as_deref() == Some(id);
+        let points = linear_absolute_points(element);
+        let arrow = element["type"].as_str() == Some("arrow");
+        let arrow_type = xelements::arrow_type(element);
+        let accent = Color32::from_rgb(105, 101, 219);
+        for (index, point) in points.iter().enumerate() {
+            let endpoint = index == 0 || index + 1 == points.len();
+            if !editing && !endpoint {
+                continue;
+            }
+            let screen = screen_pos(*point, rect, state);
+            let chosen = editing && state.selected_point == Some(index);
+            painter.circle_filled(
+                screen,
+                if endpoint { 5.0 } else { 4.0 },
+                if chosen { accent } else { Color32::WHITE },
+            );
+            painter.circle_stroke(
+                screen,
+                if endpoint { 5.0 } else { 4.0 },
+                Stroke::new(1.4, accent),
+            );
+        }
+        if arrow && !editing && arrow_type != xelements::ArrowType::Sharp {
+            for segment in 0..points.len().saturating_sub(1) {
+                let mid = xgeometry::segment_midpoint(
+                    model_point(points[segment]),
+                    model_point(points[segment + 1]),
+                );
+                let screen = screen_pos(egui_point(mid), rect, state);
+                painter.circle_filled(screen, 3.5, Color32::WHITE);
+                painter.circle_stroke(screen, 3.5, Stroke::new(1.2, accent));
             }
         }
     }
@@ -3557,6 +4799,53 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
                     });
             });
         });
+    if !state.zen_mode {
+        let help_pos = rect.right_bottom() + egui::vec2(-space::M, -space::M);
+        egui::Area::new(ui.scope_id().with("drawing-help-button"))
+            .order(egui::Order::Foreground)
+            .pivot(egui::Align2::RIGHT_BOTTOM)
+            .fixed_pos(help_pos)
+            .show(ui.ctx(), |ui| {
+                let button = ui.add_sized(
+                    [space::CONTROL, space::CONTROL],
+                    egui::Button::new("?").frame_when_inactive(false),
+                );
+                crate::ui_probe::record(ui.ctx(), "drawing-help", button.rect);
+                if button.clicked() {
+                    state.help_open = !state.help_open;
+                }
+            });
+        if state.help_open {
+            egui::Area::new(ui.scope_id().with("drawing-help-popup"))
+                .order(egui::Order::Foreground)
+                .pivot(egui::Align2::RIGHT_BOTTOM)
+                .fixed_pos(help_pos - egui::vec2(0.0, space::CONTROL + space::XS))
+                .show(ui.ctx(), |ui| {
+                    egui::Frame::popup(ui.style())
+                        .inner_margin(space::margin(space::M, space::M))
+                        .show(ui, |ui| {
+                            ui.set_width(330.0);
+                            ui.label(egui::RichText::new("Shortcuts").strong());
+                            ui.add_space(space::XS);
+                            for line in [
+                                "V/1 select · H hand · R rectangle · D diamond · O ellipse",
+                                "A arrow · L line · P draw · T text · I or 9 image · E/0 eraser",
+                                "F frame · K laser · Ctrl+Z/Ctrl+Y undo/redo",
+                                "Ctrl+A select all · Ctrl+D duplicate · Ctrl+G/Ctrl+Shift+G group",
+                                "Alt+click a curved/elbow midpoint inserts a point",
+                                "Double-click a line or arrow to edit every point",
+                                "Ctrl+Alt+C/V copy and paste styles · Shift constrains movement",
+                                "Ctrl+wheel zoom · Shift+1 zoom to fit · Ctrl+0 reset zoom",
+                            ] {
+                                ui.label(line);
+                            }
+                            if ui.button("Close").clicked() {
+                                state.help_open = false;
+                            }
+                        });
+                });
+        }
+    }
     let saved = changed && save(document, &mut drawing, &elements);
     if saved {
         state.last_text = Some(document.text.clone());
@@ -3765,9 +5054,15 @@ mod tests {
     #[test]
     fn hand_drawn_paths_are_deterministic_wavy_and_preserve_endpoints() {
         let line = [egui::pos2(0.0, 0.0), egui::pos2(200.0, 0.0)];
-        let first = rough_open_path(&line, 42, 0, 1.0);
-        assert_eq!(first, rough_open_path(&line, 42, 0, 1.0));
-        assert_ne!(first, rough_open_path(&line, 42, 1, 1.0));
+        let first = rough_open_path(&line, 42, 0, 1.0, &json!({"roughness":1}));
+        assert_eq!(
+            first,
+            rough_open_path(&line, 42, 0, 1.0, &json!({"roughness":1}))
+        );
+        assert_ne!(
+            first,
+            rough_open_path(&line, 42, 1, 1.0, &json!({"roughness":1}))
+        );
         assert_eq!(first.first(), line.first());
         assert_eq!(first.last(), line.last());
         assert!(first.len() > 2);
@@ -3779,7 +5074,7 @@ mod tests {
             egui::pos2(100.0, 100.0),
             egui::pos2(0.0, 100.0),
         ];
-        let closed = rough_closed_path(&square, 42, 0, 1.0);
+        let closed = rough_closed_path(&square, 42, 0, 1.0, &json!({"roughness":1}));
         assert_eq!(closed.first(), closed.last());
         assert!(closed.len() > square.len());
     }

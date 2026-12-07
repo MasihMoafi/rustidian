@@ -4318,7 +4318,12 @@ impl NotesApp {
                 .entry((tab.id(), tab.document.path.clone()))
                 .or_default();
             if !state.show_markdown {
-                if crate::excalidraw_ui::show(ui, &mut tab.document, state) {
+                let drawing_root = self
+                    .vault
+                    .as_ref()
+                    .map(|vault| vault.root.clone())
+                    .unwrap_or_else(|| PathBuf::from("."));
+                if crate::excalidraw_ui::show(ui, &mut tab.document, &drawing_root, state) {
                     tab.edited();
                 }
                 return;
