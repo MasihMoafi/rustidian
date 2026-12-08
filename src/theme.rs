@@ -519,11 +519,20 @@ pub fn set_fonts(ctx: &egui::Context, chosen: &fonts::Fonts) -> Vec<String> {
             .families
             .insert(FontFamily::Name(name.into()), vec![name.into()]);
     }
+    fonts.font_data.insert(
+        "excalidraw-hand".into(),
+        egui::FontData::from_static(include_bytes!("../assets/fonts/Virgil-Regular.ttf")).into(),
+    );
+    fonts.families.insert(
+        FontFamily::Name("excalidraw-hand".into()),
+        vec!["excalidraw-hand".into()],
+    );
     for (name, fallback) in [
         ("inter", "arabic"),
         ("italic", "arabic"),
         ("semibold", "arabic-bold"),
         ("bold", "arabic-bold"),
+        ("excalidraw-hand", "arabic"),
     ] {
         fonts
             .families
@@ -1245,7 +1254,7 @@ pub fn icon_toggle(ui: &mut egui::Ui, icon: Icon, tooltip: &str, selected: bool)
     })
 }
 
-fn toolbar_button(
+pub(crate) fn toolbar_button(
     ui: &mut egui::Ui,
     tooltip: &str,
     selected: bool,

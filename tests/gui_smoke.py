@@ -5,6 +5,7 @@ from datetime import datetime
 import fcntl
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -12930,6 +12931,9 @@ int rename(const char *source, const char *destination) {
                         time.sleep(.1)
                     raise AssertionError(message)
 
+                def drawing_metric(name):
+                    return control_bounds("drawing-" + name)[0]
+
                 def wait_elements(path, count):
                     def ready():
                         data = payload(path)
@@ -13041,6 +13045,11 @@ int rename(const char *source, const char *destination) {
                 rectangle_id = rectangle["id"]
                 rectangle_x = rectangle["x"]
                 rectangle_y = rectangle["y"]
+                view_x = 420 - rectangle_x
+                view_y = 260 - rectangle_y
+
+                def document_point(x, y):
+                    return canvas_point(x + view_x, y + view_y)
 
                 def assert_copy_drag():
                     data = wait_elements(path, 2)
@@ -13048,27 +13057,42 @@ int rename(const char *source, const char *destination) {
                     assert len(rectangles) == 2, rectangles
                     original = next(e for e in rectangles if e.get("id") == rectangle_id)
                     copied = next(e for e in rectangles if e.get("id") != rectangle_id)
-                    assert abs(original["x"] - rectangle_x) < .01 and abs(original["y"] - rectangle_y) < .01, original
-                    assert abs(copied["x"] - rectangle_x - 80) < 4 and abs(copied["y"] - rectangle_y - 60) < 4, copied
+                    assert abs(original["x"] - rectangle_x - 80) < 4 and abs(original["y"] - rectangle_y - 60) < 4, original
+                    assert abs(copied["x"] - rectangle_x) < .01 and abs(copied["y"] - rectangle_y) < .01, copied
+                    assert data["elements"].index(copied) < data["elements"].index(original), data["elements"]
                     return data
 
+                modified_drag(canvas_point(520, 332), canvas_point(600, 392), ("alt",))
+                assert_copy_drag()
+                click_control("drawing-undo")
+                data = wait_elements(path, 1)
+                assert data["elements"][0]["id"] == rectangle_id
+                modified_drag(canvas_point(520, 332), canvas_point(600, 392), ("alt",), press_step=4, release_step=7)
+                assert_copy_drag()
+                click_control("drawing-undo")
+                data = wait_elements(path, 1)
+                assert data["elements"][0]["id"] == rectangle_id
                 modified_drag(canvas_point(520, 332), canvas_point(600, 392), ("ctrl", "alt"))
                 assert_copy_drag()
                 click_control("drawing-undo")
                 data = wait_elements(path, 1)
                 assert data["elements"][0]["id"] == rectangle_id
-                modified_drag(canvas_point(520, 332), canvas_point(600, 392), ("ctrl", "alt"), press_step=4, release_step=7)
-                assert_copy_drag()
-                click_control("drawing-undo")
-                data = wait_elements(path, 1)
-                assert data["elements"][0]["id"] == rectangle_id
-                results.append("Ctrl+Alt-drag copied a drawing item whether the modifiers were held before or pressed during the drag, remained copied after they were released before drop, and Undo removed only the copy")
+                results.append("Alt-drag left a copy in place and moved the original, including when pressed mid-drag and released before drop; Ctrl+Alt remained compatible and Undo restored the original")
 
                 def assert_rectangle_at(x_offset, y_offset):
                     return wait_for(
                         lambda: (lambda d: d if abs(d["elements"][0]["x"] - rectangle_x - x_offset) < 4 and abs(d["elements"][0]["y"] - rectangle_y - y_offset) < 4 else None)(payload(path)),
                         ("rectangle did not reach the Shift-constrained position", x_offset, y_offset, payload(path).get("elements", [])),
                     )
+
+                modified_drag(canvas_point(520, 332), canvas_point(600, 392), ())
+                data = assert_rectangle_at(80, 60)
+                assert len(data["elements"]) == 1 and data["elements"][0]["id"] == rectangle_id
+                click_control("drawing-undo")
+                wait_for(
+                    lambda: (lambda d: d if abs(d["elements"][0]["x"] - rectangle_x) < .01 and abs(d["elements"][0]["y"] - rectangle_y) < .01 else None)(payload(path)),
+                    "drawing Undo did not restore the normally moved rectangle",
+                )
 
                 modified_drag(canvas_point(520, 332), canvas_point(600, 392), ("Shift_L",), press_step=-1)
                 assert_rectangle_at(80, 0)
@@ -13119,7 +13143,11 @@ int rename(const char *source, const char *destination) {
                     for modifier in modifiers:
                         xdo("keydown", modifier)
                     try:
-                        xdo("key", "--delay", "40", key_name)
+                        xdo("keydown", key_name)
+                        try:
+                            time.sleep(.08)
+                        finally:
+                            xdo("keyup", key_name)
                     finally:
                         for modifier in reversed(modifiers):
                             xdo("keyup", modifier)
@@ -13158,19 +13186,22 @@ int rename(const char *source, const char *destination) {
                 center_x = rectangle["x"] + rectangle["width"] / 2
                 center_y = rectangle["y"] + rectangle["height"] / 2
                 angle = rectangle.get("angle", 0)
-                import math
                 hit_x = center_x - rectangle["width"] * .32 * math.cos(angle) + rectangle["height"] * .25 * math.sin(angle)
                 hit_y = center_y - rectangle["width"] * .32 * math.sin(angle) - rectangle["height"] * .25 * math.cos(angle)
                 original_group = rectangle["groupIds"][-1]
-                modified_drag(canvas_point(hit_x, hit_y), canvas_point(hit_x + 70, hit_y + 50), ("ctrl", "alt"))
+                modified_drag(document_point(hit_x, hit_y), document_point(hit_x + 70, hit_y + 50), ("alt",))
                 data = wait_elements(path, 8)
                 assert sum(e.get("type") == "rectangle" for e in data["elements"]) == 2
                 assert sum(e.get("type") == "image" for e in data["elements"]) == 4
+                moved_rectangle = next(e for e in data["elements"] if e.get("id") == rectangle_id)
+                copied_rectangle = next(e for e in data["elements"] if e.get("type") == "rectangle" and e.get("id") != rectangle_id)
+                assert abs(moved_rectangle["x"] - rectangle["x"] - 70) < 4 and abs(moved_rectangle["y"] - rectangle["y"] - 50) < 4
+                assert abs(copied_rectangle["x"] - rectangle["x"]) < .01 and abs(copied_rectangle["y"] - rectangle["y"]) < .01
                 copied_group_members = [e for e in data["elements"] if e.get("groupIds") and e["groupIds"][-1] != original_group]
                 assert len(copied_group_members) == 4 and len({e["groupIds"][-1] for e in copied_group_members}) == 1, copied_group_members
                 click_control("drawing-undo")
                 data = wait_elements(path, 4)
-                results.append("Ctrl+Alt-drag copied a grouped multi-element selection with one remapped Excalidraw group id")
+                results.append("Alt-drag copied a grouped selection in place, moved the original, and remapped the copied group id")
 
                 drawing_chord(("ctrl",), "a")
                 drawing_chord(("ctrl", "shift"), "g")
@@ -13197,21 +13228,21 @@ int rename(const char *source, const char *destination) {
                 angle = rectangle.get("angle", 0)
                 hit_x = center_x - rectangle["width"] * .32 * math.cos(angle) + rectangle["height"] * .25 * math.sin(angle)
                 hit_y = center_y - rectangle["width"] * .32 * math.sin(angle) - rectangle["height"] * .25 * math.cos(angle)
-                modified_drag(canvas_point(hit_x, hit_y), canvas_point(hit_x + 70, hit_y + 50), ("ctrl", "alt"))
+                modified_drag(document_point(hit_x, hit_y), document_point(hit_x + 70, hit_y + 50), ("alt",))
                 data = wait_elements(path, 7)
                 copied_rectangle = next(e for e in data["elements"] if e.get("type") == "rectangle" and e.get("id") != rectangle_id)
                 original_rectangle = next(e for e in data["elements"] if e.get("id") == rectangle_id)
                 copied_text = next(e for e in data["elements"] if e.get("containerId") == copied_rectangle["id"])
                 assert copied_text["id"] != bound_text["id"] and copied_text["originalText"] == bound_text["originalText"]
-                assert abs((original_rectangle["x"] + original_rectangle["width"] / 2) - center_x) < .01
-                assert abs((original_rectangle["y"] + original_rectangle["height"] / 2) - center_y) < .01
+                assert abs((original_rectangle["x"] + original_rectangle["width"] / 2) - center_x - 70) < 4
+                assert abs((original_rectangle["y"] + original_rectangle["height"] / 2) - center_y - 50) < 4
                 copied_center_x = copied_rectangle["x"] + copied_rectangle["width"] / 2
                 copied_center_y = copied_rectangle["y"] + copied_rectangle["height"] / 2
-                assert abs(copied_center_x - center_x - 70) < 4 and abs(copied_center_y - center_y - 50) < 4, copied_rectangle
+                assert abs(copied_center_x - center_x) < .01 and abs(copied_center_y - center_y) < .01, copied_rectangle
                 assert [item.get("id") for item in copied_rectangle.get("boundElements") or []] == [copied_text["id"]]
                 click_control("drawing-undo")
                 data = wait_elements(path, 5)
-                results.append("Ctrl+Alt-drag copied a container with its bound text as one item and repaired the copied bindings")
+                results.append("Alt-drag copied a container and bound text in place, moved the original, and repaired the copied bindings")
 
                 click_control("drawing-tool:arrow")
                 click_point(*canvas_point(520, 332))
@@ -13222,15 +13253,15 @@ int rename(const char *source, const char *destination) {
                 assert arrow["type"] == "arrow" and len(arrow.get("points") or []) == 3, arrow
                 assert arrow.get("startBinding", {}).get("elementId") == rectangle_id, arrow
                 assert arrow.get("roundness", {}).get("type") == 2, arrow
-                click_control("drawing-line-shape:curve")
+                click_control("drawing-line-shape:sharp")
                 data = wait_for(
                     lambda: (lambda d: d if d["elements"][-1].get("roundness") is None else None)(payload(path)),
-                    "the Curve control did not make the selected arrow sharp",
+                    "the Sharp control did not make the selected arrow sharp",
                 )
                 click_control("drawing-line-shape:curve")
                 data = wait_for(
                     lambda: (lambda d: d if (d["elements"][-1].get("roundness") or {}).get("type") == 2 else None)(payload(path)),
-                    "the Curve control did not restore the selected arrow's Excalidraw roundness",
+                    "the Round control did not restore the selected arrow's Excalidraw roundness",
                 )
                 arrow = data["elements"][-1]
                 assert any(item.get("id") == arrow["id"] and item.get("type") == "arrow" for item in data["elements"][0].get("boundElements") or [])
@@ -13263,6 +13294,704 @@ int rename(const char *source, const char *destination) {
                 capture("native-drawing-sample.png")
                 assert sample.read_bytes() == sample_bytes
                 results.append("A real restart reopened the edited drawing exactly; the bundled Swarm-inspired board rendered with fills, arrows, text and an embedded image")
+
+                open_note(path.stem)
+                title_contains(path.stem)
+                drawing_chord(("ctrl",), "a")
+                click_control("drawing-fill:4")
+                click_control("drawing-stroke-style:dashed")
+                wait_for(
+                    lambda: (lambda d: d if d["elements"][0].get("backgroundColor", "transparent") != "transparent" and d["elements"][0].get("strokeStyle") == "dashed" else None)(payload(path)),
+                    "the drawing could not be put into a non-default style state before clearing",
+                )
+                before_clear = payload(path)
+                key("ctrl+Delete")
+                control_bounds("drawing-clear-dialog")
+                control_bounds("drawing-clear-cancel")
+                control_bounds("drawing-clear-confirm")
+                assert payload(path) == before_clear, "Ctrl+Delete cleared the canvas before its confirmation dialog was answered"
+                capture("native-drawing-clear-confirm.png")
+                click_control("drawing-clear-cancel")
+                wait_for(
+                    lambda: control_bounds("drawing-clear-dialog", required=False) is None,
+                    "the clear-canvas Cancel button did not close its confirmation dialog",
+                )
+                assert payload(path) == before_clear, "the clear-canvas Cancel button changed the drawing"
+
+                key("ctrl+BackSpace")
+                control_bounds("drawing-clear-dialog")
+                key("Escape")
+                wait_for(
+                    lambda: control_bounds("drawing-clear-dialog", required=False) is None,
+                    "Escape did not close the clear-canvas confirmation dialog",
+                )
+                assert payload(path) == before_clear, "Escape after Ctrl+Backspace changed the drawing"
+
+                key("alt+r")
+                click_control("drawing-menu")
+                control_bounds("drawing-markdown")
+                assert not control_bounds("drawing-clear-canvas", required=False), "view mode still offered the clear-canvas menu action"
+                click_control("drawing-menu")
+                wait_for(
+                    lambda: control_bounds("drawing-markdown", required=False) is None,
+                    "the drawing menu did not close before leaving view mode",
+                )
+                key("alt+r")
+
+                click_control("drawing-menu")
+                click_control("drawing-clear-canvas")
+                control_bounds("drawing-clear-dialog")
+                control_bounds("drawing-clear-confirm-focused")
+                key("Return")
+                data = wait_for(
+                    lambda: (lambda d: d if d.get("elements") and all(e.get("isDeleted") is True for e in d["elements"]) and d.get("files") == {} else None)(payload(path)),
+                    "confirming the clear-canvas dialog did not soft-delete every drawing element and clear embedded files",
+                )
+                capture("native-drawing-cleared.png")
+                key("ctrl+z")
+                data = wait_for(
+                    lambda: (lambda d: d if any(e.get("isDeleted") is not True for e in d.get("elements", [])) and d.get("files") else None)(payload(path)),
+                    "Undo did not restore the cleared drawing elements and embedded files",
+                )
+                assert len(data["elements"]) == len(before_clear["elements"])
+                click_control("drawing-tool:rectangle")
+                left, top, right, bottom = control_bounds("drawing-canvas")
+                start = (round(left + (right-left) * .72), round(top + (bottom-top) * .70))
+                end = (round(left + (right-left) * .82), round(top + (bottom-top) * .80))
+                drag(start, end)
+                data = wait_for(
+                    lambda: (lambda d: d if len(d.get("elements", [])) == len(before_clear["elements"]) + 1 and d["elements"][-1].get("type") == "rectangle" else None)(payload(path)),
+                    "a rectangle could not be created after the clear-canvas Undo",
+                )
+                reset_rectangle = data["elements"][-1]
+                assert reset_rectangle.get("strokeColor") == "#1e1e1e", reset_rectangle
+                assert reset_rectangle.get("backgroundColor") == "transparent", reset_rectangle
+                assert reset_rectangle.get("fillStyle") == "solid", reset_rectangle
+                assert reset_rectangle.get("strokeWidth") == 2, reset_rectangle
+                assert reset_rectangle.get("strokeStyle") == "solid", reset_rectangle
+                assert reset_rectangle.get("roughness") == 1, reset_rectangle
+                assert reset_rectangle.get("opacity") == 100, reset_rectangle
+                assert reset_rectangle.get("roundness", {}).get("type") == 3, reset_rectangle
+
+                def drawing_camera():
+                    return [drawing_metric("pan-x"), drawing_metric("pan-y"), drawing_metric("zoom")]
+
+                def center_scene(camera):
+                    left, top, right, bottom = control_bounds("drawing-canvas")
+                    center_x = (right - left) / 2.0
+                    center_y = (bottom - top) / 2.0
+                    pan_x, pan_y, zoom = camera
+                    return ((center_x - pan_x) / zoom, (center_y - pan_y) / zoom)
+
+                def ctrl_wheel_zoom():
+                    before_zoom = drawing_metric("zoom")
+                    left, top, right, bottom = control_bounds("drawing-canvas")
+                    x = round(left + (right-left) * .68)
+                    y = round(top + (bottom-top) * .42)
+                    xdo("mousemove", "--sync", str(x), str(y))
+                    xdo("keydown", "ctrl")
+                    try:
+                        xdo("click", "4")
+                    finally:
+                        xdo("keyup", "ctrl")
+                    wait_for(
+                        lambda: drawing_metric("zoom") if abs(drawing_metric("zoom") - before_zoom) > .001 else None,
+                        "Ctrl+wheel did not change the drawing zoom",
+                    )
+
+                def assert_reset_zoom(trigger, label):
+                    ctrl_wheel_zoom()
+                    before = drawing_camera()
+                    before_center = center_scene(before)
+                    assert before[2] > 1.001, (label, before)
+                    trigger()
+                    wait_for(
+                        lambda: abs(drawing_metric("zoom") - 1.0) < .001,
+                        label + " did not reset the drawing zoom to 100%",
+                    )
+                    after = drawing_camera()
+                    after_center = center_scene(after)
+                    distance = sum((after_center[axis] - before_center[axis]) ** 2 for axis in (0, 1)) ** .5
+                    assert distance < .5, (label, before, after, before_center, after_center)
+
+                assert_reset_zoom(lambda: key("ctrl+0"), "Ctrl+0")
+                assert_reset_zoom(lambda: key("shift+0"), "Shift+0")
+                assert_reset_zoom(lambda: click_control("drawing-zoom-reset"), "the zoom percentage button")
+
+                def expect_zoom(expected, label):
+                    wait_for(
+                        lambda: abs(drawing_metric("zoom") - expected) < .01,
+                        (label, expected, drawing_metric("zoom")),
+                    )
+
+                click_control("drawing-zoom-in")
+                expect_zoom(1.1, "the zoom-in button did not use Excalidraw's additive 10% step")
+                click_control("drawing-zoom-in")
+                expect_zoom(1.2, "the second zoom-in click did not reach 120%")
+                key("ctrl+equal")
+                expect_zoom(1.3, "Ctrl+= did not use Excalidraw's additive 10% zoom step")
+                key("ctrl+minus")
+                expect_zoom(1.2, "Ctrl+- did not subtract Excalidraw's 10% zoom step")
+                key("shift+equal")
+                expect_zoom(1.3, "Shift+= did not use Excalidraw's additive 10% zoom step")
+                key("shift+minus")
+                expect_zoom(1.2, "Shift+- did not subtract Excalidraw's 10% zoom step")
+                click_control("drawing-zoom-out")
+                expect_zoom(1.1, "the zoom-out button did not subtract Excalidraw's 10% step")
+                click_control("drawing-zoom-out")
+                expect_zoom(1.0, "the second zoom-out click did not return to 100%")
+
+                before_fit_count = len(payload(path)["elements"])
+                click_control("drawing-tool:rectangle")
+                left, top, right, bottom = control_bounds("drawing-canvas")
+                fit_start = (round(left + (right-left) * .55), round(top + (bottom-top) * .48))
+                fit_end = (fit_start[0] + 97, fit_start[1] + 17)
+                drag(fit_start, fit_end)
+                data = wait_for(
+                    lambda: (lambda d: d if len(d.get("elements", [])) == before_fit_count + 1 else None)(payload(path)),
+                    "the controlled rectangle for zoom-fit verification was not created",
+                )
+                fit_rectangle = data["elements"][-1]
+                click_control("drawing-tool:select")
+                click_point((fit_start[0] + fit_end[0]) / 2, (fit_start[1] + fit_end[1]) / 2)
+                wait_for(
+                    lambda: drawing_metric("selection-count") == 1,
+                    "the controlled rectangle was not the only selected element before Shift+3",
+                )
+                canvas_width = right - left
+                canvas_height = bottom - top
+                raw_fit_zoom = min(
+                    (canvas_width - 80.0) / max(fit_rectangle["width"], 1.0),
+                    (canvas_height - 80.0) / max(fit_rectangle["height"], 1.0),
+                )
+                fit_steps = raw_fit_zoom * 10.0
+                whole_steps = math.floor(fit_steps)
+                assert .05 < fit_steps - whole_steps < .95, (raw_fit_zoom, fit_rectangle, canvas_width, canvas_height)
+                expected_fit_zoom = min(max(whole_steps / 10.0, .1), 30.0)
+                drawing_chord(("shift",), "3")
+                expect_zoom(expected_fit_zoom, "Shift+3 did not floor selection zoom-to-fit to Excalidraw's 10% steps")
+
+                key("alt+r")
+                drawing_chord(("shift",), "1")
+                wait_for(
+                    lambda: drawing_metric("zoom") <= 1.0,
+                    "Shift+1 did not remain available as zoom-to-fit in view mode",
+                )
+                fit_all_zoom = drawing_metric("zoom")
+                click_control("drawing-zoom-out")
+                wait_for(
+                    lambda: abs(drawing_metric("zoom") - fit_all_zoom) > .05,
+                    "the zoom-out button did not change zoom in view mode",
+                )
+                view_mode_zoom = drawing_metric("zoom")
+                drawing_chord(("shift",), "2")
+                pause()
+                assert abs(drawing_metric("zoom") - view_mode_zoom) < .01, (
+                    "Shift+2 changed zoom in view mode", view_mode_zoom, drawing_metric("zoom"),
+                )
+                key("ctrl+0")
+                expect_zoom(1.0, "Ctrl+0 did not reset zoom in view mode")
+                drawing_chord(("shift",), "3")
+                pause()
+                expect_zoom(1.0, "Shift+3 changed selection zoom in view mode")
+                key("alt+r")
+
+                def expect_snap_modes(grid, objects, label):
+                    wait_for(
+                        lambda: drawing_metric("grid-enabled") == grid and drawing_metric("snap-objects-enabled") == objects,
+                        (label, grid, objects, drawing_metric("grid-enabled"), drawing_metric("snap-objects-enabled")),
+                    )
+
+                key("alt+s")
+                expect_snap_modes(0.0, 1.0, "Alt+S did not enable object snapping")
+                key("ctrl+apostrophe")
+                expect_snap_modes(1.0, 0.0, "Ctrl+' did not enable grid mode and disable object snapping")
+                key("ctrl+apostrophe")
+                expect_snap_modes(0.0, 0.0, "the second Ctrl+' did not disable grid mode")
+                click_control("drawing-menu")
+                click_control("drawing-menu-grid")
+                expect_snap_modes(1.0, 0.0, "the Grid menu control did not enable grid mode")
+                click_control("drawing-menu-snap-objects")
+                expect_snap_modes(0.0, 1.0, "the Snap to objects menu control did not disable grid mode")
+                click_control("drawing-menu-snap-objects")
+                expect_snap_modes(0.0, 0.0, "the second Snap to objects menu click did not disable object snapping")
+                click_control("drawing-menu")
+                key("alt+r")
+                key("alt+s")
+                expect_snap_modes(0.0, 0.0, "Alt+S changed object snapping in view mode")
+                key("ctrl+apostrophe")
+                expect_snap_modes(1.0, 0.0, "Ctrl+' did not remain available as grid mode in view mode")
+                click_control("drawing-menu")
+                click_control("drawing-menu-snap-objects")
+                expect_snap_modes(1.0, 0.0, "the Snap to objects menu control changed state in view mode")
+                click_control("drawing-menu")
+                key("ctrl+apostrophe")
+                expect_snap_modes(0.0, 0.0, "the second Ctrl+' did not disable grid mode in view mode")
+                key("alt+r")
+
+                def fit_target():
+                    return next(e for e in payload(path)["elements"] if e.get("id") == fit_rectangle["id"])
+
+                wait_for(
+                    lambda: drawing_metric("selection-count") == 1,
+                    "the controlled rectangle was not selected before lock verification",
+                )
+                key("ctrl+shift+l")
+                wait_for(
+                    lambda: fit_target().get("locked") is True,
+                    "Ctrl+Shift+L did not lock the selected element in normal mode",
+                )
+                key("ctrl+shift+l")
+                wait_for(
+                    lambda: fit_target().get("locked") is not True,
+                    "the second Ctrl+Shift+L did not unlock the selected element in normal mode",
+                )
+                key("alt+r")
+                key("ctrl+shift+l")
+                time.sleep(.7)
+                assert fit_target().get("locked") is not True, "Ctrl+Shift+L locked the selected element in view mode"
+                key("alt+r")
+
+                drawing_chord(("ctrl",), "a")
+                visible_count = len([
+                    e for e in payload(path)["elements"]
+                    if not e.get("isDeleted")
+                    and not (e.get("type") == "text" and e.get("containerId"))
+                    and not e.get("locked")
+                ])
+                wait_for(
+                    lambda: drawing_metric("selection-count") == visible_count,
+                    "all bulk-selectable drawing elements were not selected before flip verification",
+                )
+                before_flip = payload(path)
+                drawing_chord(("shift",), "h")
+                wait_for(
+                    lambda: payload(path) != before_flip,
+                    "Shift+H did not flip the selected drawing elements in normal mode",
+                )
+                key("ctrl+z")
+                wait_for(
+                    lambda: payload(path) == before_flip,
+                    "Undo did not restore the drawing after the normal-mode flip",
+                )
+                key("alt+r")
+                before_view_flip = payload(path)
+                drawing_chord(("shift",), "h")
+                drawing_chord(("shift",), "v")
+                time.sleep(.7)
+                assert payload(path) == before_view_flip, "Shift+H or Shift+V changed the drawing in view mode"
+                key("alt+r")
+
+                drawing_chord(("ctrl",), "a")
+                wait_for(
+                    lambda: drawing_metric("selection-count") == visible_count,
+                    "all bulk-selectable drawing elements were not selected before style-copy verification",
+                )
+                before_styles = payload(path)
+                drawing_chord(("ctrl", "alt"), "c")
+                drawing_chord(("ctrl", "alt"), "v")
+                wait_for(
+                    lambda: payload(path) != before_styles,
+                    "Ctrl+Alt+C/V did not copy and paste element styles in normal mode",
+                )
+                key("ctrl+z")
+                wait_for(
+                    lambda: payload(path) == before_styles,
+                    "Undo did not restore the drawing after pasting styles",
+                )
+                key("alt+r")
+                before_view_styles = payload(path)
+                drawing_chord(("ctrl", "alt"), "c")
+                drawing_chord(("ctrl", "alt"), "v")
+                time.sleep(.7)
+                assert payload(path) == before_view_styles, "Ctrl+Alt+C/V changed drawing styles in view mode"
+                key("alt+r")
+
+                drawing_chord(("ctrl",), "a")
+                drawing_chord(("shift",), "3")
+                target = fit_target()
+                left, top, right, bottom = control_bounds("drawing-canvas")
+                zoom = drawing_metric("zoom")
+                target_x = left + (target["x"] + target["width"] / 2) * zoom + drawing_metric("pan-x")
+                target_y = top + (target["y"] + target["height"] / 2) * zoom + drawing_metric("pan-y")
+                key("Escape")
+                click_point(target_x, target_y)
+                wait_for(
+                    lambda: drawing_metric("selection-count") == 1,
+                    ("the controlled rectangle was not selected alone before hyperlink verification", drawing_metric("selection-count"), target, (target_x, target_y), (left, top, right, bottom), drawing_camera()),
+                )
+                key("ctrl+k")
+                wait_for(
+                    lambda: control_bounds("drawing-link-input", required=False),
+                    "Ctrl+K did not open the hyperlink editor in normal mode",
+                )
+                key("alt+r")
+                wait_for(
+                    lambda: control_bounds("drawing-link-input", required=False) is None,
+                    "entering view mode did not close the hyperlink editor",
+                )
+                key("ctrl+k")
+                pause()
+                assert control_bounds("drawing-link-input", required=False) is None, "Ctrl+K opened the hyperlink editor in view mode"
+                click_point(target_x, target_y)
+                wait_for(
+                    lambda: drawing_metric("selection-count") == 0,
+                    ("clicking the canvas in view mode did not clear the selection", drawing_metric("selection-count")),
+                )
+                click_point(target_x, target_y)
+                pause()
+                assert drawing_metric("selection-count") == 0, "clicking an element selected it in view mode"
+                key("alt+r")
+
+                def bulk_expected():
+                    return len([
+                        e for e in payload(path)["elements"]
+                        if not e.get("isDeleted")
+                        and not (e.get("type") == "text" and e.get("containerId"))
+                        and not e.get("locked")
+                    ])
+
+                assert any(
+                    e.get("type") == "text" and e.get("containerId")
+                    for e in payload(path)["elements"]
+                ), "bulk-selection verification needs container-bound text in the drawing"
+                before_bulk = payload(path)
+                drawing_chord(("shift",), "1")
+                left, top, right, bottom = control_bounds("drawing-canvas")
+                zoom = drawing_metric("zoom")
+                panx = drawing_metric("pan-x")
+                pany = drawing_metric("pan-y")
+                xs = []
+                ys = []
+                for element in payload(path)["elements"]:
+                    if element.get("isDeleted"):
+                        continue
+                    xs += [element["x"], element["x"] + element.get("width", 0)]
+                    ys += [element["y"], element["y"] + element.get("height", 0)]
+                south_east = (left + max(xs) * zoom + panx + 40, top + max(ys) * zoom + pany + 40)
+                north_west = (left + min(xs) * zoom + panx - 40, top + min(ys) * zoom + pany - 40)
+                marquee_start = (round(min(south_east[0], right - 4)), round(min(south_east[1], bottom - 4)))
+                marquee_end = (round(max(north_west[0], left + 2)), round(max(north_west[1], top + 2)))
+                drag(marquee_start, marquee_end)
+                wait_for(
+                    lambda: drawing_metric("selection-count") == bulk_expected(),
+                    ("marquee selection did not exclude container-bound text", drawing_metric("selection-count"), bulk_expected()),
+                )
+                key("Escape")
+                drawing_chord(("ctrl",), "a")
+                wait_for(
+                    lambda: drawing_metric("selection-count") == bulk_expected(),
+                    ("Ctrl+A did not exclude container-bound text", drawing_metric("selection-count"), bulk_expected()),
+                )
+                key("ctrl+shift+l")
+                pause()
+                drawing_chord(("ctrl",), "a")
+                wait_for(
+                    lambda: drawing_metric("selection-count") == 0,
+                    ("Ctrl+A selected locked elements", drawing_metric("selection-count")),
+                )
+                key("ctrl+z")
+                wait_for(
+                    lambda: payload(path) == before_bulk,
+                    "Undo did not restore the drawing after locking everything for the bulk-selection verification",
+                )
+                key("ctrl+minus")
+                key("ctrl+minus")
+                key("ctrl+minus")
+                left, top, right, bottom = control_bounds("drawing-canvas")
+                zoom = drawing_metric("zoom")
+                panx = drawing_metric("pan-x")
+                pany = drawing_metric("pan-y")
+                xs = []
+                ys = []
+                for element in payload(path)["elements"]:
+                    if element.get("isDeleted"):
+                        continue
+                    xs += [element["x"], element["x"] + element.get("width", 0)]
+                    ys += [element["y"], element["y"] + element.get("height", 0)]
+                scene_right = left + max(xs) * zoom + panx
+                scene_bottom = top + max(ys) * zoom + pany
+                anchor_x = round(min(scene_right + 60, right - 170))
+                anchor_y = round(min(scene_bottom + 60, bottom - 180))
+                click_control("drawing-tool:rectangle")
+                drag((anchor_x, anchor_y), (anchor_x + 40, anchor_y + 40))
+                click_control("drawing-tool:select")
+                key("Escape")
+                wait_for(
+                    lambda: drawing_metric("selection-count") == 0,
+                    "selection was not empty before marquee containment verification",
+                )
+                drag((anchor_x - 20, anchor_y + 20), (anchor_x + 20, anchor_y + 25))
+                pause()
+                assert drawing_metric("selection-count") == 0, (
+                    "a marquee overlapping only part of an element selected it", drawing_metric("selection-count"),
+                )
+                drag((anchor_x - 20, anchor_y - 20), (anchor_x + 60, anchor_y + 60))
+                wait_for(
+                    lambda: drawing_metric("selection-count") == 1,
+                    ("a marquee fully containing an element did not select it", drawing_metric("selection-count")),
+                )
+                click_control("drawing-tool:rectangle")
+                drag((anchor_x + 60, anchor_y), (anchor_x + 100, anchor_y + 40))
+                click_control("drawing-tool:select")
+                key("Escape")
+                drag((anchor_x - 20, anchor_y - 20), (anchor_x + 120, anchor_y + 60))
+                wait_for(
+                    lambda: drawing_metric("selection-count") == 2,
+                    ("both fringe rectangles were not selected before duplicate verification", drawing_metric("selection-count")),
+                )
+                key("ctrl+d")
+                wait_for(
+                    lambda: len(payload(path)["elements"]) == len(before_bulk["elements"]) + 4,
+                    "Ctrl+D did not duplicate the two selected rectangles",
+                )
+                before_bulk_ids = {e.get("id") for e in before_bulk["elements"]}
+                fringe = [e for e in payload(path)["elements"] if e.get("id") not in before_bulk_ids]
+                fringe_by_position = sorted(fringe, key=lambda e: (e["x"], e["y"]))
+                assert len(fringe_by_position) == 4, ("fringe element count after duplication", len(fringe_by_position))
+                first, first_copy, second, second_copy = fringe_by_position
+                assert abs(first_copy["x"] - first["x"] - 10.0) < .01 and abs(first_copy["y"] - first["y"] - 10.0) < .01, (
+                    "duplicate offset was not Excalidraw's +10 grid-step",
+                    (first["x"], first_copy["x"], first["y"], first_copy["y"]),
+                )
+                ids_in_z_order = [e.get("id") for e in payload(path)["elements"]]
+                fringe_in_z_order = sorted(fringe, key=lambda e: ids_in_z_order.index(e.get("id")))
+                assert [e.get("id") for e in fringe_in_z_order] == [e.get("id") for e in (first, first_copy, second, second_copy)], (
+                    "duplicates were not inserted directly after their originals in z-order",
+                    [(e.get("id"), round(e["x"], 1)) for e in fringe_in_z_order],
+                )
+                click_control("drawing-tool:rectangle")
+                drag((anchor_x, anchor_y + 80), (anchor_x + 40, anchor_y + 120))
+                click_control("drawing-tool:rectangle")
+                drag((anchor_x + 60, anchor_y + 80), (anchor_x + 100, anchor_y + 120))
+                click_control("drawing-tool:select")
+                key("Escape")
+                drag((anchor_x - 20, anchor_y + 60), (anchor_x + 120, anchor_y + 140))
+                wait_for(
+                    lambda: drawing_metric("selection-count") == 2,
+                    ("both lower fringe rectangles were not selected before eraser verification", drawing_metric("selection-count")),
+                )
+                key("ctrl+g")
+                wait_for(
+                    lambda: len({
+                        tuple(e.get("groupIds") or ())
+                        for e in payload(path)["elements"]
+                        if e.get("id") not in before_bulk_ids and e.get("groupIds")
+                    }) == 1,
+                    "Ctrl+G did not group the two lower fringe rectangles",
+                )
+                grouped_pair = [
+                    e for e in payload(path)["elements"]
+                    if e.get("id") not in before_bulk_ids and e.get("groupIds")
+                ]
+                assert len(grouped_pair) == 2, ("lower fringe group members", len(grouped_pair))
+                leftmost = min(grouped_pair, key=lambda e: e["x"])
+                erase_target_ids = {e.get("id") for e in grouped_pair}
+                click_control("drawing-tool:eraser")
+                zoom = drawing_metric("zoom")
+                panx = drawing_metric("pan-x")
+                pany = drawing_metric("pan-y")
+                center_x = left + (leftmost["x"] + leftmost["width"] / 2) * zoom + panx
+                center_y = top + (leftmost["y"] + leftmost["height"] / 2) * zoom + pany
+                drag((round(center_x - 30), round(center_y)), (round(center_x), round(center_y)))
+                wait_for(
+                    lambda: all(
+                        e.get("id") not in erase_target_ids
+                        for e in payload(path)["elements"]
+                    ),
+                    ("erasing one group member did not erase the whole group", erase_target_ids),
+                )
+                ids_before_alt_test = {e.get("id") for e in payload(path)["elements"]}
+                click_control("drawing-tool:rectangle")
+                drag((anchor_x, anchor_y + 80), (anchor_x + 40, anchor_y + 120))
+                click_control("drawing-tool:rectangle")
+                drag((anchor_x + 60, anchor_y + 80), (anchor_x + 100, anchor_y + 120))
+                wait_for(
+                    lambda: len([
+                        e
+                        for e in payload(path)["elements"]
+                        if e.get("id") not in ids_before_alt_test
+                    ])
+                    == 2,
+                    "the two Alt+drag verification rectangles were not created",
+                )
+                alt_pair = sorted(
+                    (
+                        e
+                        for e in payload(path)["elements"]
+                        if e.get("id") not in ids_before_alt_test
+                    ),
+                    key=lambda e: e["x"],
+                )
+                alt_left, alt_right = alt_pair
+                click_control("drawing-tool:eraser")
+                # One straight eraser drag across both rectangles: the pass crosses the
+                # left rectangle before Alt is pressed mid-drag. Alt is pressed only once
+                # the prior segment endpoint is outside the left rectangle's four-pixel
+                # hit fringe (step 5), so that press itself cannot un-mark it; only the
+                # left one is pending erasure when the drag ends.
+                modified_drag(
+                    (round(anchor_x - 30), round(anchor_y + 100)),
+                    (round(anchor_x + 130), round(anchor_y + 100)),
+                    ("alt",),
+                    press_step=5,
+                )
+                wait_for(
+                    lambda: all(
+                        e.get("id") != alt_left.get("id")
+                        for e in payload(path)["elements"]
+                    )
+                    and any(
+                        e.get("id") == alt_right.get("id")
+                        for e in payload(path)["elements"]
+                    ),
+                    (
+                        "the Alt-held eraser pass did not spare the crossed element",
+                        alt_left.get("id"),
+                        alt_right.get("id"),
+                    ),
+                )
+                key("1")
+                results.append("Ctrl+Delete and Ctrl+Backspace opened the clear-canvas confirmation without changing the drawing; view mode hid Reset the canvas; Enter on the focused Confirm button soft-deleted elements and emptied files, then Undo restored them and new elements used reset default styles; Ctrl+0, Shift+0 and the zoom-percentage button restored 100% zoom while preserving the scene point at the viewport center; zoom-in and zoom-out buttons and Ctrl/Shift keyboard shortcuts used Excalidraw's additive 10% steps; Shift+3 selection zoom-to-fit floored to Excalidraw's 10% zoom steps; view mode kept Shift+1 zoom-to-fit while Shift+2 and Shift+3 stayed inactive; grid mode and object snapping stayed mutually exclusive from both keyboard shortcuts and menu controls; object snapping stayed inactive in view mode while grid mode remained available; Ctrl+Shift+L locked and unlocked the selection in normal mode but stayed inactive in view mode; Shift+H flipped the selection in normal mode while Shift+H and Shift+V stayed inactive in view mode; Ctrl+Alt+C/V copied and pasted styles in normal mode but stayed inactive in view mode; Ctrl+K opened the hyperlink editor in normal mode but stayed inactive in view mode; clicking the canvas in view mode cleared the selection and clicking an element did not select it; marquee selection and Ctrl+A excluded container-bound text, Ctrl+A excluded locked elements, and Undo restored the drawing; a partially overlapping marquee selected nothing while a fully containing marquee selected the element; Ctrl+D duplicated with Excalidraw's +10 offset directly after each original in z-order; erasing one group member erased the whole group; an Alt-held eraser pass spared the crossed element while the earlier-passed element was erased")
+
+                # Use a fresh board so each persisted relationship can be checked after Undo.
+                before_frames = set(fixture.rglob("*.excalidraw.md"))
+                command("Excalidraw: Create new drawing")
+                scratch = wait_for(
+                    lambda: next(iter(set(fixture.rglob("*.excalidraw.md")) - before_frames), None),
+                    "a fresh drawing was not created for frame and binding checks",
+                )
+                assert payload(scratch)["elements"] == []
+                click_control("drawing-extra-tools")
+                click_control("drawing-tool:frame")
+                drag(canvas_point(350, 200), canvas_point(680, 460))
+                frame = wait_elements(scratch, 1)["elements"][0]
+                assert frame["type"] == "frame"
+                click_control("drawing-tool:rectangle")
+                drag(canvas_point(420, 260), canvas_point(540, 360))
+                original_frame_scene = wait_elements(scratch, 2)["elements"]
+                child = next(e for e in original_frame_scene if e["type"] == "rectangle")
+                assert child["frameId"] == frame["id"]
+
+                click_point(*canvas_point(350, 330))
+                drag(canvas_point(350, 330), canvas_point(410, 370))
+                moved_frame_scene = wait_for(
+                    lambda: (
+                        data if abs(next(e for e in data if e["id"] == frame["id"])["x"] - frame["x"] - 60) < 3
+                        else None
+                    ) if (data := payload(scratch)["elements"]) else None,
+                    "dragging the frame did not move the frame",
+                )
+                moved_child = next(e for e in moved_frame_scene if e["id"] == child["id"])
+                assert abs(moved_child["x"] - child["x"] - 60) < 3
+                assert abs(moved_child["y"] - child["y"] - 40) < 3
+                assert moved_child["frameId"] == frame["id"]
+                key("ctrl+z")
+                wait_for(lambda: payload(scratch)["elements"] == original_frame_scene, "undo did not restore the frame and child")
+
+                key("ctrl+d")
+                copied_frame_scene = wait_elements(scratch, 4)["elements"]
+                copied_frame = next(e for e in copied_frame_scene if e["type"] == "frame" and e["id"] != frame["id"])
+                copied_child = next(e for e in copied_frame_scene if e["type"] == "rectangle" and e["id"] != child["id"])
+                assert copied_child["frameId"] == copied_frame["id"]
+                assert next(e for e in copied_frame_scene if e["id"] == child["id"])["frameId"] == frame["id"]
+                key("ctrl+z")
+                wait_for(lambda: payload(scratch)["elements"] == original_frame_scene, "undo did not remove the frame copy")
+
+                click_control("drawing-tool:arrow")
+                click_point(*canvas_point(540, 310))
+                double_click_point(*canvas_point(760, 310))
+                with_arrow = wait_elements(scratch, 3)["elements"]
+                arrow = next(e for e in with_arrow if e["type"] == "arrow")
+                assert arrow["startBinding"]["elementId"] == child["id"]
+                click_point(*canvas_point(440, 285))
+                drag(canvas_point(540, 310), canvas_point(590, 310))
+                resized = wait_for(
+                    lambda: (
+                        data if next(e for e in data if e["id"] == child["id"])["width"] > child["width"] + 30
+                        else None
+                    ) if (data := payload(scratch)["elements"]) else None,
+                    "the bound rectangle did not resize",
+                )
+                resized_arrow = next(e for e in resized if e["id"] == arrow["id"])
+                assert resized_arrow["x"] > arrow["x"] + 30
+                assert resized_arrow["startBinding"]["elementId"] == child["id"]
+                key("ctrl+z")
+                wait_for(lambda: payload(scratch)["elements"] == with_arrow, "undo did not restore the bound arrow and shape")
+
+                # Turn the selected rectangle 90 degrees using its rotation handle.
+                drag(canvas_point(480, 236), canvas_point(554, 310))
+                rotated = wait_for(
+                    lambda: (
+                        data if abs(next(e for e in data if e["id"] == child["id"]).get("angle", 0)) > 1.3
+                        else None
+                    ) if (data := payload(scratch)["elements"]) else None,
+                    "the bound rectangle did not rotate",
+                )
+                rotated_child = next(e for e in rotated if e["id"] == child["id"])
+                rotated_arrow = next(e for e in rotated if e["id"] == arrow["id"])
+                expected_edge = rotated_child["x"] + rotated_child["width"] / 2 + rotated_child["height"] / 2
+                assert abs(rotated_arrow["x"] - expected_edge) < 4
+                assert rotated_arrow["startBinding"]["elementId"] == child["id"]
+                key("ctrl+z")
+                wait_for(lambda: payload(scratch)["elements"] == with_arrow, "undo did not restore the rotated shape and arrow")
+
+                modified_drag(canvas_point(540, 360), canvas_point(560, 360), ("alt", "shift"))
+                centered = wait_for(
+                    lambda: (
+                        data if next(e for e in data if e["id"] == child["id"])["width"] > child["width"] + 30
+                        else None
+                    ) if (data := payload(scratch)["elements"]) else None,
+                    "Alt+Shift resize did not enlarge the rectangle",
+                )
+                centered_child = next(e for e in centered if e["id"] == child["id"])
+                assert abs((centered_child["x"] + centered_child["width"] / 2) - (child["x"] + child["width"] / 2)) < 2
+                assert abs((centered_child["y"] + centered_child["height"] / 2) - (child["y"] + child["height"] / 2)) < 2
+                assert abs(centered_child["width"] / centered_child["height"] - child["width"] / child["height"]) < .03
+                key("ctrl+z")
+                wait_for(lambda: payload(scratch)["elements"] == with_arrow, "undo did not restore the centered resize")
+
+                # The middle of a horizontal arrow is also a resize handle; drag its shaft.
+                click_point(*canvas_point(620, 310))
+                drag(canvas_point(620, 310), canvas_point(620, 530))
+                detached = wait_for(
+                    lambda: (
+                        data if next(e for e in data if e["id"] == arrow["id"])["startBinding"] is None
+                        else None
+                    ) if (data := payload(scratch)["elements"]) else None,
+                    "moving the arrow away did not remove its binding",
+                )
+                detached_child = next(e for e in detached if e["id"] == child["id"])
+                assert all(item["id"] != arrow["id"] for item in detached_child.get("boundElements") or [])
+                key("ctrl+z")
+                wait_for(lambda: payload(scratch)["elements"] == with_arrow, "undo did not restore the arrow binding")
+                key("Delete")
+                without_arrow = wait_elements(scratch, 2)["elements"]
+                survivor = next(e for e in without_arrow if e["id"] == child["id"])
+                assert all(item["id"] != arrow["id"] for item in survivor.get("boundElements") or [])
+
+                # Keep the rectangle's center in the frame but push its right edge outside.
+                click_point(*canvas_point(440, 285))
+                click_control("drawing-fill:3")
+                drag(canvas_point(440, 285), canvas_point(620, 285))
+                clipped = wait_for(
+                    lambda: (
+                        data if next(e for e in data if e["id"] == child["id"])["x"] > child["x"] + 150
+                        else None
+                    ) if (data := payload(scratch)["elements"]) else None,
+                    "the rectangle did not move across the frame edge",
+                )
+                assert next(e for e in clipped if e["id"] == child["id"])["frameId"] == frame["id"]
+                click_point(*canvas_point(740, 300))
+                capture("native-drawing-frame-clipping.png")
+                pixels = Image.open(reports / "native-drawing-frame-clipping.png").convert("RGB")
+                inside = pixels.getpixel(canvas_point(650, 300))
+                outside = pixels.getpixel(canvas_point(710, 300))
+                assert inside[2] > inside[0] + 30, (inside, outside)
+                assert min(outside) > 240, (inside, outside)
+                click_point(*canvas_point(710, 300))
+                assert drawing_metric("selection") == 0
+                results.append("Frame children move and duplicate with their owner, clip at its edge, and cannot be selected outside it; centered proportional resize, arrow transforms, deletion and Undo retain their expected relationships")
 
             def note_creator_checks():
                 nonlocal app, window

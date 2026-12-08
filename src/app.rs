@@ -4366,6 +4366,10 @@ impl NotesApp {
         if self.active >= self.tabs.len() {
             return;
         }
+        let drawing_root = self
+            .vault
+            .as_ref()
+            .map_or_else(|| Path::new("."), |vault| vault.root.as_path());
         let (before, after) = self.tabs.split_at_mut(self.active);
         let (tab, after) = after.split_first_mut().expect("active tab was checked");
         let open_notes: Vec<_> = before
@@ -4388,7 +4392,7 @@ impl NotesApp {
         let document_key = (tab.id(), tab.document.path.clone());
         match self
             .plugins
-            .render_document(ui, &document_key, &mut tab.document)
+            .render_document(ui, &document_key, &mut tab.document, drawing_root)
         {
             crate::plugins::DocumentRender::Handled { changed } => {
                 if changed {

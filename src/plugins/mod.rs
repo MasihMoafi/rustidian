@@ -121,6 +121,7 @@ pub trait DocumentRenderer {
         ui: &mut egui::Ui,
         key: &(u64, PathBuf),
         document: &mut Document,
+        vault_root: &Path,
     ) -> DocumentRender;
 }
 
@@ -362,6 +363,7 @@ impl PluginHost {
         ui: &mut egui::Ui,
         key: &(u64, PathBuf),
         document: &mut Document,
+        vault_root: &Path,
     ) -> DocumentRender {
         for index in 0..self.plugins.len() {
             let outcome = {
@@ -369,7 +371,7 @@ impl PluginHost {
                 plugin
                     .document_renderer()
                     .map_or(DocumentRender::NotHandled, |renderer| {
-                        renderer.render(ui, key, &mut *document)
+                        renderer.render(ui, key, &mut *document, vault_root)
                     })
             };
             if outcome != DocumentRender::NotHandled {

@@ -1,0 +1,213 @@
+//! Drawing controls use the app's palette and shared button interaction, with
+//! compact visual choices like the editor the drawing format comes from.
+
+use crate::theme;
+use egui::{Color32, FontFamily, FontId, Pos2, Rect, Stroke, Vec2};
+
+pub(super) fn compact(ui: &mut egui::Ui) {
+    let style = ui.style_mut();
+    for role in [egui::TextStyle::Body, egui::TextStyle::Button] {
+        style.text_styles.insert(role, FontId::proportional(14.0));
+    }
+    style
+        .text_styles
+        .insert(egui::TextStyle::Small, FontId::proportional(12.0));
+    style.spacing.item_spacing = Vec2::splat(theme::space::S);
+}
+
+pub(super) fn choice_button(ui: &mut egui::Ui, label: &str, selected: bool, probe: &str) -> bool {
+    let category = match probe.split(':').next().unwrap_or_default() {
+        "drawing-fill-style" => "Fill",
+        "drawing-width" => "Stroke width",
+        "drawing-stroke-style" => "Stroke style",
+        "drawing-roughness" => "Sloppiness",
+        "drawing-edges" => "Edges",
+        "drawing-line-shape" => "Arrow shape",
+        "drawing-text-align" => "Text alignment",
+        "drawing-font" => "Font family",
+        "drawing-font-size" => "Font size",
+        _ => "Style",
+    };
+    let description = format!("{category}: {label}");
+    let response = theme::toolbar_button(ui, &description, selected, |ui, rect, color| {
+        paint_choice(ui.painter(), rect, color, label, probe);
+    });
+    crate::ui_probe::record(ui.ctx(), probe, response.rect);
+    response.clicked()
+}
+
+fn paint_choice(painter: &egui::Painter, rect: Rect, color: Color32, label: &str, probe: &str) {
+    let p = |x: f32, y: f32| rect.center() + egui::vec2(x - 12.0, y - 12.0);
+    let stroke = Stroke::new(1.5, color);
+    let line = |a: Pos2, b: Pos2, width: f32| {
+        painter.line_segment([a, b], Stroke::new(width, color));
+    };
+    if probe.starts_with("drawing-fill-style:") {
+        let box_rect = Rect::from_min_max(p(5.0, 5.0), p(19.0, 19.0));
+        if label == "Solid" {
+            painter.rect_filled(box_rect, 2, color);
+        } else {
+            painter.rect_stroke(box_rect, 2, stroke, egui::StrokeKind::Inside);
+            for offset in [0.0, 4.0, 8.0] {
+                line(p(6.0 + offset, 6.0), p(6.0, 6.0 + offset), 1.0);
+                line(p(18.0, 10.0 + offset), p(10.0 + offset, 18.0), 1.0);
+                if label == "Cross" {
+                    line(p(6.0 + offset, 18.0), p(6.0, 18.0 - offset), 1.0);
+                    line(p(18.0, 14.0 - offset), p(10.0 + offset, 6.0), 1.0);
+                }
+            }
+        }
+    } else if probe.starts_with("drawing-width:") {
+        let width = match label {
+            "Bold" => 3.0,
+            "Extra" => 5.0,
+            _ => 1.5,
+        };
+        line(p(5.0, 12.0), p(19.0, 12.0), width);
+    } else if probe.starts_with("drawing-stroke-style:") {
+        match label {
+            "Dashed" => {
+                line(p(4.0, 12.0), p(10.0, 12.0), 1.5);
+                line(p(14.0, 12.0), p(20.0, 12.0), 1.5);
+            }
+            "Dotted" => {
+                for x in [5.0, 12.0, 19.0] {
+                    painter.circle_filled(p(x, 12.0), 1.4, color);
+                }
+            }
+            _ => line(p(4.0, 12.0), p(20.0, 12.0), 1.5),
+        }
+    } else if probe.starts_with("drawing-roughness:") {
+        let offset = match label {
+            "Artist" => 1.5,
+            "Cartoonist" => 3.0,
+            _ => 0.0,
+        };
+        painter.add(egui::Shape::line(
+            vec![
+                p(4.0, 15.0),
+                p(10.0, 8.0 - offset),
+                p(14.0, 14.0 + offset),
+                p(20.0, 7.0),
+            ],
+            stroke,
+        ));
+    } else if probe.starts_with("drawing-edges:") {
+        if probe.ends_with(":round") {
+            line(p(5.0, 19.0), p(5.0, 12.0), 1.5);
+            painter.add(egui::epaint::CubicBezierShape::from_points_stroke(
+                [p(5.0, 12.0), p(5.0, 6.0), p(6.0, 5.0), p(12.0, 5.0)],
+                false,
+                Color32::TRANSPARENT,
+                stroke,
+            ));
+            line(p(12.0, 5.0), p(19.0, 5.0), 1.5);
+        } else {
+            painter.add(egui::Shape::line(
+                vec![p(5.0, 19.0), p(5.0, 5.0), p(19.0, 5.0)],
+                stroke,
+            ));
+        }
+    } else if probe.starts_with("drawing-line-shape:") {
+        if label == "Round" {
+            painter.add(egui::epaint::CubicBezierShape::from_points_stroke(
+                [p(4.0, 19.0), p(4.0, 8.0), p(20.0, 17.0), p(20.0, 5.0)],
+                false,
+                Color32::TRANSPARENT,
+                stroke,
+            ));
+        } else if label == "Elbow" {
+            painter.add(egui::Shape::line(
+                vec![p(4.0, 19.0), p(4.0, 12.0), p(20.0, 12.0), p(20.0, 5.0)],
+                stroke,
+            ));
+        } else {
+            painter.add(egui::Shape::line(
+                vec![p(4.0, 19.0), p(12.0, 12.0), p(20.0, 5.0)],
+                stroke,
+            ));
+        }
+        line(p(15.0, 7.0), p(20.0, 5.0), 1.5);
+        line(p(20.0, 5.0), p(21.0, 10.0), 1.5);
+    } else if probe.starts_with("drawing-text-align:") {
+        for (row, width) in [(0.0, 16.0), (1.0, 10.0), (2.0, 16.0), (3.0, 10.0)] {
+            let x = if probe.ends_with(":right") {
+                20.0 - width
+            } else if probe.ends_with(":center") {
+                12.0 - width / 2.0
+            } else {
+                4.0
+            };
+            line(p(x, 6.0 + row * 4.0), p(x + width, 6.0 + row * 4.0), 1.5);
+        }
+    } else {
+        let (text, font) = if probe.starts_with("drawing-font:") {
+            let family = if probe.ends_with(":3") || probe.ends_with(":8") {
+                FontFamily::Monospace
+            } else if probe.ends_with(":1") || probe.ends_with(":5") {
+                FontFamily::Name("excalidraw-hand".into())
+            } else {
+                FontFamily::Proportional
+            };
+            ("Aa", FontId::new(16.0, family))
+        } else {
+            (label, FontId::proportional(14.0))
+        };
+        painter.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            text,
+            font,
+            color,
+        );
+    }
+}
+
+pub(super) fn color_swatch(
+    ui: &mut egui::Ui,
+    color: Option<Color32>,
+    selected: bool,
+    probe: &str,
+) -> bool {
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::splat(theme::space::CONTROL_SM), egui::Sense::click());
+    let label = color.map_or_else(
+        || "Transparent".to_owned(),
+        |c| format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b()),
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, &label)
+    });
+    theme::control_feedback(ui, &response);
+    let tile = rect.shrink(3.0);
+    ui.painter()
+        .rect_filled(tile, 3, color.unwrap_or(ui.visuals().window_fill));
+    if color.is_none() {
+        let cell = tile.width() / 4.0;
+        for row in 0..4 {
+            for col in 0..4 {
+                if (row + col) % 2 == 0 {
+                    let square = Rect::from_min_size(
+                        tile.min + egui::vec2(col as f32 * cell, row as f32 * cell),
+                        Vec2::splat(cell),
+                    );
+                    ui.painter().rect_filled(
+                        square,
+                        0,
+                        ui.visuals().widgets.noninteractive.bg_stroke.color,
+                    );
+                }
+            }
+        }
+    }
+    if selected {
+        ui.painter().rect_stroke(
+            rect.shrink(0.5),
+            5,
+            Stroke::new(1.5, theme::interactive(ui)),
+            egui::StrokeKind::Inside,
+        );
+    }
+    crate::ui_probe::record(ui.ctx(), probe, rect);
+    response.on_hover_text(label).clicked()
+}

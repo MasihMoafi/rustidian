@@ -1,7 +1,10 @@
 //! Excalidraw editing as a document-renderer plugin.
 use super::{DocumentRender, DocumentRenderer, Plugin};
 use rustidian::vault::Document;
-use std::{collections::HashMap, path::PathBuf};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 
 #[derive(Default)]
 pub struct DrawingPlugin {
@@ -28,13 +31,14 @@ impl DocumentRenderer for DrawingPlugin {
         ui: &mut eframe::egui::Ui,
         key: &(u64, PathBuf),
         document: &mut Document,
+        vault_root: &Path,
     ) -> DocumentRender {
         if !rustidian::excalidraw::is_drawing(&document.path, &document.text) {
             return DocumentRender::NotHandled;
         }
         let state = self.states.entry(key.clone()).or_default();
         if !state.show_markdown {
-            let changed = crate::excalidraw_ui::show(ui, document, state);
+            let changed = crate::excalidraw_ui::show(ui, document, vault_root, state);
             return DocumentRender::Handled { changed };
         }
         if ui.button("Drawing").clicked() {

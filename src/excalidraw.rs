@@ -1,4 +1,9 @@
 //! Reading and updating Excalidraw documents without discarding plugin data.
+pub mod binding;
+pub mod elements;
+pub mod export;
+pub mod geometry;
+
 use serde_json::Value;
 use std::{ops::Range, path::Path};
 
