@@ -13873,8 +13873,9 @@ int rename(const char *source, const char *destination) {
                 child = next(e for e in original_frame_scene if e["type"] == "rectangle")
                 assert child["frameId"] == frame["id"]
 
-                click_point(*canvas_point(350, 330))
-                drag(canvas_point(350, 330), canvas_point(410, 370))
+                # The edge midpoint is a resize handle, so drag above it.
+                click_point(*canvas_point(350, 270))
+                drag(canvas_point(350, 270), canvas_point(410, 310))
                 moved_frame_scene = wait_for(
                     lambda: (
                         data if abs(next(e for e in data if e["id"] == frame["id"])["x"] - frame["x"] - 60) < 3
@@ -13882,6 +13883,9 @@ int rename(const char *source, const char *destination) {
                     ) if (data := payload(scratch)["elements"]) else None,
                     "dragging the frame did not move the frame",
                 )
+                moved_frame = next(e for e in moved_frame_scene if e["id"] == frame["id"])
+                assert abs(moved_frame["width"] - frame["width"]) < .01
+                assert abs(moved_frame["height"] - frame["height"]) < .01
                 moved_child = next(e for e in moved_frame_scene if e["id"] == child["id"])
                 assert abs(moved_child["x"] - child["x"] - 60) < 3
                 assert abs(moved_child["y"] - child["y"] - 40) < 3
