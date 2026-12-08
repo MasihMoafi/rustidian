@@ -4061,26 +4061,28 @@ pub fn show(
             .fixed_pos(menu_pos)
             .show(ui.ctx(), |ui| {
                 chrome::compact(ui);
-                let button = theme::toolbar_button(
-                    ui,
-                    "Drawing menu",
-                    state.menu_open,
-                    |ui, rect, color| {
-                        for y in [-5.0, 0.0, 5.0] {
-                            ui.painter().line_segment(
-                                [
-                                    rect.center() + egui::vec2(-7.0, y),
-                                    rect.center() + egui::vec2(7.0, y),
-                                ],
-                                Stroke::new(1.5, color),
-                            );
-                        }
-                    },
-                );
-                crate::ui_probe::record(ui.ctx(), "drawing-menu", button.rect);
-                if button.clicked() {
-                    state.menu_open = !state.menu_open;
-                }
+                chrome::canvas_control(ui, |ui| {
+                    let button = theme::toolbar_button(
+                        ui,
+                        "Drawing menu",
+                        state.menu_open,
+                        |ui, rect, color| {
+                            for y in [-5.0, 0.0, 5.0] {
+                                ui.painter().line_segment(
+                                    [
+                                        rect.center() + egui::vec2(-7.0, y),
+                                        rect.center() + egui::vec2(7.0, y),
+                                    ],
+                                    Stroke::new(1.5, color),
+                                );
+                            }
+                        },
+                    );
+                    crate::ui_probe::record(ui.ctx(), "drawing-menu", button.rect);
+                    if button.clicked() {
+                        state.menu_open = !state.menu_open;
+                    }
+                });
             });
         if state.menu_open {
             egui::Area::new(ui.scope_id().with("drawing-menu-popup"))
@@ -5583,14 +5585,16 @@ pub fn show(
             .pivot(egui::Align2::RIGHT_BOTTOM)
             .fixed_pos(help_pos)
             .show(ui.ctx(), |ui| {
-                let button = ui.add_sized(
-                    [space::CONTROL, space::CONTROL],
-                    egui::Button::new("?").frame_when_inactive(false),
-                );
-                crate::ui_probe::record(ui.ctx(), "drawing-help", button.rect);
-                if button.clicked() {
-                    state.help_open = !state.help_open;
-                }
+                chrome::canvas_control(ui, |ui| {
+                    let button = ui.add_sized(
+                        [space::CONTROL, space::CONTROL],
+                        egui::Button::new("?").frame_when_inactive(false),
+                    );
+                    crate::ui_probe::record(ui.ctx(), "drawing-help", button.rect);
+                    if button.clicked() {
+                        state.help_open = !state.help_open;
+                    }
+                });
             });
         if state.help_open {
             egui::Area::new(ui.scope_id().with("drawing-help-popup"))

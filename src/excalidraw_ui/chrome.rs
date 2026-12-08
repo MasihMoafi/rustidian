@@ -4,6 +4,16 @@
 use crate::theme;
 use eframe::egui::{self, Color32, FontFamily, FontId, Pos2, Rect, Stroke, Vec2};
 
+/// The drawing background is document data and can be any color. Give detached
+/// controls the same opaque palette surface as the rest of the drawing toolbar.
+pub(super) fn canvas_control(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::new()
+        .fill(ui.visuals().window_fill())
+        .stroke(ui.visuals().window_stroke())
+        .corner_radius(ui.visuals().window_corner_radius)
+        .show(ui, content);
+}
+
 pub(super) fn compact(ui: &mut egui::Ui) {
     let style = ui.style_mut();
     for role in [egui::TextStyle::Body, egui::TextStyle::Button] {
