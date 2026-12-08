@@ -476,15 +476,64 @@ def run(scope):
     wait(lambda: chats() == [["0", "Claude"], ["1", "Fix the build"]], f"The agent's title did not name its chat: {chats()}")
     h.capture("native-agent-terminal-chats.png")
     # Record both pointer states without switching or restarting the chat.
-    inactive_chat = h.control("agent-chat:0:main")
+    inactive_chat = h.control_bounds(next(name for name in controls() if name.startswith("agent-chat:0:")))
     h.xdo("mousemove", "--sync", str(round((inactive_chat[0] + inactive_chat[2]) / 2)), str(round((inactive_chat[1] + inactive_chat[3]) / 2)))
     time.sleep(.2)
     h.capture("native-agent-chat-hover.png")
-    assert pid() == second_pid
+    assert pid() == two
     h.xdo("mousemove", "--sync", "0", "0")
     time.sleep(.2)
     h.capture("native-agent-chat-idle.png")
-    assert pid() == second_pid
+    assert pid() == two
+
+    # Compare the same two running chats and rename dialog in the approved
+    # palettes, in both light and dark. These are native screenshots for review.
+    palette_file = base / "state/rustidian/palette"
+    appearance_file = base / "state/rustidian/appearance"
+    old_palette = json.loads(palette_file.read_text()) if palette_file.exists() else "teal"
+    old_appearance = json.loads(appearance_file.read_text()) if appearance_file.exists() else "system"
+    palette_names = {"teal": "Original teal", "love-space": "Love Space", "elpis-gold": "Elpis Gold",
+                     "signature": "Signature", "kanagawa": "Kanagawa", "midnight-ice": "Midnight Ice", "forest": "Forest"}
+    home_before = (fixture / "Home.md").read_bytes()
+
+    def choose_appearance(palette, scheme):
+        h.click_control("editor")
+        h.command("Open settings")
+        click("settings-page:Appearance")
+        click("settings-palette:" + palette)
+        click("settings-dark")
+        click("settings-theme:" + scheme)
+        h.key("Escape")
+        wait(lambda: set(stand_ins()) == {one, two} and pid() == two and metric("agent-chat-active") == 1,
+             "Changing appearance restarted or switched a chat")
+
+    def point_at(control):
+        rect = h.control_bounds(control)
+        h.xdo("mousemove", "--sync", str(round((rect[0] + rect[2]) / 2)), str(round((rect[1] + rect[3]) / 2)))
+        time.sleep(.2)
+
+    for scheme in ("Light", "Dark"):
+        for palette, value in (("Signature", "signature"), ("Elpis Gold", "elpis-gold"), ("Love Space", "love-space")):
+            choose_appearance(palette, scheme)
+            wait(lambda: json.loads(palette_file.read_text()) == value and
+                 json.loads(appearance_file.read_text()) == scheme.lower(), "Appearance did not persist")
+            prefix = "native-agent-" + scheme.lower() + "-" + value
+            h.xdo("mousemove", "--sync", "0", "0");time.sleep(.2)
+            h.capture(prefix + "-idle.png")
+            inactive = next(name for name in controls() if name.startswith("agent-chat:0:"))
+            active = next(name for name in controls() if name.startswith("agent-chat:1:"))
+            point_at(inactive);h.capture(prefix + "-hover.png")
+            point_at(active);h.capture(prefix + "-selected-hover.png")
+            click("agent-rename")
+            wait(lambda: "agent-rename-input" in controls(), "Rename input did not open")
+            h.capture(prefix + "-rename.png")
+            h.key("Escape")
+            wait(lambda: "agent-rename-input" not in controls(), "Rename did not close")
+            assert chats() == [["0", "Claude"], ["1", "Fix the build"]], chats()
+            assert set(stand_ins()) == {one, two} and pid() == two
+            assert (fixture / "Home.md").read_bytes() == home_before
+    choose_appearance(palette_names.get(old_palette, "Original teal"), old_appearance.capitalize())
+    h.results.append("Captured idle, hovered, selected-hover and rename states in Signature, Elpis Gold and Love Space, in light and dark, without restarting either fake agent or changing Home")
     show_chat(0)
     shows("you said: in chat one")
     assert pid() == one and not any("in chat two" in row for row in rows()), rows()
