@@ -393,22 +393,14 @@ fn apply_style(ctx: &egui::Context, dark: bool) {
         visuals.hyperlink_color = accent;
         visuals.selection.bg_fill = accent.gamma_multiply(0.20);
         visuals.selection.stroke = Stroke::new(1.0, accent);
-        visuals.widgets.inactive.bg_fill = visuals.panel_fill;
-        let strength = if dark { 0.12 } else { 0.06 };
-        visuals.widgets.hovered.weak_bg_fill =
-            accent.gamma_multiply(strength) + visuals.window_fill.gamma_multiply(1.0 - strength);
-        visuals.widgets.hovered.bg_fill = visuals.widgets.hovered.weak_bg_fill;
-        visuals.widgets.active.weak_bg_fill = accent.gamma_multiply(0.18);
-        visuals.widgets.active.bg_fill = visuals.widgets.active.weak_bg_fill;
     }
-    // Related surfaces keep the palette's temperature in both schemes.
     let background = visuals.window_fill;
     let foreground = visuals.text_color();
     // Chrome uses the same opaque surfaces in every palette. Accent-tinted
     // translucent fills made tabs and menus change temperature on hover.
-    let hover = blend(background, foreground, if dark { 0.09 } else { 0.06 });
-    let pressed = blend(background, foreground, if dark { 0.14 } else { 0.10 });
-    let border = Stroke::new(1.0, blend(background, foreground, 0.15));
+    let hover = blend(visuals.panel_fill, foreground, 0.17);
+    let pressed = blend(visuals.panel_fill, foreground, 0.27);
+    let border = Stroke::new(1.0, blend(visuals.panel_fill, foreground, 0.52));
     visuals.widgets.inactive.bg_fill = visuals.panel_fill;
     visuals.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
     visuals.widgets.inactive.bg_stroke = border;
@@ -422,7 +414,7 @@ fn apply_style(ctx: &egui::Context, dark: bool) {
     visuals.widgets.open.weak_bg_fill = hover;
     visuals.widgets.open.bg_stroke = border;
     visuals.window_stroke = border;
-    visuals.weak_text_color = Some(blend(background, foreground, 0.64));
+    visuals.weak_text_color = Some(blend(background, foreground, 0.80));
     visuals.faint_bg_color = blend(background, Color32::WHITE, if dark { 0.025 } else { 0.42 });
     visuals.widgets.noninteractive.bg_stroke =
         Stroke::new(1.0, blend(background, foreground, 0.15));
