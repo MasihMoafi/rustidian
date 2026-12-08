@@ -22,6 +22,7 @@ mod note_embed_ui;
 mod notices;
 mod page_pan;
 mod page_preview;
+mod plugin_job;
 mod plugin_settings;
 mod plugins;
 mod preview;
@@ -39,6 +40,7 @@ mod theme;
 mod title_ui;
 mod ui_probe;
 mod vault_manager;
+mod voice_worker;
 mod window;
 mod workspace_ui;
 
@@ -46,6 +48,9 @@ use rustidian::vaults::resolve_input;
 use std::{path::PathBuf, time::Instant};
 
 fn main() -> eframe::Result {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(voice_worker::ARGUMENT)) {
+        std::process::exit(if voice_worker::serve().is_ok() { 0 } else { 1 });
+    }
     let started = Instant::now();
     #[cfg(target_os = "linux")]
     if window::use_x11_for_drops(

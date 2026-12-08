@@ -100,6 +100,12 @@ def main():
         transcription_requests = []
         if args.section in ("dictation", "all"):
             import http.server
+            import socket
+            import threading
+
+            audio_hold = set()
+            audio_started = {path: threading.Event() for path in ("/api/v1/audio/speech", "/test-transcriptions")}
+            audio_closed = {path: threading.Event() for path in audio_started}
 
             class AudioProvider(http.server.BaseHTTPRequestHandler):
                 def reply(self, content_type, body):
@@ -116,6 +122,21 @@ def main():
                 def do_POST(self):
                     body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                     transcription_requests.append((self.path, self.headers.get("Authorization"), body))
+                    if self.path in audio_hold:
+                        audio_started[self.path].set()
+                        self.connection.settimeout(.1)
+                        deadline = time.monotonic() + 15
+                        while time.monotonic() < deadline:
+                            try:
+                                if not self.connection.recv(1):
+                                    audio_closed[self.path].set()
+                                    return
+                            except socket.timeout:
+                                continue
+                            except OSError:
+                                audio_closed[self.path].set()
+                                return
+                        return
                     if self.path == "/api/v1/audio/speech":
                         self.reply("audio/pcm", b"\0\0" * 2400)
                     else:
@@ -128,12 +149,12 @@ def main():
             audio_origin = f"http://127.0.0.1:{transcription_server.server_port}"
             environment["RUSTIDIAN_TRANSCRIPTION_ENDPOINT"] = audio_origin + "/test-transcriptions"
             recorder = base / "fake-recorder"
-            recorder.write_text("#!/usr/bin/env python3\nimport signal, sys, time, wave\nsignal.signal(signal.SIGINT, lambda *args: sys.exit(0))\nwith wave.open(sys.argv[1], 'wb') as wav:\n    wav.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))\n    wav.writeframes(b'\\0\\0' * 160)\nwhile True: time.sleep(.1)\n")
+            recorder.write_text("#!/usr/bin/env python3\nimport os, signal, subprocess, sys, time, wave\nchild = subprocess.Popen(['sh', '-c', \"trap '' INT; exec sleep 120\"])\nwith open(os.environ['RUSTIDIAN_TEST_RECORDER_CHILDREN'], 'a') as pids: print(child.pid, file=pids)\nsignal.signal(signal.SIGINT, lambda *args: sys.exit(0))\nwith wave.open(sys.argv[1], 'wb') as wav:\n    wav.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))\n    wav.writeframes(b'\\0\\0' * 160)\nwhile True: time.sleep(.1)\n")
             transcriber = base / "fake-transcriber"
             transcriber.write_text("#!/usr/bin/env python3\nimport json\nprint(json.dumps({'text': ' dictated text'}))\n")
             for stub in (recorder, transcriber):
                 stub.chmod(0o755)
-            environment.update(RUSTIDIAN_DICTATION_RECORDER=str(recorder), RUSTIDIAN_DICTATION_COMMAND=str(transcriber))
+            environment.update(RUSTIDIAN_DICTATION_RECORDER=str(recorder), RUSTIDIAN_DICTATION_COMMAND=str(transcriber), RUSTIDIAN_TEST_RECORDER_CHILDREN=str(base / "recorder-children"))
         if args.section in ("read-aloud", "voice-account", "dictation", "all"):
             # A stand-in Kokoro (same line protocol) and player: each voiced sentence and each
             # played file is logged, and nothing reaches the speakers.
@@ -8783,6 +8804,39 @@ int rename(const char *source, const char *destination) {
                     time.sleep(.1)
                 assert control_bounds("read-aloud-player", required=False) is None, "The player closes when the reading ends"
                 results.append("A paragraph's margin speaker voiced and played its three sentences in order, one chunk each, and the player bar closed at the end")
+                # Disabling or removing speech while its worker is busy must stop it, and
+                # re-enabling or reinstalling it must start a usable new service.
+                for remove in (False, True):
+                    blocked.unlink(missing_ok=True)
+                    hold.write_text("Second sentence follows.")
+                    played_before = len(lines(played))
+                    block = control_bounds("reading-block:1")
+                    xdo("mousemove", "--sync", str(round(block[0] + 40)), str(round((block[1] + block[3]) / 2)))
+                    pause();click_control("read-aloud-block:1")
+                    assert wait_played(played_before + 1, limit=5)[played_before] == "First sentence here."
+                    deadline = time.monotonic() + 5
+                    while not blocked.exists() and time.monotonic() < deadline:
+                        time.sleep(.05)
+                    assert blocked.exists(), "The fake speech worker did not reach its held request"
+                    command("Open settings");click_control("settings-page:Plugins")
+                    click_control("settings-plugin-delete:read-aloud" if remove else "settings-plugin:read-aloud")
+                    key("Escape")
+                    assert not control_bounds("read-aloud-toolbar", required=False)
+                    assert not control_bounds("read-aloud-player", required=False)
+                    hold.unlink(missing_ok=True)
+                    command("Open settings");click_control("settings-page:Plugins")
+                    click_control("settings-plugin-install:read-aloud" if remove else "settings-plugin:read-aloud")
+                    key("Escape")
+                    assert control_bounds("read-aloud-toolbar")
+                    played_before = len(lines(played))
+                    block = control_bounds("reading-block:1")
+                    xdo("mousemove", "--sync", str(round(block[0] + 40)), str(round((block[1] + block[3]) / 2)))
+                    pause();click_control("read-aloud-block:1")
+                    assert wait_played(played_before + 3)[played_before:played_before + 3] == ["First sentence here.", "Second sentence follows.", "Third one ends it."]
+                    deadline = time.monotonic() + 3
+                    while control_bounds("read-aloud-player", required=False) and time.monotonic() < deadline:
+                        time.sleep(.1)
+                results.append("Disabling and uninstalling Read aloud stopped an active fake worker; enabling and installing it restored real playback")
                 # A settings dialog covers the previously visible selection speaker.
                 block = control_bounds("reading-block:1")
                 y = round((block[1] + block[3]) / 2)
@@ -9987,6 +10041,31 @@ int rename(const char *source, const char *destination) {
                 key("ctrl+z")
                 key("ctrl+s")
                 assert note.read_bytes() == b"First line.\n"
+                recorder_children = base / "recorder-children"
+                child_count = len(recorder_children.read_text().splitlines())
+                click_control("dictation-toolbar")
+                deadline = time.monotonic() + 5
+                while len(recorder_children.read_text().splitlines()) == child_count and time.monotonic() < deadline:
+                    time.sleep(.05)
+                child_ids = recorder_children.read_text().splitlines()
+                assert len(child_ids) == child_count + 1
+                child_pid = int(child_ids[-1])
+                command("Open settings");click_control("settings-page:Plugins")
+                click_control("settings-plugin:dictation");key("Escape")
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    try:
+                        child_state = (Path(f"/proc/{child_pid}/stat").read_text().rsplit(")", 1)[1].split()[0])
+                    except FileNotFoundError:
+                        child_state = "gone"
+                    if child_state in ("gone", "Z", "X"):
+                        break
+                    time.sleep(.05)
+                assert child_state in ("gone", "Z", "X"), "The recorder wrapper's microphone child survived disable"
+                command("Open settings");click_control("settings-page:Plugins")
+                click_control("settings-plugin:dictation");key("Escape")
+                assert note.read_bytes() == b"First line.\n"
+                results.append("Disabling Speech to text stopped a recording and the fake recorder wrapper's child, without changing the note")
                 transcriber = base / "fake-transcriber"
                 voice_model = base / "kokoro.onnx"
                 disabled_transcriber = base / "fake-transcriber.disabled"
@@ -10141,6 +10220,60 @@ int rename(const char *source, const char *destination) {
                     posted = [request for request in transcription_requests if request[0] == "/test-transcriptions"]
                     assert len(posted) == 2 and posted[-1][2]["model"] == "test/model"
                     results.append("With both routes available, the local choice stayed local and an explicit OpenRouter choice used the model picked from its catalog")
+
+                    # The fake server holds each response open until disabling the feature
+                    # closes the client connection; no paid provider or inference is used.
+                    key("ctrl+z");key("ctrl+s");pause()
+                    assert note.read_bytes() == b"First line.\n"
+                    speech_path = "/api/v1/audio/speech"
+                    audio_hold.add(speech_path)
+                    command("Read aloud: read note")
+                    assert audio_started[speech_path].wait(10), "Hosted speech did not reach the fake server"
+                    command("Open settings");click_control("settings-page:Plugins")
+                    click_control("settings-plugin:read-aloud");key("Escape")
+                    assert audio_closed[speech_path].wait(5), "Disabling Read aloud left its request open"
+                    assert not control_bounds("read-aloud-player", required=False)
+                    audio_hold.discard(speech_path)
+                    command("Open settings");click_control("settings-page:Plugins")
+                    click_control("settings-plugin:read-aloud");key("Escape")
+                    before_played = played.stat().st_size if played.exists() else 0
+                    command("Read aloud: read note")
+                    wait_for(lambda: played.exists() and played.stat().st_size > before_played,
+                             "Hosted speech did not play after re-enabling")
+                    command("Read aloud: stop")
+
+                    transcript_path = "/test-transcriptions"
+                    audio_hold.add(transcript_path)
+                    click_control("editor");key("ctrl+End")
+                    click_control("dictation-toolbar");time.sleep(.5);click_control("dictation-toolbar")
+                    assert audio_started[transcript_path].wait(10), "Hosted dictation did not reach the fake server"
+                    command("Open settings");click_control("settings-page:Plugins")
+                    click_control("settings-plugin:dictation");key("Escape")
+                    assert audio_closed[transcript_path].wait(5), "Disabling Speech to text left its request open"
+                    key("ctrl+s");assert note.read_bytes() == b"First line.\n"
+                    audio_hold.discard(transcript_path)
+                    command("Open settings");click_control("settings-page:Plugins")
+                    click_control("settings-plugin:dictation");key("Escape")
+                    record_and_save(b"First line.\nhosted words")
+                    key("ctrl+z");key("ctrl+s");assert note.read_bytes() == b"First line.\n"
+                    results.append("Disabling each hosted voice plugin closed its held loopback request; re-enabling restored playback and dictation without inserting cancelled text")
+
+                    # Closing the parent's private pipe also stops an orphaned helper.
+                    audio_started[speech_path].clear();audio_closed[speech_path].clear()
+                    audio_hold.add(speech_path)
+                    helper = subprocess.Popen([str(ROOT / args.binary), "--rustidian-voice-worker"],
+                                              stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                              stderr=subprocess.DEVNULL, env=environment)
+                    worker_request = {"Speech": {"route": {"endpoint": audio_origin + speech_path,
+                                      "model": "test/model", "voice": "test", "key": canary},
+                                      "text": "Private test", "speed": 1.0}}
+                    helper.stdin.write(json.dumps(worker_request).encode() + b"\n");helper.stdin.flush()
+                    assert audio_started[speech_path].wait(10), "The helper did not reach the fake server"
+                    helper.stdin.close()
+                    assert audio_closed[speech_path].wait(5), "A helper kept its request open after parent pipe EOF"
+                    assert helper.wait(timeout=5) != 0
+                    audio_hold.discard(speech_path)
+                    results.append("A hosted helper closed its request and exited when its parent pipe closed")
 
                     leaks = [str(path) for path in base.rglob("*") if path.is_file() and canary.encode() in path.read_bytes()]
                     leaks += [str(path) for path in reports.rglob("*") if path.is_file() and canary.encode() in path.read_bytes()]
@@ -11280,6 +11413,7 @@ int rename(const char *source, const char *destination) {
                 assert control_bounds("agent-terminal",required=False)
                 click_control("toggle-agent","3")
                 menu_bounds=control_bounds("plugin-disable:agent")
+                assert control_bounds("plugin-remove:agent")
                 assert 35<=menu_bounds[2]-menu_bounds[0]<=130 and menu_bounds[3]-menu_bounds[1]<=32,menu_bounds
                 capture("native-settings-plugin-agent-disable-menu.png")
                 click_control("plugin-disable:agent",hold=.15)
@@ -11296,6 +11430,7 @@ int rename(const char *source, const char *destination) {
                 def right_click_disable(icon,plugin):
                     click_control(icon,"3")
                     bounds=control_bounds("plugin-disable:"+plugin)
+                    assert control_bounds("plugin-remove:"+plugin)
                     assert 35<=bounds[2]-bounds[0]<=130 and bounds[3]-bounds[1]<=32,bounds
                     capture(f"native-settings-plugin-{plugin}-disable-menu.png")
                     click_control("plugin-disable:"+plugin,hold=.15)
@@ -11311,6 +11446,25 @@ int rename(const char *source, const char *destination) {
                 capture("native-settings-plugin-toolbar-right-click-restored.png")
                 results.append("Right-clicking the Read aloud and Dictation icons showed the same compact Disable menu; each toolbar icon disappeared immediately and was re-enabled from Settings → Plugins")
 
+                def right_click_remove(icon,plugin):
+                    click_control(icon,"3")
+                    assert control_bounds("plugin-disable:"+plugin)
+                    assert control_bounds("plugin-remove:"+plugin)
+                    click_control("plugin-remove:"+plugin,hold=.15)
+                    assert not control_bounds(icon,required=False)
+                    assert plugin in json.loads(plugins_state.read_text())["removed"]
+                    command("Open settings");click_control("settings-page:Plugins")
+                    click_control("settings-plugin-install:"+plugin);key("Escape")
+                    assert control_bounds(icon)
+                    assert plugin not in json.loads(plugins_state.read_text())["removed"]
+                for icon,plugin in (("toggle-agent","agent"),
+                                    ("button:New Excalidraw drawing","drawing"),
+                                    ("read-aloud-toolbar","read-aloud"),
+                                    ("dictation-toolbar","dictation")):
+                    right_click_remove(icon,plugin)
+                assert drawing_sample.read_bytes()==drawing_bytes and note.read_text()==original
+                results.append("All four plugin icons offered Disable and Uninstall; uninstall and install restored each control without changing the note or drawing")
+
                 command("Open settings");click_control("settings-page:Plugins")
                 click_control("settings-plugin:dictation")
                 click_control("settings-plugin:read-aloud")
@@ -11319,16 +11473,30 @@ int rename(const char *source, const char *destination) {
                 assert not control_bounds("settings-hotkey-floating-read-aloud",required=False)
                 click_control("settings-page:Plugins")
                 click_control("settings-plugin:dictation")
-                click_control("settings-page:Read aloud")
+                click_control("settings-page:Speech to text")
                 assert control_bounds("settings-dictation-backend")
                 assert not control_bounds("settings-voice-engine",required=False)
-                click_control("settings-page:Plugins")
+                key("Escape")
+                assert control_bounds("dictation-toolbar")
+                assert not control_bounds("read-aloud-toolbar",required=False)
+                key("ctrl+p");type_text("Read aloud")
+                assert not control_bounds("command:Read aloud: read note",required=False)
+                key("Escape")
+                command("Open settings");click_control("settings-page:Plugins")
                 click_control("settings-plugin:dictation")
                 click_control("settings-plugin:read-aloud")
                 click_control("settings-page:Read aloud")
                 assert control_bounds("settings-voice-engine")
                 assert not control_bounds("settings-dictation-backend",required=False)
-                click_control("settings-page:Plugins")
+                click_control("settings-page:Hotkeys")
+                assert control_bounds("settings-hotkey-floating-read-aloud")
+                key("Escape")
+                assert control_bounds("read-aloud-toolbar")
+                assert not control_bounds("dictation-toolbar",required=False)
+                key("ctrl+p");type_text("Read aloud")
+                assert control_bounds("command:Read aloud: read note")
+                key("Escape")
+                command("Open settings");click_control("settings-page:Plugins")
                 click_control("settings-plugin:read-aloud")
                 key("Escape")
                 assert not control_bounds("dictation-toolbar",required=False)

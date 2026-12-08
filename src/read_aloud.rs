@@ -15,7 +15,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, OnceLock, mpsc};
+use std::sync::{Arc, LazyLock, Mutex, mpsc};
 
 #[path = "read_aloud/tempo.rs"]
 mod tempo;
@@ -100,6 +100,7 @@ struct Shared {
     jump: AtomicBool,
     floating: Mutex<FloatingConfig>,
     floating_dirty: AtomicBool,
+    hosted: Mutex<Option<Arc<crate::plugin_job::Job>>>,
 }
 
 static SHARED: LazyLock<Shared> = LazyLock::new(|| Shared {
@@ -109,23 +110,86 @@ static SHARED: LazyLock<Shared> = LazyLock::new(|| Shared {
     jump: AtomicBool::new(false),
     floating: Mutex::new(FloatingConfig::default()),
     floating_dirty: AtomicBool::new(false),
+    hosted: Mutex::new(None),
 });
-static SERVICE: OnceLock<Result<worker::Service, String>> = OnceLock::new();
+#[derive(Default)]
+struct Services {
+    active: Option<Arc<worker::Service>>,
+    closing: Vec<Arc<worker::Service>>,
+}
 
-fn service() -> Result<&'static worker::Service, String> {
-    SERVICE
-        .get_or_init(|| {
-            worker::Service::start(
-                worker_command,
-                worker::Policy {
-                    startup: Duration::from_secs(60),
-                    reply: Duration::from_secs(60),
-                    idle: IDLE,
-                },
-            )
-        })
+static SERVICES: LazyLock<Mutex<Services>> = LazyLock::new(|| Mutex::new(Services::default()));
+
+fn service_for(session: Option<u64>) -> Result<Arc<worker::Service>, String> {
+    let mut services = SERVICES.lock().unwrap_or_else(|e| e.into_inner());
+    if session.is_some_and(|session| !current(session)) {
+        return Err("Reading cancelled.".into());
+    }
+    services.closing.retain(|service| !service.is_finished());
+    if let Some(service) = &services.active {
+        return Ok(Arc::clone(service));
+    }
+    let service = Arc::new(worker::Service::start(
+        worker_command,
+        worker::Policy {
+            startup: Duration::from_secs(60),
+            reply: Duration::from_secs(60),
+            idle: IDLE,
+        },
+    )?);
+    services.active = Some(Arc::clone(&service));
+    Ok(service)
+}
+
+fn service() -> Result<Arc<worker::Service>, String> {
+    service_for(None)
+}
+
+fn existing_service() -> Option<Arc<worker::Service>> {
+    SERVICES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .active
+        .clone()
+}
+
+fn cancel_hosted() {
+    if let Some(job) = SHARED
+        .hosted
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()
+    {
+        job.cancel();
+    }
+}
+
+fn hosted_speak(
+    session: u64,
+    route: &voice_account::Route,
+    text: &str,
+    speed: f32,
+) -> Result<Vec<u8>, String> {
+    let job = Arc::new(crate::plugin_job::Job::default());
+    {
+        let mut hosted = SHARED.hosted.lock().unwrap_or_else(|e| e.into_inner());
+        if !current(session) {
+            return Err("Reading cancelled.".into());
+        }
+        *hosted = Some(Arc::clone(&job));
+    }
+    let result = crate::voice_worker::speak(&job, route, text, speed);
+    let mut hosted = SHARED.hosted.lock().unwrap_or_else(|e| e.into_inner());
+    if hosted
         .as_ref()
-        .map_err(Clone::clone)
+        .is_some_and(|active| Arc::ptr_eq(active, &job))
+    {
+        *hosted = None;
+    }
+    if !current(session) {
+        return Err("Reading cancelled.".into());
+    }
+    result
 }
 
 fn home() -> PathBuf {
@@ -189,7 +253,7 @@ fn voice_settings() -> voice_account::Settings {
 fn select_local_engine(engine: voice_account::Engine) {
     let qwen = engine == voice_account::Engine::Qwen;
     if LOCAL_QWEN.swap(qwen, Ordering::SeqCst) != qwen
-        && let Some(Ok(service)) = SERVICE.get()
+        && let Some(service) = existing_service()
     {
         service.reset();
     }
@@ -263,7 +327,7 @@ fn synthesize(
     if !current(session) {
         return Err("Reading cancelled.".into());
     }
-    let service = service()?;
+    let service = service_for(Some(session))?;
     let mut request = serde_json::json!({"text": text, "voice": voice});
     if let Some(speed) = speed {
         request["speed"] = speed.into();
@@ -359,8 +423,9 @@ fn restart_at_heard(ctx: &egui::Context) {
 /// (a restart keeps the speed just chosen, which may not be saved yet).
 fn start(ctx: &egui::Context, chunks: Arc<Vec<String>>, first: usize, saved_speed: bool) {
     let session = SHARED.session.fetch_add(1, Ordering::SeqCst) + 1;
+    cancel_hosted();
     if status().active
-        && let Some(Ok(service)) = SERVICE.get()
+        && let Some(service) = existing_service()
     {
         service.cancel();
     }
@@ -561,7 +626,7 @@ fn start(ctx: &egui::Context, chunks: Arc<Vec<String>>, first: usize, saved_spee
                     };
                     let result = (|| match &route {
                         Some(route) => {
-                            let wav = voice_account::speak(route, text, effective_speed(speed))?;
+                            let wav = hosted_speak(session, route, text, effective_speed(speed))?;
                             emit(wav.get(44..).ok_or("Invalid hosted audio")?.to_vec())
                         }
                         None => {
@@ -736,7 +801,8 @@ pub fn space_shortcut(ctx: &egui::Context) {
 /// Stop reading at once: the sentence playing and the ones being voiced.
 pub fn stop(ctx: &egui::Context) {
     SHARED.session.fetch_add(1, Ordering::SeqCst);
-    if let Some(Ok(service)) = SERVICE.get() {
+    cancel_hosted();
+    if let Some(service) = existing_service() {
         service.cancel();
     }
     let mut status = SHARED.status.lock().unwrap_or_else(|e| e.into_inner());
@@ -756,13 +822,33 @@ pub fn status() -> Status {
 /// The exit callback only requests cancellation. Reaping stays outside the UI.
 pub fn shutdown() {
     SHARED.session.fetch_add(1, Ordering::SeqCst);
-    if let Some(Ok(service)) = SERVICE.get() {
+    cancel_hosted();
+    SELECTION.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    let mut status = SHARED.status.lock().unwrap_or_else(|e| e.into_inner());
+    status.active = false;
+    status.preparing = false;
+    status.current.clear();
+    status.index = 0;
+    status.total = 0;
+    status.error = None;
+    drop(status);
+    *SHARED.chunks.lock().unwrap_or_else(|e| e.into_inner()) = Arc::default();
+    SHARED.jump.store(false, Ordering::SeqCst);
+    let mut services = SERVICES.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(service) = services.active.take() {
         service.shutdown();
+        services.closing.push(service);
     }
 }
 
 pub fn wait_for_closing() {
-    if let Some(Ok(service)) = SERVICE.get() {
+    let mut services = SERVICES.lock().unwrap_or_else(|e| e.into_inner());
+    let mut closing = std::mem::take(&mut services.closing);
+    if let Some(service) = services.active.take() {
+        closing.push(service);
+    }
+    drop(services);
+    for service in closing {
         let _ = service.wait_shutdown(Duration::from_secs(2));
     }
     let _ = std::fs::remove_dir_all(scratch());
@@ -787,9 +873,43 @@ impl egui::plugin::Plugin for SelectionWatch {
     fn output_hook(&mut self, _ctx: &egui::Context, output: &mut egui::FullOutput) {
         for command in &output.platform_output.commands {
             if let egui::OutputCommand::TextSelectionSettled(text) = command {
-                text.clone_into(&mut SELECTION.lock().unwrap_or_else(|e| e.into_inner()));
+                let mut selection = SELECTION.lock().unwrap_or_else(|e| e.into_inner());
+                if crate::read_aloud_service::service().is_some() {
+                    text.clone_into(&mut selection);
+                }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod lifecycle_tests {
+    use super::*;
+
+    #[test]
+    fn selection_is_cleared_on_unload_and_not_captured_while_disabled() {
+        let _lifecycle = crate::plugins::lifecycle_test_lock();
+        let mut plugin = crate::plugins::built_in_plugin("read-aloud").unwrap();
+        plugin.load().unwrap();
+        let mut watcher = SelectionWatch;
+        let ctx = egui::Context::default();
+        let mut output = egui::FullOutput::default();
+        output
+            .platform_output
+            .commands
+            .push(egui::OutputCommand::TextSelectionSettled("enabled".into()));
+        egui::plugin::Plugin::output_hook(&mut watcher, &ctx, &mut output);
+        assert_eq!(&*SELECTION.lock().unwrap(), "enabled");
+
+        plugin.unload();
+        assert!(SELECTION.lock().unwrap().is_empty());
+        output.platform_output.commands.clear();
+        output
+            .platform_output
+            .commands
+            .push(egui::OutputCommand::TextSelectionSettled("disabled".into()));
+        egui::plugin::Plugin::output_hook(&mut watcher, &ctx, &mut output);
+        assert!(SELECTION.lock().unwrap().is_empty());
     }
 }
 

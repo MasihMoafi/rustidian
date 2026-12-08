@@ -175,8 +175,8 @@ impl Plugin for ReadAloudPlugin {
     }
 
     fn unload(&mut self) {
-        self.service.shutdown();
         unregister(&self.service);
+        self.service.shutdown();
     }
 }
 

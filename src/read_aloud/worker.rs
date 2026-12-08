@@ -118,6 +118,16 @@ impl Service {
             .is_ok()
     }
 
+    pub fn is_finished(&self) -> bool {
+        !matches!(
+            self.done
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Empty)
+        )
+    }
+
     pub fn shutdown(&self) {
         let mut queue = self.shared.queue.lock().unwrap_or_else(|e| e.into_inner());
         self.shared.epoch.fetch_add(1, Ordering::AcqRel);

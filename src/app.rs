@@ -2252,10 +2252,12 @@ impl NotesApp {
                         self.error = Some("Open a note to insert a template.".into());
                     }
                 }
-                if self.plugins.is_loaded("drawing")
-                    && icon_button(ui, Icon::Edit, "New Excalidraw drawing").clicked()
-                {
-                    self.create_drawing();
+                if self.plugins.is_loaded("drawing") {
+                    let drawing = icon_button(ui, Icon::Edit, "New Excalidraw drawing");
+                    if drawing.clicked() {
+                        self.create_drawing();
+                    }
+                    self.plugin_menu_action(&drawing, "drawing");
                 }
                 ui.allocate_ui_with_layout(
                     ui.available_size(),
@@ -4070,9 +4072,8 @@ impl NotesApp {
                                 if read_aloud_enabled && speaker.clicked() {
                                     self.read_aloud(ui.ctx(), true);
                                 }
-                                if read_aloud_enabled && plugin_disable_menu(&speaker, "read-aloud")
-                                {
-                                    self.set_plugin_enabled("read-aloud", false);
+                                if read_aloud_enabled {
+                                    self.plugin_menu_action(&speaker, "read-aloud");
                                 }
                                 let (mic_rect, mic) = if dictation_enabled {
                                     ui.allocate_exact_size(
@@ -4151,9 +4152,7 @@ impl NotesApp {
                                     if mic.clicked() {
                                         self.toggle_dictation();
                                     }
-                                    if plugin_disable_menu(&mic, "dictation") {
-                                        self.set_plugin_enabled("dictation", false);
-                                    }
+                                    self.plugin_menu_action(&mic, "dictation");
                                 }
                                 let reading = self.view() == View::Read;
                                 if icon_button(
@@ -5302,9 +5301,7 @@ impl NotesApp {
                                     self.open_panel(spec.id);
                                 }
                             }
-                            if plugin_disable_menu(&panel, spec.id) {
-                                self.set_plugin_enabled(spec.id, false);
-                            }
+                            self.plugin_menu_action(&panel, spec.id);
                         }
                     });
                 });
@@ -7649,20 +7646,39 @@ impl NotesApp {
             self.error = Some("The Agent feature is not available.".into());
         }
     }
+
+    fn plugin_menu_action(&mut self, response: &egui::Response, id: &str) {
+        match plugin_menu(response, id) {
+            Some(PluginAction::Disable) => self.set_plugin_enabled(id, false),
+            Some(PluginAction::Remove) => self.set_plugin_installed(id, false),
+            None => {}
+        }
+    }
 }
 
-fn plugin_disable_menu(response: &egui::Response, id: &str) -> bool {
-    let mut disable = false;
+enum PluginAction {
+    Disable,
+    Remove,
+}
+
+fn plugin_menu(response: &egui::Response, id: &str) -> Option<PluginAction> {
+    let mut action = None;
     response.context_menu(|ui| {
         theme::menu_style(ui);
         let item = theme::compact_text_button(ui, "Disable");
         crate::ui_probe::record(ui.ctx(), format!("plugin-disable:{id}"), item.rect);
         if item.clicked() {
-            disable = true;
+            action = Some(PluginAction::Disable);
+            ui.close();
+        }
+        let item = theme::compact_text_button(ui, "Uninstall");
+        crate::ui_probe::record(ui.ctx(), format!("plugin-remove:{id}"), item.rect);
+        if item.clicked() {
+            action = Some(PluginAction::Remove);
             ui.close();
         }
     });
-    disable
+    action
 }
 
 fn shortcut_key(key: &str) -> Option<Key> {

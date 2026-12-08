@@ -98,7 +98,9 @@ impl Page {
             }
             Self::Files => "files and links automatically update move folder trash default vault",
             Self::Hotkeys => "hotkeys keyboard shortcuts commands",
-            Self::Plugins => "plugins core features agent terminal enable disable add remove",
+            Self::Plugins => {
+                "plugins core features agent terminal enable disable add remove install uninstall"
+            }
             Self::Home => "home note start dashboard path",
             Self::Daily => "daily notes date format folder template new file location",
             Self::Templates => "templates date time format folder location",
@@ -175,7 +177,7 @@ impl NotesApp {
         self.ctx.request_repaint();
     }
 
-    fn set_plugin_installed(&mut self, id: &str, installed: bool) {
+    pub(crate) fn set_plugin_installed(&mut self, id: &str, installed: bool) {
         let was_loaded = self.plugins.is_loaded(id);
         if installed {
             if !was_loaded && let Err(error) = self.load_plugin(id) {
@@ -201,7 +203,7 @@ impl NotesApp {
         self.status = if installed {
             "Plugin installed"
         } else {
-            "Plugin deleted"
+            "Plugin uninstalled"
         }
         .into();
         self.error = None;
@@ -213,6 +215,14 @@ impl NotesApp {
         page != Page::ReadAloud
             || self.plugins.is_loaded("read-aloud")
             || self.plugins.is_loaded("dictation")
+    }
+
+    fn settings_page_label(&self, page: Page) -> &'static str {
+        if page == Page::ReadAloud && !self.plugins.is_loaded("read-aloud") {
+            "Speech to text"
+        } else {
+            page.label()
+        }
     }
 
     fn editor_settings(&mut self, ui: &mut egui::Ui) -> bool {
@@ -360,11 +370,16 @@ impl NotesApp {
                                         ui.add_space(crate::theme::space::XS);
                                     }
                                     if self.settings_page_available(page) && page.matches(&query) {
-                                        let response =
-                                            navigation_row(ui, page, page == self.settings_page);
+                                        let label = self.settings_page_label(page);
+                                        let response = navigation_row(
+                                            ui,
+                                            page,
+                                            label,
+                                            page == self.settings_page,
+                                        );
                                         crate::ui_probe::record(
                                             ctx,
-                                            format!("settings-page:{}", page.label()),
+                                            format!("settings-page:{label}"),
                                             response.rect,
                                         );
                                         if response.clicked() {
@@ -380,7 +395,11 @@ impl NotesApp {
                 ui.set_width((ui.available_width() - 24.0).max(140.0));
                 ui.set_min_height(height);
                 ui.add_space(crate::theme::space::XL);
-                let button = theme::dialog_header(ui, self.settings_page.label(), "Close settings");
+                let button = theme::dialog_header(
+                    ui,
+                    self.settings_page_label(self.settings_page),
+                    "Close settings",
+                );
                 crate::ui_probe::record(ctx, "settings-close", button.rect);
                 *close |= button.clicked();
                 ui.add_space(crate::theme::space::M);
@@ -639,7 +658,7 @@ impl NotesApp {
                                     let mut action = 0;
                                     row(ui, info.name, &description, |ui| {
                                         if removed {
-                                            let install = ui.button("Add");
+                                            let install = ui.button("Install");
                                             crate::ui_probe::record(
                                                 ui.ctx(),
                                                 format!("settings-plugin-install:{}", info.id),
@@ -650,7 +669,7 @@ impl NotesApp {
                                             }
                                             false
                                         } else {
-                                            let delete = ui.button("Remove");
+                                            let delete = ui.button("Uninstall");
                                             crate::ui_probe::record(
                                                 ui.ctx(),
                                                 format!("settings-plugin-delete:{}", info.id),
@@ -1084,13 +1103,13 @@ fn text(
     })
 }
 
-fn navigation_row(ui: &mut egui::Ui, page: Page, selected: bool) -> egui::Response {
+fn navigation_row(ui: &mut egui::Ui, page: Page, label: &str, selected: bool) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), theme::space::ROW),
         egui::Sense::click(),
     );
     response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, page.label())
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, label)
     });
     if selected || response.hovered() || response.has_focus() {
         ui.painter().rect_filled(
@@ -1128,7 +1147,7 @@ fn navigation_row(ui: &mut egui::Ui, page: Page, selected: bool) -> egui::Respon
     ui.painter().text(
         egui::pos2(rect.left() + 32.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
-        page.label(),
+        label,
         FontId::proportional(13.0),
         ui.visuals().text_color(),
     );

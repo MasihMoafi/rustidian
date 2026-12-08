@@ -216,6 +216,30 @@ def run(scope):
     h.results.append(f"Ctrl+Shift+A showed the Agent tab; the Elpis stand-in's banner appeared after {elapsed:.2f} s, "
                      "in the vault root, with TERM=xterm-256color, without CLAUDE*/AI_AGENT*/CODEX_SANDBOX/TMUX/TERM_PROGRAM/WT_SESSION, with CODEX_HOME")
 
+    # A failed settings write must leave the existing agent process running.
+    plugin_state = base / "state/rustidian/plugins.json"
+    plugin_state.parent.mkdir(parents=True, exist_ok=True)
+    previous_state = plugin_state.read_bytes() if plugin_state.exists() else None
+    plugin_state.write_bytes(b"{invalid plugin settings")
+    try:
+        for control in ("settings-plugin:agent", "settings-plugin-delete:agent"):
+            h.click_control("editor")
+            h.command("Open settings")
+            click("settings-page:Plugins")
+            click(control)
+            h.key("Escape")
+            assert plugin_state.read_bytes() == b"{invalid plugin settings"
+            wait(lambda: pid() == agent and agent in stand_ins(), "Agent survived a failed plugin state write")
+            focus_terminal()
+            enter("after failed plugin change")
+            shows("you said: after failed plugin change")
+    finally:
+        if previous_state is None:
+            plugin_state.unlink(missing_ok=True)
+        else:
+            plugin_state.write_bytes(previous_state)
+    h.results.append("Failed disable and remove writes preserved both the plugin settings bytes and the running Agent process")
+
     # 2. The menu lists only the agents on PATH, in menu order.
     click("agent-backend")
     wait(lambda: "agent-backend:Elpis" in controls(), "The agent menu did not open")

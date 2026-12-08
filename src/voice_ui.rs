@@ -128,7 +128,11 @@ impl NotesApp {
                                 );
                             }
                         });
-                    crate::ui_probe::record(ui.ctx(), "settings-voice-engine", response.response.rect);
+                    crate::ui_probe::record(
+                        ui.ctx(),
+                        "settings-voice-engine",
+                        response.response.rect,
+                    );
                     self.voice.engine = engine;
                     false
                 },
@@ -148,28 +152,33 @@ impl NotesApp {
                         "settings-kokoro-voice",
                     )
                 };
-                settings_ui::voice_row(ui, "Voice name", "Choose a voice on this computer.", |ui| {
-                    let selected = voices
-                        .iter()
-                        .find(|(id, _)| *id == chosen.as_str())
-                        .map_or(voices[0].1, |(_, name)| *name);
-                    let response = egui::ComboBox::from_id_salt(control)
-                        .icon(theme::combo_chevron)
-                        .selected_text(selected)
-                        .show_ui(ui, |ui| {
-                            theme::menu_style(ui);
-                            for &(id, name) in voices {
-                                let option = ui.selectable_value(chosen, id.into(), name);
-                                crate::ui_probe::record(
-                                    ui.ctx(),
-                                    format!("{control}:{name}"),
-                                    option.rect,
-                                );
-                            }
-                        });
-                    crate::ui_probe::record(ui.ctx(), control, response.response.rect);
-                    false
-                });
+                settings_ui::voice_row(
+                    ui,
+                    "Voice name",
+                    "Choose a voice on this computer.",
+                    |ui| {
+                        let selected = voices
+                            .iter()
+                            .find(|(id, _)| *id == chosen.as_str())
+                            .map_or(voices[0].1, |(_, name)| *name);
+                        let response = egui::ComboBox::from_id_salt(control)
+                            .icon(theme::combo_chevron)
+                            .selected_text(selected)
+                            .show_ui(ui, |ui| {
+                                theme::menu_style(ui);
+                                for &(id, name) in voices {
+                                    let option = ui.selectable_value(chosen, id.into(), name);
+                                    crate::ui_probe::record(
+                                        ui.ctx(),
+                                        format!("{control}:{name}"),
+                                        option.rect,
+                                    );
+                                }
+                            });
+                        crate::ui_probe::record(ui.ctx(), control, response.response.rect);
+                        false
+                    },
+                );
                 ui.separator();
             }
             settings_ui::voice_row(ui, "Speed", "Changes playback speed while reading.", |ui| {
