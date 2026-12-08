@@ -100,7 +100,7 @@ impl Plugin for DictationPlugin {
     }
 
     fn name(&self) -> &'static str {
-        "Dictation"
+        "Speech to text"
     }
 
     fn load(&mut self) -> Result<(), String> {

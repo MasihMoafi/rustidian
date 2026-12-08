@@ -14,7 +14,7 @@ impl Plugin for DrawingPlugin {
     }
 
     fn name(&self) -> &'static str {
-        "Drawing"
+        "Drawboard"
     }
 
     fn document_renderer(&mut self) -> Option<&mut dyn DocumentRenderer> {
