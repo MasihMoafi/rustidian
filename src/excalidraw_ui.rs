@@ -2865,17 +2865,63 @@ fn duplicate_selection(
         .filter(|element| selected(element, &copy_ids))
         .cloned()
         .collect();
+    let source_ids: Vec<String> = copies
+        .iter()
+        .filter_map(|element| element["id"].as_str().map(str::to_owned))
+        .collect();
     state.selected = remap_copied_elements(&mut copies);
     for element in &mut copies {
-        element["x"] = json!(number(element, "x") + 12.0);
-        element["y"] = json!(number(element, "y") + 12.0);
+        element["x"] = json!(number(element, "x") + 10.0);
+        element["y"] = json!(number(element, "y") + 10.0);
     }
     if copies.is_empty() {
         return false;
     }
-    elements.extend(copies);
+    insert_duplicates_after_originals(elements, source_ids, copies);
     remember(state, snapshot(&before, drawing));
     true
+}
+
+fn insert_duplicates_after_originals(
+    elements: &mut Vec<Value>,
+    source_ids: Vec<String>,
+    copies: Vec<Value>,
+) {
+    let mut insertions: std::collections::HashMap<usize, Vec<Value>> =
+        std::collections::HashMap::new();
+    for (source_id, copy) in source_ids.into_iter().zip(copies) {
+        let Some(source_index) = elements
+            .iter()
+            .position(|element| element["id"].as_str() == Some(source_id.as_str()))
+        else {
+            continue;
+        };
+        let group = elements[source_index]["groupIds"]
+            .as_array()
+            .and_then(|groups| groups.last())
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let target = group.map_or(source_index, |group| {
+            elements
+                .iter()
+                .rposition(|element| {
+                    element["groupIds"].as_array().is_some_and(|groups| {
+                        groups.iter().any(|id| id.as_str() == Some(group.as_str()))
+                    })
+                })
+                .unwrap_or(source_index)
+        });
+        insertions.entry(target).or_default().push(copy);
+    }
+    let inserted: usize = insertions.values().map(Vec::len).sum();
+    let mut rebuilt = Vec::with_capacity(elements.len() + inserted);
+    for (index, element) in elements.drain(..).enumerate() {
+        rebuilt.push(element);
+        if let Some(copies) = insertions.remove(&index) {
+            rebuilt.extend(copies);
+        }
+    }
+    *elements = rebuilt;
 }
 
 fn group_selection(
@@ -4305,24 +4351,9 @@ pub fn show(
             }
             if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::D))
                 && state.drag.is_none()
+                && duplicate_selection(&mut elements, &drawing, state)
             {
-                let before = elements.clone();
-                let copy_ids = duplication_ids(&elements, &state.selected);
-                let mut copies: Vec<Value> = elements
-                    .iter()
-                    .filter(|e| selected(e, &copy_ids))
-                    .cloned()
-                    .collect();
-                state.selected = remap_copied_elements(&mut copies);
-                for e in &mut copies {
-                    e["x"] = json!(number(e, "x") + 12.0);
-                    e["y"] = json!(number(e, "y") + 12.0);
-                }
-                if !copies.is_empty() {
-                    elements.extend(copies);
-                    remember(state, snapshot(&before, &drawing));
-                    changed = true;
-                }
+                changed = true;
             }
             let z_action = if ui.input_mut(|i| {
                 i.consume_key(
@@ -5630,6 +5661,49 @@ mod tests {
         assert!(editing_action_available(&state));
         state.view_mode = true;
         assert!(!editing_action_available(&state));
+    }
+
+    #[test]
+    fn duplicates_insert_after_each_original_in_z_order() {
+        let mut elements = vec![
+            json!({"id":"a", "x":0, "y":0, "type":"rectangle"}),
+            json!({"id":"b", "x":50, "y":0, "type":"rectangle"}),
+        ];
+        insert_duplicates_after_originals(
+            &mut elements,
+            vec!["a".to_owned(), "b".to_owned()],
+            vec![
+                json!({"id":"a2", "x":10, "y":10, "type":"rectangle"}),
+                json!({"id":"b2", "x":60, "y":10, "type":"rectangle"}),
+            ],
+        );
+        let order: Vec<&str> = elements
+            .iter()
+            .filter_map(|element| element["id"].as_str())
+            .collect();
+        assert_eq!(order, ["a", "a2", "b", "b2"]);
+    }
+
+    #[test]
+    fn grouped_duplicates_insert_after_the_last_group_member() {
+        let mut elements = vec![
+            json!({"id":"a", "x":0, "y":0, "groupIds":["g"]}),
+            json!({"id":"b", "x":50, "y":0}),
+            json!({"id":"c", "x":100, "y":0, "groupIds":["g"]}),
+        ];
+        insert_duplicates_after_originals(
+            &mut elements,
+            vec!["a".to_owned(), "c".to_owned()],
+            vec![
+                json!({"id":"a2", "x":10, "y":10, "groupIds":["g2"]}),
+                json!({"id":"c2", "x":110, "y":10, "groupIds":["g2"]}),
+            ],
+        );
+        let order: Vec<&str> = elements
+            .iter()
+            .filter_map(|element| element["id"].as_str())
+            .collect();
+        assert_eq!(order, ["a", "b", "c", "a2", "c2"]);
     }
 
     #[test]
