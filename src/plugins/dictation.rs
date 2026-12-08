@@ -1,12 +1,12 @@
 use super::Plugin;
 use crate::dictation_service::{Dictation, Transcriber, register, unregister};
 use eframe::egui;
-use std::sync::{Arc, Mutex, mpsc::Receiver};
+use std::sync::{Arc, Mutex};
 
 #[derive(Default)]
 struct DictationState {
     recording: Option<crate::dictation::Recording>,
-    result: Option<Receiver<Result<String, String>>>,
+    result: Option<crate::dictation::Transcription>,
 }
 
 #[derive(Default)]
