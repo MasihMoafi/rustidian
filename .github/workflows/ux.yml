@@ -47,6 +47,9 @@ jobs:
     if: ${{ inputs.publish_run == '' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 60
+    outputs:
+      gui_shards: ${{ steps.gui_plan.outputs.matrix }}
+      gui_shard_count: ${{ steps.gui_plan.outputs.count }}
     env:
       CARGO_INCREMENTAL: '0'
       CARGO_PROFILE_DEV_DEBUG: '0'
@@ -62,6 +65,18 @@ jobs:
           python-version: '3.11'
       - name: Install Python GUI-test libraries
         run: python3 -m pip install --user pillow python-xlib
+      - name: Allocate only the GUI workers the selected checks need
+        id: gui_plan
+        env:
+          GUI_SECTIONS: ${{ inputs.sections }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          count = min(8, max(1, len(os.environ['GUI_SECTIONS'].split())))
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              print('matrix=' + json.dumps(list(range(count))), file=output)
+              print('count=' + str(count), file=output)
+          PY
       - name: Install native test tools
         run: |
           sudo apt-get -o Acquire::http::Proxy=DIRECT -o Acquire::https::Proxy=DIRECT update -qq
@@ -280,12 +295,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+        shard: ${{ fromJSON(needs.linux.outputs.gui_shards || '[0]') }}
     env:
       LIBGL_ALWAYS_SOFTWARE: '1'
       GUI_SECTIONS: ${{ inputs.sections }}
       SHARD_INDEX: ${{ matrix.shard }}
-      SHARD_TOTAL: '8'
+      SHARD_TOTAL: ${{ needs.linux.outputs.gui_shard_count }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Install native GUI tools
