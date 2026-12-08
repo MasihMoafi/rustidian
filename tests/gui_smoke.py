@@ -13044,7 +13044,60 @@ int rename(const char *source, const char *destination) {
                 pause()
                 assert drawing_metric("selection-count") == 0, "clicking an element selected it in view mode"
                 key("alt+r")
-                results.append("Ctrl+Delete and Ctrl+Backspace opened the clear-canvas confirmation without changing the drawing; view mode hid Reset the canvas; Enter on the focused Confirm button soft-deleted elements and emptied files, then Undo restored them and new elements used reset default styles; Ctrl+0, Shift+0 and the zoom-percentage button restored 100% zoom while preserving the scene point at the viewport center; zoom-in and zoom-out buttons and Ctrl/Shift keyboard shortcuts used Excalidraw's additive 10% steps; Shift+3 selection zoom-to-fit floored to Excalidraw's 10% zoom steps; view mode kept Shift+1 zoom-to-fit while Shift+2 and Shift+3 stayed inactive; grid mode and object snapping stayed mutually exclusive from both keyboard shortcuts and menu controls; object snapping stayed inactive in view mode while grid mode remained available; Ctrl+Shift+L locked and unlocked the selection in normal mode but stayed inactive in view mode; Shift+H flipped the selection in normal mode while Shift+H and Shift+V stayed inactive in view mode; Ctrl+Alt+C/V copied and pasted styles in normal mode but stayed inactive in view mode; Ctrl+K opened the hyperlink editor in normal mode but stayed inactive in view mode; clicking the canvas in view mode cleared the selection and clicking an element did not select it")
+
+                def bulk_expected():
+                    return len([
+                        e for e in payload(path)["elements"]
+                        if not e.get("isDeleted")
+                        and not (e.get("type") == "text" and e.get("containerId"))
+                        and not e.get("locked")
+                    ])
+
+                assert any(
+                    e.get("type") == "text" and e.get("containerId")
+                    for e in payload(path)["elements"]
+                ), "bulk-selection verification needs container-bound text in the drawing"
+                before_bulk = payload(path)
+                drawing_chord(("shift",), "1")
+                left, top, right, bottom = control_bounds("drawing-canvas")
+                zoom = drawing_metric("zoom")
+                panx = drawing_metric("pan-x")
+                pany = drawing_metric("pan-y")
+                xs = []
+                ys = []
+                for element in payload(path)["elements"]:
+                    if element.get("isDeleted"):
+                        continue
+                    xs += [element["x"], element["x"] + element.get("width", 0)]
+                    ys += [element["y"], element["y"] + element.get("height", 0)]
+                south_east = (left + max(xs) * zoom + panx + 40, top + max(ys) * zoom + pany + 40)
+                north_west = (left + min(xs) * zoom + panx - 40, top + min(ys) * zoom + pany - 40)
+                marquee_start = (round(min(south_east[0], right - 4)), round(min(south_east[1], bottom - 4)))
+                marquee_end = (round(max(north_west[0], left + 2)), round(max(north_west[1], top + 2)))
+                drag(marquee_start, marquee_end)
+                wait_for(
+                    lambda: drawing_metric("selection-count") == bulk_expected(),
+                    ("marquee selection did not exclude container-bound text", drawing_metric("selection-count"), bulk_expected()),
+                )
+                key("Escape")
+                drawing_chord(("ctrl",), "a")
+                wait_for(
+                    lambda: drawing_metric("selection-count") == bulk_expected(),
+                    ("Ctrl+A did not exclude container-bound text", drawing_metric("selection-count"), bulk_expected()),
+                )
+                key("ctrl+shift+l")
+                pause()
+                drawing_chord(("ctrl",), "a")
+                wait_for(
+                    lambda: drawing_metric("selection-count") == 0,
+                    ("Ctrl+A selected locked elements", drawing_metric("selection-count")),
+                )
+                key("ctrl+z")
+                wait_for(
+                    lambda: payload(path) == before_bulk,
+                    "Undo did not restore the drawing after locking everything for the bulk-selection verification",
+                )
+                results.append("Ctrl+Delete and Ctrl+Backspace opened the clear-canvas confirmation without changing the drawing; view mode hid Reset the canvas; Enter on the focused Confirm button soft-deleted elements and emptied files, then Undo restored them and new elements used reset default styles; Ctrl+0, Shift+0 and the zoom-percentage button restored 100% zoom while preserving the scene point at the viewport center; zoom-in and zoom-out buttons and Ctrl/Shift keyboard shortcuts used Excalidraw's additive 10% steps; Shift+3 selection zoom-to-fit floored to Excalidraw's 10% zoom steps; view mode kept Shift+1 zoom-to-fit while Shift+2 and Shift+3 stayed inactive; grid mode and object snapping stayed mutually exclusive from both keyboard shortcuts and menu controls; object snapping stayed inactive in view mode while grid mode remained available; Ctrl+Shift+L locked and unlocked the selection in normal mode but stayed inactive in view mode; Shift+H flipped the selection in normal mode while Shift+H and Shift+V stayed inactive in view mode; Ctrl+Alt+C/V copied and pasted styles in normal mode but stayed inactive in view mode; Ctrl+K opened the hyperlink editor in normal mode but stayed inactive in view mode; clicking the canvas in view mode cleared the selection and clicking an element did not select it; marquee selection and Ctrl+A excluded container-bound text, Ctrl+A excluded locked elements, and Undo restored the drawing")
 
             def note_creator_checks():
                 nonlocal app, window

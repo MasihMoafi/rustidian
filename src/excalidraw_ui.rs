@@ -359,10 +359,16 @@ fn selection_bounds(elements: &[Value], ids: &[String]) -> Option<Rect> {
         .reduce(|a, b| a.union(b))
 }
 
+fn bulk_selectable(element: &Value) -> bool {
+    visible(element)
+        && !element["locked"].as_bool().unwrap_or(false)
+        && !(element["type"].as_str() == Some("text") && element["containerId"].is_string())
+}
+
 fn marquee_select(elements: &[Value], area: Rect) -> Vec<String> {
     elements
         .iter()
-        .filter(|e| visible(e) && area.intersects(bounds(e)))
+        .filter(|e| bulk_selectable(e) && area.intersects(bounds(e)))
         .filter_map(|e| e["id"].as_str().map(str::to_owned))
         .collect()
 }
@@ -4210,7 +4216,7 @@ pub fn show(
             if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::A)) {
                 state.selected = elements
                     .iter()
-                    .filter(|e| visible(e))
+                    .filter(|e| bulk_selectable(e))
                     .filter_map(|e| e["id"].as_str().map(str::to_owned))
                     .collect();
             }
@@ -5624,6 +5630,20 @@ mod tests {
         assert!(editing_action_available(&state));
         state.view_mode = true;
         assert!(!editing_action_available(&state));
+    }
+
+    #[test]
+    fn bulk_selection_excludes_locked_and_container_bound_text() {
+        let shape = json!({"id": "shape", "type": "rectangle", "isDeleted": false});
+        let locked = json!({"id": "locked", "type": "rectangle", "locked": true});
+        let bound_text = json!({"id": "label", "type": "text", "containerId": "shape"});
+        let plain_text = json!({"id": "note", "type": "text", "containerId": null});
+        let deleted = json!({"id": "gone", "type": "rectangle", "isDeleted": true});
+        assert!(bulk_selectable(&shape));
+        assert!(!bulk_selectable(&locked));
+        assert!(!bulk_selectable(&bound_text));
+        assert!(bulk_selectable(&plain_text));
+        assert!(!bulk_selectable(&deleted));
     }
 
     #[test]
