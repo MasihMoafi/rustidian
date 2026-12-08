@@ -13102,7 +13102,43 @@ int rename(const char *source, const char *destination) {
                     lambda: payload(path) == before_bulk,
                     "Undo did not restore the drawing after locking everything for the bulk-selection verification",
                 )
-                results.append("Ctrl+Delete and Ctrl+Backspace opened the clear-canvas confirmation without changing the drawing; view mode hid Reset the canvas; Enter on the focused Confirm button soft-deleted elements and emptied files, then Undo restored them and new elements used reset default styles; Ctrl+0, Shift+0 and the zoom-percentage button restored 100% zoom while preserving the scene point at the viewport center; zoom-in and zoom-out buttons and Ctrl/Shift keyboard shortcuts used Excalidraw's additive 10% steps; Shift+3 selection zoom-to-fit floored to Excalidraw's 10% zoom steps; view mode kept Shift+1 zoom-to-fit while Shift+2 and Shift+3 stayed inactive; grid mode and object snapping stayed mutually exclusive from both keyboard shortcuts and menu controls; object snapping stayed inactive in view mode while grid mode remained available; Ctrl+Shift+L locked and unlocked the selection in normal mode but stayed inactive in view mode; Shift+H flipped the selection in normal mode while Shift+H and Shift+V stayed inactive in view mode; Ctrl+Alt+C/V copied and pasted styles in normal mode but stayed inactive in view mode; Ctrl+K opened the hyperlink editor in normal mode but stayed inactive in view mode; clicking the canvas in view mode cleared the selection and clicking an element did not select it; marquee selection and Ctrl+A excluded container-bound text, Ctrl+A excluded locked elements, and Undo restored the drawing")
+                key("ctrl+minus")
+                key("ctrl+minus")
+                key("ctrl+minus")
+                left, top, right, bottom = control_bounds("drawing-canvas")
+                zoom = drawing_metric("zoom")
+                panx = drawing_metric("pan-x")
+                pany = drawing_metric("pan-y")
+                xs = []
+                ys = []
+                for element in payload(path)["elements"]:
+                    if element.get("isDeleted"):
+                        continue
+                    xs += [element["x"], element["x"] + element.get("width", 0)]
+                    ys += [element["y"], element["y"] + element.get("height", 0)]
+                scene_right = left + max(xs) * zoom + panx
+                scene_bottom = top + max(ys) * zoom + pany
+                anchor_x = round(min(scene_right + 60, right - 90))
+                anchor_y = round(min(scene_bottom + 60, bottom - 90))
+                click_control("drawing-tool:rectangle")
+                drag((anchor_x, anchor_y), (anchor_x + 40, anchor_y + 40))
+                click_control("drawing-tool:select")
+                key("Escape")
+                wait_for(
+                    lambda: drawing_metric("selection-count") == 0,
+                    "selection was not empty before marquee containment verification",
+                )
+                drag((anchor_x - 20, anchor_y + 20), (anchor_x + 20, anchor_y + 25))
+                pause()
+                assert drawing_metric("selection-count") == 0, (
+                    "a marquee overlapping only part of an element selected it", drawing_metric("selection-count"),
+                )
+                drag((anchor_x - 20, anchor_y - 20), (anchor_x + 60, anchor_y + 60))
+                wait_for(
+                    lambda: drawing_metric("selection-count") == 1,
+                    ("a marquee fully containing an element did not select it", drawing_metric("selection-count")),
+                )
+                results.append("Ctrl+Delete and Ctrl+Backspace opened the clear-canvas confirmation without changing the drawing; view mode hid Reset the canvas; Enter on the focused Confirm button soft-deleted elements and emptied files, then Undo restored them and new elements used reset default styles; Ctrl+0, Shift+0 and the zoom-percentage button restored 100% zoom while preserving the scene point at the viewport center; zoom-in and zoom-out buttons and Ctrl/Shift keyboard shortcuts used Excalidraw's additive 10% steps; Shift+3 selection zoom-to-fit floored to Excalidraw's 10% zoom steps; view mode kept Shift+1 zoom-to-fit while Shift+2 and Shift+3 stayed inactive; grid mode and object snapping stayed mutually exclusive from both keyboard shortcuts and menu controls; object snapping stayed inactive in view mode while grid mode remained available; Ctrl+Shift+L locked and unlocked the selection in normal mode but stayed inactive in view mode; Shift+H flipped the selection in normal mode while Shift+H and Shift+V stayed inactive in view mode; Ctrl+Alt+C/V copied and pasted styles in normal mode but stayed inactive in view mode; Ctrl+K opened the hyperlink editor in normal mode but stayed inactive in view mode; clicking the canvas in view mode cleared the selection and clicking an element did not select it; marquee selection and Ctrl+A excluded container-bound text, Ctrl+A excluded locked elements, and Undo restored the drawing; a partially overlapping marquee selected nothing while a fully containing marquee selected the element")
 
             def note_creator_checks():
                 nonlocal app, window

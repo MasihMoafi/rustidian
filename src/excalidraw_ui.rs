@@ -368,7 +368,7 @@ fn bulk_selectable(element: &Value) -> bool {
 fn marquee_select(elements: &[Value], area: Rect) -> Vec<String> {
     elements
         .iter()
-        .filter(|e| bulk_selectable(e) && area.intersects(bounds(e)))
+        .filter(|e| bulk_selectable(e) && area.contains_rect(bounds(e)))
         .filter_map(|e| e["id"].as_str().map(str::to_owned))
         .collect()
 }
@@ -5705,18 +5705,27 @@ mod tests {
     }
 
     #[test]
-    fn marquee_finds_intersections_and_ignores_deleted_elements() {
+    fn marquee_requires_full_containment_and_ignores_deleted_elements() {
         let elements = vec![
             json!({"id":"a", "x":0, "y":0, "width":10, "height":10}),
             json!({"id":"b", "x":30, "y":30, "width":5, "height":5}),
             json!({"id":"c", "x":0, "y":0, "width":5, "height":5, "isDeleted":true}),
         ];
-        assert_eq!(
+        assert!(
             marquee_select(
                 &elements,
                 Rect::from_min_max(egui::pos2(9.0, 9.0), egui::pos2(12.0, 12.0))
+            )
+            .is_empty(),
+            "a partially overlapping marquee must not select an element"
+        );
+        assert_eq!(
+            marquee_select(
+                &elements,
+                Rect::from_min_max(egui::pos2(-1.0, -1.0), egui::pos2(36.0, 36.0))
             ),
-            vec!["a"]
+            vec!["a", "b"],
+            "a marquee containing whole elements selects them"
         );
         assert!(
             marquee_select(
