@@ -183,7 +183,7 @@ pub struct Panel {
     /// The chat on screen.
     active: usize,
     pub fullscreen: bool,
-    rename: Option<(usize, String)>,
+    rename: Option<Rename>,
     rename_focus: bool,
     /// Chats opened in this vault, which numbers the next one.
     opened: usize,
@@ -197,6 +197,12 @@ pub struct Panel {
     copy: Option<String>,
     /// Re-armed by every draw: output asks for one frame, none while the tab is hidden.
     awake: Arc<AtomicBool>,
+}
+
+struct Rename {
+    index: usize,
+    value: String,
+    initial: String,
 }
 
 impl Panel {
@@ -352,9 +358,8 @@ impl Panel {
         }
     }
 
-    /// The chat tabs, each with its close button, and the button for a new chat.
-    fn chat_tabs(&mut self, ui: &mut egui::Ui) {
-        let names = chat_names(
+    fn displayed_chat_names(&self) -> Vec<String> {
+        chat_names(
             &self
                 .chats
                 .iter()
@@ -372,7 +377,30 @@ impl Panel {
                     (chat.number, name)
                 })
                 .collect::<Vec<_>>(),
-        );
+        )
+    }
+
+    fn begin_rename(&mut self, index: usize, value: String) {
+        self.rename = Some(Rename {
+            index,
+            initial: value.clone(),
+            value,
+        });
+        self.rename_focus = true;
+    }
+
+    fn accept_rename(&mut self, rename: Rename) {
+        let name = rename.value.trim();
+        if name != rename.initial
+            && let Some(chat) = self.chats.get_mut(rename.index)
+        {
+            chat.name = (!name.is_empty()).then(|| name.to_owned());
+        }
+    }
+
+    /// The chat tabs, each with its close button, and the button for a new chat.
+    fn chat_tabs(&mut self, ui: &mut egui::Ui) {
+        let names = self.displayed_chat_names();
         let several = self.chats.len() > 1;
         let (mut show, mut close, mut new) = (None, None, false);
         let mut begin_rename = None;
@@ -426,10 +454,9 @@ impl Panel {
         });
         ui_probe::record(ui.ctx(), "agent-chats", strip.response.rect);
         if let Some(index) = begin_rename {
-            self.rename = Some((index, names[index].clone()));
-            self.rename_focus = true;
+            self.begin_rename(index, names[index].clone());
         }
-        if let Some((index, mut value)) = self.rename.take() {
+        if let Some(mut rename) = self.rename.take() {
             let mut accept = false;
             let mut cancel = false;
             let ctx = ui.ctx().clone();
@@ -442,7 +469,7 @@ impl Panel {
                     ui.add_space(theme::space::S);
                     ui.label("Chat name");
                     let input = ui.add(theme::text_field(
-                        egui::TextEdit::singleline(&mut value)
+                        egui::TextEdit::singleline(&mut rename.value)
                             .id_salt("agent-rename-input")
                             .desired_width(f32::INFINITY),
                     ));
@@ -458,15 +485,12 @@ impl Panel {
                 });
             cancel |= response.should_close();
             if accept {
-                if let Some(chat) = self.chats.get_mut(index) {
-                    let name = value.trim();
-                    chat.name = (!name.is_empty()).then(|| name.to_owned());
-                }
+                self.accept_rename(rename);
                 self.focus = true;
             } else if cancel {
                 self.focus = true;
             } else {
-                self.rename = Some((index, value));
+                self.rename = Some(rename);
             }
         }
         if let Some(index) = show {
@@ -541,15 +565,10 @@ impl Panel {
             });
             let rename = theme::icon_button(ui, theme::Icon::Edit, "Rename chat");
             ui_probe::record(ui.ctx(), "agent-rename", rename.rect);
-            if rename.clicked() {
-                self.rename_focus = true;
-                self.rename = Some((
-                    active,
-                    self.chats[active]
-                        .name
-                        .clone()
-                        .unwrap_or_else(|| self.chats[active].agent_title()),
-                ));
+            if rename.clicked()
+                && let Some(value) = self.displayed_chat_names().get(active).cloned()
+            {
+                self.begin_rename(active, value);
             }
             let (icon, tip) = if self.fullscreen {
                 (theme::Icon::Restore, "Exit full screen")
@@ -1644,6 +1663,47 @@ mod tests {
             short("A very long chat title for a tab"),
             "A very long chat titl…"
         );
+    }
+
+    #[test]
+    fn rename_starts_with_the_displayed_name_and_keeps_unchanged_names_dynamic() {
+        let mut panel = Panel {
+            installed: vec![(Backend::Elpis, PathBuf::from("elpis"))],
+            chats: vec![
+                Chat::new(1, Some(Backend::Elpis)),
+                Chat::new(2, Some(Backend::Elpis)),
+            ],
+            active: 1,
+            ..Default::default()
+        };
+        let begin = |panel: &mut Panel| {
+            let value = panel.displayed_chat_names()[1].clone();
+            panel.begin_rename(1, value);
+        };
+        assert_eq!(panel.displayed_chat_names(), ["Elpis 1", "Elpis 2"]);
+        begin(&mut panel);
+        let rename = panel.rename.take().unwrap();
+        assert_eq!(rename.value, "Elpis 2");
+        panel.accept_rename(rename);
+        assert!(panel.chats[1].name.is_none());
+        assert_eq!(panel.displayed_chat_names(), ["Elpis 1", "Elpis 2"]);
+
+        begin(&mut panel);
+        let mut rename = panel.rename.take().unwrap();
+        rename.value.push_str(" notes");
+        panel.accept_rename(rename);
+        assert_eq!(panel.chats[1].name.as_deref(), Some("Elpis 2 notes"));
+        begin(&mut panel);
+        let rename = panel.rename.take().unwrap();
+        assert_eq!(rename.value, "Elpis 2 notes");
+        // Cancel drops the pending edit without changing the saved name.
+        assert_eq!(panel.chats[1].name.as_deref(), Some("Elpis 2 notes"));
+        begin(&mut panel);
+        let mut rename = panel.rename.take().unwrap();
+        rename.value.clear();
+        panel.accept_rename(rename);
+        assert!(panel.chats[1].name.is_none());
+        assert_eq!(panel.displayed_chat_names(), ["Elpis 1", "Elpis 2"]);
     }
 
     #[test]
