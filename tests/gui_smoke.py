@@ -15288,7 +15288,8 @@ int rename(const char *source, const char *destination) {
                         first_y = cy + (spans[1] + 1) // 2 + 3
                         rows = []
                         for y in range(first_y, min(picture.height, first_y + 34)):
-                            count = sum(pixel_contrast(picture.getpixel((x, y)), background) >= 3
+                            # Count glyph pixels, excluding the lower-contrast edges behind the hub.
+                            count = sum(pixel_contrast(picture.getpixel((x, y)), background) >= 4.5
                                         for x in range(max(0, cx - 34), min(picture.width, cx + 35)))
                             if count >= 3:
                                 rows.append(y)
