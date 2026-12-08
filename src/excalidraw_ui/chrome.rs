@@ -2,7 +2,7 @@
 //! compact visual choices like the editor the drawing format comes from.
 
 use crate::theme;
-use egui::{Color32, FontFamily, FontId, Pos2, Rect, Stroke, Vec2};
+use eframe::egui::{self, Color32, FontFamily, FontId, Pos2, Rect, Stroke, Vec2};
 
 pub(super) fn compact(ui: &mut egui::Ui) {
     let style = ui.style_mut();

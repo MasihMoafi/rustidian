@@ -1,5 +1,8 @@
 //! An editable vector canvas for Excalidraw documents.
+mod chrome;
+
 use crate::theme::{self, space};
+use chrome::{choice_button, color_swatch};
 use eframe::egui::{self, Color32, Key, Pos2, Rect, Sense, Stroke, Vec2};
 use rustidian::{
     excalidraw::{
@@ -4769,7 +4772,7 @@ pub fn show(
                         handle,
                         current - start,
                         copy_drag_modifiers,
-                        axis_lock,
+                        shift_locked,
                     );
                     elements = drag.baseline.clone();
                     for e in elements.iter_mut().filter(|e| selected(e, &state.selected)) {
