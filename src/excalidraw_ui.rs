@@ -1106,6 +1106,22 @@ fn eraser_target_ids(elements: &[Value], at: Pos2, zoom: f32) -> Vec<String> {
     ids_with_group_members(elements, &hit_ids)
 }
 
+fn apply_eraser_hit(
+    eraser_ids: &mut Vec<String>,
+    elements: &[Value],
+    at: Pos2,
+    zoom: f32,
+    unerase: bool,
+) {
+    for id in eraser_target_ids(elements, at, zoom) {
+        if unerase {
+            eraser_ids.retain(|existing| existing != &id);
+        } else if !eraser_ids.iter().any(|existing| existing == &id) {
+            eraser_ids.push(id);
+        }
+    }
+}
+
 fn duplication_ids(elements: &[Value], ids: &[String]) -> Vec<String> {
     let mut copied = deletion_ids(elements, ids);
     for element in elements {
@@ -4638,11 +4654,14 @@ pub fn show(
                     state.laser_trail.push((current, Instant::now()));
                     ui.ctx().request_repaint();
                 } else if state.tool == Tool::Eraser {
-                    for id in eraser_target_ids(&elements, current, state.zoom) {
-                        if !drag.eraser_ids.iter().any(|existing| existing == &id) {
-                            drag.eraser_ids.push(id);
-                        }
-                    }
+                    let unerase = ui.input(|i| i.modifiers.alt);
+                    apply_eraser_hit(
+                        &mut drag.eraser_ids,
+                        &elements,
+                        current,
+                        state.zoom,
+                        unerase,
+                    );
                 } else if state.tool == Tool::Select
                     && let Some(control) = drag.linear_point.clone()
                 {
@@ -5666,6 +5685,27 @@ mod tests {
         assert!(editing_action_available(&state));
         state.view_mode = true;
         assert!(!editing_action_available(&state));
+    }
+
+    #[test]
+    fn alt_eraser_hit_unmarks_pending_elements() {
+        let elements = vec![
+            json!({"id":"a", "x":0, "y":0, "width":10, "height":10}),
+            json!({"id":"b", "x":50, "y":0, "width":10, "height":10}),
+        ];
+        let mut pending = Vec::new();
+        apply_eraser_hit(&mut pending, &elements, egui::pos2(2.0, 2.0), 1.0, false);
+        apply_eraser_hit(&mut pending, &elements, egui::pos2(52.0, 2.0), 1.0, false);
+        assert_eq!(pending.len(), 2);
+        apply_eraser_hit(&mut pending, &elements, egui::pos2(2.0, 2.0), 1.0, true);
+        assert!(
+            !pending.iter().any(|id| id == "a"),
+            "Alt+drag must un-mark the element"
+        );
+        assert!(
+            pending.iter().any(|id| id == "b"),
+            "elements outside the Alt+drag path stay marked"
+        );
     }
 
     #[test]
