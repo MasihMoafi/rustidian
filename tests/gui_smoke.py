@@ -13233,13 +13233,15 @@ int rename(const char *source, const char *destination) {
                 alt_left, alt_right = alt_pair
                 click_control("drawing-tool:eraser")
                 # One straight eraser drag across both rectangles: the pass crosses the
-                # left rectangle before Alt is pressed mid-drag (step 4 lands between the
-                # two), so only the left one is pending erasure when the drag ends.
+                # left rectangle before Alt is pressed mid-drag. Alt is pressed only once
+                # the prior segment endpoint is outside the left rectangle's four-pixel
+                # hit fringe (step 5), so that press itself cannot un-mark it; only the
+                # left one is pending erasure when the drag ends.
                 modified_drag(
                     (round(anchor_x - 30), round(anchor_y + 100)),
                     (round(anchor_x + 130), round(anchor_y + 100)),
                     ("alt",),
-                    press_step=4,
+                    press_step=5,
                 )
                 wait_for(
                     lambda: all(
