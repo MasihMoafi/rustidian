@@ -241,7 +241,7 @@ mod tests {
         let job = Job::default();
         job.cancel();
         assert!(
-            job.output(Command::new("this-program-must-not-start"), None)
+            job.output(&mut Command::new("this-program-must-not-start"), None)
                 .is_err()
         );
         assert!(job.lock().child.is_none());

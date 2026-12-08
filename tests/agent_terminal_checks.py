@@ -475,6 +475,16 @@ def run(scope):
     shows("TITLE SET")
     wait(lambda: chats() == [["0", "Claude"], ["1", "Fix the build"]], f"The agent's title did not name its chat: {chats()}")
     h.capture("native-agent-terminal-chats.png")
+    # Record both pointer states without switching or restarting the chat.
+    inactive_chat = h.control("agent-chat:0:main")
+    h.xdo("mousemove", "--sync", str(round((inactive_chat[0] + inactive_chat[2]) / 2)), str(round((inactive_chat[1] + inactive_chat[3]) / 2)))
+    time.sleep(.2)
+    h.capture("native-agent-chat-hover.png")
+    assert pid() == second_pid
+    h.xdo("mousemove", "--sync", "0", "0")
+    time.sleep(.2)
+    h.capture("native-agent-chat-idle.png")
+    assert pid() == second_pid
     show_chat(0)
     shows("you said: in chat one")
     assert pid() == one and not any("in chat two" in row for row in rows()), rows()
@@ -503,6 +513,7 @@ def run(scope):
     # Rename and expand the same running chat without losing its process or screen.
     click("agent-rename")
     wait(lambda: "agent-rename-input" in controls(), "Rename input did not open")
+    h.capture("native-agent-rename-dialog.png")
     h.key("ctrl+a")
     enter("Research notes")
     wait(lambda: chats() == [["0", "Research notes"]], "The chat was not renamed")

@@ -45,6 +45,10 @@ mod notices;
 mod page_preview;
 #[cfg(not(test))]
 #[allow(dead_code, unused_imports)]
+#[path = "../src/plugin_job.rs"]
+mod plugin_job;
+#[cfg(not(test))]
+#[allow(dead_code, unused_imports)]
 #[path = "../src/preview.rs"]
 mod preview;
 #[cfg(not(test))]
@@ -83,9 +87,16 @@ mod theme;
 #[allow(dead_code, unused_imports)]
 #[path = "../src/ui_probe.rs"]
 mod ui_probe;
+#[cfg(not(test))]
+#[allow(dead_code, unused_imports)]
+#[path = "../src/voice_worker.rs"]
+mod voice_worker;
 
 #[cfg(not(test))]
 fn main() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(voice_worker::ARGUMENT)) {
+        std::process::exit(if voice_worker::serve().is_ok() { 0 } else { 1 });
+    }
     use eframe::egui::{
         self,
         text::{CCursor, CCursorRange},

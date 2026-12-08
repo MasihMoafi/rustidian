@@ -103,8 +103,12 @@ pub(crate) fn serve() -> Result<(), ()> {
     // EOF stops this child even while the HTTP client is blocked.
     std::thread::spawn(move || {
         let mut byte = [0];
-        let _ = input.read(&mut byte);
-        std::process::exit(1);
+        loop {
+            match input.read(&mut byte) {
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                _ => std::process::exit(1),
+            }
+        }
     });
     let result = match request {
         Request::Speech { route, text, speed } => voice_account::speak(&route, &text, speed),

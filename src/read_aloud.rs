@@ -482,7 +482,7 @@ fn start(ctx: &egui::Context, chunks: Arc<Vec<String>>, first: usize, saved_spee
     if !hosted {
         select_local_engine(settings.engine);
     }
-    let epoch = service().map_or(0, worker::Service::epoch);
+    let epoch = service().map_or(0, |service| service.epoch());
     {
         let mut status = SHARED.status.lock().unwrap_or_else(|e| e.into_inner());
         let device = status.device.take();
@@ -879,37 +879,6 @@ impl egui::plugin::Plugin for SelectionWatch {
                 }
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod lifecycle_tests {
-    use super::*;
-
-    #[test]
-    fn selection_is_cleared_on_unload_and_not_captured_while_disabled() {
-        let _lifecycle = crate::plugins::lifecycle_test_lock();
-        let mut plugin = crate::plugins::built_in_plugin("read-aloud").unwrap();
-        plugin.load().unwrap();
-        let mut watcher = SelectionWatch;
-        let ctx = egui::Context::default();
-        let mut output = egui::FullOutput::default();
-        output
-            .platform_output
-            .commands
-            .push(egui::OutputCommand::TextSelectionSettled("enabled".into()));
-        egui::plugin::Plugin::output_hook(&mut watcher, &ctx, &mut output);
-        assert_eq!(&*SELECTION.lock().unwrap(), "enabled");
-
-        plugin.unload();
-        assert!(SELECTION.lock().unwrap().is_empty());
-        output.platform_output.commands.clear();
-        output
-            .platform_output
-            .commands
-            .push(egui::OutputCommand::TextSelectionSettled("disabled".into()));
-        egui::plugin::Plugin::output_hook(&mut watcher, &ctx, &mut output);
-        assert!(SELECTION.lock().unwrap().is_empty());
     }
 }
 
@@ -1564,5 +1533,36 @@ fn paint_heard(
         if take_jump() {
             ui.scroll_to_rect(whole, Some(egui::Align::Center));
         }
+    }
+}
+
+#[cfg(test)]
+mod lifecycle_tests {
+    use super::*;
+
+    #[test]
+    fn selection_is_cleared_on_unload_and_not_captured_while_disabled() {
+        let _lifecycle = crate::plugins::lifecycle_test_lock();
+        let mut plugin = crate::plugins::built_in_plugin("read-aloud").unwrap();
+        plugin.load().unwrap();
+        let mut watcher = SelectionWatch;
+        let ctx = egui::Context::default();
+        let mut output = egui::FullOutput::default();
+        output
+            .platform_output
+            .commands
+            .push(egui::OutputCommand::TextSelectionSettled("enabled".into()));
+        egui::plugin::Plugin::output_hook(&mut watcher, &ctx, &mut output);
+        assert_eq!(&*SELECTION.lock().unwrap(), "enabled");
+
+        plugin.unload();
+        assert!(SELECTION.lock().unwrap().is_empty());
+        output.platform_output.commands.clear();
+        output
+            .platform_output
+            .commands
+            .push(egui::OutputCommand::TextSelectionSettled("disabled".into()));
+        egui::plugin::Plugin::output_hook(&mut watcher, &ctx, &mut output);
+        assert!(SELECTION.lock().unwrap().is_empty());
     }
 }

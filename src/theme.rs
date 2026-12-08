@@ -404,6 +404,24 @@ fn apply_style(ctx: &egui::Context, dark: bool) {
     // Related surfaces keep the palette's temperature in both schemes.
     let background = visuals.window_fill;
     let foreground = visuals.text_color();
+    // Chrome uses the same opaque surfaces in every palette. Accent-tinted
+    // translucent fills made tabs and menus change temperature on hover.
+    let hover = blend(background, foreground, if dark { 0.09 } else { 0.06 });
+    let pressed = blend(background, foreground, if dark { 0.14 } else { 0.10 });
+    let border = Stroke::new(1.0, blend(background, foreground, 0.15));
+    visuals.widgets.inactive.bg_fill = visuals.panel_fill;
+    visuals.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+    visuals.widgets.inactive.bg_stroke = border;
+    visuals.widgets.hovered.bg_fill = hover;
+    visuals.widgets.hovered.weak_bg_fill = hover;
+    visuals.widgets.hovered.bg_stroke = border;
+    visuals.widgets.active.bg_fill = pressed;
+    visuals.widgets.active.weak_bg_fill = pressed;
+    visuals.widgets.active.bg_stroke = Stroke::new(1.0, visuals.hyperlink_color);
+    visuals.widgets.open.bg_fill = hover;
+    visuals.widgets.open.weak_bg_fill = hover;
+    visuals.widgets.open.bg_stroke = border;
+    visuals.window_stroke = border;
     visuals.weak_text_color = Some(blend(background, foreground, 0.64));
     visuals.faint_bg_color = blend(background, Color32::WHITE, if dark { 0.025 } else { 0.42 });
     visuals.widgets.noninteractive.bg_stroke =
@@ -416,6 +434,7 @@ fn apply_style(ctx: &egui::Context, dark: bool) {
     ] {
         widget.corner_radius = egui::CornerRadius::same(radius::CONTROL);
         widget.expansion = 0.0;
+        widget.fg_stroke = Stroke::new(1.0, foreground);
     }
     // The same track and thumb serve every ScrollArea. Keep text/focus colors
     // independent; light handles darken on hover, dark handles brighten.
@@ -1035,6 +1054,16 @@ pub fn dialog_style(ui: &mut egui::Ui) {
     ui.spacing_mut().item_spacing = egui::vec2(space::S, space::M);
     ui.spacing_mut().button_padding = egui::vec2(space::L, space::XS);
     ui.spacing_mut().interact_size.y = space::CONTROL;
+}
+
+/// Navigation selection is a surface state; text selection retains the palette
+/// accent. Scope this to the tab strip so editors keep their selection color.
+pub fn tab_style(ui: &mut egui::Ui) {
+    let text = ui.visuals().text_color();
+    let selected = ui.visuals().widgets.active.bg_fill;
+    ui.visuals_mut().selection.bg_fill = selected;
+    ui.visuals_mut().selection.stroke = Stroke::new(1.0, text);
+    ui.spacing_mut().button_padding = egui::vec2(space::S, space::XS);
 }
 
 pub fn dialog_frame(ctx: &egui::Context) -> egui::Frame {

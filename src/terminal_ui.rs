@@ -377,11 +377,18 @@ impl Panel {
         let (mut show, mut close, mut new) = (None, None, false);
         let mut begin_rename = None;
         let strip = ui.horizontal_wrapped(|ui| {
+            theme::tab_style(ui);
             ui.spacing_mut().item_spacing.x = crate::theme::space::XS;
             for (index, name) in names.iter().enumerate() {
                 let tab = ui
                     .selectable_label(index == self.active, RichText::new(short(name)).size(12.0))
                     .on_hover_text(name);
+                if index == self.active {
+                    ui.painter().line_segment(
+                        [tab.rect.left_bottom(), tab.rect.right_bottom()],
+                        egui::Stroke::new(theme::space::HAIRLINE, theme::interactive(ui)),
+                    );
+                }
                 ui_probe::record(ui.ctx(), format!("agent-chat:{index}:{name}"), tab.rect);
                 if tab.clicked() {
                     show = Some(index);
@@ -390,6 +397,7 @@ impl Panel {
                     begin_rename = Some(index);
                 }
                 tab.context_menu(|ui| {
+                    theme::menu_style(ui);
                     if ui.button("Rename").clicked() {
                         begin_rename = Some(index);
                         ui.close();
@@ -432,6 +440,7 @@ impl Panel {
                     theme::dialog_style(ui);
                     cancel = theme::dialog_header(ui, "Rename chat", "Cancel").clicked();
                     ui.add_space(theme::space::S);
+                    ui.label("Chat name");
                     let input = ui.add(theme::text_field(
                         egui::TextEdit::singleline(&mut value)
                             .id_salt("agent-rename-input")
@@ -513,6 +522,7 @@ impl Panel {
             ui.set_min_height(28.0);
             ui.add_enabled_ui(!self.installed.is_empty(), |ui| {
                 let combo = egui::ComboBox::from_id_salt("agent-backend")
+                    .width(0.0)
                     .icon(theme::combo_chevron)
                     .selected_text(current.map_or("No agent", Backend::label))
                     .show_ui(ui, |ui| {
