@@ -1030,7 +1030,23 @@ fn ids_with_group_members(elements: &[Value], ids: &[String]) -> Vec<String> {
 }
 
 fn group_member_selection(elements: &[Value], index: usize) -> Vec<String> {
-    elements[index]["id"]
+    let element = &elements[index];
+    let target = if element["type"].as_str() == Some("text") {
+        element["containerId"].as_str().and_then(|container| {
+            elements.iter().find(|candidate| {
+                visible(candidate)
+                    && candidate["id"].as_str() == Some(container)
+                    && matches!(
+                        candidate["type"].as_str(),
+                        Some("rectangle" | "diamond" | "ellipse" | "arrow")
+                    )
+            })
+        })
+    } else {
+        None
+    }
+    .unwrap_or(element);
+    target["id"]
         .as_str()
         .map(|id| ids_with_group_members(elements, &[id.to_owned()]))
         .unwrap_or_default()
@@ -1817,7 +1833,11 @@ fn finish_text(
         }
     }
     sync_container_texts(elements);
-    state.selected = vec![id];
+    state.selected = elements
+        .iter()
+        .position(|element| element["id"].as_str() == Some(id.as_str()))
+        .map(|index| group_member_selection(elements, index))
+        .unwrap_or_else(|| vec![id]);
     remember(state, before);
     state.text.clear();
     if !state.tool_locked {
@@ -3457,7 +3477,12 @@ pub fn show(
                             }
                             separator(ui);
                             let extra_active = matches!(state.tool, Tool::Frame | Tool::Laser);
-                            let extra = ui.selectable_label(extra_active, "＋");
+                            let extra = theme::icon_toggle(
+                                ui,
+                                theme::Icon::More,
+                                "Extra tools",
+                                extra_active,
+                            );
                             crate::ui_probe::record(ui.ctx(), "drawing-extra-tools", extra.rect);
                             if extra.on_hover_text("Extra tools").clicked() {
                                 state.extras_open = !state.extras_open;
@@ -4003,9 +4028,21 @@ pub fn show(
             .fixed_pos(menu_pos)
             .show(ui.ctx(), |ui| {
                 chrome::compact(ui);
-                let button = ui.add_sized(
-                    [space::CONTROL, space::CONTROL],
-                    egui::Button::new("☰").frame_when_inactive(false),
+                let button = theme::toolbar_button(
+                    ui,
+                    "Drawing menu",
+                    state.menu_open,
+                    |ui, rect, color| {
+                        for y in [-5.0, 0.0, 5.0] {
+                            ui.painter().line_segment(
+                                [
+                                    rect.center() + egui::vec2(-7.0, y),
+                                    rect.center() + egui::vec2(7.0, y),
+                                ],
+                                Stroke::new(1.5, color),
+                            );
+                        }
+                    },
                 );
                 crate::ui_probe::record(ui.ctx(), "drawing-menu", button.rect);
                 if button.clicked() {
@@ -5617,6 +5654,54 @@ mod tests {
     use super::*;
 
     #[test]
+    fn bound_text_selects_its_container_after_edit_and_on_hit() {
+        let drawing = Drawing::parse(r#"{"elements":[],"files":{}}"#).unwrap();
+        let mut elements = vec![
+            json!({"id":"shape","type":"rectangle","x":10,"y":20,"width":100,"height":80,"angle":0,"groupIds":[]}),
+        ];
+        let mut state = ExcalidrawViewState {
+            text_position: Some(egui::pos2(60.0, 60.0)),
+            text_container: Some("shape".into()),
+            text: "bound label".into(),
+            ..Default::default()
+        };
+        assert!(finish_text(
+            &mut elements,
+            &drawing,
+            &mut state,
+            Color32::BLACK
+        ));
+        assert_eq!(state.selected, vec!["shape"]);
+        let text_index = elements
+            .iter()
+            .position(|element| element["type"] == "text")
+            .unwrap();
+        assert_eq!(group_member_selection(&elements, text_index), vec!["shape"]);
+
+        let mut copied = drag_copy_baseline(&elements, &state.selected).unwrap();
+        for element in copied
+            .iter_mut()
+            .filter(|element| selected(element, &state.selected))
+        {
+            element["x"] = json!(number(element, "x") + 70.0);
+            element["y"] = json!(number(element, "y") + 50.0);
+        }
+        sync_container_texts(&mut copied);
+        let original = copied
+            .iter()
+            .find(|element| element["id"] == "shape")
+            .unwrap();
+        let duplicate = copied
+            .iter()
+            .find(|element| element["type"] == "rectangle" && element["id"] != "shape")
+            .unwrap();
+        assert_eq!(number(original, "x"), 80.0);
+        assert_eq!(number(original, "y"), 70.0);
+        assert_eq!(number(duplicate, "x"), 10.0);
+        assert_eq!(number(duplicate, "y"), 20.0);
+    }
+
+    #[test]
     fn changing_one_style_preserves_mixed_element_styles_and_neutral_colors() {
         let originals = vec![
             json!({"id":"a","type":"rectangle","strokeColor":"#ffffff","backgroundColor":"#ff0000","strokeWidth":1,"strokeStyle":"dashed","opacity":100}),
@@ -6242,19 +6327,20 @@ mod tests {
     }
 
     #[test]
-    fn neutral_drawing_strokes_follow_the_interface_theme() {
+    fn explicit_drawing_strokes_preserve_their_serialized_colors() {
         assert_eq!(
             color(&json!({"strokeColor":"#212529"}), Color32::WHITE),
-            Color32::WHITE
+            Color32::from_rgb(33, 37, 41)
         );
         assert_eq!(
             color(&json!({"strokeColor":"#ffffff"}), Color32::BLACK),
-            Color32::BLACK
+            Color32::WHITE
         );
         assert_eq!(
             color(&json!({"strokeColor":"#e03131"}), Color32::WHITE),
             Color32::from_rgb(224, 49, 49)
         );
+        assert_eq!(color(&json!({}), Color32::WHITE), Color32::WHITE);
     }
 
     #[test]
