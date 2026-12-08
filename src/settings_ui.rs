@@ -150,11 +150,9 @@ impl NotesApp {
         if self.plugins.is_loaded(id) == enabled {
             return;
         }
-        if enabled {
-            if let Err(error) = self.load_plugin(id) {
-                self.error = Some(format!("The plugin did not start: {error}"));
-                return;
-            }
+        if enabled && let Err(error) = self.load_plugin(id) {
+            self.error = Some(format!("The plugin did not start: {error}"));
+            return;
         }
         if let Err(error) = crate::plugin_settings::set_disabled(id, !enabled) {
             if enabled {
@@ -179,11 +177,12 @@ impl NotesApp {
 
     pub(crate) fn set_plugin_installed(&mut self, id: &str, installed: bool) {
         let was_loaded = self.plugins.is_loaded(id);
-        if installed {
-            if !was_loaded && let Err(error) = self.load_plugin(id) {
-                self.error = Some(format!("The plugin did not start: {error}"));
-                return;
-            }
+        if installed
+            && !was_loaded
+            && let Err(error) = self.load_plugin(id)
+        {
+            self.error = Some(format!("The plugin did not start: {error}"));
+            return;
         }
         if let Err(error) = crate::plugin_settings::set_removed(id, !installed) {
             if installed && !was_loaded {

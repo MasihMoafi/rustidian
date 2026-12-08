@@ -82,6 +82,8 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: gui-only-${{ inputs.gui_only }}-keep-binary-${{ inputs.keep_binary }}
+          # Cached build scripts from 24.04 require a newer glibc than 22.04.
+          prefix-key: rust-ubuntu-22.04-v1
           cache-on-failure: true
       - name: Restore unchanged optimized candidate and native evidence
         if: ${{ inputs.reuse_run != '' }}
