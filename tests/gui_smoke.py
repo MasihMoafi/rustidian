@@ -12960,10 +12960,15 @@ int rename(const char *source, const char *destination) {
                 key("alt+r")
 
                 drawing_chord(("ctrl",), "a")
-                visible_count = sum(e.get("isDeleted") is not True for e in payload(path)["elements"])
+                visible_count = len([
+                    e for e in payload(path)["elements"]
+                    if not e.get("isDeleted")
+                    and not (e.get("type") == "text" and e.get("containerId"))
+                    and not e.get("locked")
+                ])
                 wait_for(
                     lambda: drawing_metric("selection-count") == visible_count,
-                    "all visible drawing elements were not selected before flip verification",
+                    "all bulk-selectable drawing elements were not selected before flip verification",
                 )
                 before_flip = payload(path)
                 drawing_chord(("shift",), "h")
@@ -12987,7 +12992,7 @@ int rename(const char *source, const char *destination) {
                 drawing_chord(("ctrl",), "a")
                 wait_for(
                     lambda: drawing_metric("selection-count") == visible_count,
-                    "all visible drawing elements were not selected before style-copy verification",
+                    "all bulk-selectable drawing elements were not selected before style-copy verification",
                 )
                 before_styles = payload(path)
                 drawing_chord(("ctrl", "alt"), "c")
