@@ -13994,7 +13994,7 @@ int rename(const char *source, const char *destination) {
                 assert inside[2] > inside[0] + 30, (inside, outside)
                 assert min(outside) > 240, (inside, outside)
                 click_point(*canvas_point(710, 300))
-                assert drawing_metric("selection") == 0
+                assert drawing_metric("selection-count") == 0
                 results.append("Frame children move and duplicate with their owner, clip at its edge, and cannot be selected outside it; centered proportional resize, arrow transforms, deletion and Undo retain their expected relationships")
 
             def note_creator_checks():
