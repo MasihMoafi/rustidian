@@ -48,182 +48,189 @@ fn feedback_row(ui: &mut egui::Ui, feedback: &mut Option<Feedback>) {
 impl NotesApp {
     pub(super) fn voice_settings(&mut self, ui: &mut egui::Ui) {
         let before = self.voice.clone();
-        settings_ui::voice_row(
-            ui,
-            "Dictation",
-            "Choose WhisperType or an OpenRouter transcription model.",
-            |ui| {
-                let mut backend = self.voice.dictation_backend;
-                let label = |backend| match backend {
-                    DictationBackend::Codex => "Codex / ChatGPT",
-                    DictationBackend::Whisper => "Local Whisper",
-                    DictationBackend::Parakeet => "Local Parakeet",
-                    DictationBackend::OpenRouter => "OpenRouter",
-                };
-                let response = egui::ComboBox::from_id_salt("settings-dictation-backend")
-                    .icon(theme::combo_chevron)
-                    .selected_text(label(backend))
-                    .show_ui(ui, |ui| {
-                        theme::menu_style(ui);
-                        for value in [
-                            DictationBackend::Codex,
-                            DictationBackend::Whisper,
-                            DictationBackend::Parakeet,
-                            DictationBackend::OpenRouter,
-                        ] {
-                            let option = ui.selectable_value(&mut backend, value, label(value));
-                            crate::ui_probe::record(
-                                ui.ctx(),
-                                format!("settings-dictation-backend:{}", label(value)),
-                                option.rect,
-                            );
-                        }
-                    });
-                crate::ui_probe::record(
-                    ui.ctx(),
-                    "settings-dictation-backend",
-                    response.response.rect,
-                );
-                self.voice.dictation_backend = backend;
-                false
-            },
-        );
-        let hosted_dictation = self.voice.dictation_backend == DictationBackend::OpenRouter;
-        if hosted_dictation || self.voice_form.setup {
-            ui.separator();
-            self.transcription_model_picker(ui);
+        let dictation_enabled = self.plugins.is_loaded("dictation");
+        let speech_enabled = self.plugins.is_loaded("read-aloud");
+        let hosted_dictation =
+            dictation_enabled && self.voice.dictation_backend == DictationBackend::OpenRouter;
+        if dictation_enabled {
+            settings_ui::voice_row(
+                ui,
+                "Dictation",
+                "Choose WhisperType or an OpenRouter transcription model.",
+                |ui| {
+                    let mut backend = self.voice.dictation_backend;
+                    let label = |backend| match backend {
+                        DictationBackend::Codex => "Codex / ChatGPT",
+                        DictationBackend::Whisper => "Local Whisper",
+                        DictationBackend::Parakeet => "Local Parakeet",
+                        DictationBackend::OpenRouter => "OpenRouter",
+                    };
+                    let response = egui::ComboBox::from_id_salt("settings-dictation-backend")
+                        .icon(theme::combo_chevron)
+                        .selected_text(label(backend))
+                        .show_ui(ui, |ui| {
+                            theme::menu_style(ui);
+                            for value in [
+                                DictationBackend::Codex,
+                                DictationBackend::Whisper,
+                                DictationBackend::Parakeet,
+                                DictationBackend::OpenRouter,
+                            ] {
+                                let option = ui.selectable_value(&mut backend, value, label(value));
+                                crate::ui_probe::record(
+                                    ui.ctx(),
+                                    format!("settings-dictation-backend:{}", label(value)),
+                                    option.rect,
+                                );
+                            }
+                        });
+                    crate::ui_probe::record(
+                        ui.ctx(),
+                        "settings-dictation-backend",
+                        response.response.rect,
+                    );
+                    self.voice.dictation_backend = backend;
+                    false
+                },
+            );
+            if hosted_dictation || self.voice_form.setup {
+                ui.separator();
+                self.transcription_model_picker(ui);
+            }
         }
-        ui.separator();
-        settings_ui::voice_row(
-            ui,
-            "Voice",
-            "Kokoro or Qwen on this computer, or a voice through OpenRouter.",
-            |ui| {
-                let mut engine = self.voice.engine;
-                let response = egui::ComboBox::from_id_salt("settings-voice-engine")
-                    .icon(theme::combo_chevron)
-                    .selected_text(match engine {
-                        Engine::Local => "Local (Kokoro)",
-                        Engine::Qwen => "Local (Qwen)",
-                        Engine::OpenRouter => "OpenRouter",
-                    })
-                    .show_ui(ui, |ui| {
-                        theme::menu_style(ui);
-                        for (value, label) in [
-                            (Engine::Local, "Local (Kokoro)"),
-                            (Engine::Qwen, "Local (Qwen)"),
-                            (Engine::OpenRouter, "OpenRouter"),
-                        ] {
-                            let r = ui.selectable_value(&mut engine, value, label);
-                            crate::ui_probe::record(
-                                ui.ctx(),
-                                format!("settings-voice-engine:{label}"),
-                                r.rect,
-                            );
-                        }
-                    });
-                crate::ui_probe::record(ui.ctx(), "settings-voice-engine", response.response.rect);
-                self.voice.engine = engine;
-                false
-            },
-        );
-        ui.separator();
-        if self.voice.engine != Engine::OpenRouter {
-            let (voices, chosen, control) = if self.voice.engine == Engine::Qwen {
-                (
-                    rustidian::voice_account::QWEN_VOICES.as_slice(),
-                    &mut self.voice.qwen_voice,
-                    "settings-qwen-voice",
-                )
-            } else {
-                (
-                    rustidian::voice_account::KOKORO_VOICES.as_slice(),
-                    &mut self.voice.kokoro_voice,
-                    "settings-kokoro-voice",
-                )
-            };
-            settings_ui::voice_row(ui, "Voice name", "Choose a voice on this computer.", |ui| {
-                let selected = voices
-                    .iter()
-                    .find(|(id, _)| *id == chosen.as_str())
-                    .map_or(voices[0].1, |(_, name)| *name);
-                let response = egui::ComboBox::from_id_salt(control)
-                    .icon(theme::combo_chevron)
-                    .selected_text(selected)
-                    .show_ui(ui, |ui| {
-                        theme::menu_style(ui);
-                        for &(id, name) in voices {
-                            let option = ui.selectable_value(chosen, id.into(), name);
-                            crate::ui_probe::record(
-                                ui.ctx(),
-                                format!("{control}:{name}"),
-                                option.rect,
-                            );
-                        }
-                    });
-                crate::ui_probe::record(ui.ctx(), control, response.response.rect);
+        if speech_enabled {
+            ui.separator();
+            settings_ui::voice_row(
+                ui,
+                "Voice",
+                "Kokoro or Qwen on this computer, or a voice through OpenRouter.",
+                |ui| {
+                    let mut engine = self.voice.engine;
+                    let response = egui::ComboBox::from_id_salt("settings-voice-engine")
+                        .icon(theme::combo_chevron)
+                        .selected_text(match engine {
+                            Engine::Local => "Local (Kokoro)",
+                            Engine::Qwen => "Local (Qwen)",
+                            Engine::OpenRouter => "OpenRouter",
+                        })
+                        .show_ui(ui, |ui| {
+                            theme::menu_style(ui);
+                            for (value, label) in [
+                                (Engine::Local, "Local (Kokoro)"),
+                                (Engine::Qwen, "Local (Qwen)"),
+                                (Engine::OpenRouter, "OpenRouter"),
+                            ] {
+                                let r = ui.selectable_value(&mut engine, value, label);
+                                crate::ui_probe::record(
+                                    ui.ctx(),
+                                    format!("settings-voice-engine:{label}"),
+                                    r.rect,
+                                );
+                            }
+                        });
+                    crate::ui_probe::record(ui.ctx(), "settings-voice-engine", response.response.rect);
+                    self.voice.engine = engine;
+                    false
+                },
+            );
+            ui.separator();
+            if self.voice.engine != Engine::OpenRouter {
+                let (voices, chosen, control) = if self.voice.engine == Engine::Qwen {
+                    (
+                        rustidian::voice_account::QWEN_VOICES.as_slice(),
+                        &mut self.voice.qwen_voice,
+                        "settings-qwen-voice",
+                    )
+                } else {
+                    (
+                        rustidian::voice_account::KOKORO_VOICES.as_slice(),
+                        &mut self.voice.kokoro_voice,
+                        "settings-kokoro-voice",
+                    )
+                };
+                settings_ui::voice_row(ui, "Voice name", "Choose a voice on this computer.", |ui| {
+                    let selected = voices
+                        .iter()
+                        .find(|(id, _)| *id == chosen.as_str())
+                        .map_or(voices[0].1, |(_, name)| *name);
+                    let response = egui::ComboBox::from_id_salt(control)
+                        .icon(theme::combo_chevron)
+                        .selected_text(selected)
+                        .show_ui(ui, |ui| {
+                            theme::menu_style(ui);
+                            for &(id, name) in voices {
+                                let option = ui.selectable_value(chosen, id.into(), name);
+                                crate::ui_probe::record(
+                                    ui.ctx(),
+                                    format!("{control}:{name}"),
+                                    option.rect,
+                                );
+                            }
+                        });
+                    crate::ui_probe::record(ui.ctx(), control, response.response.rect);
+                    false
+                });
+                ui.separator();
+            }
+            settings_ui::voice_row(ui, "Speed", "Changes playback speed while reading.", |ui| {
+                crate::read_aloud_service::speed_menu(
+                    ui,
+                    &mut self.voice.speed,
+                    "settings-voice-speed",
+                );
                 false
             });
+            if self.voice.speed != before.speed {
+                crate::read_aloud_service::set_speed(self.voice.speed);
+            }
             ui.separator();
-        }
-        settings_ui::voice_row(ui, "Speed", "Changes playback speed while reading.", |ui| {
-            crate::read_aloud_service::speed_menu(
+            let mut visible = !self.voice.floating_button_hidden;
+            if settings_ui::voice_toggle(
                 ui,
-                &mut self.voice.speed,
-                "settings-voice-speed",
-            );
-            false
-        });
-        if self.voice.speed != before.speed {
-            crate::read_aloud_service::set_speed(self.voice.speed);
-        }
-        ui.separator();
-        let mut visible = !self.voice.floating_button_hidden;
-        if settings_ui::voice_toggle(
-            ui,
-            "Floating read aloud button",
-            "Show the floating speaker on text selections or pinned in the note.",
-            "settings-voice-floating-visible",
-            &mut visible,
-        ) {
-            self.voice.floating_button_hidden = !visible;
-        }
-        ui.separator();
-        settings_ui::voice_toggle(
-            ui,
-            "Pin floating button",
-            "Keep the floating speaker fixed where you drag it.",
-            "settings-voice-floating-pin",
-            &mut self.voice.floating_button_pinned,
-        );
-        ui.separator();
-        settings_ui::voice_shortcut_text(
-            ui,
-            "Toggle floating button hotkey",
-            "Shortcut to hide or show the floating button (e.g. Ctrl+R, Alt+R, Shift+Alt+R).",
-            "settings-voice-floating-hotkey",
-            &mut self.voice.toggle_floating_button_shortcut,
-            "Ctrl+R",
-        );
-        if self.voice.engine == Engine::OpenRouter {
+                "Floating read aloud button",
+                "Show the floating speaker on text selections or pinned in the note.",
+                "settings-voice-floating-visible",
+                &mut visible,
+            ) {
+                self.voice.floating_button_hidden = !visible;
+            }
             ui.separator();
-            self.voice_text(
+            settings_ui::voice_toggle(
                 ui,
-                "Model",
-                "An OpenRouter speech model.",
-                "settings-voice-model",
-                |v| &mut v.model,
+                "Pin floating button",
+                "Keep the floating speaker fixed where you drag it.",
+                "settings-voice-floating-pin",
+                &mut self.voice.floating_button_pinned,
             );
             ui.separator();
-            self.voice_text(
+            settings_ui::voice_shortcut_text(
                 ui,
-                "Voice name",
-                "A voice the model offers.",
-                "settings-voice-name",
-                |v| &mut v.voice,
+                "Toggle floating button hotkey",
+                "Shortcut to hide or show the floating button (e.g. Ctrl+R, Alt+R, Shift+Alt+R).",
+                "settings-voice-floating-hotkey",
+                &mut self.voice.toggle_floating_button_shortcut,
+                "Ctrl+R",
             );
+            if self.voice.engine == Engine::OpenRouter {
+                ui.separator();
+                self.voice_text(
+                    ui,
+                    "Model",
+                    "An OpenRouter speech model.",
+                    "settings-voice-model",
+                    |v| &mut v.model,
+                );
+                ui.separator();
+                self.voice_text(
+                    ui,
+                    "Voice name",
+                    "A voice the model offers.",
+                    "settings-voice-name",
+                    |v| &mut v.voice,
+                );
+            }
         }
-        if self.voice.engine == Engine::OpenRouter
+        if (speech_enabled && self.voice.engine == Engine::OpenRouter)
             || hosted_dictation
             || self.voice.selected_account().is_some()
             || !self.voice.pending_secret_removal.is_empty()

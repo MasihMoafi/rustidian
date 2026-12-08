@@ -104,7 +104,9 @@ impl Page {
             Self::Templates => "templates date time format folder location",
             Self::Unique => "unique notes prefix format folder template new file location",
             Self::Recovery => "file recovery snapshots history interval length days",
-            Self::ReadAloud => "read aloud voice speech tts kokoro openrouter key account login",
+            Self::ReadAloud => {
+                "read aloud voice speech tts dictation transcription whisper kokoro openrouter key account login"
+            }
         };
         query.split_whitespace().all(|word| terms.contains(word))
     }
@@ -126,6 +128,16 @@ impl NotesApp {
             self.right_tab = 0;
         }
         self.plugins.unload(id);
+        if id == "dictation" {
+            self.dictation_target = None;
+        }
+        if matches!(
+            (id, self.voice_fallback.as_ref()),
+            ("dictation", Some(VoiceFallback::Dictation))
+                | ("read-aloud", Some(VoiceFallback::Speech(_)))
+        ) {
+            self.voice_fallback = None;
+        }
     }
 
     pub(crate) fn set_plugin_enabled(&mut self, id: &str, enabled: bool) {
@@ -136,24 +148,21 @@ impl NotesApp {
         if self.plugins.is_loaded(id) == enabled {
             return;
         }
-        let previous_tab = self.right_tab;
         if enabled {
             if let Err(error) = self.load_plugin(id) {
                 self.error = Some(format!("The plugin did not start: {error}"));
                 return;
             }
-        } else {
-            self.unload_plugin(id);
         }
         if let Err(error) = crate::plugin_settings::set_disabled(id, !enabled) {
             if enabled {
                 self.plugins.unload(id);
-            } else {
-                let _ = self.load_plugin(id);
             }
-            self.right_tab = previous_tab;
             self.error = Some(error);
             return;
+        }
+        if !enabled {
+            self.unload_plugin(id);
         }
         self.status = if enabled {
             "Plugin enabled"
@@ -168,24 +177,21 @@ impl NotesApp {
 
     fn set_plugin_installed(&mut self, id: &str, installed: bool) {
         let was_loaded = self.plugins.is_loaded(id);
-        let previous_tab = self.right_tab;
         if installed {
             if !was_loaded && let Err(error) = self.load_plugin(id) {
                 self.error = Some(format!("The plugin did not start: {error}"));
                 return;
             }
-        } else if was_loaded {
-            self.unload_plugin(id);
         }
         if let Err(error) = crate::plugin_settings::set_removed(id, !installed) {
-            if installed {
+            if installed && !was_loaded {
                 self.plugins.unload(id);
-            } else if was_loaded {
-                let _ = self.load_plugin(id);
             }
-            self.right_tab = previous_tab;
             self.error = Some(error);
             return;
+        }
+        if !installed && was_loaded {
+            self.unload_plugin(id);
         }
         self.removed_plugins.retain(|removed| removed != id);
         if !installed {
@@ -201,6 +207,12 @@ impl NotesApp {
         self.error = None;
         self.persist_session();
         self.ctx.request_repaint();
+    }
+
+    fn settings_page_available(&self, page: Page) -> bool {
+        page != Page::ReadAloud
+            || self.plugins.is_loaded("read-aloud")
+            || self.plugins.is_loaded("dictation")
     }
 
     fn editor_settings(&mut self, ui: &mut egui::Ui) -> bool {
@@ -329,10 +341,11 @@ impl NotesApp {
                             crate::ui_probe::record(ctx, "dialog-input-focused", input.rect);
                         }
                         let query = self.dialog_input.to_lowercase();
-                        if !query.is_empty()
-                            && !self.settings_page.matches(&query)
-                            && let Some(page) =
-                                Page::ALL.into_iter().find(|page| page.matches(&query))
+                        if (!self.settings_page.matches(&query)
+                            || !self.settings_page_available(self.settings_page))
+                            && let Some(page) = Page::ALL.into_iter().find(|page| {
+                                self.settings_page_available(*page) && page.matches(&query)
+                            })
                         {
                             self.settings_page = page;
                         }
@@ -346,12 +359,7 @@ impl NotesApp {
                                         ui.weak("Options");
                                         ui.add_space(crate::theme::space::XS);
                                     }
-                                    if page == Page::Plugins {
-                                        ui.add_space(crate::theme::space::M);
-                                        ui.weak("Core plugins");
-                                        ui.add_space(crate::theme::space::XS);
-                                    }
-                                    if page.matches(&query) {
+                                    if self.settings_page_available(page) && page.matches(&query) {
                                         let response =
                                             navigation_row(ui, page, page == self.settings_page);
                                         crate::ui_probe::record(
@@ -377,7 +385,9 @@ impl NotesApp {
                 *close |= button.clicked();
                 ui.add_space(crate::theme::space::M);
                 let query = self.dialog_input.to_lowercase();
-                if !self.settings_page.matches(&query) {
+                if !self.settings_page_available(self.settings_page)
+                    || !self.settings_page.matches(&query)
+                {
                     ui.weak("No settings found.");
                     return;
                 }
@@ -586,6 +596,9 @@ impl NotesApp {
                                 });
                                 ui.separator();
                                 for command in rustidian::commands::ranked("", Scope::Editor) {
+                                    if !self.plugin_command_available(command.name) {
+                                        continue;
+                                    }
                                     if command.name == "Read aloud: toggle floating button" {
                                         voice_shortcut_text(
                                             ui,
@@ -621,14 +634,12 @@ impl NotesApp {
                                         .removed_plugins
                                         .iter()
                                         .any(|existing| existing == info.id);
-                                    let description = format!(
-                                        "{} Built-in version {}; installing always uses the latest version shipped with Rustidian.",
-                                        info.description, info.version
-                                    );
+                                    let description =
+                                        format!("{} Version {}.", info.description, info.version);
                                     let mut action = 0;
                                     row(ui, info.name, &description, |ui| {
                                         if removed {
-                                            let install = ui.button("Install");
+                                            let install = ui.button("Add");
                                             crate::ui_probe::record(
                                                 ui.ctx(),
                                                 format!("settings-plugin-install:{}", info.id),
@@ -639,7 +650,7 @@ impl NotesApp {
                                             }
                                             false
                                         } else {
-                                            let delete = ui.button("Delete");
+                                            let delete = ui.button("Remove");
                                             crate::ui_probe::record(
                                                 ui.ctx(),
                                                 format!("settings-plugin-delete:{}", info.id),

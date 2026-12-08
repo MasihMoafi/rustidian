@@ -33,7 +33,7 @@ pub struct PluginInfo {
 pub const BUILT_IN_PLUGINS: [PluginInfo; 4] = [
     PluginInfo {
         id: "drawing",
-        name: "Drawing",
+        name: "Drawboard",
         description: "Open and edit Excalidraw drawings inside the vault.",
         version: env!("CARGO_PKG_VERSION"),
     },
@@ -45,7 +45,7 @@ pub const BUILT_IN_PLUGINS: [PluginInfo; 4] = [
     },
     PluginInfo {
         id: "dictation",
-        name: "Dictation",
+        name: "Speech to text",
         description: "Type into the editor with speech dictation.",
         version: env!("CARGO_PKG_VERSION"),
     },

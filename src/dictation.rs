@@ -2,15 +2,176 @@
 use crate::dictation_service::Transcriber;
 use eframe::egui;
 use rustidian::voice_account;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{self, Receiver};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::{
+    Arc, Mutex, PoisonError,
+    mpsc::{self, Receiver},
+};
+use std::time::Duration;
 use tempfile::NamedTempFile;
 
 pub struct Recording {
-    child: Child,
+    child: Option<Child>,
     wav: NamedTempFile,
     transcriber: Option<Transcriber>,
+}
+
+#[derive(Default)]
+struct Job {
+    state: Mutex<JobState>,
+}
+
+#[derive(Default)]
+struct JobState {
+    cancelled: bool,
+    child: Option<(Child, bool)>,
+}
+
+pub struct Transcription {
+    result: Receiver<Result<String, String>>,
+    job: Arc<Job>,
+}
+
+impl Transcription {
+    pub fn try_recv(&self) -> Result<Result<String, String>, mpsc::TryRecvError> {
+        self.result.try_recv()
+    }
+}
+
+impl Drop for Transcription {
+    fn drop(&mut self) {
+        self.job.cancel();
+    }
+}
+
+impl Job {
+    fn lock(&self) -> std::sync::MutexGuard<'_, JobState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn cancel(&self) {
+        let mut state = self.lock();
+        state.cancelled = true;
+        if let Some((child, group)) = &mut state.child {
+            #[cfg(unix)]
+            if *group
+                && let Some(pid) = i32::try_from(child.id())
+                    .ok()
+                    .and_then(rustix::process::Pid::from_raw)
+            {
+                let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+            }
+            #[cfg(not(unix))]
+            let _ = group;
+            let _ = child.kill();
+        }
+    }
+
+    fn check(&self) -> Result<(), String> {
+        if self.lock().cancelled {
+            Err("Transcription was cancelled.".into())
+        } else {
+            Ok(())
+        }
+    }
+
+    fn stop_recording(&self, mut child: Child) -> Result<(), String> {
+        let mut state = self.lock();
+        if state.cancelled {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("Transcription was cancelled.".into());
+        }
+        match child.try_wait() {
+            Ok(Some(_)) => {
+                return Err("Microphone recording stopped. Check the microphone.".into());
+            }
+            Ok(None) => {}
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("Microphone recording failed.".into());
+            }
+        }
+        #[cfg(unix)]
+        let stopped = i32::try_from(child.id())
+            .ok()
+            .and_then(rustix::process::Pid::from_raw)
+            .is_some_and(|pid| {
+                rustix::process::kill_process(pid, rustix::process::Signal::INT).is_ok()
+            });
+        #[cfg(not(unix))]
+        let stopped = child.kill().is_ok();
+        if !stopped {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("Could not stop the microphone.".into());
+        }
+        state.child = Some((child, false));
+        drop(state);
+        self.wait().map(|_| ())
+    }
+
+    fn wait(&self) -> Result<ExitStatus, String> {
+        loop {
+            {
+                let mut state = self.lock();
+                let Some((child, _)) = state.child.as_mut() else {
+                    return Err("Transcription was interrupted.".into());
+                };
+                match child.try_wait() {
+                    Ok(Some(status)) => {
+                        state.child = None;
+                        if state.cancelled {
+                            return Err("Transcription was cancelled.".into());
+                        }
+                        return Ok(status);
+                    }
+                    Ok(None) => {}
+                    Err(_) => {
+                        if let Some((mut child, _)) = state.child.take() {
+                            let _ = child.kill();
+                            let _ = child.wait();
+                        }
+                        return Err("Transcription was interrupted.".into());
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn output(&self, command: &mut Command) -> Result<(ExitStatus, Vec<u8>), String> {
+        command.stdout(Stdio::piped()).stderr(Stdio::null());
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            command.process_group(0);
+        }
+        let stdout = {
+            let mut state = self.lock();
+            if state.cancelled {
+                return Err("Transcription was cancelled.".into());
+            }
+            let mut child = command.spawn().map_err(|error| error.to_string())?;
+            let stdout = child.stdout.take().ok_or("Could not read transcription output.")?;
+            state.child = Some((child, true));
+            stdout
+        };
+        let reader = std::thread::spawn(move || {
+            let mut output = Vec::new();
+            let mut stdout = stdout;
+            stdout.read_to_end(&mut output).map(|_| output)
+        });
+        let status = self.wait()?;
+        let output = reader
+            .join()
+            .map_err(|_| "Could not read transcription output.")?
+            .map_err(|_| "Could not read transcription output.")?;
+        Ok((status, output))
+    }
 }
 
 fn executable(program: &std::ffi::OsStr) -> Option<PathBuf> {
@@ -49,8 +210,10 @@ pub fn available() -> bool {
 
 impl Drop for Recording {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
         let _ = trash::delete(self.wav.path());
     }
 }
@@ -86,7 +249,7 @@ impl Recording {
                 .spawn()
             {
                 return Ok(Self {
-                    child,
+                    child: Some(child),
                     wav,
                     transcriber: Some(transcriber),
                 });
@@ -95,73 +258,61 @@ impl Recording {
         Err("Could not start a microphone recorder.".into())
     }
 
-    pub fn finish(mut self, ctx: egui::Context) -> Receiver<Result<String, String>> {
+    pub fn finish(mut self, ctx: egui::Context) -> Transcription {
         let (sender, receiver) = mpsc::channel();
+        let job = Arc::new(Job::default());
+        let worker_job = Arc::clone(&job);
         std::thread::spawn(move || {
             let result = (|| {
-                if self
-                    .child
-                    .try_wait()
-                    .map_err(|_| "Microphone recording failed.")?
-                    .is_some()
-                {
-                    return Err("Microphone recording stopped. Check the microphone.".into());
-                }
-                #[cfg(unix)]
-                if let Some(pid) = i32::try_from(self.child.id())
-                    .ok()
-                    .and_then(rustix::process::Pid::from_raw)
-                {
-                    rustix::process::kill_process(pid, rustix::process::Signal::INT)
-                        .map_err(|_| "Could not stop the microphone.")?;
-                }
-                #[cfg(not(unix))]
-                self.child
-                    .kill()
-                    .map_err(|_| "Could not stop the microphone.")?;
-                self.child
-                    .wait()
-                    .map_err(|_| "Microphone recording failed.")?;
-                let transcriber = self
-                    .transcriber
-                    .take()
-                    .ok_or("No transcription engine selected.")?;
+                let child = self.child.take().ok_or("Microphone recording failed.")?;
+                worker_job.stop_recording(child)?;
+                worker_job.check()?;
+                let transcriber = self.transcriber.take().ok_or("No transcription engine selected.")?;
                 let backend = match transcriber {
                     Transcriber::OpenRouter { route, model } => {
                         let wav = std::fs::read(self.wav.path())
                             .map_err(|_| "Could not read the recording.")?;
-                        return voice_account::transcribe(&route, &model, &wav);
+                        worker_job.check()?;
+                        let result = voice_account::transcribe(&route, &model, &wav);
+                        worker_job.check()?;
+                        return result;
                     }
                     Transcriber::WhisperType(backend) => backend.command(),
                 };
                 if backend != "codex" && std::env::var_os("RUSTIDIAN_DICTATION_COMMAND").is_none() {
-                    return transcribe_local(self.wav.path(), backend);
+                    return transcribe_local(self.wav.path(), backend, &worker_job);
                 }
                 let program = std::env::var_os("RUSTIDIAN_DICTATION_COMMAND")
                     .unwrap_or_else(|| "whispertype".into());
-                let output = Command::new(program)
+                let mut command = Command::new(program);
+                command
                     .arg("transcribe")
                     .arg(self.wav.path())
-                    .env("WHISPERTYPE_BACKEND", backend)
-                    .output()
+                    .env("WHISPERTYPE_BACKEND", backend);
+                let (status, stdout) = worker_job
+                    .output(&mut command)
                     .map_err(|_| "Could not start WhisperType.")?;
-                if !output.status.success() {
+                if !status.success() {
                     return Err(
                         "Transcription failed. Check WhisperType and its sign-in or model.".into(),
                     );
                 }
-                parse(&output.stdout)
+                parse(&stdout)
             })();
             let _ = sender.send(result);
             ctx.request_repaint();
         });
-        receiver
+        Transcription {
+            result: receiver,
+            job,
+        }
     }
+
 }
 
 // WhisperType's `transcribe FILE` currently routes non-Codex backends to
 // OpenRouter, so use the same local engines and models as its recorder.
-fn transcribe_local(wav: &std::path::Path, backend: &str) -> Result<String, String> {
+fn transcribe_local(wav: &std::path::Path, backend: &str, job: &Job) -> Result<String, String> {
     let executable = executable(std::ffi::OsStr::new("whispertype"))
         .and_then(|path| path.canonicalize().ok())
         .ok_or("WhisperType was not found.")?;
@@ -213,14 +364,14 @@ fn transcribe_local(wav: &std::path::Path, backend: &str) -> Result<String, Stri
     if let Ok(paths) = std::env::join_paths(paths) {
         command.env("LD_LIBRARY_PATH", paths);
     }
-    let output = command
-        .env("CUDA_VISIBLE_DEVICES", "0")
-        .output()
+    command.env("CUDA_VISIBLE_DEVICES", "0");
+    let (status, stdout) = job
+        .output(&mut command)
         .map_err(|_| "Could not start the local transcription model.")?;
-    if !output.status.success() {
+    if !status.success() {
         return Err("Local transcription failed. Check the WhisperType model.".into());
     }
-    let text = String::from_utf8_lossy(&output.stdout);
+    let text = String::from_utf8_lossy(&stdout);
     let cleaned = text
         .lines()
         .map(str::trim)
@@ -262,5 +413,29 @@ mod tests {
         assert!(parse(br#"{"error":"not signed in"}"#).is_err());
         assert!(parse(br#"{"text":"  "}"#).is_err());
         assert!(parse(b"not json").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancelling_a_transcription_stops_its_process() {
+        use super::{Arc, Command, Duration, Job, mpsc};
+        use std::time::Instant;
+
+        let job = Arc::new(Job::default());
+        let worker_job = Arc::clone(&job);
+        let (sender, receiver) = mpsc::channel();
+        std::thread::spawn(move || {
+            let result = worker_job.output(Command::new("sh").args(["-c", "exec sleep 30"]));
+            let _ = sender.send(result);
+        });
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while job.lock().child.is_none() {
+            assert!(Instant::now() < deadline, "transcription did not start");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        job.cancel();
+        assert!(receiver.recv_timeout(Duration::from_secs(3)).unwrap().is_err());
+        assert!(job.lock().child.is_none());
     }
 }

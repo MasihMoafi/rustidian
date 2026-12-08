@@ -59,15 +59,18 @@ fn state() -> Stored {
     })
 }
 
-fn save_state(stored: &Stored) -> Result<(), String> {
-    let Some(base) = state_base() else {
-        return Err("Cannot locate the plugin settings.".into());
-    };
-    write(&base, stored)
+fn change(id: &str, removed: Option<bool>, disabled: Option<bool>) -> Result<(), String> {
+    let base = state_base().ok_or("Cannot locate the plugin settings.")?;
+    change_at(&base, id, removed, disabled)
 }
 
-fn change(id: &str, removed: Option<bool>, disabled: Option<bool>) -> Result<(), String> {
-    let mut stored = state();
+fn change_at(
+    base: &std::path::Path,
+    id: &str,
+    removed: Option<bool>,
+    disabled: Option<bool>,
+) -> Result<(), String> {
+    let mut stored = read(base)?;
     if let Some(remove) = removed {
         stored.removed.retain(|existing| existing != id);
         if remove {
@@ -84,7 +87,7 @@ fn change(id: &str, removed: Option<bool>, disabled: Option<bool>) -> Result<(),
             stored.disabled.sort();
         }
     }
-    save_state(&stored)
+    write(base, &stored)
 }
 
 fn remove_or_false(removed: Option<bool>) -> bool {
@@ -135,5 +138,16 @@ mod tests {
         let stored = read(folder.path()).unwrap();
         assert_eq!(stored.disabled, vec!["agent"]);
         assert!(stored.removed.is_empty());
+    }
+
+    #[test]
+    fn invalid_plugin_settings_are_not_overwritten_by_a_change() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = file(directory.path());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"{invalid").unwrap();
+
+        assert!(change_at(directory.path(), "agent", None, Some(true)).is_err());
+        assert_eq!(std::fs::read(path).unwrap(), b"{invalid");
     }
 }
