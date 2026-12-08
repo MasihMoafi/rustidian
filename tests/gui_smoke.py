@@ -13232,32 +13232,15 @@ int rename(const char *source, const char *destination) {
                 )
                 alt_left, alt_right = alt_pair
                 click_control("drawing-tool:eraser")
-                path_y = round(anchor_y + 100)
-
-                def slide(x1, y1, x2, y2, steps=5):
-                    for step in range(1, steps + 1):
-                        xdo(
-                            "mousemove",
-                            "--sync",
-                            str(round(x1 + (x2 - x1) * step / steps)),
-                            str(round(y1 + (y2 - y1) * step / steps)),
-                        )
-                        time.sleep(0.05)
-
-                xdo(
-                    "mousemove",
-                    "--sync",
-                    str(round(anchor_x - 30)),
-                    str(path_y),
-                    "mousedown",
-                    "1",
+                # One straight eraser drag across both rectangles: the pass crosses the
+                # left rectangle before Alt is pressed mid-drag (step 4 lands between the
+                # two), so only the left one is pending erasure when the drag ends.
+                modified_drag(
+                    (round(anchor_x - 30), round(anchor_y + 100)),
+                    (round(anchor_x + 130), round(anchor_y + 100)),
+                    ("alt",),
+                    press_step=4,
                 )
-                slide(anchor_x - 30, path_y, anchor_x + 130, path_y)
-                xdo("keydown", "alt")
-                slide(anchor_x + 130, path_y, anchor_x + 70, path_y)
-                xdo("keyup", "alt")
-                time.sleep(0.1)
-                xdo("mouseup", "1")
                 wait_for(
                     lambda: all(
                         e.get("id") != alt_left.get("id")
@@ -13268,13 +13251,13 @@ int rename(const char *source, const char *destination) {
                         for e in payload(path)["elements"]
                     ),
                     (
-                        "Alt+drag during erasing did not un-mark the crossed element",
+                        "the Alt-held eraser pass did not spare the crossed element",
                         alt_left.get("id"),
                         alt_right.get("id"),
                     ),
                 )
                 key("1")
-                results.append("Ctrl+Delete and Ctrl+Backspace opened the clear-canvas confirmation without changing the drawing; view mode hid Reset the canvas; Enter on the focused Confirm button soft-deleted elements and emptied files, then Undo restored them and new elements used reset default styles; Ctrl+0, Shift+0 and the zoom-percentage button restored 100% zoom while preserving the scene point at the viewport center; zoom-in and zoom-out buttons and Ctrl/Shift keyboard shortcuts used Excalidraw's additive 10% steps; Shift+3 selection zoom-to-fit floored to Excalidraw's 10% zoom steps; view mode kept Shift+1 zoom-to-fit while Shift+2 and Shift+3 stayed inactive; grid mode and object snapping stayed mutually exclusive from both keyboard shortcuts and menu controls; object snapping stayed inactive in view mode while grid mode remained available; Ctrl+Shift+L locked and unlocked the selection in normal mode but stayed inactive in view mode; Shift+H flipped the selection in normal mode while Shift+H and Shift+V stayed inactive in view mode; Ctrl+Alt+C/V copied and pasted styles in normal mode but stayed inactive in view mode; Ctrl+K opened the hyperlink editor in normal mode but stayed inactive in view mode; clicking the canvas in view mode cleared the selection and clicking an element did not select it; marquee selection and Ctrl+A excluded container-bound text, Ctrl+A excluded locked elements, and Undo restored the drawing; a partially overlapping marquee selected nothing while a fully containing marquee selected the element; Ctrl+D duplicated with Excalidraw's +10 offset directly after each original in z-order; erasing one group member erased the whole group; an Alt+drag pass during erasing un-marked the crossed element while the untouched marked element was erased")
+                results.append("Ctrl+Delete and Ctrl+Backspace opened the clear-canvas confirmation without changing the drawing; view mode hid Reset the canvas; Enter on the focused Confirm button soft-deleted elements and emptied files, then Undo restored them and new elements used reset default styles; Ctrl+0, Shift+0 and the zoom-percentage button restored 100% zoom while preserving the scene point at the viewport center; zoom-in and zoom-out buttons and Ctrl/Shift keyboard shortcuts used Excalidraw's additive 10% steps; Shift+3 selection zoom-to-fit floored to Excalidraw's 10% zoom steps; view mode kept Shift+1 zoom-to-fit while Shift+2 and Shift+3 stayed inactive; grid mode and object snapping stayed mutually exclusive from both keyboard shortcuts and menu controls; object snapping stayed inactive in view mode while grid mode remained available; Ctrl+Shift+L locked and unlocked the selection in normal mode but stayed inactive in view mode; Shift+H flipped the selection in normal mode while Shift+H and Shift+V stayed inactive in view mode; Ctrl+Alt+C/V copied and pasted styles in normal mode but stayed inactive in view mode; Ctrl+K opened the hyperlink editor in normal mode but stayed inactive in view mode; clicking the canvas in view mode cleared the selection and clicking an element did not select it; marquee selection and Ctrl+A excluded container-bound text, Ctrl+A excluded locked elements, and Undo restored the drawing; a partially overlapping marquee selected nothing while a fully containing marquee selected the element; Ctrl+D duplicated with Excalidraw's +10 offset directly after each original in z-order; erasing one group member erased the whole group; an Alt-held eraser pass spared the crossed element while the earlier-passed element was erased")
 
             def note_creator_checks():
                 nonlocal app, window
