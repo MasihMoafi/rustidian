@@ -4673,11 +4673,10 @@ pub fn show(
             && rotate.is_none()
             && linear_point.is_none()
             && (index.is_some() || selection.is_some_and(|r| r.contains(start)))
+            && let Some(with_copies) = drag_copy_baseline(&original, &state.selected)
         {
-            if let Some(with_copies) = drag_copy_baseline(&original, &state.selected) {
-                baseline = with_copies;
-                copied = true;
-            }
+            baseline = with_copies;
+            copied = true;
         }
         if copied {
             elements = baseline.clone();
