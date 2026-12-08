@@ -13035,8 +13035,16 @@ int rename(const char *source, const char *destination) {
                 key("ctrl+k")
                 pause()
                 assert control_bounds("drawing-link-input", required=False) is None, "Ctrl+K opened the hyperlink editor in view mode"
+                click_point(target_x, target_y)
+                wait_for(
+                    lambda: drawing_metric("selection-count") == 0,
+                    ("clicking the canvas in view mode did not clear the selection", drawing_metric("selection-count")),
+                )
+                click_point(target_x, target_y)
+                pause()
+                assert drawing_metric("selection-count") == 0, "clicking an element selected it in view mode"
                 key("alt+r")
-                results.append("Ctrl+Delete and Ctrl+Backspace opened the clear-canvas confirmation without changing the drawing; view mode hid Reset the canvas; Enter on the focused Confirm button soft-deleted elements and emptied files, then Undo restored them and new elements used reset default styles; Ctrl+0, Shift+0 and the zoom-percentage button restored 100% zoom while preserving the scene point at the viewport center; zoom-in and zoom-out buttons and Ctrl/Shift keyboard shortcuts used Excalidraw's additive 10% steps; Shift+3 selection zoom-to-fit floored to Excalidraw's 10% zoom steps; view mode kept Shift+1 zoom-to-fit while Shift+2 and Shift+3 stayed inactive; grid mode and object snapping stayed mutually exclusive from both keyboard shortcuts and menu controls; object snapping stayed inactive in view mode while grid mode remained available; Ctrl+Shift+L locked and unlocked the selection in normal mode but stayed inactive in view mode; Shift+H flipped the selection in normal mode while Shift+H and Shift+V stayed inactive in view mode; Ctrl+Alt+C/V copied and pasted styles in normal mode but stayed inactive in view mode; Ctrl+K opened the hyperlink editor in normal mode but stayed inactive in view mode")
+                results.append("Ctrl+Delete and Ctrl+Backspace opened the clear-canvas confirmation without changing the drawing; view mode hid Reset the canvas; Enter on the focused Confirm button soft-deleted elements and emptied files, then Undo restored them and new elements used reset default styles; Ctrl+0, Shift+0 and the zoom-percentage button restored 100% zoom while preserving the scene point at the viewport center; zoom-in and zoom-out buttons and Ctrl/Shift keyboard shortcuts used Excalidraw's additive 10% steps; Shift+3 selection zoom-to-fit floored to Excalidraw's 10% zoom steps; view mode kept Shift+1 zoom-to-fit while Shift+2 and Shift+3 stayed inactive; grid mode and object snapping stayed mutually exclusive from both keyboard shortcuts and menu controls; object snapping stayed inactive in view mode while grid mode remained available; Ctrl+Shift+L locked and unlocked the selection in normal mode but stayed inactive in view mode; Shift+H flipped the selection in normal mode while Shift+H and Shift+V stayed inactive in view mode; Ctrl+Alt+C/V copied and pasted styles in normal mode but stayed inactive in view mode; Ctrl+K opened the hyperlink editor in normal mode but stayed inactive in view mode; clicking the canvas in view mode cleared the selection and clicking an element did not select it")
 
             def note_creator_checks():
                 nonlocal app, window

@@ -4789,7 +4789,8 @@ pub fn show(
         }
     }
     let mut linear_click_consumed = false;
-    if response.clicked()
+    if editing_action_available(state)
+        && response.clicked()
         && state.tool == Tool::Select
         && ui.input(|i| i.modifiers.alt)
         && let Some(p) = pointer
@@ -4811,7 +4812,8 @@ pub fn show(
             }
         }
     }
-    if response.double_clicked()
+    if editing_action_available(state)
+        && response.double_clicked()
         && state.tool == Tool::Select
         && let Some(p) = pointer
     {
@@ -4823,6 +4825,12 @@ pub fn show(
         }) {
             state.point_edit = elements[index]["id"].as_str().map(str::to_owned);
         }
+    }
+    if state.view_mode
+        && (response.clicked() || response.drag_stopped())
+        && !state.selected.is_empty()
+    {
+        state.selected.clear();
     }
     if !state.view_mode
         && !linear_click_consumed
