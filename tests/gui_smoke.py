@@ -13169,6 +13169,7 @@ int rename(const char *source, const char *destination) {
                 )
                 click_control("drawing-tool:rectangle")
                 drag((anchor_x, anchor_y + 80), (anchor_x + 40, anchor_y + 120))
+                click_control("drawing-tool:rectangle")
                 drag((anchor_x + 60, anchor_y + 80), (anchor_x + 100, anchor_y + 120))
                 click_control("drawing-tool:select")
                 key("Escape")
