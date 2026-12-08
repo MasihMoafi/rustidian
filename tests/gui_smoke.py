@@ -13119,7 +13119,7 @@ int rename(const char *source, const char *destination) {
                 scene_right = left + max(xs) * zoom + panx
                 scene_bottom = top + max(ys) * zoom + pany
                 anchor_x = round(min(scene_right + 60, right - 170))
-                anchor_y = round(min(scene_bottom + 60, bottom - 100))
+                anchor_y = round(min(scene_bottom + 60, bottom - 180))
                 click_control("drawing-tool:rectangle")
                 drag((anchor_x, anchor_y), (anchor_x + 40, anchor_y + 40))
                 click_control("drawing-tool:select")
@@ -13167,7 +13167,48 @@ int rename(const char *source, const char *destination) {
                     "duplicates were not inserted directly after their originals in z-order",
                     [(e.get("id"), round(e["x"], 1)) for e in fringe_in_z_order],
                 )
-                results.append("Ctrl+Delete and Ctrl+Backspace opened the clear-canvas confirmation without changing the drawing; view mode hid Reset the canvas; Enter on the focused Confirm button soft-deleted elements and emptied files, then Undo restored them and new elements used reset default styles; Ctrl+0, Shift+0 and the zoom-percentage button restored 100% zoom while preserving the scene point at the viewport center; zoom-in and zoom-out buttons and Ctrl/Shift keyboard shortcuts used Excalidraw's additive 10% steps; Shift+3 selection zoom-to-fit floored to Excalidraw's 10% zoom steps; view mode kept Shift+1 zoom-to-fit while Shift+2 and Shift+3 stayed inactive; grid mode and object snapping stayed mutually exclusive from both keyboard shortcuts and menu controls; object snapping stayed inactive in view mode while grid mode remained available; Ctrl+Shift+L locked and unlocked the selection in normal mode but stayed inactive in view mode; Shift+H flipped the selection in normal mode while Shift+H and Shift+V stayed inactive in view mode; Ctrl+Alt+C/V copied and pasted styles in normal mode but stayed inactive in view mode; Ctrl+K opened the hyperlink editor in normal mode but stayed inactive in view mode; clicking the canvas in view mode cleared the selection and clicking an element did not select it; marquee selection and Ctrl+A excluded container-bound text, Ctrl+A excluded locked elements, and Undo restored the drawing; a partially overlapping marquee selected nothing while a fully containing marquee selected the element; Ctrl+D duplicated with Excalidraw's +10 offset directly after each original in z-order")
+                click_control("drawing-tool:rectangle")
+                drag((anchor_x, anchor_y + 80), (anchor_x + 40, anchor_y + 120))
+                drag((anchor_x + 60, anchor_y + 80), (anchor_x + 100, anchor_y + 120))
+                click_control("drawing-tool:select")
+                key("Escape")
+                drag((anchor_x - 20, anchor_y + 60), (anchor_x + 120, anchor_y + 140))
+                wait_for(
+                    lambda: drawing_metric("selection-count") == 2,
+                    ("both lower fringe rectangles were not selected before eraser verification", drawing_metric("selection-count")),
+                )
+                key("ctrl+g")
+                wait_for(
+                    lambda: len({
+                        tuple(e.get("groupIds") or ())
+                        for e in payload(path)["elements"]
+                        if e.get("id") not in before_bulk_ids and e.get("groupIds")
+                    }) == 1,
+                    "Ctrl+G did not group the two lower fringe rectangles",
+                )
+                grouped_pair = [
+                    e for e in payload(path)["elements"]
+                    if e.get("id") not in before_bulk_ids and e.get("groupIds")
+                ]
+                assert len(grouped_pair) == 2, ("lower fringe group members", len(grouped_pair))
+                leftmost = min(grouped_pair, key=lambda e: e["x"])
+                erase_target_ids = {e.get("id") for e in grouped_pair}
+                click_control("drawing-tool:eraser")
+                zoom = drawing_metric("zoom")
+                panx = drawing_metric("pan-x")
+                pany = drawing_metric("pan-y")
+                center_x = left + (leftmost["x"] + leftmost["width"] / 2) * zoom + panx
+                center_y = top + (leftmost["y"] + leftmost["height"] / 2) * zoom + pany
+                drag((round(center_x - 30), round(center_y)), (round(center_x), round(center_y)))
+                wait_for(
+                    lambda: all(
+                        e.get("id") not in erase_target_ids
+                        for e in payload(path)["elements"]
+                    ),
+                    ("erasing one group member did not erase the whole group", erase_target_ids),
+                )
+                key("1")
+                results.append("Ctrl+Delete and Ctrl+Backspace opened the clear-canvas confirmation without changing the drawing; view mode hid Reset the canvas; Enter on the focused Confirm button soft-deleted elements and emptied files, then Undo restored them and new elements used reset default styles; Ctrl+0, Shift+0 and the zoom-percentage button restored 100% zoom while preserving the scene point at the viewport center; zoom-in and zoom-out buttons and Ctrl/Shift keyboard shortcuts used Excalidraw's additive 10% steps; Shift+3 selection zoom-to-fit floored to Excalidraw's 10% zoom steps; view mode kept Shift+1 zoom-to-fit while Shift+2 and Shift+3 stayed inactive; grid mode and object snapping stayed mutually exclusive from both keyboard shortcuts and menu controls; object snapping stayed inactive in view mode while grid mode remained available; Ctrl+Shift+L locked and unlocked the selection in normal mode but stayed inactive in view mode; Shift+H flipped the selection in normal mode while Shift+H and Shift+V stayed inactive in view mode; Ctrl+Alt+C/V copied and pasted styles in normal mode but stayed inactive in view mode; Ctrl+K opened the hyperlink editor in normal mode but stayed inactive in view mode; clicking the canvas in view mode cleared the selection and clicking an element did not select it; marquee selection and Ctrl+A excluded container-bound text, Ctrl+A excluded locked elements, and Undo restored the drawing; a partially overlapping marquee selected nothing while a fully containing marquee selected the element; Ctrl+D duplicated with Excalidraw's +10 offset directly after each original in z-order; erasing one group member erased the whole group")
 
             def note_creator_checks():
                 nonlocal app, window

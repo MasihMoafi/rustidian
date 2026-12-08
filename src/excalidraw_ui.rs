@@ -1097,6 +1097,15 @@ fn deletion_ids(elements: &[Value], ids: &[String]) -> Vec<String> {
     removal
 }
 
+fn eraser_target_ids(elements: &[Value], at: Pos2, zoom: f32) -> Vec<String> {
+    let hit_ids: Vec<String> = elements
+        .iter()
+        .filter(|element| visible(element) && hit(element, at, zoom))
+        .filter_map(|element| element["id"].as_str().map(str::to_owned))
+        .collect();
+    ids_with_group_members(elements, &hit_ids)
+}
+
 fn duplication_ids(elements: &[Value], ids: &[String]) -> Vec<String> {
     let mut copied = deletion_ids(elements, ids);
     for element in elements {
@@ -4629,11 +4638,7 @@ pub fn show(
                     state.laser_trail.push((current, Instant::now()));
                     ui.ctx().request_repaint();
                 } else if state.tool == Tool::Eraser {
-                    for id in elements
-                        .iter()
-                        .filter(|element| visible(element) && hit(element, current, state.zoom))
-                        .filter_map(|element| element["id"].as_str().map(str::to_owned))
-                    {
+                    for id in eraser_target_ids(&elements, current, state.zoom) {
                         if !drag.eraser_ids.iter().any(|existing| existing == &id) {
                             drag.eraser_ids.push(id);
                         }
@@ -5661,6 +5666,22 @@ mod tests {
         assert!(editing_action_available(&state));
         state.view_mode = true;
         assert!(!editing_action_available(&state));
+    }
+
+    #[test]
+    fn eraser_targets_expand_to_group_members() {
+        let elements = vec![
+            json!({"id":"a", "x":0, "y":0, "width":10, "height":10, "groupIds":["g"]}),
+            json!({"id":"b", "x":50, "y":0, "width":10, "height":10, "groupIds":["g"]}),
+            json!({"id":"c", "x":100, "y":100, "width":10, "height":10}),
+        ];
+        let ids = eraser_target_ids(&elements, egui::pos2(2.0, 2.0), 1.0);
+        assert!(ids.iter().any(|id| id == "a"));
+        assert!(
+            ids.iter().any(|id| id == "b"),
+            "group members must erase atomically"
+        );
+        assert!(!ids.iter().any(|id| id == "c"));
     }
 
     #[test]
