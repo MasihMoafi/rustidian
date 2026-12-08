@@ -39,6 +39,16 @@ while :; do
     ticks) (for i in 1 2 3 4 5 6 7 8 9 10; do sleep 0.3; printf 'tick %s\n' "$i"; done) & ;;
     flood) head -c 50000000 /dev/zero | tr '\0' 'x' | fold -w 100; printf 'flood done\n' ;;
     args) case $launch_args in *agent-context.md*) printf 'ARGS NAME THE CONTEXT FILE\n' ;; *) printf 'ARGS MISSING CONTEXT\n' ;; esac ;;
+    pointer) stty -echo; printf '\033[?1049h\033[?1003h\033[?1006h\033[HPOINTER READY\n'
+        IFS= read -r sequence
+        stty echo
+        printf '\033[?1006l\033[?1003l\033[?1049l'
+        python3 -c 'import re,sys
+events=re.findall(r"\x1b\[<(\d+);(\d+);(\d+)([Mm])",sys.argv[1])
+down=next((i for i,e in enumerate(events) if e[0]=="0" and e[3]=="M"),None)
+up=next((i for i,e in enumerate(events) if e[0]=="0" and e[3]=="m"),None)
+ok=down is not None and up is not None and down < up and any(e[0]=="32" and e[1]!=events[down][1] for e in events[down+1:up])
+print("POINTER GESTURE OK" if ok else "POINTER GESTURE MISSING")' "$sequence" ;;
     mouse) printf '\033[?1000h\033[?1006hMOUSE ON\n' ;;
     nomouse) printf '\033[?1000l\033[?1006lMOUSE OFF\n' ;;
     alt) printf '\033[?1049h\033[?1007h\033[HALT SCREEN\n' ;;
@@ -327,6 +337,20 @@ def run(scope):
     enter("nomouse")  # later steps scroll with the wheel, which reports would send to the agent
     shows("MOUSE OFF")
     h.results.append("With mouse reports on, as in Elpis, a plain drag still selected text")
+
+    enter("pointer")
+    shows("POINTER READY")
+    x = round((terminal[0] + terminal[2]) / 2)
+    y = round((terminal[1] + terminal[3]) / 2)
+    h.xdo("mousemove", "--sync", str(x), str(y), "mousedown", "1")
+    h.pause()
+    h.xdo("mousemove", "--sync", str(round(x + 4 * cell)), str(y))
+    h.pause()
+    h.xdo("mouseup", "1")
+    h.pause()
+    h.key("Return")
+    shows("POINTER GESTURE OK")
+    h.results.append("The fullscreen agent received the mouse press, cell movement, and release")
 
     # 5c. Column 0 lines up with the header text (pane inset 12 + button padding 12), and
     # the right edge keeps the same inset (Masih, 1 Nov: "the lack of horizontal alignment").

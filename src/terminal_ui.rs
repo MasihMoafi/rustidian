@@ -75,6 +75,7 @@ struct Chat {
     /// A launch failure kept visible in the terminal area after its notice expires.
     start_error: Option<String>,
     wheel: f32,
+    mouse_pressed: bool,
     selection: Option<Selection>,
 }
 
@@ -88,6 +89,7 @@ impl Chat {
             start: true,
             start_error: None,
             wheel: 0.0,
+            mouse_pressed: false,
             selection: None,
         }
     }
@@ -602,6 +604,7 @@ impl Panel {
             // The old agent ends off this thread; the new one starts with the next frame.
             let chat = &mut self.chats[active];
             chat.session = None;
+            chat.mouse_pressed = false;
             chat.selection = None;
             chat.start_error = None;
             chat.start = true;
@@ -656,6 +659,7 @@ impl Panel {
         let Chat {
             session,
             wheel,
+            mouse_pressed,
             selection,
             ..
         } = &mut chats[active];
@@ -685,9 +689,31 @@ impl Panel {
                 let mut parser = session.lock();
                 parser.callbacks_mut().colors = [colors.foreground, colors.background].map(rgb);
                 let screen_size = parser.screen().size();
-                // A drag always selects text. Only the wheel is reported to the agent, so
-                // an agent asking for mouse reports (Elpis does) must not disable selection.
-                if let Some(pointer) = response.interact_pointer_pos() {
+                // A fullscreen TUI owns its mouse gestures. Shift-drag still selects
+                // terminal cells, as does a plain drag in a line-oriented chat.
+                let screen = parser.screen();
+                let interactive_mouse = screen.alternate_screen()
+                    && screen.mouse_protocol_mode() == vt100::MouseProtocolMode::AnyMotion
+                    && screen.mouse_protocol_encoding() == vt100::MouseProtocolEncoding::Sgr;
+                let local_selection = if interactive_mouse {
+                    let routed = forward_pointer(
+                        ui,
+                        &response,
+                        area,
+                        cell,
+                        screen_size,
+                        mouse_pressed,
+                        session,
+                    );
+                    if routed {
+                        *selection = None;
+                    }
+                    !routed && !*mouse_pressed
+                } else {
+                    *mouse_pressed = false;
+                    true
+                };
+                if local_selection && let Some(pointer) = response.interact_pointer_pos() {
                     let at = |point| cell_at(point, area, cell, screen_size);
                     if response.drag_started() {
                         // egui starts a drag once the pointer has moved: anchor where it was pressed.
@@ -811,6 +837,60 @@ fn cell_at(point: Pos2, area: Rect, cell: Vec2, (rows, cols): (u16, u16)) -> (u1
         clamp(offset.y / cell.y, rows),
         clamp(offset.x / cell.x, cols),
     )
+}
+
+/// Forward the primary pointer to a fullscreen application using SGR mouse mode.
+fn forward_pointer(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    area: Rect,
+    cell: Vec2,
+    size: (u16, u16),
+    pressed: &mut bool,
+    session: &Session,
+) -> bool {
+    let mut bytes = Vec::new();
+    let mut gesture = *pressed;
+    ui.input(|input| {
+        for event in &input.events {
+            let (pos, code, suffix, modifiers) = match event {
+                Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: down,
+                    modifiers,
+                } => {
+                    if *down {
+                        if modifiers.shift || !response.contains_pointer() || !area.contains(*pos) {
+                            continue;
+                        }
+                        *pressed = true;
+                    } else if !std::mem::take(pressed) {
+                        continue;
+                    }
+                    gesture = true;
+                    (*pos, 0, if *down { 'M' } else { 'm' }, *modifiers)
+                }
+                Event::PointerMoved(pos) if *pressed => (*pos, 32, 'M', input.modifiers),
+                Event::PointerMoved(pos)
+                    if response.hovered()
+                        && !input.pointer.primary_down()
+                        && !input.modifiers.shift
+                        && area.contains(*pos) =>
+                {
+                    (*pos, 35, 'M', input.modifiers)
+                }
+                _ => continue,
+            };
+            let (row, column) = cell_at(pos, area, cell, size);
+            let code = code + u8::from(modifiers.alt) * 8 + u8::from(modifiers.ctrl) * 16;
+            write!(bytes, "\x1b[<{code};{};{}{suffix}", column + 1, row + 1).expect("write to Vec");
+        }
+    });
+    if !bytes.is_empty() {
+        session.write(bytes);
+    }
+    gesture
 }
 
 /// The mouse wheel scrolls back through the output, or goes to an agent that
