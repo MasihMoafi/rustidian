@@ -1106,14 +1106,31 @@ fn eraser_target_ids(elements: &[Value], at: Pos2, zoom: f32) -> Vec<String> {
     ids_with_group_members(elements, &hit_ids)
 }
 
+fn eraser_target_ids_along(elements: &[Value], from: Pos2, to: Pos2, zoom: f32) -> Vec<String> {
+    let distance = from.distance(to);
+    let step = (2.0 / zoom.max(0.1)).min(distance.max(1.0));
+    let steps = (distance / step).ceil().max(1.0) as usize;
+    let mut ids = Vec::new();
+    for index in 0..=steps {
+        let at = from + (to - from) * (index as f32 / steps as f32);
+        for id in eraser_target_ids(elements, at, zoom) {
+            if !ids.iter().any(|existing| existing == &id) {
+                ids.push(id);
+            }
+        }
+    }
+    ids
+}
+
 fn apply_eraser_hit(
     eraser_ids: &mut Vec<String>,
     elements: &[Value],
-    at: Pos2,
+    from: Pos2,
+    to: Pos2,
     zoom: f32,
     unerase: bool,
 ) {
-    for id in eraser_target_ids(elements, at, zoom) {
+    for id in eraser_target_ids_along(elements, from, to, zoom) {
         if unerase {
             eraser_ids.retain(|existing| existing != &id);
         } else if !eraser_ids.iter().any(|existing| existing == &id) {
@@ -4655,13 +4672,17 @@ pub fn show(
                     ui.ctx().request_repaint();
                 } else if state.tool == Tool::Eraser {
                     let unerase = ui.input(|i| i.modifiers.alt);
+                    let previous = drag.points.last().copied().unwrap_or(start);
                     apply_eraser_hit(
                         &mut drag.eraser_ids,
                         &elements,
+                        previous,
                         current,
                         state.zoom,
                         unerase,
                     );
+                    drag.points.clear();
+                    drag.points.push(current);
                 } else if state.tool == Tool::Select
                     && let Some(control) = drag.linear_point.clone()
                 {
@@ -5694,10 +5715,31 @@ mod tests {
             json!({"id":"b", "x":50, "y":0, "width":10, "height":10}),
         ];
         let mut pending = Vec::new();
-        apply_eraser_hit(&mut pending, &elements, egui::pos2(2.0, 2.0), 1.0, false);
-        apply_eraser_hit(&mut pending, &elements, egui::pos2(52.0, 2.0), 1.0, false);
+        apply_eraser_hit(
+            &mut pending,
+            &elements,
+            egui::pos2(2.0, 2.0),
+            egui::pos2(2.0, 2.0),
+            1.0,
+            false,
+        );
+        apply_eraser_hit(
+            &mut pending,
+            &elements,
+            egui::pos2(52.0, 2.0),
+            egui::pos2(52.0, 2.0),
+            1.0,
+            false,
+        );
         assert_eq!(pending.len(), 2);
-        apply_eraser_hit(&mut pending, &elements, egui::pos2(2.0, 2.0), 1.0, true);
+        apply_eraser_hit(
+            &mut pending,
+            &elements,
+            egui::pos2(2.0, 2.0),
+            egui::pos2(2.0, 2.0),
+            1.0,
+            true,
+        );
         assert!(
             !pending.iter().any(|id| id == "a"),
             "Alt+drag must un-mark the element"
@@ -5705,6 +5747,24 @@ mod tests {
         assert!(
             pending.iter().any(|id| id == "b"),
             "elements outside the Alt+drag path stay marked"
+        );
+    }
+
+    #[test]
+    fn eraser_hit_tests_the_whole_drag_segment() {
+        let elements = vec![json!({"id":"a", "x":10, "y":0, "width":10, "height":10})];
+        let mut pending = Vec::new();
+        apply_eraser_hit(
+            &mut pending,
+            &elements,
+            egui::pos2(0.0, 5.0),
+            egui::pos2(40.0, 5.0),
+            1.0,
+            false,
+        );
+        assert!(
+            pending.iter().any(|id| id == "a"),
+            "a fast eraser stroke must not jump over a crossed element"
         );
     }
 
