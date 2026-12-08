@@ -3577,6 +3577,7 @@ impl NotesApp {
                             format!("panel:{}", spec.id),
                             response.rect,
                         );
+                        self.plugin_menu_action(&response, spec.id);
                     }
                     if let Some(rect) = active_rect {
                         ui.painter().line_segment(

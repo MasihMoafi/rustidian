@@ -673,7 +673,7 @@ def run(scope):
             wait(lambda: metric("terminal-cols"), "The terminal did not draw after resizing")
             layout(h, controls, width, height)
             h.capture(f"native-agent-terminal-{'dark' if dark else 'light'}-{width}x{height}.png", (width, height))
-    h.results.append("Light and dark at 900×640 and 1440×960: tab, chat tabs and +, header, menu, Restart, status and terminal rows fit the sidebar without overlap")
+    h.results.append("Light and dark at 900×640 and 1440×960: Agent header controls fit without overlap, and status shares Restart's bounds instead of a separate dot")
 
     # 18. Ctrl+Q in the terminal goes to the agent; from the editor it asks, and Quit ends the agent.
     focus_terminal()
@@ -716,10 +716,15 @@ def layout(h, controls, width, height):
         inside(rect, pane, name)
     status = [rect for name, rect in current.items() if name.startswith("agent-status:")]
     assert len(status) == 1, status
-    backend, restart = bounds("agent-backend"), bounds("agent-restart")
-    for name, rect in (("agent-backend", backend), ("agent-restart", restart), ("agent-status", status[0])):
+    backend, rename = bounds("agent-backend"), bounds("agent-rename")
+    fullscreen, restart = bounds("agent-fullscreen"), bounds("agent-restart")
+    for name, rect in (("agent-backend", backend), ("agent-rename", rename),
+                       ("agent-fullscreen", fullscreen), ("agent-restart", restart), ("agent-status", status[0])):
         inside(rect, header, name)
-    assert backend[2] <= restart[0] + 1 and restart[2] <= status[0][0] + 1, (backend, restart, status)
+    for left, right in ((backend, rename), (rename, fullscreen), (fullscreen, restart)):
+        assert left[2] <= right[0] + 1, (left, right)
+    assert status[0] == restart, ("Status must use Restart's bounds", status[0], restart)
+    assert abs(header[2] - restart[2]) <= 1, ("Header should end at Restart", header, restart)
     assert header[3] <= terminal[1] + 1, (header, terminal)
     strip, plus = bounds("agent-chats"), bounds("agent-new-chat")
     inside(strip, pane, "agent-chats")

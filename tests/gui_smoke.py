@@ -11427,6 +11427,30 @@ int rename(const char *source, const char *destination) {
                 assert "agent" not in json.loads(plugins_state.read_text())["disabled"]
                 results.append("Right-clicking the Agent icon showed a compact Disable menu; disabling hid the open panel and launcher immediately, and Settings → Plugins re-enabled it")
 
+                # The Agent icon inside the sidebar is a separate control from
+                # the top launcher and must expose the same lifecycle actions.
+                for action in ("disable", "remove"):
+                    click_control("toggle-agent")
+                    assert control_bounds("panel:agent")
+                    click_control("panel:agent", "3")
+                    assert control_bounds("plugin-disable:agent")
+                    assert control_bounds("plugin-remove:agent")
+                    capture(f"native-settings-plugin-agent-sidebar-{action}-menu.png")
+                    click_control(f"plugin-{action}:agent", hold=.15)
+                    assert not control_bounds("panel:agent", required=False)
+                    assert not control_bounds("toggle-agent", required=False)
+                    state=json.loads(plugins_state.read_text())
+                    assert "agent" in state["disabled" if action == "disable" else "removed"]
+                    command("Open settings");click_control("settings-page:Plugins")
+                    click_control("settings-plugin:agent" if action == "disable" else "settings-plugin-install:agent")
+                    key("Escape")
+                    assert control_bounds("toggle-agent")
+                    click_control("toggle-agent")
+                    assert control_bounds("panel:agent")
+                    click_control("toggle-agent")
+                    assert note.read_text()==original and drawing_sample.read_bytes()==drawing_bytes
+                results.append("The Agent sidebar tab offered Disable and Uninstall; both removed its controls and Settings restored them without changing note or drawing bytes")
+
                 def right_click_disable(icon,plugin):
                     click_control(icon,"3")
                     bounds=control_bounds("plugin-disable:"+plugin)
