@@ -13213,6 +13213,15 @@ int rename(const char *source, const char *destination) {
                 drag((anchor_x, anchor_y + 80), (anchor_x + 40, anchor_y + 120))
                 click_control("drawing-tool:rectangle")
                 drag((anchor_x + 60, anchor_y + 80), (anchor_x + 100, anchor_y + 120))
+                wait_for(
+                    lambda: len([
+                        e
+                        for e in payload(path)["elements"]
+                        if e.get("id") not in ids_before_alt_test
+                    ])
+                    == 2,
+                    "the two Alt+drag verification rectangles were not created",
+                )
                 alt_pair = sorted(
                     (
                         e
@@ -13221,7 +13230,6 @@ int rename(const char *source, const char *destination) {
                     ),
                     key=lambda e: e["x"],
                 )
-                assert len(alt_pair) == 2, ("Alt+drag eraser pair count", len(alt_pair))
                 alt_left, alt_right = alt_pair
                 click_control("drawing-tool:eraser")
                 path_y = round(anchor_y + 100)
