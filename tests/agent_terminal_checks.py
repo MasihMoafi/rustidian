@@ -222,7 +222,8 @@ def run(scope):
     previous_state = plugin_state.read_bytes() if plugin_state.exists() else None
     plugin_state.write_bytes(b"{invalid plugin settings")
     try:
-        for control in ("settings-plugin:agent", "settings-plugin-delete:agent"):
+        for control, message in (("settings-plugin:agent", "disable alive"),
+                                 ("settings-plugin-delete:agent", "uninstall alive")):
             h.click_control("editor")
             h.command("Open settings")
             click("settings-page:Plugins")
@@ -231,8 +232,8 @@ def run(scope):
             assert plugin_state.read_bytes() == b"{invalid plugin settings"
             wait(lambda: pid() == agent and agent in stand_ins(), "Agent survived a failed plugin state write")
             focus_terminal()
-            enter("after failed plugin change")
-            shows("you said: after failed plugin change")
+            enter(message)
+            shows(f"you said: {message}")
     finally:
         if previous_state is None:
             plugin_state.unlink(missing_ok=True)
