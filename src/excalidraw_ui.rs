@@ -4988,8 +4988,7 @@ pub fn show(
                 xbinding::bind_arrow_endpoints(&mut elements, &arrow_id, 8.0 / state.zoom.max(0.1));
             }
             if let Some((arrow_id, point_index)) = &drag.linear_point
-                && drag
-                    .original
+                && elements
                     .iter()
                     .find(|element| element["id"].as_str() == Some(arrow_id.as_str()))
                     .and_then(|element| element["points"].as_array())
