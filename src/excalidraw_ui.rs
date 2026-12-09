@@ -3836,13 +3836,14 @@ pub fn show(
                                     ui.separator();
                                     ui.label(egui::RichText::new("Layers").strong());
                                     ui.horizontal_wrapped(|ui| {
-                                        for (label, action) in [
-                                            ("Back", "back"),
-                                            ("Backward", "backward"),
-                                            ("Forward", "forward"),
-                                            ("Front", "front"),
+                                        for (label, action, description) in [
+                                            ("⇓", "back", "Send to back"),
+                                            ("↓", "backward", "Send backward"),
+                                            ("↑", "forward", "Bring forward"),
+                                            ("⇑", "front", "Bring to front"),
                                         ] {
-                                            if ui.button(label).clicked() {
+                                            if ui.button(label).on_hover_text(description).clicked()
+                                            {
                                                 let before = snapshot(&elements, &drawing);
                                                 if reorder_selected(
                                                     &mut elements,
