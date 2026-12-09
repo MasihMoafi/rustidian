@@ -4118,7 +4118,7 @@ int rename(const char *source, const char *destination) {
                     results.append(("Dark" if dark else "Light") + " palettes apply the requested native colors, save the actual selection and preserve Markdown")
                 confirm_quit(); app.wait(timeout=10)
                 app = launch_app(launch_command); window = ready_window()
-                expect_background((252,245,242))
+                expect_background((244,247,251))
                 command("Open settings"); click_control("settings-page:Appearance")
                 capture("native-palettes-restored.png")
                 states = [json.loads(path.read_text()) for path in (base / "state/rustidian").glob("*.json")]
