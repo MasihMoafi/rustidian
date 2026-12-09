@@ -3579,7 +3579,7 @@ pub fn show(
                                 ui.spacing_mut().item_spacing.y = space::XS;
                                 ui.label(egui::RichText::new("Stroke").strong());
                                 ui.horizontal_wrapped(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 2.0;
+                                    ui.spacing_mut().item_spacing.x = space::XXS;
                                     for (index, color) in colors.iter().enumerate() {
                                         if color_swatch(
                                             ui,
@@ -3600,7 +3600,7 @@ pub fn show(
                                     ui.add_space(space::XS);
                                     ui.label(egui::RichText::new("Background").strong());
                                     ui.horizontal_wrapped(|ui| {
-                                        ui.spacing_mut().item_spacing.x = 2.0;
+                                        ui.spacing_mut().item_spacing.x = space::XXS;
                                         if color_swatch(
                                             ui,
                                             None,
