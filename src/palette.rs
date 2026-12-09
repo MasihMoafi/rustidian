@@ -269,12 +269,13 @@ pub fn picker(ui: &mut egui::Ui, selected: &mut Palette, dark: bool) -> bool {
     let before = *selected;
     ui.strong("Palette");
     ui.add_space(crate::theme::space::S);
-    egui::ScrollArea::horizontal()
+    egui::ScrollArea::vertical()
         .id_salt("theme-cards")
+        .auto_shrink([false, true])
         .show(ui, |ui| {
             let width = ((ui.available_width() - 3.0 * ui.spacing().item_spacing.x) / 4.0)
                 .clamp(116.0, 210.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 for palette in [
                     Palette::Teal,
                     Palette::LoveSpace,

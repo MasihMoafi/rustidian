@@ -4086,10 +4086,9 @@ int rename(const char *source, const char *destination) {
                         palette_ready()
                         expect_icons(value)
                         cards = [control_bounds("settings-palette:" + name) for name, _ in palettes]
-                        assert max(card[1] for card in cards)-min(card[1] for card in cards) <= 1, cards
-                        assert all(left[2] < right[0] for left, right in zip(cards, cards[1:])), cards
-                        xdo("mousemove", "--sync", "100", "20");pause()
                         viewport = control_bounds("settings-viewport")
+                        assert all(card[0] >= viewport[0] and card[2] <= viewport[2] for card in cards), ("Every palette card must be visible without horizontal scrolling", cards, viewport)
+                        xdo("mousemove", "--sync", "100", "20");pause()
                         rows, idle_color = scrollbar_appearance(ImageGrab.grab(xdisplay=display).convert("RGB"), viewport, dark, "idle")
                         middle_y, thumb_xs = rows[len(rows)//2]
                         gap = min(thumb_xs)-max(card[2] for card in cards)
