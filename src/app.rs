@@ -1224,7 +1224,7 @@ impl NotesApp {
     }
 
     fn restore_snapshot(&mut self, request: crate::recovery_ui::Restore) {
-        if self.autosave.any_busy() || self.storage.creating() {
+        if self.autosave.any_busy() {
             self.defer_saves(self.tab_ids(), false, None, false, move |app| {
                 app.restore_snapshot(request)
             });
@@ -1950,7 +1950,7 @@ impl NotesApp {
     }
 
     fn run_pending(&mut self, pending: Pending, ctx: &egui::Context) {
-        if self.autosave.any_busy() || self.storage.creating() {
+        if self.autosave.any_busy() {
             let ctx = ctx.clone();
             self.defer_saves(self.tab_ids(), false, None, false, move |app| {
                 app.run_pending(pending, &ctx)
@@ -1996,7 +1996,7 @@ impl NotesApp {
     fn on_close_request(&mut self, ctx: &egui::Context) {
         let source = crate::window::take_close_source(ctx);
         self.open_picker.cancel();
-        if self.autosave.any_busy() || self.storage.creating() {
+        if self.autosave.any_busy() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             let wake = ctx.clone();
             self.defer_saves(self.tab_ids(), false, None, false, move |app| {
@@ -4662,7 +4662,7 @@ impl NotesApp {
         ctx: &egui::Context,
         request: crate::editor_ui::BlockCompletion,
     ) -> Result<(), String> {
-        if self.autosave.any_busy() || self.storage.creating() {
+        if self.autosave.any_busy() {
             let ctx = ctx.clone();
             self.defer_saves(self.tab_ids(), false, None, false, move |app| {
                 if let Err(error) = app.complete_block_link(&ctx, request) {
@@ -7182,7 +7182,6 @@ impl eframe::App for NotesApp {
     /// Runs before every `ui` pass and alone while the window is hidden, so
     /// hand-offs, signals and close requests never wait for a drawn frame.
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        self.poll_created_note();
         let finished = self.autosave.finished();
         self.commit_saves(finished);
         self.poll_save_actions(ctx);

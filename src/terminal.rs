@@ -66,7 +66,9 @@ pub fn context_instruction(root: &Path) -> String {
          his vault at {}. The file {} always names the note he has open, the line his cursor \
          is on and any text he has selected; Rustidian updates it as he moves. When he says \
          \"this note\", \"this file\", \"this article\" or asks about what he is reading, read that \
-         file first and then the note it names.",
+         file first and then the note it names. Keep the vault organized: when you create a note, \
+         put it in the folder that matches its topic or beside the note it belongs to; do not leave \
+         new loose files in the vault root unless Masih explicitly asks for that.",
         root.display(),
         context_file(root).display()
     )
@@ -506,6 +508,11 @@ mod tests {
             claude[1]
                 .to_string_lossy()
                 .contains("/vault/.rustidian/agent-context.md")
+        );
+        assert!(
+            claude[1]
+                .to_string_lossy()
+                .contains("do not leave new loose files in the vault root")
         );
         for backend in [Backend::Elpis, Backend::Codex] {
             let args = backend.context_args(root);

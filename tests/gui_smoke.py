@@ -3940,18 +3940,18 @@ int rename(const char *source, const char *destination) {
 
             def note_dialog_checks():
                 original = {path: path.read_bytes() for path in fixture.rglob("*.md")}
-                key("ctrl+n")
+                # Masih types as soon as he presses Ctrl+N; creation must already be there.
+                # One xdotool invocation sends the shortcut and title without a UI-frame pause.
+                xdo("key", "--clearmodifiers", "ctrl+n", "type", "--clearmodifiers", "--delay", "1", "--", "Quick thought")
                 control_bounds("note-title-input")
                 assert control_bounds("dialog-input", required=False) is None, "New note must create immediately, without a naming modal"
                 first = fixture / "Untitled.md"
-                assert first.exists() and first.read_bytes() == b"", "A new note must start empty, without a duplicate Markdown heading"
-                control_bounds("note-title-input")
-                capture("native-new-note-immediate.png")
-                type_text("Quick thought")
-                key("Return")
                 renamed = fixture / "Quick thought.md"
-                assert renamed.exists() and not first.exists(), "Typing must replace the selected inline title"
-                type_text("Write immediately after naming.")
+                assert first.exists() and first.read_bytes() == b"", "A new note must start empty, without a duplicate Markdown heading"
+                capture("native-new-note-immediate.png")
+                key("Return")
+                assert renamed.exists() and not first.exists(), "Typing immediately after Ctrl+N must replace the selected inline title"
+                xdo("type", "--clearmodifiers", "--delay", "1", "--", "Write immediately after naming.")
                 key("ctrl+s")
                 assert renamed.read_text() == "Write immediately after naming.", "Enter from the title must focus the note body"
                 capture("native-new-note-written.png")

@@ -14,11 +14,6 @@ struct DetachedSave {
     document: rustidian::vault::Document,
     action: SavedAction,
 }
-struct Creating {
-    root: PathBuf,
-    tab: Option<u64>,
-    receiver: Receiver<Result<rustidian::vault::Document, String>>,
-}
 struct AfterSave {
     root: Option<PathBuf>,
     tabs: Vec<(u64, PathBuf)>,
@@ -57,7 +52,6 @@ pub(super) struct State {
     pub copying: Option<Copying>,
     pub generation: u64,
     detached: std::collections::HashMap<u64, DetachedSave>,
-    creating: Option<Creating>,
     pub errors: std::collections::HashMap<u64, (PathBuf, String)>,
     pub conflicts: std::collections::HashMap<u64, PathBuf>,
     conflict: Option<ConflictSave>,
@@ -66,13 +60,9 @@ pub(super) struct State {
 impl State {
     pub fn writing(&self) -> bool {
         !self.requests.is_empty()
-            || self.creating.is_some()
             || !self.detached.is_empty()
             || !self.after.is_empty()
             || self.conflict.is_some()
-    }
-    pub fn creating(&self) -> bool {
-        self.creating.is_some()
     }
     pub fn conflict_writing(&self, id: u64) -> bool {
         self.conflict.as_ref().is_some_and(|job| job.tab == id)
@@ -183,73 +173,13 @@ impl NotesApp {
         }
     }
     pub(super) fn create_untitled(&mut self, folder: &std::path::Path) {
-        if self.storage.creating.is_some() {
-            self.error =
-                Some("A new note is still being saved. Try again when it finishes.".into());
-            return;
-        }
-        let Some(mut vault) = self.vault.clone() else {
-            self.error = Some("Open a vault before creating a note.".into());
-            return;
-        };
-        let root = vault.root.clone();
-        let folder = folder.to_owned();
-        let tab = self.tabs.get(self.active).map(|tab| tab.id());
-        let wake = self.ctx.clone();
-        let (sender, receiver) = std::sync::mpsc::channel();
-        match std::thread::Builder::new()
-            .name("rustidian-create-note".into())
-            .spawn(move || {
-                let _ = sender.send(vault.create_untitled_in(&folder));
-                wake.request_repaint();
-            }) {
-            Ok(_) => {
-                self.storage.creating = Some(Creating {
-                    root,
-                    tab,
-                    receiver,
-                })
-            }
-            Err(error) => self.error = Some(format!("Cannot start note creation: {error}")),
-        }
-    }
-
-    pub(super) fn poll_created_note(&mut self) {
-        let Some(creating) = &self.storage.creating else {
-            return;
-        };
-        let result = match creating.receiver.try_recv() {
-            Ok(result) => result,
-            Err(std::sync::mpsc::TryRecvError::Empty) => return,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                Err("Note creation was interrupted. Refresh the vault before trying again.".into())
-            }
-        };
-        let Some(creating) = self.storage.creating.take() else {
-            return;
-        };
-        if self
+        let result = self
             .vault
-            .as_ref()
-            .is_none_or(|vault| vault.root != creating.root)
-        {
-            return;
-        }
+            .as_mut()
+            .ok_or_else(|| "Open a vault before creating a note.".to_owned())
+            .and_then(|vault| vault.create_untitled_in(folder));
         match result {
-            Ok(mut document) => {
-                if let Some(vault) = &mut self.vault {
-                    let text = document.text.clone();
-                    vault.commit_save(&mut document, text);
-                }
-                if let Some(index) = self
-                    .tabs
-                    .iter()
-                    .position(|tab| Some(tab.id()) == creating.tab)
-                {
-                    self.active = index;
-                }
-                self.show_created_note(document);
-            }
+            Ok(document) => self.show_created_note(document),
             Err(error) => self.error = Some(error),
         }
     }
@@ -471,7 +401,7 @@ impl NotesApp {
             .filter(|tab| self.autosave.busy(tab.id()) || (save_dirty && tab.document.dirty()))
             .map(|tab| (tab.id(), tab.document.path.clone()))
             .collect();
-        if tabs.is_empty() && self.storage.detached.is_empty() && self.storage.creating.is_none() {
+        if tabs.is_empty() && self.storage.detached.is_empty() {
             return false;
         }
         if self.storage.after.len() >= 32 {
@@ -541,7 +471,7 @@ impl NotesApp {
         {
             return;
         }
-        let mut waiting = !self.storage.detached.is_empty() || self.storage.creating.is_some();
+        let mut waiting = !self.storage.detached.is_empty();
         for (id, path) in &job.tabs {
             let Some(index) = self
                 .tabs
