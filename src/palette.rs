@@ -409,6 +409,41 @@ mod global_tests {
     }
 
     #[test]
+    fn love_space_keeps_its_rose_readable_on_neutral_surfaces() {
+        fn contrast(first: Color32, second: Color32) -> f32 {
+            let luminance = |color: Color32| {
+                let linear = |channel: u8| {
+                    let value = f32::from(channel) / 255.0;
+                    if value <= 0.04045 {
+                        value / 12.92
+                    } else {
+                        ((value + 0.055) / 1.055).powf(2.4)
+                    }
+                };
+                0.2126 * linear(color.r()) + 0.7152 * linear(color.g()) + 0.0722 * linear(color.b())
+            };
+            let (high, low) = (
+                luminance(first).max(luminance(second)),
+                luminance(first).min(luminance(second)),
+            );
+            (high + 0.05) / (low + 0.05)
+        }
+        for dark in [false, true] {
+            let accent = Palette::LoveSpace.accent(dark);
+            for surface in [
+                Palette::LoveSpace.background(dark),
+                Palette::LoveSpace.side(dark),
+            ] {
+                assert!(
+                    contrast(accent, surface) >= 4.5,
+                    "Love Space accent on {surface:?}, dark {dark}: {}",
+                    contrast(accent, surface)
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_damaged_file_means_no_choice_not_a_crash() {
         let base = tempfile::tempdir().unwrap();
         let path = global_file(base.path());
