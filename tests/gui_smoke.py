@@ -2170,7 +2170,10 @@ int rename(const char *source, const char *destination) {
                     changed = False
                     while time.perf_counter() - start < .15:
                         picture = ImageGrab.grab(xdisplay=display).crop(bounds).convert("RGB")
-                        changed = sum(abs(r-34) <= 2 and abs(g-41) <= 2 and abs(b-44) <= 2 for r,g,b in pixel_data(picture)) > 50
+                        # Default teal's neutral hover is panel (17,21,23) mixed
+                        # 9% toward dark foreground (233,229,220): (36,40,41).
+                        expected_hover = (36, 40, 41) if sum(baseline.getpixel((1, 1))) < 300 else (222, 224, 221)
+                        changed = sum(all(abs(channel-target) <= 2 for channel, target in zip(pixel, expected_hover)) for pixel in pixel_data(picture)) > 50
                         if changed: break
                         time.sleep(.003)
                     elapsed = (time.perf_counter()-start)*1000
@@ -2204,32 +2207,39 @@ int rename(const char *source, const char *destination) {
                     left,top,right,bottom=control_bounds(name)
                     return ImageGrab.grab(xdisplay=display).getpixel((round(left+3),round((top+bottom)/2)))[:3]
 
+                chrome_dark = sum(ImageGrab.grab(xdisplay=display).getpixel((100, 500))[:3]) < 300
+                selected_fill = (36, 40, 41) if chrome_dark else (222, 224, 221)
+                inactive_fill = (17, 21, 23) if chrome_dark else (233, 235, 231)
                 for active in ["Search notes", "Bookmarks", "File explorer"]:
                     click_control("button:"+active,hold=.15)
                     xdo("mousemove","--sync","1000","880");pause()
-                    assert icon_background("button:"+active)==(34,41,44), (active,"Selected tab lost its background when the pointer left")
+                    assert icon_background("button:"+active)==selected_fill, (active,"Selected tab lost its background when the pointer left")
                     for other in {"Search notes","Bookmarks","File explorer"}-{active}:
-                        assert icon_background("button:"+other)==(17,21,23), (other,"Inactive tab still appears selected")
+                        assert icon_background("button:"+other)==inactive_fill, (other,"Inactive tab still appears selected")
                 capture("native-selected-sidebar.png")
                 click_control("button:New note · Ctrl+N",hold=.15)
                 control_bounds("note-title-input")
                 key("Escape")
                 xdo("mousemove","--sync","1000","880");pause()
-                assert icon_background("button:New note · Ctrl+N")== (17,21,23), "An immediate action must not remain selected"
-                assert icon_background("ribbon-new-note")== (17,21,23), "The ribbon action must also clear its marker"
+                assert icon_background("button:New note · Ctrl+N")==inactive_fill, "An immediate action must not remain selected"
+                assert icon_background("ribbon-new-note")==inactive_fill, "The ribbon action must also clear its marker"
                 click_control("new-folder",hold=.15)
                 control_bounds("dialog-input")
                 xdo("mousemove","--sync","1000","880");pause()
                 active=icon_background("new-folder")
                 inactive=icon_background("button:Open today's daily note")
-                assert min(a-b for a,b in zip(active,inactive))>=5, ("New folder must remain visibly marked behind its chooser",active,inactive)
+                separation = [a-b for a,b in zip(active,inactive)] if chrome_dark else [b-a for a,b in zip(active,inactive)]
+                assert min(separation)>=5, ("New folder must remain visibly marked behind its chooser",active,inactive)
                 capture("native-selected-folder-tool.png")
                 key("Escape")
                 xdo("mousemove","--sync","1000","880");pause()
-                assert icon_background("new-folder")== (17,21,23), "A cancelled folder action must not remain selected"
-                assert {str(p.relative_to(fixture)): p.read_bytes() for p in fixture.rglob("*.md")} == originals
+                assert icon_background("new-folder")==inactive_fill, "A cancelled folder action must not remain selected"
+                notes = {str(p.relative_to(fixture)): p.read_bytes() for p in fixture.rglob("*.md")}
+                expected_notes = dict(originals)
+                expected_notes["Untitled.md"] = b""
+                assert notes == expected_notes, "The immediate new note must be the only file added, empty and collision-safe"
                 assert {str(p.relative_to(fixture)) for p in fixture.rglob("*") if p.is_dir()} == original_folders
-                results.append("Files, Search and Bookmarks retained a single selected background away from the pointer; New note creates immediately without a stuck marker, while New folder stays marked behind its chooser and Cancel leaves folders unchanged")
+                results.append("Files, Search and Bookmarks retained a single selected background away from the pointer; New note creates one empty Untitled file immediately without a stuck marker, while New folder stays marked behind its chooser and Cancel leaves folders unchanged")
 
             def title_checks():
                 path = fixture / "Notes/Title edit.md"
