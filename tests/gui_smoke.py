@@ -13124,6 +13124,8 @@ int rename(const char *source, const char *destination) {
 
                 control_bounds("drawing-stroke:0")
                 control_bounds("drawing-fill:4")
+                panel_bounds = control_bounds("drawing-properties")
+                assert panel_bounds[3] - panel_bounds[1] >= 560, panel_bounds
                 capture("native-drawing-properties-panel.png")
                 click_control("drawing-fill:4")
                 click_control("drawing-stroke-style:dashed")

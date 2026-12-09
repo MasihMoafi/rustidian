@@ -3560,7 +3560,9 @@ pub fn show(
         !state.zen_mode && !state.view_mode && (selection_len > 0 || drawing_tool);
     let panel_pos = egui::pos2(rect.left() + space::M, toolbar_bounds.bottom() + space::S);
     if show_properties {
-        egui::Area::new(ui.scope_id().with("drawing-properties"))
+        let panel_height =
+            (rect.bottom() - toolbar_bounds.bottom() - space::M - 3.0 * space::S).max(0.0);
+        let properties = egui::Area::new(ui.scope_id().with("drawing-properties"))
             .order(egui::Order::Foreground)
             .pivot(egui::Align2::LEFT_TOP)
             .fixed_pos(panel_pos)
@@ -3571,13 +3573,8 @@ pub fn show(
                     .show(ui, |ui| {
                         ui.set_width(184.0);
                         egui::ScrollArea::vertical()
-                            .max_height(
-                                (rect.bottom()
-                                    - toolbar_bounds.bottom()
-                                    - space::M
-                                    - 3.0 * space::S)
-                                    .max(0.0),
-                            )
+                            .max_height(panel_height)
+                            .min_scrolled_height(panel_height.min(620.0))
                             .show(ui, |ui| {
                                 ui.spacing_mut().item_spacing.y = space::XS;
                                 ui.label(egui::RichText::new("Stroke").strong());
@@ -3993,6 +3990,7 @@ pub fn show(
                             });
                     });
             });
+        crate::ui_probe::record(ui.ctx(), "drawing-properties", properties.response.rect);
     }
     let style_after = StyleControls::from_state(state);
     if style_before != style_after && !state.selected.is_empty() {
