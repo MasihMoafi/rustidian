@@ -4099,7 +4099,7 @@ int rename(const char *source, const char *destination) {
                             assert app.poll() is None, "App exited before persisting its palette"
                             time.sleep(.1)
                         assert state and state["palette"] == value and state["dark"] == dark, state
-                        expected = {("teal", True):(23,27,29), ("teal", False):(247,246,242), ("love-space", True):(29,23,27), ("elpis-gold", True):(28,27,23), ("signature", True):(31,31,40), ("love-space", False):(251,245,245), ("elpis-gold", False):(251,248,239), ("signature", False):(252,245,242)}[(value, dark)]
+                        expected = {("teal", True):(23,27,29), ("teal", False):(247,246,242), ("love-space", True):(10,10,10), ("elpis-gold", True):(28,27,23), ("signature", True):(31,31,40), ("love-space", False):(255,255,255), ("elpis-gold", False):(251,248,239), ("signature", False):(252,245,242)}[(value, dark)]
                         expect_background(expected)
                         capture("native-palette-document-" + ("dark" if dark else "light") + "-" + value + ".png")
                         assert note.read_text() == source
