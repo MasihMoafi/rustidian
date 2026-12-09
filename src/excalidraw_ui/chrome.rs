@@ -1,21 +1,66 @@
-//! Drawing controls use the app's palette and shared button interaction, with
-//! compact visual choices like the editor the drawing format comes from.
+//! Drawing controls keep Excalidraw's own neutral canvas chrome rather than
+//! inheriting the notebook palette; the drawing format has its own visual identity.
 
 use crate::theme;
 use eframe::egui::{self, Color32, FontFamily, FontId, Pos2, Rect, Stroke, Vec2};
 
+pub(super) fn surface(dark: bool) -> Color32 {
+    if dark {
+        Color32::from_rgb(35, 35, 41)
+    } else {
+        Color32::WHITE
+    }
+}
+
+pub(super) fn border(dark: bool) -> Color32 {
+    if dark {
+        Color32::from_rgb(72, 72, 82)
+    } else {
+        Color32::from_rgb(232, 232, 238)
+    }
+}
+
+pub(super) fn hover_fill(dark: bool) -> Color32 {
+    if dark {
+        Color32::from_rgb(55, 55, 64)
+    } else {
+        Color32::from_rgb(241, 241, 244)
+    }
+}
+
+pub(super) fn selected_fill(dark: bool) -> Color32 {
+    if dark {
+        Color32::from_rgb(75, 72, 140)
+    } else {
+        Color32::from_rgb(224, 223, 255)
+    }
+}
+
 /// The drawing background is document data and can be any color. Give detached
-/// controls the same opaque palette surface as the rest of the drawing toolbar.
+/// controls the same opaque neutral surface as the rest of the drawing toolbar.
 pub(super) fn canvas_control(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
+    let dark = ui.visuals().dark_mode;
     egui::Frame::new()
-        .fill(ui.visuals().window_fill())
-        .stroke(ui.visuals().window_stroke())
+        .fill(surface(dark))
+        .stroke(Stroke::new(1.0, border(dark)))
         .corner_radius(ui.visuals().window_corner_radius)
         .show(ui, content);
 }
 
 pub(super) fn compact(ui: &mut egui::Ui) {
+    let dark = ui.visuals().dark_mode;
     let style = ui.style_mut();
+    style.visuals.window_fill = surface(dark);
+    style.visuals.panel_fill = surface(dark);
+    style.visuals.extreme_bg_color = surface(dark);
+    style.visuals.window_stroke = Stroke::new(1.0, border(dark));
+    style.visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, border(dark));
+    style.visuals.widgets.hovered.bg_fill = hover_fill(dark);
+    style.visuals.widgets.hovered.weak_bg_fill = hover_fill(dark);
+    style.visuals.widgets.active.bg_fill = selected_fill(dark);
+    style.visuals.widgets.active.weak_bg_fill = selected_fill(dark);
+    style.visuals.widgets.open.bg_fill = hover_fill(dark);
+    style.visuals.widgets.open.weak_bg_fill = hover_fill(dark);
     for role in [egui::TextStyle::Body, egui::TextStyle::Button] {
         style.text_styles.insert(role, FontId::proportional(14.0));
     }

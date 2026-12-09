@@ -2704,17 +2704,13 @@ fn tool_button(ui: &mut egui::Ui, tool: Tool, active: bool, hint: &str, tip: &st
             rect,
             theme::radius::ROW,
             if active {
-                ui.visuals().widgets.active.weak_bg_fill
+                chrome::selected_fill(ui.visuals().dark_mode)
             } else {
-                ui.visuals().widgets.hovered.bg_fill
+                chrome::hover_fill(ui.visuals().dark_mode)
             },
         );
     }
-    let color = if active {
-        theme::interactive(ui)
-    } else {
-        ui.visuals().text_color()
-    };
+    let color = ui.visuals().text_color();
     let stroke = Stroke::new(1.5, color);
     let p = |x: f32, y: f32| rect.center() + egui::vec2(x - 15.0, y - 15.0) * (space::ICON / 20.0);
     match tool {
@@ -5451,6 +5447,7 @@ pub fn show(
                 .pivot(egui::Align2::CENTER_TOP)
                 .fixed_pos(anchor + egui::vec2(0.0, space::S))
                 .show(ui.ctx(), |ui| {
+                    chrome::compact(ui);
                     egui::Frame::popup(ui.style())
                         .inner_margin(space::margin(space::XS, space::XS))
                         .show(ui, |ui| {
@@ -5514,6 +5511,7 @@ pub fn show(
         .pivot(egui::Align2::LEFT_BOTTOM)
         .fixed_pos(rect.left_bottom() + egui::vec2(space::M, -space::M))
         .show(ui.ctx(), |ui| {
+            chrome::compact(ui);
             ui.spacing_mut().item_spacing.x = space::S;
             ui.spacing_mut().interact_size.y = space::CONTROL_SM;
             ui.horizontal(|ui| {
@@ -5602,6 +5600,7 @@ pub fn show(
                 .pivot(egui::Align2::RIGHT_BOTTOM)
                 .fixed_pos(help_pos - egui::vec2(0.0, space::CONTROL + space::XS))
                 .show(ui.ctx(), |ui| {
+                    chrome::compact(ui);
                     egui::Frame::popup(ui.style())
                         .inner_margin(space::margin(space::M, space::M))
                         .show(ui, |ui| {
