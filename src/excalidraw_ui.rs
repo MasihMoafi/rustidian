@@ -1412,8 +1412,7 @@ fn hit_linear_midpoint(
 ) -> Option<(String, usize)> {
     let tolerance = 8.0 / state.zoom;
     for element in elements.iter().rev() {
-        if element["type"].as_str() != Some("arrow")
-            || xelements::arrow_type(element) == xelements::ArrowType::Sharp
+        if !matches!(element["type"].as_str(), Some("line" | "arrow"))
             || !visible(element)
             || !selected(element, &state.selected)
         {
@@ -4676,11 +4675,30 @@ pub fn show(
         let pan = state.view_mode
             || state.tool == Tool::Hand
             || ui.input(|i| i.pointer.middle_down() || i.key_down(Key::Space));
-        let linear_point = if !pan && state.tool == Tool::Select {
+        let mut linear_insert_original = None;
+        let mut linear_point = if !pan && state.tool == Tool::Select {
             hit_linear_control(&elements, state, start)
         } else {
             None
         };
+        if linear_point.is_none()
+            && !pan
+            && state.tool == Tool::Select
+            && let Some((id, segment)) = hit_linear_midpoint(&elements, state, start)
+        {
+            let before_insert = elements.clone();
+            let inserted = elements
+                .iter_mut()
+                .find(|element| element["id"].as_str() == Some(id.as_str()))
+                .and_then(|element| insert_linear_midpoint(element, segment));
+            if let Some(point_index) = inserted {
+                linear_insert_original = Some(before_insert);
+                state.point_edit = Some(id.clone());
+                state.selected_point = Some(point_index);
+                state.selected = vec![id.clone()];
+                linear_point = Some((id, point_index));
+            }
+        }
         let index = elements
             .iter()
             .rposition(|e| visible(e) && hit_in_frame(&elements, e, start, state.zoom));
@@ -4731,8 +4749,8 @@ pub fn show(
             }
             selection = selection_bounds(&elements, &state.selected);
         }
-        let original = elements.clone();
-        let mut baseline = original.clone();
+        let original = linear_insert_original.unwrap_or_else(|| elements.clone());
+        let mut baseline = elements.clone();
         let mut copied = false;
         if copy_drag_modifiers
             && !pan
@@ -5262,7 +5280,6 @@ pub fn show(
         let id = element["id"].as_str().unwrap_or_default();
         let editing = state.point_edit.as_deref() == Some(id);
         let points = linear_absolute_points(element);
-        let arrow = element["type"].as_str() == Some("arrow");
         let arrow_type = xelements::arrow_type(element);
         let accent = Color32::from_rgb(105, 101, 219);
         for (index, point) in points.iter().enumerate() {
@@ -5283,14 +5300,20 @@ pub fn show(
                 Stroke::new(1.4, accent),
             );
         }
-        if arrow && !editing && arrow_type != xelements::ArrowType::Sharp {
+        if !editing {
             let model = model_points(&points);
             let curved = arrow_type == xelements::ArrowType::Curved;
             for segment in 0..model.len().saturating_sub(1) {
                 if let Some(mid) = xgeometry::segment_midpoint(&model, segment, curved) {
                     let screen = screen_pos(egui_point(mid), rect, state);
-                    painter.circle_filled(screen, 3.5, Color32::WHITE);
-                    painter.circle_stroke(screen, 3.5, Stroke::new(1.2, accent));
+                    let handle = Rect::from_center_size(screen, egui::vec2(7.0, 7.0));
+                    painter.rect_filled(handle, 2.0, accent);
+                    painter.rect_stroke(
+                        handle,
+                        2.0,
+                        Stroke::new(1.0, Color32::WHITE),
+                        egui::StrokeKind::Inside,
+                    );
                 }
             }
         }
@@ -5613,7 +5636,7 @@ pub fn show(
                                 "F frame · K laser · Ctrl+Z/Ctrl+Y undo/redo",
                                 "Ctrl+A select all · Ctrl+D duplicate · Ctrl+G/Ctrl+Shift+G group",
                                 "Ctrl+Delete clear canvas · Delete remove selection",
-                                "Alt+click a curved/elbow midpoint inserts a point",
+                                "Drag a line or arrow midpoint to bend or curve it",
                                 "Double-click a line or arrow to edit every point",
                                 "Ctrl+Alt+C/V copy and paste styles · Shift constrains movement",
                                 "Ctrl+wheel zoom · Shift+1 zoom to fit · Ctrl+0 reset zoom",

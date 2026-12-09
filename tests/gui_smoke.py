@@ -13284,6 +13284,39 @@ int rename(const char *source, const char *destination) {
                 assert any(item.get("id") == arrow["id"] and item.get("type") == "arrow" for item in data["elements"][0].get("boundElements") or [])
                 capture("native-drawing-curved-arrow.png")
                 results.append("Container-bound text, shape-bound arrows and the curved-arrow option use Excalidraw metadata")
+
+                click_control("drawing-tool:line")
+                drag(canvas_point(910, 240), canvas_point(1130, 320))
+                data = wait_elements(path, 7)
+                curve_line = data["elements"][-1]
+                assert curve_line["type"] == "line" and len(curve_line.get("points") or []) == 2, curve_line
+                line_start = (curve_line["x"] + curve_line["points"][0][0], curve_line["y"] + curve_line["points"][0][1])
+                line_end = (curve_line["x"] + curve_line["points"][-1][0], curve_line["y"] + curve_line["points"][-1][1])
+                line_mid = ((line_start[0] + line_end[0]) / 2, (line_start[1] + line_end[1]) / 2)
+                target_mid = (line_mid[0], line_mid[1] + 120)
+                modified_drag(document_point(*line_mid), document_point(*target_mid), ())
+                def curved_line_ready(data):
+                    line = data["elements"][-1]
+                    points = line.get("points") or []
+                    if line.get("type") != "line" or len(points) != 3:
+                        return None
+                    middle = (line["x"] + points[1][0], line["y"] + points[1][1])
+                    return line if abs(middle[0] - target_mid[0]) < 5 and abs(middle[1] - target_mid[1]) < 5 else None
+                curve_line = wait_for(
+                    lambda: curved_line_ready(payload(path)),
+                    ("dragging the visible line midpoint did not insert and move the curve control", payload(path).get("elements", [])[-1]),
+                )
+                assert curve_line.get("roundness", {}).get("type") == 2, curve_line
+                capture("native-drawing-midpoint-curve.png")
+                click_control("drawing-undo")
+                wait_for(
+                    lambda: (lambda d: d if len(d["elements"][-1].get("points") or []) == 2 else None)(payload(path)),
+                    "one drawing Undo did not restore the original two-point line after midpoint curving",
+                )
+                click_control("drawing-undo")
+                wait_elements(path, 6)
+                results.append("Dragging a selected line's midpoint inserted and moved its curve control without a modifier; one Undo restored the original line")
+
                 key("ctrl+s")
                 text = path.read_text()
                 assert text.startswith("---\nexcalidraw-plugin: parsed") and "# Drawing" in text
