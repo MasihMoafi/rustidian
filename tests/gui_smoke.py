@@ -4074,7 +4074,7 @@ int rename(const char *source, const char *destination) {
                         if time.monotonic() >= deadline:
                             raise AssertionError(("Native background did not present the selected palette", actual, expected))
                         time.sleep(.05)
-                palettes = [("Original teal", "teal"), ("Love Space", "love-space"), ("Elpis Gold", "elpis-gold"), ("Signature", "signature")]
+                palettes = [("Original teal", "teal"), ("Love Space", "love-space"), ("Elpis Gold", "elpis-gold"), ("Signature", "signature"), ("Midnight Ice", "midnight-ice")]
                 # Start away from the default so the first Teal click is a real change.
                 command("Open settings"); click_control("settings-page:Appearance"); palette_ready()
                 click_control("settings-palette:Love Space"); key("Escape")
@@ -4112,7 +4112,7 @@ int rename(const char *source, const char *destination) {
                             assert app.poll() is None, "App exited before persisting its palette"
                             time.sleep(.1)
                         assert state and state["palette"] == value and state["dark"] == dark, state
-                        expected = {("teal", True):(23,27,29), ("teal", False):(247,246,242), ("love-space", True):(10,10,10), ("elpis-gold", True):(28,27,23), ("signature", True):(31,31,40), ("love-space", False):(255,255,255), ("elpis-gold", False):(251,248,239), ("signature", False):(252,245,242)}[(value, dark)]
+                        expected = {("teal", True):(23,27,29), ("teal", False):(247,246,242), ("love-space", True):(29,23,27), ("elpis-gold", True):(28,27,23), ("signature", True):(31,31,40), ("love-space", False):(251,245,245), ("elpis-gold", False):(251,248,239), ("signature", False):(252,245,242), ("midnight-ice", True):(17,19,24), ("midnight-ice", False):(244,247,251)}[(value, dark)]
                         expect_background(expected)
                         capture("native-palette-document-" + ("dark" if dark else "light") + "-" + value + ".png")
                         assert note.read_text() == source

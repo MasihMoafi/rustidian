@@ -400,16 +400,36 @@ fn apply_style(ctx: &egui::Context, dark: bool) {
     // translucent fills made tabs and menus change temperature on hover.
     // Match the restrained shadcn/Material interaction pattern: a quiet neutral
     // wash on hover, a slightly deeper wash while pressed, never a tint of the whole surface.
-    let hover = blend(
-        visuals.panel_fill,
-        foreground,
-        if dark { 0.09 } else { 0.055 },
-    );
-    let pressed = blend(
-        visuals.panel_fill,
-        foreground,
-        if dark { 0.15 } else { 0.10 },
-    );
+    let (hover, pressed) = if palette == palette::Palette::LoveSpace {
+        // Love Spot/shadcn interaction colors: a light neutral accent in light
+        // mode and a lifted neutral accent in dark mode. They are interaction
+        // states only; Love Space's own surface color stays visible underneath.
+        (
+            if dark {
+                Color32::from_rgb(38, 38, 38)
+            } else {
+                Color32::from_rgb(245, 245, 245)
+            },
+            if dark {
+                Color32::from_rgb(51, 51, 51)
+            } else {
+                Color32::from_rgb(229, 229, 229)
+            },
+        )
+    } else {
+        (
+            blend(
+                visuals.panel_fill,
+                foreground,
+                if dark { 0.09 } else { 0.055 },
+            ),
+            blend(
+                visuals.panel_fill,
+                foreground,
+                if dark { 0.15 } else { 0.10 },
+            ),
+        )
+    };
     let border = Stroke::new(1.0, blend(visuals.panel_fill, foreground, 0.52));
     visuals.widgets.inactive.bg_fill = visuals.panel_fill;
     visuals.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
@@ -1339,6 +1359,36 @@ mod tests {
                 )
                 .drop_without_applying_deltas();
             }
+        }
+    }
+
+    #[test]
+    fn love_space_uses_light_neutral_hover_washes_without_neutralizing_its_surfaces() {
+        use super::palette::Palette;
+        use eframe::egui::{self, Color32};
+        for (dark, hover, pressed, background) in [
+            (
+                false,
+                Color32::from_rgb(245, 245, 245),
+                Color32::from_rgb(229, 229, 229),
+                Color32::from_rgb(251, 245, 245),
+            ),
+            (
+                true,
+                Color32::from_rgb(38, 38, 38),
+                Color32::from_rgb(51, 51, 51),
+                Color32::from_rgb(29, 23, 27),
+            ),
+        ] {
+            let ctx = egui::Context::default();
+            super::palette::select(&ctx, Palette::LoveSpace);
+            super::apply(&ctx, dark);
+            ctx.run_ui(egui::RawInput::default(), |ui| {
+                assert_eq!(ui.visuals().window_fill, background);
+                assert_eq!(ui.visuals().widgets.hovered.weak_bg_fill, hover);
+                assert_eq!(ui.visuals().widgets.active.weak_bg_fill, pressed);
+            })
+            .drop_without_applying_deltas();
         }
     }
 

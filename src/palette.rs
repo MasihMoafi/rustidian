@@ -52,9 +52,10 @@ impl Palette {
         let rgb = match (self, dark) {
             (Self::Teal, true) => [23, 27, 29],
             (Self::Teal, false) => [247, 246, 242],
-            // Love Spot's matchmaking surface: neutral chrome, with rose reserved for interaction.
-            (Self::LoveSpace, true) => [10, 10, 10],
-            (Self::LoveSpace, false) => [255, 255, 255],
+            // Love Space keeps its own quiet wine-tinted surface. The matchmaking
+            // reference supplies interaction behavior, not a wholesale neutral skin.
+            (Self::LoveSpace, true) => [29, 23, 27],
+            (Self::LoveSpace, false) => [251, 245, 245],
             (Self::ElpisGold, true) => [28, 27, 23],
             (Self::ElpisGold, false) => [251, 248, 239],
             (Self::Signature, true) => [31, 31, 40],
@@ -70,13 +71,6 @@ impl Palette {
     }
 
     pub fn side(self, dark: bool) -> Color32 {
-        if self == Self::LoveSpace {
-            return if dark {
-                Color32::from_rgb(23, 23, 23)
-            } else {
-                Color32::from_rgb(245, 245, 245)
-            };
-        }
         let background = self.background(dark);
         let scale = if dark { 0.77 } else { 0.94 };
         Color32::from_rgb(
@@ -88,9 +82,13 @@ impl Palette {
 
     pub fn logo(self) -> (&'static str, &'static [u8]) {
         match self {
-            Self::Teal | Self::MidnightIce | Self::Forest => (
+            Self::Teal | Self::Forest => (
                 "bytes://rustidian/original.png",
                 include_bytes!("../assets/brand/rustidian.png"),
+            ),
+            Self::MidnightIce => (
+                "bytes://rustidian/midnight-ice.png",
+                include_bytes!("../assets/brand/midnight-ice.png"),
             ),
             Self::LoveSpace => (
                 "bytes://rustidian/love-space.png",
@@ -409,7 +407,7 @@ mod global_tests {
     }
 
     #[test]
-    fn love_space_keeps_its_rose_readable_on_neutral_surfaces() {
+    fn love_space_keeps_its_rose_readable_on_its_surfaces() {
         fn contrast(first: Color32, second: Color32) -> f32 {
             let luminance = |color: Color32| {
                 let linear = |channel: u8| {
