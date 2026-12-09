@@ -2,7 +2,7 @@
 mod chrome;
 
 use crate::theme::{self, space};
-use chrome::{choice_button, color_swatch};
+use chrome::{action_button, choice_button, color_swatch};
 use eframe::egui::{self, Color32, Key, Pos2, Rect, Sense, Stroke, Vec2};
 use rustidian::{
     excalidraw::{
@@ -53,6 +53,7 @@ struct Drag {
     rotate: Option<RotateDrag>,
     selection_bounds: Option<Rect>,
     linear_point: Option<(String, usize)>,
+    linear_segment: Option<(String, usize)>,
     eraser_ids: Vec<String>,
 }
 
@@ -1416,6 +1417,9 @@ fn hit_linear_midpoint(
         {
             continue;
         }
+        if xelements::arrow_type(element) == xelements::ArrowType::Elbow {
+            continue;
+        }
         let points = linear_absolute_points(element);
         let model = model_points(&points);
         let curved = xelements::arrow_type(element) == xelements::ArrowType::Curved;
@@ -1431,6 +1435,70 @@ fn hit_linear_midpoint(
         }
     }
     None
+}
+
+fn hit_elbow_segment(
+    elements: &[Value],
+    state: &ExcalidrawViewState,
+    at: Pos2,
+) -> Option<(String, usize)> {
+    let tolerance = 8.0 / state.zoom;
+    for element in elements.iter().rev() {
+        if !matches!(element["type"].as_str(), Some("line" | "arrow"))
+            || !visible(element)
+            || !selected(element, &state.selected)
+            || xelements::arrow_type(element) != xelements::ArrowType::Elbow
+        {
+            continue;
+        }
+        let logical = linear_absolute_points(element);
+        let points = linear_render_points(&logical, element);
+        for segment in 0..points.len().saturating_sub(1) {
+            let start = points[segment];
+            let end = points[segment + 1];
+            let mid = egui::pos2((start.x + end.x) * 0.5, (start.y + end.y) * 0.5);
+            if mid.distance(at) <= tolerance {
+                return Some((
+                    element["id"].as_str().unwrap_or_default().to_owned(),
+                    segment,
+                ));
+            }
+        }
+    }
+    None
+}
+
+fn normalize_elbow_points(element: &mut Value) {
+    if xelements::arrow_type(element) != xelements::ArrowType::Elbow {
+        return;
+    }
+    let logical = linear_absolute_points(element);
+    let routed = linear_render_points(&logical, element);
+    let unchanged = logical.len() == routed.len()
+        && logical
+            .iter()
+            .zip(&routed)
+            .all(|(a, b)| a.distance(*b) <= f32::EPSILON);
+    if !unchanged {
+        write_linear_points(element, routed);
+    }
+}
+
+fn move_elbow_segment(element: &mut Value, segment: usize, delta: Vec2) {
+    let mut points = linear_absolute_points(element);
+    if segment + 1 >= points.len() {
+        return;
+    }
+    let start = points[segment];
+    let end = points[segment + 1];
+    if (end.x - start.x).abs() >= (end.y - start.y).abs() {
+        points[segment].y += delta.y;
+        points[segment + 1].y += delta.y;
+    } else {
+        points[segment].x += delta.x;
+        points[segment + 1].x += delta.x;
+    }
+    write_linear_points(element, points);
 }
 
 fn move_linear_control(element: &mut Value, control: &(String, usize), at: Pos2) {
@@ -2611,7 +2679,13 @@ fn paint(ui: &egui::Ui, rect: Rect, state: &ExcalidrawViewState, element: &Value
                         screen_element_point(element, origin + size, rect, state),
                     ]
                 });
-            let points = linear_render_points(&points, element);
+            let mut points = linear_render_points(&points, element);
+            if element["elbowed"].as_bool().unwrap_or(false) {
+                points = egui_points(&xgeometry::rounded_orthogonal(
+                    &model_points(&points),
+                    16.0 * state.zoom,
+                ));
+            }
             if points.len() >= 2 {
                 paint_polyline(painter, points.clone(), stroke, element, state.zoom);
                 if element["type"] == "arrow" {
@@ -2875,6 +2949,14 @@ fn color_from_rgb01(rgb: [f32; 3]) -> Color32 {
         (rgb[1] * 255.0).round() as u8,
         (rgb[2] * 255.0).round() as u8,
     )
+}
+
+fn compact_color_edit_button_rgb(ui: &mut egui::Ui, rgb: &mut [f32; 3]) -> egui::Response {
+    let interact_size = ui.spacing().interact_size;
+    ui.spacing_mut().interact_size = Vec2::splat(space::CONTROL_SM);
+    let response = ui.color_edit_button_rgb(rgb);
+    ui.spacing_mut().interact_size = interact_size;
+    response
 }
 
 fn delete_selection(
@@ -3592,7 +3674,13 @@ pub fn show(
                                         }
                                     }
                                     let mut rgb = rgb01(active_stroke(state, &colors));
-                                    if ui.color_edit_button_rgb(&mut rgb).changed() {
+                                    let picker = compact_color_edit_button_rgb(ui, &mut rgb);
+                                    crate::ui_probe::record(
+                                        ui.ctx(),
+                                        "drawing-stroke-custom",
+                                        picker.rect,
+                                    );
+                                    if picker.changed() {
                                         state.custom_stroke = Some(color_from_rgb01(rgb));
                                     }
                                 });
@@ -3625,7 +3713,13 @@ pub fn show(
                                         }
                                         let mut rgb =
                                             rgb01(active_fill(state, &fills).unwrap_or(fills[0]));
-                                        if ui.color_edit_button_rgb(&mut rgb).changed() {
+                                        let picker = compact_color_edit_button_rgb(ui, &mut rgb);
+                                        crate::ui_probe::record(
+                                            ui.ctx(),
+                                            "drawing-fill-custom",
+                                            picker.rect,
+                                        );
+                                        if picker.changed() {
                                             state.custom_fill = Some(color_from_rgb01(rgb));
                                         }
                                     });
@@ -3919,82 +4013,74 @@ pub fn show(
                                     ui.separator();
                                     ui.label(egui::RichText::new("Actions").strong());
                                     ui.horizontal_wrapped(|ui| {
-                                        let duplicate = ui.button("Duplicate");
-                                        crate::ui_probe::record(
-                                            ui.ctx(),
+                                        if action_button(
+                                            ui,
+                                            "Duplicate selection — Ctrl+D",
                                             "drawing-action:duplicate",
-                                            duplicate.rect,
-                                        );
-                                        if duplicate.clicked() {
+                                            "duplicate",
+                                        )
+                                        .clicked()
+                                        {
                                             changed |=
                                                 duplicate_selection(&mut elements, &drawing, state);
                                         }
-                                        if ui.button("Delete").clicked() {
+                                        if action_button(
+                                            ui,
+                                            "Delete selection",
+                                            "drawing-action:delete",
+                                            "delete",
+                                        )
+                                        .clicked()
+                                        {
                                             changed |=
                                                 delete_selection(&mut elements, &drawing, state);
                                         }
-                                        if ui
-                                            .add_enabled(
-                                                selection_len == 1,
-                                                egui::Button::new("Link"),
+                                        if selection_len == 1 {
+                                            let link = action_button(
+                                                ui,
+                                                "Edit element link — Ctrl+K",
+                                                "drawing-action:link",
+                                                "link",
+                                            );
+                                            if link.clicked()
+                                                && let Some(element) =
+                                                    elements.iter().find(|element| {
+                                                        selected(element, &state.selected)
+                                                    })
+                                            {
+                                                state.link_edit =
+                                                    element["id"].as_str().map(str::to_owned);
+                                                state.link_text = element["link"]
+                                                    .as_str()
+                                                    .unwrap_or_default()
+                                                    .to_owned();
+                                            }
+                                        }
+                                        let linear_id = if selection_len == 1 {
+                                            elements
+                                                .iter()
+                                                .find(|element| {
+                                                    matches!(
+                                                        element["type"].as_str(),
+                                                        Some("line" | "arrow")
+                                                    ) && selected(element, &state.selected)
+                                                })
+                                                .and_then(|element| element["id"].as_str())
+                                                .map(str::to_owned)
+                                        } else {
+                                            None
+                                        };
+                                        if let Some(id) = linear_id
+                                            && action_button(
+                                                ui,
+                                                "Edit line points",
+                                                "drawing-action:line-editor",
+                                                "line-editor",
                                             )
                                             .clicked()
-                                            && let Some(element) = elements
-                                                .iter()
-                                                .find(|element| selected(element, &state.selected))
                                         {
-                                            state.link_edit =
-                                                element["id"].as_str().map(str::to_owned);
-                                            state.link_text = element["link"]
-                                                .as_str()
-                                                .unwrap_or_default()
-                                                .to_owned();
-                                        }
-                                        let lock_label =
-                                            if xelements::should_lock(&elements, &state.selected) {
-                                                "Lock"
-                                            } else {
-                                                "Unlock"
-                                            };
-                                        if ui.button(lock_label).clicked() {
-                                            let lock =
-                                                xelements::should_lock(&elements, &state.selected);
-                                            changed |= mutate_selection(
-                                                &mut elements,
-                                                &drawing,
-                                                state,
-                                                |elements, ids| {
-                                                    xelements::set_locked(elements, ids, lock)
-                                                },
-                                            );
-                                        }
-                                        if ui.button("Group").clicked() {
-                                            changed |=
-                                                group_selection(&mut elements, &drawing, state);
-                                        }
-                                        if ui.button("Ungroup").clicked() {
-                                            changed |=
-                                                ungroup_selection(&mut elements, &drawing, state);
-                                        }
-                                        if ui.button("Flip H").clicked() {
-                                            changed |= mutate_selection(
-                                                &mut elements,
-                                                &drawing,
-                                                state,
-                                                |elements, ids| {
-                                                    xelements::flip_elements(elements, ids, true)
-                                                },
-                                            );
-                                        }
-                                        if ui.button("Flip V").clicked() {
-                                            changed |= mutate_selection(
-                                                &mut elements,
-                                                &drawing,
-                                                state,
-                                                |elements, ids| {
-                                                    xelements::flip_elements(elements, ids, false)
-                                                },
-                                            );
+                                            state.point_edit = Some(id);
+                                            state.selected_point = None;
                                         }
                                     });
                                 }
@@ -4394,7 +4480,11 @@ pub fn show(
                 changed = true;
             }
             if ui.input(|i| i.key_pressed(Key::Escape)) {
-                state.selected.clear();
+                if state.point_edit.take().is_some() {
+                    state.selected_point = None;
+                } else {
+                    state.selected.clear();
+                }
             }
             if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::A)) {
                 state.selected = elements
@@ -4657,7 +4747,18 @@ pub fn show(
         } else {
             None
         };
+        let mut linear_segment = None;
         if linear_point.is_none()
+            && !pan
+            && state.tool == Tool::Select
+            && let Some((id, segment)) = hit_elbow_segment(&elements, state, start)
+        {
+            state.selected_point = None;
+            state.selected = vec![id.clone()];
+            linear_segment = Some((id, segment));
+        }
+        if linear_point.is_none()
+            && linear_segment.is_none()
             && !pan
             && state.tool == Tool::Select
             && let Some((id, segment)) = hit_linear_midpoint(&elements, state, start)
@@ -4734,6 +4835,7 @@ pub fn show(
             && resize.is_none()
             && rotate.is_none()
             && linear_point.is_none()
+            && linear_segment.is_none()
             && (index.is_some() || selection.is_some_and(|r| r.contains(start)))
             && let Some(with_copies) = drag_copy_baseline(&original, &state.selected)
         {
@@ -4756,6 +4858,7 @@ pub fn show(
             rotate,
             selection_bounds: selection,
             linear_point,
+            linear_segment,
             eraser_ids: Vec::new(),
         });
     }
@@ -4775,6 +4878,7 @@ pub fn show(
                     && drag.resize.is_none()
                     && drag.rotate.is_none()
                     && drag.linear_point.is_none()
+                    && drag.linear_segment.is_none()
                     && (index.is_some()
                         || drag.selection_bounds.is_some_and(|r| r.contains(start)));
                 if moving_selection && copy_drag_modifiers && !drag.copied {
@@ -4797,6 +4901,17 @@ pub fn show(
                     );
                     drag.points.clear();
                     drag.points.push(current);
+                } else if state.tool == Tool::Select
+                    && let Some(control) = drag.linear_segment.clone()
+                {
+                    elements = drag.baseline.clone();
+                    if let Some(element) = elements
+                        .iter_mut()
+                        .find(|element| element["id"].as_str() == Some(control.0.as_str()))
+                    {
+                        normalize_elbow_points(element);
+                        move_elbow_segment(element, control.1, current - start);
+                    }
                 } else if state.tool == Tool::Select
                     && let Some(control) = drag.linear_point.clone()
                 {
@@ -5276,19 +5391,18 @@ pub fn show(
             );
         }
         if !editing {
-            let model = model_points(&points);
+            let midpoint_source = if arrow_type == xelements::ArrowType::Elbow {
+                linear_render_points(&points, element)
+            } else {
+                points.clone()
+            };
+            let model = model_points(&midpoint_source);
             let curved = arrow_type == xelements::ArrowType::Curved;
             for segment in 0..model.len().saturating_sub(1) {
                 if let Some(mid) = xgeometry::segment_midpoint(&model, segment, curved) {
                     let screen = screen_pos(egui_point(mid), rect, state);
-                    let handle = Rect::from_center_size(screen, egui::vec2(7.0, 7.0));
-                    painter.rect_filled(handle, 2.0, accent);
-                    painter.rect_stroke(
-                        handle,
-                        2.0,
-                        Stroke::new(1.0, Color32::WHITE),
-                        egui::StrokeKind::Inside,
-                    );
+                    painter.circle_filled(screen, 4.0, accent);
+                    painter.circle_stroke(screen, 4.0, Stroke::new(1.0, Color32::WHITE));
                 }
             }
         }
@@ -5611,7 +5725,7 @@ pub fn show(
                                 "F frame · K laser · Ctrl+Z/Ctrl+Y undo/redo",
                                 "Ctrl+A select all · Ctrl+D duplicate · Ctrl+G/Ctrl+Shift+G group",
                                 "Ctrl+Delete clear canvas · Delete remove selection",
-                                "Drag a line or arrow midpoint to bend or curve it",
+                                "Drag line or arrow midpoints and elbow segments to reshape them",
                                 "Double-click a line or arrow to edit every point",
                                 "Ctrl+Alt+C/V copy and paste styles · Shift constrains movement",
                                 "Ctrl+wheel zoom · Shift+1 zoom to fit · Ctrl+0 reset zoom",
@@ -6453,6 +6567,7 @@ mod tests {
                 rotate: None,
                 selection_bounds: None,
                 linear_point: None,
+                linear_segment: None,
                 eraser_ids: Vec::new(),
             }),
             grid: true,
@@ -6499,6 +6614,38 @@ mod tests {
             &fills,
         );
         assert_eq!(state.arrow_type, xelements::ArrowType::Curved);
+    }
+
+    #[test]
+    fn elbow_segments_normalize_the_visible_route_and_move_as_a_whole() {
+        let mut element = json!({
+            "type":"arrow",
+            "x":100.0,
+            "y":100.0,
+            "points":[[0.0,0.0],[200.0,100.0]],
+            "elbowed":true,
+            "roundness":null
+        });
+        normalize_elbow_points(&mut element);
+        assert_eq!(
+            element["points"],
+            json!([[0.0, 0.0], [100.0, 0.0], [100.0, 100.0], [200.0, 100.0]])
+        );
+
+        move_elbow_segment(&mut element, 1, egui::vec2(40.0, 80.0));
+        assert_eq!(
+            element["points"],
+            json!([[0.0, 0.0], [140.0, 0.0], [140.0, 100.0], [200.0, 100.0]])
+        );
+        let absolute = linear_absolute_points(&element);
+        assert!(xgeometry::orthogonal(&model_points(&absolute)));
+
+        move_elbow_segment(&mut element, 0, egui::vec2(40.0, 30.0));
+        assert_eq!(
+            element["points"],
+            json!([[0.0, 0.0], [140.0, 0.0], [140.0, 70.0], [200.0, 70.0]])
+        );
+        assert_eq!(element["y"], json!(130.0));
     }
 
     #[test]

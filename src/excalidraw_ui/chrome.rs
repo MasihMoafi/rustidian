@@ -91,6 +91,83 @@ pub(super) fn choice_button(ui: &mut egui::Ui, label: &str, selected: bool, prob
     response.clicked()
 }
 
+pub(super) fn action_button(
+    ui: &mut egui::Ui,
+    tooltip: &str,
+    probe: &str,
+    icon: &str,
+) -> egui::Response {
+    let response = theme::toolbar_button(ui, tooltip, false, |ui, rect, color| {
+        paint_action(ui.painter(), rect, color, ui.visuals().window_fill, icon);
+    });
+    crate::ui_probe::record(ui.ctx(), probe, response.rect);
+    response
+}
+
+fn paint_action(painter: &egui::Painter, rect: Rect, color: Color32, fill: Color32, icon: &str) {
+    let p = |x: f32, y: f32| rect.center() + egui::vec2(x - 12.0, y - 12.0);
+    let stroke = Stroke::new(1.5, color);
+    let line = |a: Pos2, b: Pos2| {
+        painter.line_segment([a, b], stroke);
+    };
+    match icon {
+        "duplicate" => {
+            painter.rect_stroke(
+                Rect::from_min_max(p(4.0, 4.0), p(14.0, 14.0)),
+                2,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            painter.rect_filled(Rect::from_min_max(p(8.0, 8.0), p(20.0, 20.0)), 2, fill);
+            painter.rect_stroke(
+                Rect::from_min_max(p(8.0, 8.0), p(20.0, 20.0)),
+                2,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+        }
+        "delete" => {
+            line(p(6.0, 7.0), p(18.0, 7.0));
+            line(p(10.0, 7.0), p(10.0, 5.0));
+            line(p(10.0, 5.0), p(14.0, 5.0));
+            line(p(14.0, 5.0), p(14.0, 7.0));
+            painter.add(egui::Shape::line(
+                vec![p(7.0, 8.0), p(8.0, 20.0), p(16.0, 20.0), p(17.0, 8.0)],
+                stroke,
+            ));
+            line(p(10.5, 11.0), p(10.5, 17.0));
+            line(p(13.5, 11.0), p(13.5, 17.0));
+        }
+        "link" => {
+            painter.add(egui::epaint::CubicBezierShape::from_points_stroke(
+                [p(5.0, 14.0), p(5.0, 8.0), p(11.0, 8.0), p(11.0, 14.0)],
+                false,
+                Color32::TRANSPARENT,
+                stroke,
+            ));
+            painter.add(egui::epaint::CubicBezierShape::from_points_stroke(
+                [p(13.0, 10.0), p(13.0, 16.0), p(19.0, 16.0), p(19.0, 10.0)],
+                false,
+                Color32::TRANSPARENT,
+                stroke,
+            ));
+            line(p(9.0, 12.0), p(15.0, 12.0));
+        }
+        "line-editor" => {
+            painter.add(egui::epaint::CubicBezierShape::from_points_stroke(
+                [p(4.0, 18.0), p(8.0, 5.0), p(16.0, 19.0), p(20.0, 6.0)],
+                false,
+                Color32::TRANSPARENT,
+                stroke,
+            ));
+            for point in [p(4.0, 18.0), p(12.0, 12.0), p(20.0, 6.0)] {
+                painter.circle_filled(point, 2.2, color);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn paint_choice(painter: &egui::Painter, rect: Rect, color: Color32, label: &str, probe: &str) {
     let p = |x: f32, y: f32| rect.center() + egui::vec2(x - 12.0, y - 12.0);
     let stroke = Stroke::new(1.5, color);

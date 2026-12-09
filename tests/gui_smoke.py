@@ -13122,11 +13122,18 @@ int rename(const char *source, const char *destination) {
                 )
                 results.append("Shift-drag locked drawing movement to the dominant horizontal or vertical axis")
 
-                control_bounds("drawing-stroke:0")
-                control_bounds("drawing-fill:4")
+                stroke_first = control_bounds("drawing-stroke:0")
+                stroke_custom = control_bounds("drawing-stroke-custom")
+                fill_first = control_bounds("drawing-fill:0")
+                fill_custom = control_bounds("drawing-fill-custom")
+                assert abs(stroke_custom[1] - stroke_first[1]) < 1, (stroke_first, stroke_custom)
+                assert abs(fill_custom[1] - fill_first[1]) < 1, (fill_first, fill_custom)
                 panel_bounds = control_bounds("drawing-properties")
                 assert panel_bounds[3] - panel_bounds[1] >= 560, panel_bounds
-                control_bounds("drawing-action:duplicate")
+                duplicate_action = control_bounds("drawing-action:duplicate")
+                delete_action = control_bounds("drawing-action:delete")
+                link_action = control_bounds("drawing-action:link")
+                assert abs(delete_action[1] - duplicate_action[1]) < 1 and abs(link_action[1] - duplicate_action[1]) < 1, (duplicate_action, delete_action, link_action)
                 capture("native-drawing-properties-panel.png")
                 click_control("drawing-fill:4")
                 click_control("drawing-stroke-style:dashed")
@@ -13285,6 +13292,56 @@ int rename(const char *source, const char *destination) {
                 assert any(item.get("id") == arrow["id"] and item.get("type") == "arrow" for item in data["elements"][0].get("boundElements") or [])
                 capture("native-drawing-curved-arrow.png")
                 results.append("Container-bound text, shape-bound arrows and the curved-arrow option use Excalidraw metadata")
+
+                click_control("drawing-tool:arrow")
+                drag(canvas_point(850, 500), canvas_point(1030, 620))
+                data = wait_elements(path, 7)
+                elbow_arrow = data["elements"][-1]
+                assert elbow_arrow["type"] == "arrow" and len(elbow_arrow.get("points") or []) == 2, elbow_arrow
+                click_control("drawing-line-shape:elbow")
+                data = wait_for(
+                    lambda: (lambda d: d if d["elements"][-1].get("elbowed") is True else None)(payload(path)),
+                    "the Elbow control did not mark the selected arrow as an Excalidraw elbow arrow",
+                )
+                elbow_arrow = data["elements"][-1]
+                points = elbow_arrow["points"]
+                arrow_start = (elbow_arrow["x"] + points[0][0], elbow_arrow["y"] + points[0][1])
+                arrow_end = (elbow_arrow["x"] + points[-1][0], elbow_arrow["y"] + points[-1][1])
+                assert abs(arrow_end[0] - arrow_start[0]) >= abs(arrow_end[1] - arrow_start[1]), elbow_arrow
+                elbow_x = (arrow_start[0] + arrow_end[0]) / 2
+                segment_mid = (elbow_x, (arrow_start[1] + arrow_end[1]) / 2)
+                segment_target = (segment_mid[0] + 60, segment_mid[1])
+                modified_drag(document_point(*segment_mid), document_point(*segment_target), ())
+                def elbow_segment_ready(data):
+                    arrow = data["elements"][-1]
+                    points = arrow.get("points") or []
+                    if arrow.get("type") != "arrow" or arrow.get("elbowed") is not True or len(points) != 4:
+                        return None
+                    absolute = [(arrow["x"] + point[0], arrow["y"] + point[1]) for point in points]
+                    orthogonal = all(
+                        abs(end[0] - start[0]) < .01 or abs(end[1] - start[1]) < .01
+                        for start, end in zip(absolute, absolute[1:])
+                    )
+                    moved = abs(absolute[1][0] - segment_target[0]) < 5 and abs(absolute[2][0] - segment_target[0]) < 5
+                    return arrow if orthogonal and moved else None
+                elbow_arrow = wait_for(
+                    lambda: elbow_segment_ready(payload(path)),
+                    ("dragging the visible elbow segment did not move that whole orthogonal segment", payload(path).get("elements", [])[-1]),
+                )
+                capture("native-drawing-elbow-segment.png")
+                click_control("drawing-undo")
+                wait_for(
+                    lambda: (lambda d: d if len(d["elements"][-1].get("points") or []) == 2 and d["elements"][-1].get("elbowed") is True else None)(payload(path)),
+                    "one drawing Undo did not restore the original two-point elbow arrow after segment dragging",
+                )
+                click_control("drawing-undo")
+                wait_for(
+                    lambda: (lambda d: d if len(d["elements"][-1].get("points") or []) == 2 and d["elements"][-1].get("elbowed") is not True else None)(payload(path)),
+                    "the second drawing Undo did not restore the arrow before the elbow shape change",
+                )
+                click_control("drawing-undo")
+                wait_elements(path, 6)
+                results.append("Dragging an elbow arrow's visible segment moved that whole orthogonal segment, kept the route orthogonal, and Undo restored each prior state")
 
                 click_control("drawing-tool:line")
                 drag(canvas_point(910, 240), canvas_point(1130, 320))

@@ -218,6 +218,47 @@ pub fn elbow_route(points: &[Point]) -> Vec<Point> {
     out
 }
 
+pub fn rounded_orthogonal(points: &[Point], radius: f32) -> Vec<Point> {
+    if points.len() < 3 || radius <= f32::EPSILON {
+        return points.to_vec();
+    }
+    let mut out = vec![points[0]];
+    for index in 1..points.len() - 1 {
+        let previous = points[index - 1];
+        let corner = points[index];
+        let next = points[index + 1];
+        let incoming = corner - previous;
+        let outgoing = next - corner;
+        let incoming_len = incoming.length();
+        let outgoing_len = outgoing.length();
+        let perpendicular = incoming_len > f32::EPSILON
+            && outgoing_len > f32::EPSILON
+            && (incoming.x * outgoing.x + incoming.y * outgoing.y).abs() <= f32::EPSILON;
+        if !perpendicular {
+            push_distinct(&mut out, corner);
+            continue;
+        }
+        let radius = radius.min(incoming_len * 0.5).min(outgoing_len * 0.5);
+        if radius <= f32::EPSILON {
+            push_distinct(&mut out, corner);
+            continue;
+        }
+        let start = corner - incoming * (radius / incoming_len);
+        let end = corner + outgoing * (radius / outgoing_len);
+        push_distinct(&mut out, start);
+        for step in 1..=8 {
+            let t = step as f32 / 8.0;
+            let inverse = 1.0 - t;
+            push_distinct(
+                &mut out,
+                start * (inverse * inverse) + corner * (2.0 * inverse * t) + end * (t * t),
+            );
+        }
+    }
+    push_distinct(&mut out, points[points.len() - 1]);
+    out
+}
+
 pub fn orthogonal(points: &[Point]) -> bool {
     points.windows(2).all(|pair| {
         (pair[0].x - pair[1].x).abs() <= f32::EPSILON
@@ -442,6 +483,29 @@ mod tests {
         assert!(orthogonal(&many));
         assert_eq!(many.first(), Some(&Point::new(0.0, 0.0)));
         assert_eq!(many.last(), Some(&Point::new(20.0, 90.0)));
+    }
+
+    #[test]
+    fn rounded_orthogonal_routes_replace_only_the_corners() {
+        let route = [
+            Point::new(0.0, 0.0),
+            Point::new(50.0, 0.0),
+            Point::new(50.0, 80.0),
+            Point::new(120.0, 80.0),
+        ];
+        let rounded = rounded_orthogonal(&route, 16.0);
+        assert_eq!(rounded.first(), route.first());
+        assert_eq!(rounded.last(), route.last());
+        assert!(rounded.len() > route.len());
+        assert!(rounded.contains(&Point::new(34.0, 0.0)));
+        assert!(rounded.contains(&Point::new(50.0, 16.0)));
+        assert!(rounded.contains(&Point::new(50.0, 64.0)));
+        assert!(rounded.contains(&Point::new(66.0, 80.0)));
+        assert!(!rounded.contains(&Point::new(50.0, 0.0)));
+        assert!(!rounded.contains(&Point::new(50.0, 80.0)));
+
+        let straight = [Point::new(0.0, 0.0), Point::new(100.0, 0.0)];
+        assert_eq!(rounded_orthogonal(&straight, 16.0), straight.to_vec());
     }
 
     #[test]
