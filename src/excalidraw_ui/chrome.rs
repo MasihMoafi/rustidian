@@ -84,9 +84,15 @@ pub(super) fn choice_button(ui: &mut egui::Ui, label: &str, selected: bool, prob
         _ => "Style",
     };
     let description = format!("{category}: {label}");
-    let response = theme::toolbar_button(ui, &description, selected, |ui, rect, color| {
-        paint_choice(ui.painter(), rect, color, label, probe);
-    });
+    let response = theme::toolbar_button_with_selected_fill(
+        ui,
+        &description,
+        selected,
+        selected_fill(ui.visuals().dark_mode),
+        |ui, rect, color| {
+            paint_choice(ui.painter(), rect, color, label, probe);
+        },
+    );
     crate::ui_probe::record(ui.ctx(), probe, response.rect);
     response.clicked()
 }

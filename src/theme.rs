@@ -1283,6 +1283,17 @@ pub(crate) fn toolbar_button(
     selected: bool,
     paint: impl FnOnce(&egui::Ui, egui::Rect, Color32),
 ) -> egui::Response {
+    let selected_fill = hover_fill(ui);
+    toolbar_button_with_selected_fill(ui, tooltip, selected, selected_fill, paint)
+}
+
+pub(crate) fn toolbar_button_with_selected_fill(
+    ui: &mut egui::Ui,
+    tooltip: &str,
+    selected: bool,
+    selected_fill: Color32,
+    paint: impl FnOnce(&egui::Ui, egui::Rect, Color32),
+) -> egui::Response {
     let (rect, response) =
         ui.allocate_exact_size(egui::Vec2::splat(space::CONTROL), egui::Sense::click());
     crate::ui_probe::record(ui.ctx(), format!("button:{tooltip}"), rect);
@@ -1291,7 +1302,7 @@ pub(crate) fn toolbar_button(
     });
     if ui.is_rect_visible(rect) {
         if selected {
-            ui.painter().rect_filled(rect, radius::ROW, hover_fill(ui));
+            ui.painter().rect_filled(rect, radius::ROW, selected_fill);
         }
         control_feedback(ui, &response);
         let color = if (selected || response.hovered()) && response.enabled() {
