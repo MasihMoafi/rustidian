@@ -734,7 +734,7 @@ fn apply_style_controls(
     if xelements::shape(element) || matches!(element["type"].as_str(), Some("line" | "arrow")) {
         xelements::set_edges(element, controls.edges_round);
     }
-    if matches!(element["type"].as_str(), Some("line" | "arrow")) {
+    if element["type"].as_str() == Some("arrow") {
         xelements::set_arrow_type(element, controls.arrow_type);
     }
     if element["type"].as_str() == Some("arrow") {
@@ -792,9 +792,7 @@ fn apply_style_changes(
     {
         xelements::set_edges(element, after.edges_round);
     }
-    if before.arrow_type != after.arrow_type
-        && matches!(element["type"].as_str(), Some("line" | "arrow"))
-    {
+    if before.arrow_type != after.arrow_type && element["type"].as_str() == Some("arrow") {
         xelements::set_arrow_type(element, after.arrow_type);
     }
     if element["type"].as_str() == Some("arrow") {
@@ -865,7 +863,7 @@ fn load_style_from_element(
     if xelements::shape(element) || matches!(element["type"].as_str(), Some("line" | "arrow")) {
         state.edges_round = !element["roundness"].is_null();
     }
-    if matches!(element["type"].as_str(), Some("line" | "arrow")) {
+    if element["type"].as_str() == Some("arrow") {
         state.arrow_type = xelements::arrow_type(element);
         state.curve = state.arrow_type == xelements::ArrowType::Curved;
     }
@@ -1569,7 +1567,9 @@ fn finish_linear_draft(
     let kind = if draft.arrow { "arrow" } else { "line" };
     let start = draft.points[0];
     let mut element = new_element(kind, start, draft.color, stroke_width);
-    xelements::set_arrow_type(&mut element, state.arrow_type);
+    if draft.arrow {
+        xelements::set_arrow_type(&mut element, state.arrow_type);
+    }
     write_linear_points(&mut element, draft.points);
     let id = element["id"].as_str().unwrap_or_default().to_owned();
     elements.push(element);
@@ -3631,14 +3631,14 @@ pub fn show(
         .filter(|element| selected(element, &state.selected))
         .collect();
     let selection_len = selected_elements.len();
-    let linear_context = matches!(state.tool, Tool::Arrow | Tool::Line)
-        || selected_elements
-            .iter()
-            .any(|element| matches!(element["type"].as_str(), Some("line" | "arrow")));
     let arrow_context = state.tool == Tool::Arrow
         || selected_elements
             .iter()
             .any(|element| element["type"].as_str() == Some("arrow"));
+    let line_context = state.tool == Tool::Line
+        || selected_elements
+            .iter()
+            .any(|element| element["type"].as_str() == Some("line"));
     let shape_context = matches!(state.tool, Tool::Rect | Tool::Diamond | Tool::Ellipse)
         || selected_elements
             .iter()
@@ -3810,7 +3810,7 @@ pub fn show(
                                         }
                                     }
                                 });
-                                if shape_context || linear_context {
+                                if shape_context || (line_context && !arrow_context) {
                                     ui.label(egui::RichText::new("Edges").strong());
                                     ui.horizontal(|ui| {
                                         if choice_button(
@@ -3831,7 +3831,7 @@ pub fn show(
                                         }
                                     });
                                 }
-                                if linear_context {
+                                if arrow_context {
                                     ui.label(egui::RichText::new("Arrow type").strong());
                                     ui.horizontal(|ui| {
                                         for (label, kind, probe) in [

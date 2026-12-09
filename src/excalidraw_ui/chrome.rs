@@ -145,19 +145,27 @@ fn paint_action(painter: &egui::Painter, rect: Rect, color: Color32, fill: Color
             line(p(13.5, 11.0), p(13.5, 17.0));
         }
         "link" => {
-            painter.add(egui::epaint::CubicBezierShape::from_points_stroke(
-                [p(5.0, 14.0), p(5.0, 8.0), p(11.0, 8.0), p(11.0, 14.0)],
-                false,
-                Color32::TRANSPARENT,
-                stroke,
+            let link_outline = |left: f32, top: f32| {
+                let right = left + 9.0;
+                let bottom = top + 7.0;
+                vec![
+                    p(left + 2.0, top),
+                    p(right - 2.0, top),
+                    p(right, top + 2.0),
+                    p(right, bottom - 2.0),
+                    p(right - 2.0, bottom),
+                    p(left + 2.0, bottom),
+                    p(left, bottom - 2.0),
+                    p(left, top + 2.0),
+                ]
+            };
+            painter.add(egui::Shape::closed_line(link_outline(4.0, 7.0), stroke));
+            painter.add(egui::Shape::convex_polygon(
+                link_outline(11.0, 10.0),
+                fill,
+                Stroke::NONE,
             ));
-            painter.add(egui::epaint::CubicBezierShape::from_points_stroke(
-                [p(13.0, 10.0), p(13.0, 16.0), p(19.0, 16.0), p(19.0, 10.0)],
-                false,
-                Color32::TRANSPARENT,
-                stroke,
-            ));
-            line(p(9.0, 12.0), p(15.0, 12.0));
+            painter.add(egui::Shape::closed_line(link_outline(11.0, 10.0), stroke));
         }
         "line-editor" => {
             painter.add(egui::epaint::CubicBezierShape::from_points_stroke(

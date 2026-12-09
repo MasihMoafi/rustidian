@@ -2170,9 +2170,9 @@ int rename(const char *source, const char *destination) {
                     changed = False
                     while time.perf_counter() - start < .15:
                         picture = ImageGrab.grab(xdisplay=display).crop(bounds).convert("RGB")
-                        # Default teal's neutral hover is panel (17,21,23) mixed
-                        # 9% toward dark foreground (233,229,220): (36,40,41).
-                        expected_hover = (36, 40, 41) if sum(baseline.getpixel((1, 1))) < 300 else (222, 224, 221)
+                        # Default teal's neutral hover is the panel mixed toward
+                        # the approved chat foreground.
+                        expected_hover = (36, 39, 40) if sum(baseline.getpixel((1, 1))) < 300 else (222, 224, 220)
                         changed = sum(all(abs(channel-target) <= 2 for channel, target in zip(pixel, expected_hover)) for pixel in pixel_data(picture)) > 50
                         if changed: break
                         time.sleep(.003)
@@ -2208,7 +2208,7 @@ int rename(const char *source, const char *destination) {
                     return ImageGrab.grab(xdisplay=display).getpixel((round(left+3),round((top+bottom)/2)))[:3]
 
                 chrome_dark = sum(ImageGrab.grab(xdisplay=display).getpixel((100, 500))[:3]) < 300
-                selected_fill = (36, 40, 41) if chrome_dark else (222, 224, 221)
+                selected_fill = (36, 39, 40) if chrome_dark else (222, 224, 220)
                 inactive_fill = (17, 21, 23) if chrome_dark else (233, 235, 231)
                 for active in ["Search notes", "Bookmarks", "File explorer"]:
                     click_control("button:"+active,hold=.15)
@@ -13303,6 +13303,9 @@ int rename(const char *source, const char *destination) {
                     lambda: (lambda d: d if d["elements"][-1].get("elbowed") is True else None)(payload(path)),
                     "the Elbow control did not mark the selected arrow as an Excalidraw elbow arrow",
                 )
+                arrow_panel = control_bounds("drawing-properties")
+                arrow_duplicate = control_bounds("drawing-action:duplicate")
+                assert arrow_duplicate[3] < arrow_panel[3] - 2, (arrow_panel, arrow_duplicate)
                 elbow_arrow = data["elements"][-1]
                 points = elbow_arrow["points"]
                 arrow_start = (elbow_arrow["x"] + points[0][0], elbow_arrow["y"] + points[0][1])
@@ -13348,6 +13351,8 @@ int rename(const char *source, const char *destination) {
                 data = wait_elements(path, 7)
                 curve_line = data["elements"][-1]
                 assert curve_line["type"] == "line" and len(curve_line.get("points") or []) == 2, curve_line
+                assert curve_line.get("elbowed") is not True, curve_line
+                assert control_bounds("drawing-line-shape:elbow", required=False) is None
                 line_start = (curve_line["x"] + curve_line["points"][0][0], curve_line["y"] + curve_line["points"][0][1])
                 line_end = (curve_line["x"] + curve_line["points"][-1][0], curve_line["y"] + curve_line["points"][-1][1])
                 line_mid = ((line_start[0] + line_end[0]) / 2, (line_start[1] + line_end[1]) / 2)
