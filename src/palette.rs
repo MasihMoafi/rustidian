@@ -32,8 +32,8 @@ impl Palette {
         let rgb = match (self, dark) {
             (Self::Teal, true) => [101, 183, 182],
             (Self::Teal, false) => [14, 117, 124],
-            (Self::LoveSpace, true) => [236, 87, 94],
-            (Self::LoveSpace, false) => [139, 16, 23],
+            (Self::LoveSpace, true) => [227, 139, 147],
+            (Self::LoveSpace, false) => [201, 79, 100],
             (Self::ElpisGold, true) => [242, 169, 59],
             (Self::ElpisGold, false) => [126, 76, 0],
             (Self::Signature, true) => [250, 118, 107],
@@ -52,8 +52,9 @@ impl Palette {
         let rgb = match (self, dark) {
             (Self::Teal, true) => [23, 27, 29],
             (Self::Teal, false) => [247, 246, 242],
-            (Self::LoveSpace, true) => [29, 23, 27],
-            (Self::LoveSpace, false) => [251, 245, 245],
+            // Love Spot's matchmaking surface: neutral chrome, with rose reserved for interaction.
+            (Self::LoveSpace, true) => [18, 18, 18],
+            (Self::LoveSpace, false) => [255, 255, 255],
             (Self::ElpisGold, true) => [28, 27, 23],
             (Self::ElpisGold, false) => [251, 248, 239],
             (Self::Signature, true) => [31, 31, 40],
@@ -69,6 +70,13 @@ impl Palette {
     }
 
     pub fn side(self, dark: bool) -> Color32 {
+        if self == Self::LoveSpace {
+            return if dark {
+                Color32::from_rgb(38, 38, 38)
+            } else {
+                Color32::from_rgb(245, 245, 245)
+            };
+        }
         let background = self.background(dark);
         let scale = if dark { 0.77 } else { 0.94 };
         Color32::from_rgb(

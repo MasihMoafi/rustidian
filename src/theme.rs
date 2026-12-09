@@ -398,8 +398,18 @@ fn apply_style(ctx: &egui::Context, dark: bool) {
     let foreground = visuals.text_color();
     // Chrome uses the same opaque surfaces in every palette. Accent-tinted
     // translucent fills made tabs and menus change temperature on hover.
-    let hover = blend(visuals.panel_fill, foreground, 0.17);
-    let pressed = blend(visuals.panel_fill, foreground, 0.27);
+    // Match the restrained shadcn/Material interaction pattern: a quiet neutral
+    // wash on hover, a slightly deeper wash while pressed, never a tint of the whole surface.
+    let hover = blend(
+        visuals.panel_fill,
+        foreground,
+        if dark { 0.09 } else { 0.055 },
+    );
+    let pressed = blend(
+        visuals.panel_fill,
+        foreground,
+        if dark { 0.15 } else { 0.10 },
+    );
     let border = Stroke::new(1.0, blend(visuals.panel_fill, foreground, 0.52));
     visuals.widgets.inactive.bg_fill = visuals.panel_fill;
     visuals.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
