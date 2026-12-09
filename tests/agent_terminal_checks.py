@@ -38,7 +38,7 @@ while :; do
     lines) for ((i = 1; i <= 1200; i++)); do printf 'line %s\n' "$i"; done ;;
     ticks) (for i in 1 2 3 4 5 6 7 8 9 10; do sleep 0.3; printf 'tick %s\n' "$i"; done) & ;;
     flood) head -c 50000000 /dev/zero | tr '\0' 'x' | fold -w 100; printf 'flood done\n' ;;
-    args) case $launch_args in *agent-context.md*) printf 'ARGS NAME THE CONTEXT FILE\n' ;; *) printf 'ARGS MISSING CONTEXT\n' ;; esac ;;
+    args) if [[ $launch_args == *agent-context.md* && $launch_args == *"do not leave new loose files in the vault root"* ]]; then printf 'ARGS NAME THE CONTEXT FILE\n'; else printf 'ARGS MISSING CONTEXT\n'; fi ;;
     pointer) stty -echo; printf '\033[?1049h\033[?1003h\033[?1006h\033[HPOINTER READY\n'
         IFS= read -r sequence
         stty echo
