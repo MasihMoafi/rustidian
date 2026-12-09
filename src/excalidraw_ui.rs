@@ -3911,10 +3911,18 @@ pub fn show(
                                             }
                                         });
                                     }
+                                }
+                                if selection_len > 0 {
                                     ui.separator();
                                     ui.label(egui::RichText::new("Actions").strong());
                                     ui.horizontal_wrapped(|ui| {
-                                        if ui.button("Duplicate").clicked() {
+                                        let duplicate = ui.button("Duplicate");
+                                        crate::ui_probe::record(
+                                            ui.ctx(),
+                                            "drawing-action:duplicate",
+                                            duplicate.rect,
+                                        );
+                                        if duplicate.clicked() {
                                             changed |=
                                                 duplicate_selection(&mut elements, &drawing, state);
                                         }
