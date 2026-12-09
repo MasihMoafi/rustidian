@@ -33,7 +33,7 @@ impl Palette {
             (Self::Teal, true) => [101, 183, 182],
             (Self::Teal, false) => [14, 117, 124],
             (Self::LoveSpace, true) => [243, 121, 134],
-            (Self::LoveSpace, false) => [224, 87, 106],
+            (Self::LoveSpace, false) => [195, 61, 83],
             (Self::ElpisGold, true) => [242, 169, 59],
             (Self::ElpisGold, false) => [126, 76, 0],
             (Self::Signature, true) => [250, 118, 107],
