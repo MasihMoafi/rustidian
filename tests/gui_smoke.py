@@ -13122,11 +13122,9 @@ int rename(const char *source, const char *destination) {
                 )
                 results.append("Shift-drag locked drawing movement to the dominant horizontal or vertical axis")
 
-                control_bounds("drawing-current-stroke")
-                control_bounds("drawing-current-fill")
-                assert not control_bounds("drawing-fill:4", required=False)
-                capture("native-drawing-compact-properties.png")
-                click_control("drawing-properties-toggle")
+                control_bounds("drawing-stroke:0")
+                control_bounds("drawing-fill:4")
+                capture("native-drawing-properties-panel.png")
                 click_control("drawing-fill:4")
                 click_control("drawing-stroke-style:dashed")
                 data = wait_for(
@@ -13348,7 +13346,6 @@ int rename(const char *source, const char *destination) {
                 open_note(path.stem)
                 title_contains(path.stem)
                 drawing_chord(("ctrl",), "a")
-                click_control("drawing-current-fill")
                 click_control("drawing-fill:4")
                 click_control("drawing-stroke-style:dashed")
                 wait_for(
@@ -14027,7 +14024,6 @@ int rename(const char *source, const char *destination) {
 
                 # Keep the rectangle's center in the frame but push its right edge outside.
                 click_point(*canvas_point(440, 285))
-                click_control("drawing-current-fill")
                 click_control("drawing-fill:3")
                 drag(canvas_point(440, 285), canvas_point(620, 285))
                 clipped = wait_for(

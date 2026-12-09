@@ -131,7 +131,6 @@ pub struct ExcalidrawViewState {
     font_size: f32,
     text_align: String,
     opacity: f32,
-    properties_open: bool,
     style_selection: Vec<String>,
     point_edit: Option<String>,
     selected_point: Option<usize>,
@@ -191,7 +190,6 @@ impl Default for ExcalidrawViewState {
             font_size: 20.0,
             text_align: "left".into(),
             opacity: 100.0,
-            properties_open: false,
             style_selection: Vec::new(),
             point_edit: None,
             selected_point: None,
@@ -3560,39 +3558,8 @@ pub fn show(
     );
     let show_properties =
         !state.zen_mode && !state.view_mode && (selection_len > 0 || drawing_tool);
-    let rail_pos = egui::pos2(rect.left() + space::M, toolbar_bounds.bottom() + space::S);
-    let mut panel_pos = rail_pos;
+    let panel_pos = egui::pos2(rect.left() + space::M, toolbar_bounds.bottom() + space::S);
     if show_properties {
-        let rail = egui::Area::new(ui.scope_id().with("drawing-style-rail"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(rail_pos)
-            .show(ui.ctx(), |ui| {
-                chrome::compact(ui);
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    let stroke = Some(active_stroke(state, &colors));
-                    if color_swatch(ui, stroke, false, "drawing-current-stroke") {
-                        state.properties_open = true;
-                    }
-                    if shape_context
-                        && color_swatch(
-                            ui,
-                            active_fill(state, &fills),
-                            false,
-                            "drawing-current-fill",
-                        )
-                    {
-                        state.properties_open = true;
-                    }
-                    let more = theme::icon_button(ui, theme::Icon::Settings, "Drawing properties");
-                    crate::ui_probe::record(ui.ctx(), "drawing-properties-toggle", more.rect);
-                    if more.clicked() {
-                        state.properties_open = !state.properties_open;
-                    }
-                });
-            });
-        panel_pos.x = rail.response.rect.right() + space::XS;
-    }
-    if show_properties && state.properties_open {
         egui::Area::new(ui.scope_id().with("drawing-properties"))
             .order(egui::Order::Foreground)
             .pivot(egui::Align2::LEFT_TOP)
