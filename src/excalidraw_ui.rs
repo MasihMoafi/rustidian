@@ -3063,6 +3063,27 @@ fn group_selection(
     if state.selected.len() < 2 {
         return false;
     }
+    let selected_elements: Vec<&Value> = elements
+        .iter()
+        .filter(|e| selected(e, &state.selected))
+        .collect();
+    let existing = selected_elements
+        .first()
+        .and_then(|element| element["groupIds"].as_array())
+        .and_then(|groups| groups.last())
+        .and_then(Value::as_str);
+    let already_grouped = existing.is_some_and(|group| {
+        selected_elements.iter().all(|element| {
+            element["groupIds"]
+                .as_array()
+                .and_then(|groups| groups.last())
+                .and_then(Value::as_str)
+                == Some(group)
+        })
+    });
+    if already_grouped {
+        return false;
+    }
     let before = elements.to_vec();
     let group = format!("group-{:016x}", fastrand::u64(..));
     for element in elements.iter_mut().filter(|e| selected(e, &state.selected)) {
@@ -4521,60 +4542,14 @@ pub fn show(
             let ungroup = ui.input_mut(|i| {
                 i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::G)
             });
-            if ungroup && !state.selected.is_empty() {
-                let before = elements.clone();
-                for element in elements.iter_mut().filter(|e| selected(e, &state.selected)) {
-                    if let Some(groups) = element["groupIds"].as_array().cloned()
-                        && !groups.is_empty()
-                    {
-                        element["groupIds"] = json!(groups[..groups.len() - 1].to_vec());
-                    }
-                }
-                remember(state, snapshot(&before, &drawing));
-                changed = true;
-            } else if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::G))
-                && state.selected.len() > 1
-            {
-                let selected_elements: Vec<&Value> = elements
-                    .iter()
-                    .filter(|e| selected(e, &state.selected))
-                    .collect();
-                let existing = selected_elements
-                    .first()
-                    .and_then(|element| element["groupIds"].as_array())
-                    .and_then(|groups| groups.last())
-                    .and_then(Value::as_str);
-                let already_grouped = existing.is_some_and(|group| {
-                    selected_elements.iter().all(|element| {
-                        element["groupIds"]
-                            .as_array()
-                            .and_then(|groups| groups.last())
-                            .and_then(Value::as_str)
-                            == Some(group)
-                    })
-                });
-                if !already_grouped {
-                    let before = elements.clone();
-                    let group = format!("group-{:016x}", fastrand::u64(..));
-                    for element in elements.iter_mut().filter(|e| selected(e, &state.selected)) {
-                        let mut groups: Vec<String> = element["groupIds"]
-                            .as_array()
-                            .map(|values| {
-                                values
-                                    .iter()
-                                    .filter_map(Value::as_str)
-                                    .map(str::to_owned)
-                                    .collect()
-                            })
-                            .unwrap_or_default();
-                        if !groups.iter().any(|id| id == &group) {
-                            groups.push(group.clone());
-                        }
-                        element["groupIds"] = json!(groups);
-                    }
-                    remember(state, snapshot(&before, &drawing));
+            if ungroup {
+                if ungroup_selection(&mut elements, &drawing, state) {
                     changed = true;
                 }
+            } else if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::G))
+                && group_selection(&mut elements, &drawing, state)
+            {
+                changed = true;
             }
             if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::D))
                 && state.drag.is_none()
