@@ -731,7 +731,7 @@ fn apply_style_controls(
     element["fillStyle"] = json!(["hachure", "cross-hatch", "solid"][controls.fill_style.min(2)]);
     xelements::set_roughness(element, controls.roughness);
     element["opacity"] = json!(controls.opacity.clamp(0.0, 100.0));
-    if xelements::shape(element) || matches!(element["type"].as_str(), Some("line" | "arrow")) {
+    if xelements::shape(element) || element["type"].as_str() == Some("line") {
         xelements::set_edges(element, controls.edges_round);
     }
     if element["type"].as_str() == Some("arrow") {
@@ -788,7 +788,7 @@ fn apply_style_changes(
         element["opacity"] = json!(after.opacity.clamp(0.0, 100.0));
     }
     if before.edges_round != after.edges_round
-        && (xelements::shape(element) || matches!(element["type"].as_str(), Some("line" | "arrow")))
+        && (xelements::shape(element) || element["type"].as_str() == Some("line"))
     {
         xelements::set_edges(element, after.edges_round);
     }
@@ -860,7 +860,7 @@ fn load_style_from_element(
         _ => 0,
     };
     state.roughness = number(element, "roughness").round() as i64;
-    if xelements::shape(element) || matches!(element["type"].as_str(), Some("line" | "arrow")) {
+    if xelements::shape(element) || element["type"].as_str() == Some("line") {
         state.edges_round = !element["roundness"].is_null();
     }
     if element["type"].as_str() == Some("arrow") {
