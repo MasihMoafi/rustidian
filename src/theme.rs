@@ -46,7 +46,7 @@ impl Appearance {
 pub const ACCENT: Color32 = Color32::from_rgb(101, 183, 182);
 pub const DARK_BG: Color32 = Color32::from_rgb(23, 27, 29);
 pub const DARK_SIDE: Color32 = Color32::from_rgb(17, 21, 23);
-pub const DARK_TEXT: Color32 = Color32::from_rgb(233, 229, 220);
+pub const DARK_TEXT: Color32 = Color32::from_rgb(230, 224, 211);
 pub const DARK_MUTED: Color32 = Color32::from_rgb(155, 165, 165);
 pub const LIGHT_MUTED: Color32 = Color32::from_rgb(101, 112, 113);
 pub const DARK_FAINT: Color32 = Color32::from_rgb(104, 115, 117);
@@ -308,7 +308,7 @@ pub fn heading(ui: &egui::Ui, level: u8) -> Color32 {
         (true, 1) => Color32::from_rgb(244, 240, 232),
         (true, 2) => Color32::from_rgb(217, 231, 228),
         (true, 3) => Color32::from_rgb(183, 207, 203),
-        (false, 1) => Color32::from_rgb(23, 33, 35),
+        (false, 1) => Color32::from_rgb(37, 37, 36),
         (false, 2) => Color32::from_rgb(40, 87, 90),
         _ => ui.visuals().text_color(),
     }
@@ -354,7 +354,7 @@ fn apply_style(ctx: &egui::Context, dark: bool) {
     visuals.override_text_color = Some(if dark {
         DARK_TEXT
     } else {
-        Color32::from_rgb(34, 42, 43)
+        Color32::from_rgb(37, 37, 36)
     });
     visuals.code_bg_color = if dark {
         Color32::from_rgb(27, 32, 35)
