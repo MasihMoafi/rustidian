@@ -4122,22 +4122,22 @@ int rename(const char *source, const char *destination) {
                 command("Open settings"); click_control("settings-page:Appearance")
                 capture("native-palettes-restored.png")
                 states = [json.loads(path.read_text()) for path in (base / "state/rustidian").glob("*.json")]
-                assert any(state.get("palette") == "signature" and state["dark"] is False for state in states)
-                expect_icons("signature")
+                assert any(state.get("palette") == "midnight-ice" and state["dark"] is False for state in states)
+                expect_icons("midnight-ice")
                 # The palette is app-wide: a vault opened later uses it, not teal.
-                assert json.loads((base / "state/rustidian/palette").read_text()) == "signature"
+                assert json.loads((base / "state/rustidian/palette").read_text()) == "midnight-ice"
                 key("Escape")
                 other = base / "Palette other vault"; other.mkdir(); (other / "Other.md").write_text("# Other\n")
                 command("Open vault"); modified_shortcut(xdo, "a"); paste_text(str(other), held=True); key("Return"); title_contains(other.name)
                 open_note("Other")
-                expect_background((252,245,242))
+                expect_background((244,247,251))
                 command("Open vault"); modified_shortcut(xdo, "a"); paste_text(str(fixture), held=True); key("Return"); title_contains(fixture.name)
                 command("Open settings"); click_control("settings-page:Appearance")
                 results.append("A vault opened after the palette was chosen elsewhere opens in that app-wide palette, not in teal")
                 click_control("settings-palette:Original teal"); key("Escape"); set_theme(True)
                 expect_icons("teal")
                 assert note.read_text() == source
-                results.append("All four palettes update the real native window and the themed rustidian icon without editing any launcher; a real restart restores the selection without changing note bytes")
+                results.append("All five covered palettes update the real native window and the themed rustidian icon without editing any launcher; a real restart restores the selection without changing note bytes")
 
             def table_resize_checks():
                 nonlocal app, window
