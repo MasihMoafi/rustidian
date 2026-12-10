@@ -1227,7 +1227,11 @@ fn render(
                     .left()
                     .min(screen.right() - 210.0)
                     .max(screen.left()),
-                anchor_rect.bottom() + 4.0,
+                if anchor_rect.top() - screen.top() >= 48.0 {
+                    anchor_rect.top() - 48.0
+                } else {
+                    anchor_rect.bottom() + 4.0
+                },
             );
             let mut unlink_clicked = false;
             let strip_id = document_id.with("reading-unlink-strip");
@@ -1238,7 +1242,8 @@ fn render(
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = crate::theme::space::S;
-                            let mut label = target.clone();
+                            let mut label =
+                                rustidian::paths::decode(&target).unwrap_or_else(|| target.clone());
                             if label.chars().count() > 30 {
                                 label = label.chars().take(29).collect::<String>() + "…";
                             }
@@ -2340,12 +2345,11 @@ fn show_blocks(
                 // The same unlink strip live preview offers: Open and an x that
                 // strips the markup while keeping the visible text.
                 if let Some(ordinal) = ordinal {
+                    let target = follow_destination(destination, native_links)
+                        .unwrap_or_else(|| destination.to_string());
                     let strip_key = document_id.with("reading-link-strip");
                     ui.ctx().data_mut(|data| {
-                        data.insert_temp(
-                            strip_key,
-                            (destination.to_string(), anchor_rect, *ordinal),
-                        );
+                        data.insert_temp(strip_key, (target, anchor_rect, *ordinal));
                     });
                 }
             }

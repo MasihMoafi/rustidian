@@ -3274,7 +3274,11 @@ impl Editor {
             let screen = ui.ctx().content_rect();
             let position = egui::pos2(
                 anchor.left().min(screen.right() - 250.0).max(screen.left()),
-                anchor.bottom() + 4.0,
+                if anchor.top() - screen.top() >= 48.0 {
+                    anchor.top() - 48.0
+                } else {
+                    anchor.bottom() + 4.0
+                },
             );
             let mut open_clicked = false;
             let mut unlink_clicked = false;
@@ -3285,7 +3289,8 @@ impl Editor {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = crate::theme::space::S;
-                            let mut label = target.clone();
+                            let mut label =
+                                rustidian::paths::decode(&target).unwrap_or_else(|| target.clone());
                             if label.chars().count() > 34 {
                                 label = label.chars().take(33).collect::<String>() + "…";
                             }

@@ -1688,7 +1688,7 @@ int rename(const char *source, const char *destination) {
                 internal.write_text(internal_source);time.sleep(.6)
                 open_note("Reading internal link controls");command("Reading view")
                 line=control_bounds("reading-text:Home trailing text.")
-                xdo("mousemove",str(round(line[0]+20)),str(round((line[1]+line[3])/2)));pause(1)
+                xdo("mousemove",str(round(line[0]+20)),str(round((line[1]+line[3])/2)));time.sleep(1)
                 controls=control_bounds("reading-link-popup")
                 preview=control_bounds("page-preview-card")
                 assert controls[3] <= preview[1] or preview[3] <= controls[1], (controls,preview)
@@ -4848,7 +4848,7 @@ int rename(const char *source, const char *destination) {
                 open_note("Table unlink focus");command("Live preview")
                 click_control("edit-table-cell:0:1:1")
                 bounds=control_bounds("editor-link:Home")
-                xdo("mousemove",str(round((bounds[0]+bounds[2])/2)),str(round((bounds[1]+bounds[3])/2)));pause(.8)
+                xdo("mousemove",str(round((bounds[0]+bounds[2])/2)),str(round((bounds[1]+bounds[3])/2)));time.sleep(.8)
                 click_control("editor-link-unlink");key("ctrl+s")
                 unlinked_source=linked_source.replace("[[Home]]","Home")
                 assert linked.read_text()==unlinked_source
