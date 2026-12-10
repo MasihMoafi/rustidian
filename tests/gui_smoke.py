@@ -8783,6 +8783,27 @@ int rename(const char *source, const char *destination) {
                     time.sleep(.1)
                 assert control_bounds("read-aloud-player", required=False) is None, "The player closes when the reading ends"
                 results.append("A paragraph's margin speaker voiced and played its three sentences in order, one chunk each, and the player bar closed at the end")
+                # Hovering the selection speaker reveals a close control that hides it without reading.
+                reset()
+                key("ctrl+a")
+                speaker = control_bounds("read-aloud-selection")
+                xdo("mousemove", "--sync", str(round((speaker[0] + speaker[2]) / 2)), str(round((speaker[1] + speaker[3]) / 2)))
+                pause()
+                close = control_bounds("read-aloud-hide-floating")
+                capture("native-read-aloud-floating-close.png")
+                xdo("mousemove", "--sync", str(round((close[0] + close[2]) / 2)), str(round((close[1] + close[3]) / 2)))
+                pause()
+                xdo("click", "1")
+                pause()
+                assert control_bounds("read-aloud-selection", required=False) is None, "The close control must hide the floating speaker"
+                assert not lines(voiced) and not lines(played) and control_bounds("read-aloud-player", required=False) is None, "The close control must not start reading"
+                state = base / "state" / "rustidian" / "voice.json"
+                assert json.loads(state.read_text())["floating_button_hidden"] is True
+                key("ctrl+r")
+                key("ctrl+a")
+                control_bounds("read-aloud-selection")
+                assert json.loads(state.read_text())["floating_button_hidden"] is False
+                results.append("Hovering the floating speaker revealed a close control; clicking it hid and saved the button without reading, and Ctrl+R restored it")
                 # A settings dialog covers the previously visible selection speaker.
                 block = control_bounds("reading-block:1")
                 y = round((block[1] + block[3]) / 2)

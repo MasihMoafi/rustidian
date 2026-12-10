@@ -1099,6 +1099,48 @@ pub fn floating_speaker_button(
     let icon_rect =
         egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(crate::theme::space::ICON));
     paint_speaker(painter, icon_rect, ink);
+    let close = response.container_contains_pointer().then(|| {
+        let close_rect = egui::Rect::from_center_size(
+            rect.right_top() + egui::vec2(-6.0, 6.0),
+            egui::Vec2::splat(14.0),
+        );
+        let close = ui.interact(close_rect, id.with("hide"), egui::Sense::click());
+        crate::ui_probe::record(ui.ctx(), "read-aloud-hide-floating", close_rect);
+        let fill = if close.hovered() {
+            crate::theme::hover_fill(ui)
+        } else {
+            ui.visuals().window_fill()
+        };
+        painter.circle(
+            close_rect.center(),
+            close_rect.width() / 2.0,
+            fill,
+            ui.visuals().window_stroke(),
+        );
+        let ink = if close.hovered() {
+            ui.visuals().text_color()
+        } else {
+            ui.visuals().weak_text_color()
+        };
+        for (start, end) in [
+            (egui::vec2(-3.0, -3.0), egui::vec2(3.0, 3.0)),
+            (egui::vec2(-3.0, 3.0), egui::vec2(3.0, -3.0)),
+        ] {
+            painter.line_segment(
+                [close_rect.center() + start, close_rect.center() + end],
+                egui::Stroke::new(1.3, ink),
+            );
+        }
+        close
+    });
+    if close
+        .clone()
+        .is_some_and(|close| close.on_hover_text("Hide floating button").clicked())
+    {
+        let mut cfg = SHARED.floating.lock().unwrap_or_else(|e| e.into_inner());
+        cfg.hidden = true;
+        SHARED.floating_dirty.store(true, Ordering::SeqCst);
+    }
     response.context_menu(|ui| {
         crate::theme::menu_style(ui);
         if ui
@@ -1130,7 +1172,10 @@ pub fn floating_speaker_button(
             ui.close();
         }
     });
-    let pressed = speaker_pressed(ui, &response, rect);
+    let pressed = speaker_pressed(ui, &response, rect)
+        && !close
+            .as_ref()
+            .is_some_and(|close| close.hovered() || close.is_pointer_button_down_on());
     let tooltip = if pinned {
         "Read aloud · Drag to move · Right-click to unpin or hide"
     } else {
