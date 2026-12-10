@@ -1,6 +1,11 @@
 name: Drawing reference gestures
 on:
   workflow_dispatch:
+  push:
+    branches: ['work/excalidraw-*']
+    paths:
+      - '.github/workflows/drawing-reference.yml'
+      - 'tests/drawing_reference.py'
 permissions:
   contents: read
 jobs:
