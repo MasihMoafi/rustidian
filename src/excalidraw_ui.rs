@@ -63,6 +63,7 @@ struct LinearDraft {
     arrow: bool,
     points: Vec<Pos2>,
     color: Color32,
+    seed: u32,
 }
 
 #[derive(PartialEq)]
@@ -1555,6 +1556,25 @@ fn push_linear_draft_point(draft: &mut LinearDraft, point: Pos2, zoom: f32) {
     }
 }
 
+fn linear_draft_element(
+    draft: &LinearDraft,
+    points: Vec<Pos2>,
+    state: &ExcalidrawViewState,
+    stroke_width: f32,
+) -> Value {
+    let kind = if draft.arrow { "arrow" } else { "line" };
+    let mut element = new_element(kind, points[0], draft.color, stroke_width);
+    element["seed"] = json!(draft.seed);
+    apply_style_controls(
+        &mut element,
+        &StyleControls::from_state(state),
+        draft.color,
+        None,
+    );
+    write_linear_points(&mut element, points);
+    element
+}
+
 fn finish_linear_draft(
     elements: &mut Vec<Value>,
     drawing: &Drawing,
@@ -1568,13 +1588,7 @@ fn finish_linear_draft(
         return false;
     }
     let before = elements.clone();
-    let kind = if draft.arrow { "arrow" } else { "line" };
-    let start = draft.points[0];
-    let mut element = new_element(kind, start, draft.color, stroke_width);
-    if draft.arrow {
-        xelements::set_arrow_type(&mut element, state.arrow_type);
-    }
-    write_linear_points(&mut element, draft.points);
+    let element = linear_draft_element(&draft, draft.points.clone(), state, stroke_width);
     let id = element["id"].as_str().unwrap_or_default().to_owned();
     elements.push(element);
     if draft.arrow {
@@ -5531,6 +5545,7 @@ pub fn show(
                                 arrow,
                                 points: vec![p],
                                 color: active_stroke(state, &colors),
+                                seed: fastrand::u32(..),
                             });
                         } else if let Some(draft) = state.linear_draft.as_mut() {
                             push_linear_draft_point(draft, p, state.zoom);
@@ -5580,27 +5595,19 @@ pub fn show(
         }
     }
     if let Some(draft) = &state.linear_draft {
-        let mut points: Vec<Pos2> = draft
-            .points
-            .iter()
-            .map(|p| screen_pos(*p, rect, state))
-            .collect();
-        if let Some(p) = pointer {
-            points.push(p);
-        }
-        let stroke = Stroke::new(state.width, draft.color);
-        if points.len() >= 2 {
-            painter.line(points.clone(), stroke);
-            if draft.arrow {
-                paint_arrowhead(
-                    &painter,
-                    *points.last().unwrap(),
-                    points[points.len() - 2],
-                    Some("arrow"),
-                    stroke,
-                    None,
-                );
+        let mut points = draft.points.clone();
+        if let Some(p) = pointer.or_else(|| response.hover_pos()) {
+            let p = canvas_pos(p, rect, state);
+            if points
+                .last()
+                .is_none_or(|last| last.distance(p) > 1.0 / state.zoom)
+            {
+                points.push(p);
             }
+        }
+        if points.len() >= 2 {
+            let element = linear_draft_element(draft, points, state, state.width);
+            paint(ui, rect, state, &element, &drawing.data["files"]);
         }
     }
     for (start, end) in &state.guides {
@@ -6376,6 +6383,7 @@ mod tests {
             arrow: true,
             points: vec![egui::pos2(0.0, 0.0), egui::pos2(0.0, 138.0)],
             color: Color32::BLACK,
+            seed: 1,
         };
         push_linear_draft_point(&mut draft, egui::pos2(270.0, 288.0), 1.0);
         assert_eq!(draft.points.len(), 3);
