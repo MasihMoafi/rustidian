@@ -10071,6 +10071,7 @@ int rename(const char *source, const char *destination) {
                 open_note("Home")
 
             def dictation_checks():
+                nonlocal app, window
                 click_control("button:File explorer")
                 close_tabs()
                 note = fixture / "Dictation test.md"
@@ -10337,22 +10338,18 @@ int rename(const char *source, const char *destination) {
                     key("ctrl+z");key("ctrl+s");assert note.read_bytes() == b"First line.\n"
                     results.append("Disabling each hosted voice plugin closed its held loopback request; re-enabling restored playback and dictation without inserting cancelled text")
 
-                    # Closing the parent's private pipe also stops an orphaned helper.
+                    # Losing the real host must cancel the plugin's in-flight request.
                     audio_started[speech_path].clear();audio_closed[speech_path].clear()
                     audio_hold.add(speech_path)
-                    helper = subprocess.Popen([str(ROOT / args.binary), "--rustidian-voice-worker"],
-                                              stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                              stderr=subprocess.DEVNULL, env=environment)
-                    worker_request = {"Speech": {"route": {"endpoint": audio_origin + speech_path,
-                                      "model": "test/model", "voice": "test", "key": canary},
-                                      "text": "Private test", "speed": 1.0}}
-                    helper.stdin.write(json.dumps(worker_request).encode() + b"\n");helper.stdin.flush()
-                    assert audio_started[speech_path].wait(10), "The helper did not reach the fake server"
-                    helper.stdin.close()
-                    assert audio_closed[speech_path].wait(5), "A helper kept its request open after parent pipe EOF"
-                    assert helper.wait(timeout=5) != 0
+                    command("Read aloud: read note")
+                    assert audio_started[speech_path].wait(10), "Hosted playback did not start before host termination"
+                    app.kill();app.wait(timeout=5)
+                    assert audio_closed[speech_path].wait(5), "A speech plugin kept its request open after the host exited"
                     audio_hold.discard(speech_path)
-                    results.append("A hosted helper closed its request and exited when its parent pipe closed")
+                    assert note.read_bytes() == b"First line.\n"
+                    app = launch_app(launch_command)
+                    window = ready_window()
+                    results.append("Killing the real host closed the installed speech plugin's held request without changing the note; the host reopened")
 
                     leaks = [str(path) for path in base.rglob("*") if path.is_file() and canary.encode() in path.read_bytes()]
                     leaks += [str(path) for path in reports.rglob("*") if path.is_file() and canary.encode() in path.read_bytes()]
@@ -13252,8 +13249,7 @@ int rename(const char *source, const char *destination) {
                         click_control("drawing-tool:rectangle")
                         drag(canvas_point(x,300),canvas_point(x+120,400))
                     wait_elements(path,2)
-                    key("ctrl+a")
-                    key("ctrl+g")
+                    queued_steps(("key", "ctrl+a"), ("key", "ctrl+g"))
                     wait_for(lambda: all(e.get("groupIds") for e in payload(path)["elements"]), "Grouping did not persist")
                     if nested:
                         click_control("drawing-tool:rectangle")

@@ -150,6 +150,40 @@ pub fn install(source: &Path) -> Result<String, String> {
     Ok(metadata.id)
 }
 
+/// Activate the package and its host choice as one recoverable operation.
+pub fn install_with_settings(
+    source: &Path,
+    save_settings: impl FnOnce(&str) -> Result<(), String>,
+) -> Result<String, String> {
+    let metadata = manifest(source)?;
+    let directory = root()?.join(&metadata.id);
+    let pointer = directory.join("active");
+    let previous = match fs::read(&pointer) {
+        Ok(bytes) => Some(bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.to_string()),
+    };
+    let id = install(source)?;
+    if let Err(error) = save_settings(&id) {
+        let restore = if let Some(bytes) = previous {
+            use std::io::Write;
+            (|| {
+                let mut saved = tempfile::NamedTempFile::new_in(&directory)?;
+                saved.write_all(&bytes)?;
+                saved.persist(&pointer).map_err(|error| error.error)?;
+                Ok::<_, std::io::Error>(())
+            })()
+        } else {
+            fs::remove_file(&pointer)
+        };
+        return Err(match restore {
+            Ok(()) => format!("{error}; previous package selection restored"),
+            Err(restore) => format!("{error}; package rollback failed: {restore}"),
+        });
+    }
+    Ok(id)
+}
+
 pub fn install_available(id: &str) -> Result<(), String> {
     if executable(id).is_ok() {
         return Ok(());

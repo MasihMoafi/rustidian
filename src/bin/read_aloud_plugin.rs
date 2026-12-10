@@ -78,11 +78,17 @@ fn serve() -> Result<(), String> {
 }
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("--plugin-check") {
-        std::process::exit(if std::env::args().nth(2).as_deref() == Some("1") {
-            0
-        } else {
-            1
-        });
+        std::process::exit(
+            if std::env::args()
+                .nth(2)
+                .and_then(|value| value.parse::<u32>().ok())
+                == Some(plugin_protocol::VERSION)
+            {
+                0
+            } else {
+                1
+            },
+        );
     }
     if std::env::args().nth(1).as_deref() == Some(voice_worker::ARGUMENT) {
         std::process::exit(if voice_worker::serve().is_ok() { 0 } else { 1 });

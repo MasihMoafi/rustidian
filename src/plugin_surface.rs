@@ -10,6 +10,7 @@ use std::{
 };
 
 struct Process {
+    _wake: crate::plugin_repaint::Wake,
     child: Option<Child>,
     requests: Option<mpsc::SyncSender<Frame>>,
     replies: mpsc::Receiver<Result<Painted, String>>,
@@ -40,8 +41,10 @@ impl Drop for Process {
     }
 }
 impl Process {
-    fn start(executable: &Path) -> Result<Self, String> {
+    fn start(executable: &Path, ctx: &egui::Context) -> Result<Self, String> {
+        let wake = crate::plugin_repaint::Wake::new(ctx)?;
         let mut command = Command::new(executable);
+        wake.configure(&mut command);
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;
@@ -68,6 +71,7 @@ impl Process {
             }
         });
         Ok(Self {
+            _wake: wake,
             child: Some(child),
             requests: Some(requests),
             replies,
@@ -140,7 +144,7 @@ impl Surface {
         if self.pass != Some(pass) {
             let result: Result<Painted, String> = (|| {
                 if self.process.is_none() {
-                    self.process = Some(Process::start(executable)?);
+                    self.process = Some(Process::start(executable, ui.ctx())?);
                 }
                 self.sequence += 1;
                 request.sequence = self.sequence;
@@ -186,6 +190,9 @@ impl Surface {
                     edit = painted.text.take();
                     ui.ctx()
                         .output_mut(|output| output.append(painted.platform.clone()));
+                    for command in painted.viewport_commands.drain(..) {
+                        ui.ctx().send_viewport_cmd(command);
+                    }
                     self.last = Some(painted);
                     self.pass = Some(pass);
                 }
@@ -228,8 +235,10 @@ impl Surface {
             ui.memory_mut(|memory| memory.surrender_focus(focus));
         }
         // Keep child animations, picker completion and held keys responsive.
-        ui.ctx()
-            .request_repaint_after(Duration::from_millis(painted.repaint_ms.clamp(8, 250)));
+        if painted.repaint_ms != u64::MAX {
+            ui.ctx()
+                .request_repaint_after(Duration::from_millis(painted.repaint_ms.max(8)));
+        }
         Ok((edit, painted.fallthrough))
     }
 }

@@ -4810,10 +4810,11 @@ pub fn show(
                 (Key::Escape, Tool::Select),
             ] {
                 if ui.input(|i| {
-                    i.key_pressed(key)
-                        && !i.modifiers.command
-                        && !i.modifiers.alt
-                        && !i.modifiers.shift
+                    i.events.iter().any(|event| {
+                        matches!(event,
+                        egui::Event::Key { key: pressed_key, pressed: true, modifiers, .. }
+                        if *pressed_key == key && modifiers.is_none())
+                    })
                 }) {
                     state.tool = tool;
                 }

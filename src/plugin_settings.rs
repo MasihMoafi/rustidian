@@ -110,6 +110,10 @@ pub fn removed_plugins() -> Vec<String> {
     removed
 }
 
+pub fn enable_installed(id: &str) -> Result<(), String> {
+    change(id, Some(false), Some(false))
+}
+
 pub fn set_disabled(id: &str, disabled: bool) -> Result<(), String> {
     change(id, None, Some(disabled))
 }

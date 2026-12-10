@@ -17,6 +17,7 @@ with tempfile.TemporaryDirectory(prefix='rustidian-package-') as temporary:
     source = base / 'package'
     shutil.copytree(original, source)
     manifest = json.loads((source / 'plugin.json').read_text())
+    protocol = manifest['protocol']
     installed = base / 'data/rustidian/plugins' / manifest['id']
     def install(success):
         result = subprocess.run([str(binary), '--install-plugin', str(source)], env=environment,
@@ -36,7 +37,7 @@ with tempfile.TemporaryDirectory(prefix='rustidian-package-') as temporary:
     install(False)
     assert (installed / 'active').read_text() == first
     assert not (installed / 'versions/0.1.1').exists()
-    update(protocol=1)
+    update(protocol=protocol)
     (source / manifest['executable']).write_bytes(b'not an executable\n')
     install(False)
     assert (installed / 'active').read_text() == first
@@ -48,6 +49,14 @@ with tempfile.TemporaryDirectory(prefix='rustidian-package-') as temporary:
     update(version=first)
     install(True)
     assert (installed / 'active').read_text() == first
+    state = base / 'state/rustidian/plugins.json'
+    previous_state = state.read_bytes()
+    state.write_bytes(b'{invalid settings')
+    update(version='0.1.2')
+    install(False)
+    assert state.read_bytes() == b'{invalid settings'
+    assert (installed / 'active').read_text() == first, 'Failed settings write activated the update'
+    state.write_bytes(previous_state)
     update(executable='../outside')
     install(False)
     assert (installed / 'active').read_text() == first

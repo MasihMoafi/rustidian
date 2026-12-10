@@ -25,6 +25,7 @@ mod page_preview;
 mod plugin_job;
 mod plugin_packages;
 mod plugin_protocol;
+mod plugin_repaint;
 mod plugin_rpc;
 mod plugin_settings;
 mod plugin_surface;
@@ -55,15 +56,14 @@ fn main() -> eframe::Result {
         let result = std::env::args_os()
             .nth(2)
             .ok_or_else(|| "Pass an extracted plugin package directory".to_owned())
-            .and_then(|path| plugin_packages::install(&PathBuf::from(path)));
+            .and_then(|path| {
+                plugin_packages::install_with_settings(
+                    &PathBuf::from(path),
+                    plugin_settings::enable_installed,
+                )
+            });
         match result {
             Ok(id) => {
-                if let Err(error) = plugin_settings::set_removed(&id, false)
-                    .and_then(|()| plugin_settings::set_disabled(&id, false))
-                {
-                    eprintln!("Package installed, but its settings could not be updated: {error}");
-                    std::process::exit(1);
-                }
                 println!("Installed {id}");
                 return Ok(());
             }

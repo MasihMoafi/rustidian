@@ -140,6 +140,7 @@ impl SidebarPanel for AgentPlugin {
                 egui::Event::Key { .. }
                 | egui::Event::Text(_)
                 | egui::Event::Paste(_)
+                | egui::Event::PasteImage(_)
                 | egui::Event::Copy
                 | egui::Event::Cut => false,
                 _ => true,

@@ -7,7 +7,7 @@ use std::{
     path::PathBuf,
 };
 
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 pub const MAX_PACKET: usize = 32 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
@@ -53,6 +53,8 @@ pub struct Painted {
     pub fullscreen: bool,
     #[serde(default)]
     pub repaint_ms: u64,
+    #[serde(default)]
+    pub viewport_commands: Vec<egui::ViewportCommand>,
     pub controls: BTreeMap<String, [f32; 4]>,
 }
 

@@ -6,6 +6,8 @@ mod font_assets;
 mod notices;
 #[path = "../plugin_protocol.rs"]
 mod plugin_protocol;
+#[path = "../plugin_repaint.rs"]
+mod plugin_repaint;
 #[path = "../svg_loader.rs"]
 mod svg_loader;
 #[path = "../terminal_ui.rs"]
@@ -22,6 +24,7 @@ use std::io;
 
 fn serve() -> Result<(), String> {
     let context = egui::Context::default();
+    plugin_repaint::install(&context)?;
     theme::install_fonts(&context);
     egui_extras::install_image_loaders(&context);
     let mut panel = terminal_ui::Panel::default();
@@ -99,9 +102,14 @@ fn serve() -> Result<(), String> {
                 repaint_ms: rendered
                     .viewport_output
                     .values()
-                    .map(|output| output.repaint_delay.as_millis().min(250) as u64)
+                    .map(|output| output.repaint_delay.as_millis().min(u64::MAX as u128) as u64)
                     .min()
-                    .unwrap_or(250),
+                    .unwrap_or(u64::MAX),
+                viewport_commands: rendered
+                    .viewport_output
+                    .values()
+                    .flat_map(|output| output.commands.iter().cloned())
+                    .collect(),
                 controls: ui_probe::take(&context),
             },
         )?;
@@ -109,11 +117,17 @@ fn serve() -> Result<(), String> {
 }
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("--plugin-check") {
-        std::process::exit(if std::env::args().nth(2).as_deref() == Some("1") {
-            0
-        } else {
-            1
-        });
+        std::process::exit(
+            if std::env::args()
+                .nth(2)
+                .and_then(|value| value.parse::<u32>().ok())
+                == Some(plugin_protocol::VERSION)
+            {
+                0
+            } else {
+                1
+            },
+        );
     }
     let result = serve();
     rustidian::terminal::wait_for_closing();
