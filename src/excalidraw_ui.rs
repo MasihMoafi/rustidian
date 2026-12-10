@@ -5361,6 +5361,18 @@ pub fn show(
         && let Some(p) = pointer
     {
         let p = canvas_pos(p, rect, state);
+        if let Some((crop_id, _, _)) = state.crop_edit.clone()
+            && !response.double_clicked()
+        {
+            let inside = elements
+                .iter()
+                .find(|element| element["id"].as_str() == Some(crop_id.as_str()))
+                .map(unrotated_bounds)
+                .is_some_and(|bounds| bounds.contains(p));
+            if !inside {
+                state.crop_edit = None;
+            }
+        }
         if state.text_position.is_some() {
             let stroke = active_stroke(state, &colors);
             if finish_text(&mut elements, &drawing, state, stroke) {
@@ -5453,7 +5465,8 @@ pub fn show(
                                     .as_str()
                                     .and_then(|file_id| drawing.data["files"].get(file_id))
                                     .and_then(|file| file["dataURL"].as_str())
-                                    .and_then(rustidian::assets::data_image)
+                                    .and_then(rustidian::assets::data_image_uri)
+                                    .and_then(|uri| rustidian::assets::data_image(&uri))
                                     .and_then(|(bytes, _)| image::load_from_memory(&bytes).ok())
                                     .map(|decoded| {
                                         (decoded.width() as f32, decoded.height() as f32)
