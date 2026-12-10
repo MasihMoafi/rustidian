@@ -848,19 +848,37 @@ pub fn link_span_at(text: &str, caret: usize) -> Option<(Range<usize>, Range<usi
         .char_indices()
         .nth(caret)
         .map_or(text.len(), |(i, _)| i);
+    link_spans(text)
+        .into_iter()
+        .find(|(range, _, _)| range.contains(&byte) || range.end == byte)
+}
+
+/// Strip the markup of the link covering `caret`, keeping its visible text, the
+/// way Notion's unlink does. Returns the plain-text range in characters, or
+/// None when the caret is not inside a link.
+pub fn unlink_at(text: &mut String, caret: usize) -> Option<Range<usize>> {
+    let (whole, visible, _) = link_span_at(text, caret)?;
+    let kept = text[visible].to_string();
+    text.replace_range(whole.clone(), &kept);
+    let start = text[..whole.start].chars().count();
+    let end = start + kept.chars().count();
+    Some(start..end)
+}
+
+/// Every wiki and Markdown link in `text`, in byte order: full span, visible
+/// text span and target. Reading view numbers its links in this order.
+pub fn link_spans(text: &str) -> Vec<(Range<usize>, Range<usize>, String)> {
+    let mut spans = Vec::new();
     for (range, target) in crate::vault::wiki_spans(text) {
-        if range.contains(&byte) || range.end == byte {
-            let inner = range.start + 2..range.end - 2;
-            let content = &text[inner.clone()];
-            let visible = if let Some(pipe) = content.find('|') {
-                inner.start + pipe + 1..inner.end
-            } else {
-                inner.clone()
-            };
-            return Some((range, visible, target));
-        }
+        let inner = range.start + 2..range.end - 2;
+        let content = &text[inner.clone()];
+        let visible = if let Some(pipe) = content.find('|') {
+            inner.start + pipe + 1..inner.end
+        } else {
+            inner.clone()
+        };
+        spans.push((range, visible, target));
     }
-    let mut found = None;
     let mut whole: Option<(Range<usize>, String)> = None;
     let mut first: Option<Range<usize>> = None;
     let mut last: Option<Range<usize>> = None;
@@ -875,11 +893,7 @@ pub fn link_span_at(text: &str, caret: usize) -> Option<(Range<usize>, Range<usi
                 if let Some((whole, target)) = whole.take()
                     && let (Some(start), Some(end)) = (first.take(), last.take())
                 {
-                    let visible = start.start..end.end;
-                    if whole.contains(&byte) || whole.end == byte {
-                        found = Some((whole, visible, target));
-                        break;
-                    }
+                    spans.push((whole.clone(), start.start..end.end, target));
                 }
             }
             Event::Text(_) | Event::Code(_) if whole.is_some() => {
@@ -891,14 +905,15 @@ pub fn link_span_at(text: &str, caret: usize) -> Option<(Range<usize>, Range<usi
             _ => {}
         }
     }
-    found
+    spans.sort_by_key(|(range, _, _)| range.start);
+    spans
 }
 
-/// Strip the markup of the link covering `caret`, keeping its visible text, the
-/// way Notion's unlink does. Returns the plain-text range in characters, or
-/// None when the caret is not inside a link.
-pub fn unlink_at(text: &mut String, caret: usize) -> Option<Range<usize>> {
-    let (whole, visible, _) = link_span_at(text, caret)?;
+/// Strip the markup of the `ordinal`th link in document order, keeping its
+/// visible text. Returns the plain-text range in characters. Reading view uses
+/// this because its links render in the same order `link_spans` enumerates.
+pub fn unlink_ordinal(text: &mut String, ordinal: usize) -> Option<Range<usize>> {
+    let (whole, visible, _) = link_spans(text).into_iter().nth(ordinal)?;
     let kept = text[visible].to_string();
     text.replace_range(whole.clone(), &kept);
     let start = text[..whole.start].chars().count();
@@ -947,9 +962,16 @@ pub fn move_lines(text: &mut String, selection: Range<usize>, up: bool) -> Optio
     if trailing {
         rebuilt.push('\n');
     }
-    // The selection keeps its offsets inside the moved block.
-    let sel_in_block = sel_start - starts[first];
-    let sel_end_in_block = sel_end - starts[first];
+    // The selection keeps its offsets inside the moved block, clamped to the
+    // block itself: a caret in the document's phantom tail would otherwise
+    // spill into the following line after the move.
+    let block_len: usize = lines[insert..insert + count]
+        .iter()
+        .map(|line| line.len() + 1)
+        .sum::<usize>()
+        - 1;
+    let sel_in_block = (sel_start - starts[first]).min(block_len);
+    let sel_end_in_block = (sel_end - starts[first]).min(block_len);
     let new_line_start: usize = lines[..insert].iter().map(|line| line.len() + 1).sum();
     let new_start = new_line_start + sel_in_block;
     let new_end = new_line_start + sel_end_in_block;
@@ -1388,6 +1410,28 @@ mod math_decoration_tests {
         let mut text = "plain [[target]] text".to_string();
         assert_eq!(unlink_at(&mut text, 2), None);
         assert_eq!(text, "plain [[target]] text");
+    }
+
+    #[test]
+    fn link_spans_follow_document_order_across_kinds() {
+        let text = "a [[first]] and [mid](https://x) then [[second|alias]]";
+        let spans = link_spans(text);
+        assert_eq!(spans.len(), 3);
+        assert_eq!(spans[0].2, "first");
+        assert_eq!(spans[1].2, "https://x");
+        assert_eq!(spans[2].2, "second|alias");
+    }
+
+    #[test]
+    fn unlink_ordinal_picks_the_nth_link() {
+        let mut text = "[[one]] middle [[two]] end".to_string();
+        let range = unlink_ordinal(&mut text, 1).expect("second link exists");
+        assert_eq!(text, "[[one]] middle two end");
+        assert_eq!(&text[range.start..range.end], "two");
+        let mut text = "see [a](https://x) and [b](https://y)".to_string();
+        assert!(unlink_ordinal(&mut text, 0).is_some());
+        assert_eq!(text, "see a and [b](https://y)");
+        assert_eq!(unlink_ordinal(&mut text, 5), None);
     }
 
     #[test]
