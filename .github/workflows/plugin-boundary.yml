@@ -21,6 +21,7 @@ jobs:
       - run: cargo fmt --all -- --check
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
+          shared-key: external-plugin-release
           cache-on-failure: true
       - name: Check separate host and plugin targets
         run: cargo clippy --locked --bins -- -D warnings

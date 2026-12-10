@@ -13058,6 +13058,10 @@ int rename(const char *source, const char *destination) {
                     left, top, right, bottom = control_bounds("drawing-canvas")
                     return round(left + rx), round(top + ry)
 
+                def document_point(x, y):
+                    return canvas_point(drawing_metric("pan-x") + x * drawing_metric("zoom"),
+                                        drawing_metric("pan-y") + y * drawing_metric("zoom"))
+
                 def click_point(x, y):
                     xdo("mousemove", "--sync", str(round(x)), str(round(y)), "click", "1")
                     pause()
@@ -13414,12 +13418,12 @@ int rename(const char *source, const char *destination) {
                 target = boxes[0]
                 label = next(e for e in imported_scene if e.get("containerId") == target["id"])
                 click_point(*canvas_point(960,650))
-                double_click_point(*canvas_point(label["x"]+30, label["y"]+12))
+                double_click_point(*document_point(label["x"]+30, label["y"]+12))
                 control_bounds("drawing-text-editor")
                 key("Escape")
                 assert payload(path)["elements"] == imported_scene, "Accepting unchanged imported text altered its layout"
                 click_point(*canvas_point(960,650))
-                drag(canvas_point(target["x"]+120,target["y"]+100),canvas_point(target["x"]+150,target["y"]+140))
+                drag(document_point(target["x"]+120,target["y"]+100),document_point(target["x"]+150,target["y"]+140))
                 moved = wait_for(lambda: es if (es:=payload(path)["elements"]) != imported_scene else None, "Imported box did not move")
                 for old in imported_scene:
                     new = next(e for e in moved if e["id"] == old["id"])
@@ -13490,8 +13494,7 @@ int rename(const char *source, const char *destination) {
                 view_x = 420 - rectangle_x
                 view_y = 260 - rectangle_y
 
-                def document_point(x, y):
-                    return canvas_point(x + view_x, y + view_y)
+
 
                 def assert_copy_drag():
                     data = wait_elements(path, 2)
