@@ -45,7 +45,7 @@ fn serve() -> Result<(), String> {
         state.show_markdown = !frame.show_drawing;
         let mut document = Document::new(frame.key.1.clone());
         document.text.clone_from(&frame.text);
-        let rendered = context.run_ui(frame.input, |ui| {
+        let mut rendered = context.run_ui(frame.input, |ui| {
             excalidraw_ui::show(ui, &mut document, &frame.vault, state);
         });
         let meshes = context
@@ -67,13 +67,13 @@ fn serve() -> Result<(), String> {
                 text: (document.text != frame.text).then_some(document.text),
                 fallthrough: state.show_markdown,
                 meshes,
-                textures: rendered
-                    .textures_delta
-                    .set
+                textures: std::mem::take(&mut rendered.textures_delta.set)
                     .into_iter()
                     .map(|(id, updates)| (id, updates.into_vec()))
                     .collect(),
-                free: rendered.textures_delta.free.into_iter().collect(),
+                free: std::mem::take(&mut rendered.textures_delta.free)
+                    .into_iter()
+                    .collect(),
                 platform: rendered.platform_output,
                 text_focus: context.text_edit_focused(),
                 controls: ui_probe::take(&context),

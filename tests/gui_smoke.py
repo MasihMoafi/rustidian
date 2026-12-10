@@ -13239,6 +13239,46 @@ int rename(const char *source, const char *destination) {
                 wait_elements(path,0)
                 results.append("Single and nested groups drill down one level per double click without opening text; only the member moves, Escape restores group movement, Undo preserves siblings, and empty-canvas double click creates text")
                 if args.section == "drawing-gestures":
+                    if plugin_package.is_dir():
+                        click_control("drawing-tool:rectangle")
+                        drag(canvas_point(420,300),canvas_point(540,400))
+                        wait_elements(path,1)
+                        preserved=path.read_bytes()
+                        package_root=base / "data/rustidian/plugins/drawing"
+                        active=(package_root / "active").read_text().strip()
+                        package_binary=package_root / "versions" / active / "rustidian-drawing-plugin"
+                        owned=[]
+                        for process in Path("/proc").glob("[0-9]*"):
+                            try:
+                                if (process / "exe").resolve()==package_binary.resolve():
+                                    owned.append(int(process.name))
+                            except (OSError, RuntimeError):
+                                pass
+                        assert owned, "Drawing did not run from the installed plugin package"
+                        for pid in owned:
+                            os.kill(pid, signal.SIGKILL)
+                        wait_for(lambda: control_bounds("drawing-plugin-restart",required=False), "Plugin crash did not offer recovery")
+                        assert path.read_bytes()==preserved, "Plugin crash changed the saved drawing"
+                        click_control("drawing-plugin-restart")
+                        wait_for(lambda: control_bounds("drawing-canvas",required=False), "Restart did not restore the canvas")
+                        assert path.read_bytes()==preserved
+                        command("Open settings");click_control("settings-page:Plugins")
+                        click_control("settings-plugin:drawing");key("Escape")
+                        assert not control_bounds("drawing-canvas",required=False)
+                        assert package_binary.is_file(), "Disable removed the installed package"
+                        assert path.read_bytes()==preserved
+                        command("Open settings");click_control("settings-page:Plugins")
+                        click_control("settings-plugin:drawing");key("Escape")
+                        wait_for(lambda: control_bounds("drawing-canvas",required=False), "Enable did not restore drawing")
+                        command("Open settings");click_control("settings-page:Plugins")
+                        click_control("settings-plugin-delete:drawing");key("Escape")
+                        assert not package_binary.exists() and not (package_root / "active").exists()
+                        assert path.read_bytes()==preserved
+                        command("Open settings");click_control("settings-page:Plugins")
+                        click_control("settings-plugin-install:drawing");key("Escape")
+                        wait_for(lambda: control_bounds("drawing-canvas",required=False), "Reinstall did not restore drawing")
+                        assert package_binary.is_file() and path.read_bytes()==preserved
+                        results.append("Drawing runs from an installed executable; crashing and restarting preserves saved bytes, disable retains its package, uninstall removes it, and reinstall restores the same drawing")
                     return
                 click_control("drawing-tool:arrow")
                 click_control("drawing-line-shape:curve")

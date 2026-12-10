@@ -56,6 +56,8 @@ pub const DEFAULT_DOCUMENT_FONT_SIZE: u8 = 18;
 /// these. Note text keeps Obsidian's em-based typography (`preview.rs`), not this scale.
 /// `tests/spacing_scale.rs` fails on a raw spacing number outside this module.
 pub mod space {
+    // Shared with the separately compiled Drawboard theme.
+    #[allow(dead_code)]
     pub const XXS: f32 = 2.0;
     pub const XS: f32 = 4.0;
     pub const S: f32 = 8.0;
