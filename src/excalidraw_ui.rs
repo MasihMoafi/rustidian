@@ -5130,7 +5130,10 @@ pub fn show(
                         let element_y = number(element, "y");
                         let element_w = number(element, "width").max(1.0);
                         let scale = (element_w / cw.max(1.0)).max(0.001);
-                        let minimum = 8.0;
+                        // Excalidraw's MINIMAL_CROP_SIZE is 10, and an image
+                        // already smaller than that crops no smaller.
+                        let minimum_w = 10.0_f32.min(cw);
+                        let minimum_h = 10.0_f32.min(ch);
                         let delta = current - start;
                         let (mut x, mut y, mut w, mut h) = (cx, cy, cw, ch);
                         if handle == 8 {
@@ -5145,18 +5148,20 @@ pub fn show(
                             let top = matches!(handle, 0..=2);
                             let bottom = matches!(handle, 4..=6);
                             if right {
-                                w = (cw + delta.x / scale).clamp(minimum, natural_w - cx);
+                                let max_w = (natural_w - cx).max(minimum_w);
+                                w = (cw + delta.x / scale).clamp(minimum_w, max_w);
                             }
                             if left {
-                                let shift = (delta.x / scale).clamp(-cx, cw - minimum);
+                                let shift = (delta.x / scale).clamp(-cx, cw - minimum_w);
                                 x = cx + shift;
                                 w = cw - shift;
                             }
                             if bottom {
-                                h = (ch + delta.y / scale).clamp(minimum, natural_h - cy);
+                                let max_h = (natural_h - cy).max(minimum_h);
+                                h = (ch + delta.y / scale).clamp(minimum_h, max_h);
                             }
                             if top {
-                                let shift = (delta.y / scale).clamp(-cy, ch - minimum);
+                                let shift = (delta.y / scale).clamp(-cy, ch - minimum_h);
                                 y = cy + shift;
                                 h = ch - shift;
                             }
