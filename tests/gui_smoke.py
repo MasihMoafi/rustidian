@@ -13453,6 +13453,12 @@ int rename(const char *source, const char *destination) {
                 wait_for(lambda: payload(path)["elements"] == imported_scene, "Undo did not restore the imported layout exactly")
                 key("ctrl+a"); key("Delete"); wait_elements(path,0)
                 results.append("Imported multiline labels retain exact layout when accepted unchanged; moving a box translates its offset label without changing wrapping/alignment or unrelated elements, and Undo restores the scene")
+                # Importing deliberately adopts the imported styles. Restore
+                # defaults through the UI before the independent tool checks.
+                click_control("drawing-menu")
+                click_control("drawing-clear-canvas")
+                click_control("drawing-clear-confirm")
+                wait_elements(path, 0)
                 if args.section == "drawing-gestures":
                     if plugin_package.is_dir():
                         click_control("drawing-tool:rectangle")
