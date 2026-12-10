@@ -869,7 +869,16 @@ pub fn unlink_at(text: &mut String, caret: usize) -> Option<Range<usize>> {
 /// text span and target. Reading view numbers its links in this order.
 pub fn link_spans(text: &str) -> Vec<(Range<usize>, Range<usize>, String)> {
     let mut spans = Vec::new();
+    // Reading view rewrites wiki links with the same math exclusion, so both
+    // sides count the same links in the same order.
+    let maths = crate::math::spans(text);
     for (range, target) in crate::vault::wiki_spans(text) {
+        if maths
+            .iter()
+            .any(|math| range.start < math.range.end && math.range.start < range.end)
+        {
+            continue;
+        }
         let inner = range.start + 2..range.end - 2;
         let content = &text[inner.clone()];
         let visible = if let Some(pipe) = content.find('|') {

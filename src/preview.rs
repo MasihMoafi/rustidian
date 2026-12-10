@@ -20,6 +20,9 @@ struct Inline {
     native_highlight: Option<rustidian::highlight::NativeColor>,
     html: rustidian::inline_style::Style,
     link: Option<String>,
+    /// The link's index in document order, shared with `editor::link_spans`, so
+    /// reading view can rewrite exactly this link in the source.
+    link_ordinal: Option<usize>,
     math: Option<rustidian::math::Span>,
 }
 #[derive(Clone, Default)]
@@ -241,6 +244,7 @@ impl Parsed {
         let mut quote_frames: Vec<Option<CalloutFrame>> = Vec::new();
         let mut callout_ordinal = 0;
         let mut code_ordinal = 0;
+        let mut link_count = 0;
         let mut table_ordinal = 0;
         let mut original_code = None;
         let mut table_row = Vec::new();
@@ -427,9 +431,14 @@ impl Parsed {
                 Event::Start(Tag::Strikethrough) => style.strike = true,
                 Event::End(TagEnd::Strikethrough) => style.strike = false,
                 Event::Start(Tag::Link { dest_url, .. }) => {
-                    style.link = Some(dest_url.into_string())
+                    style.link = Some(dest_url.into_string());
+                    style.link_ordinal = Some(link_count);
+                    link_count += 1;
                 }
-                Event::End(TagEnd::Link) => style.link = None,
+                Event::End(TagEnd::Link) => {
+                    style.link = None;
+                    style.link_ordinal = None;
+                }
                 Event::Text(text) => {
                     if !text.trim().is_empty() && block.image.is_none() {
                         image_row = false;
@@ -1204,6 +1213,72 @@ fn render(
             vault,
             active_find.as_mut(),
         );
+        // The reading-view unlink strip: hovering a link stashes its target,
+        // rect and document-order ordinal; the strip offers an x that strips
+        // the markup while keeping the visible text, like Notion's unlink.
+        let strip_key = document_id.with("reading-link-strip");
+        let strip = ui
+            .ctx()
+            .data_mut(|data| data.get_temp::<(String, egui::Rect, usize)>(strip_key));
+        if let Some((target, anchor_rect, ordinal)) = strip {
+            let screen = ui.ctx().content_rect();
+            let position = egui::pos2(
+                anchor_rect
+                    .left()
+                    .min(screen.right() - 210.0)
+                    .max(screen.left()),
+                anchor_rect.bottom() + 4.0,
+            );
+            let mut unlink_clicked = false;
+            let strip_id = document_id.with("reading-unlink-strip");
+            let popup = egui::Area::new(strip_id)
+                .order(egui::Order::Foreground)
+                .fixed_pos(position)
+                .show(ui.ctx(), |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = crate::theme::space::S;
+                            let mut label = target.clone();
+                            if label.chars().count() > 30 {
+                                label = label.chars().take(29).collect::<String>() + "…";
+                            }
+                            ui.label(egui::RichText::new(label).size(12.5).weak());
+                            let unlink = ui
+                                .add(
+                                    egui::Button::new(egui::RichText::new("✕").size(12.5))
+                                        .min_size(egui::vec2(
+                                            crate::theme::space::CONTROL_SM,
+                                            crate::theme::space::CONTROL_SM,
+                                        )),
+                                )
+                                .on_hover_text("Remove link, keep text");
+                            crate::ui_probe::record(ui.ctx(), "reading-link-unlink", unlink.rect);
+                            crate::ui_probe::record(ui.ctx(), "reading-link-popup", ui.min_rect());
+                            if unlink.clicked() {
+                                unlink_clicked = true;
+                            }
+                        });
+                    });
+                });
+            if unlink_clicked {
+                if rustidian::editor::unlink_ordinal(&mut tab.document.text, ordinal).is_some() {
+                    tab.edited();
+                }
+                ui.ctx().data_mut(|data| {
+                    data.remove::<(String, egui::Rect, usize)>(strip_key);
+                });
+            } else {
+                let pointer = ui.input(|input| input.pointer.interact_pos());
+                let over_link = pointer.is_some_and(|pos| anchor_rect.expand(4.0).contains(pos));
+                let over_popup =
+                    pointer.is_some_and(|pos| popup.response.rect.expand(8.0).contains(pos));
+                if !over_link && !over_popup {
+                    ui.ctx().data_mut(|data| {
+                        data.remove::<(String, egui::Rect, usize)>(strip_key);
+                    });
+                }
+            }
+        }
         let area = egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=ui.cursor().top());
         if !embedded {
             let speech = ui
@@ -1989,7 +2064,7 @@ fn show_blocks(
             }
             let end = character + part.text.chars().count();
             if let Some(link) = &part.link {
-                destinations.push((character..end, link));
+                destinations.push((character..end, link, part.link_ordinal));
             }
             character = end;
         }
@@ -2247,23 +2322,30 @@ fn show_blocks(
         }
         if let Some(pointer) = response.hover_pos() {
             let cursor = galley.cursor_from_pos(pointer - response.rect.min).index.0;
-            if let Some((range, destination)) = destinations
+            if let Some((range, destination, ordinal)) = destinations
                 .iter()
-                .find(|(range, _)| range.contains(&cursor))
+                .find(|(range, _, _)| range.contains(&cursor))
             {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                let first = galley.pos_from_cursor(egui::text::CCursor::new(range.start));
+                let last = galley.pos_from_cursor(egui::text::CCursor::new(range.end));
+                let anchor_rect = first.union(last).translate(response.rect.min.to_vec2());
                 if let Some(target) = follow_destination(destination, native_links) {
-                    let first = galley.pos_from_cursor(egui::text::CCursor::new(range.start));
-                    let last = galley.pos_from_cursor(egui::text::CCursor::new(range.end));
-                    crate::page_preview::offer(
-                        ui,
-                        from,
-                        &target,
-                        first.union(last).translate(response.rect.min.to_vec2()),
-                    );
+                    crate::page_preview::offer(ui, from, &target, anchor_rect);
                 }
                 if crate::theme::link_clicked(&response) {
                     clicked = follow_destination(destination, native_links);
+                }
+                // The same unlink strip live preview offers: Open and an x that
+                // strips the markup while keeping the visible text.
+                if let Some(ordinal) = ordinal {
+                    let strip_key = document_id.with("reading-link-strip");
+                    ui.ctx().data_mut(|data| {
+                        data.insert_temp(
+                            strip_key,
+                            (destination.to_string(), anchor_rect, *ordinal),
+                        );
+                    });
                 }
             }
         }
