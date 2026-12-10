@@ -229,10 +229,17 @@ impl Surface {
         let focus = self
             .focus_id
             .unwrap_or_else(|| ui.scope_id().with("plugin-text-focus"));
+        // Register the proxy every frame. A requested ID with no widget can
+        // lose focus at the next pass, making shell shortcuts reopen the panel.
+        let focus_response = ui.interact(
+            ui.available_rect_before_wrap(),
+            focus,
+            egui::Sense::focusable_noninteractive(),
+        );
         if !disabled && (painted.text_focus || (self.focus_id.is_some() && painted.keyboard_focus))
         {
             egui::text_edit::TextEditState::default().store(ui.ctx(), focus);
-            ui.memory_mut(|memory| memory.request_focus(focus));
+            focus_response.request_focus();
         } else if ui.memory(|memory| memory.has_focus(focus)) {
             ui.memory_mut(|memory| memory.surrender_focus(focus));
         }

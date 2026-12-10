@@ -681,6 +681,13 @@ def run(scope):
     wait(lambda: "agent-terminal" not in controls(), "The Agent button did not hide the tab")
     h.key("ctrl+shift+a")
     wait(lambda: "agent-terminal" in controls(), "Ctrl+Shift+A did not show the tab again")
+    focus_terminal()
+    h.queued_steps(("key", "ctrl+shift+a"))
+    wait(lambda: "agent-terminal" not in controls(), "A queued Ctrl+Shift+A did not hide the focused terminal")
+    assert running in stand_ins(), "Queued hiding ended the running agent"
+    h.key("ctrl+shift+a")
+    wait(lambda: "agent-terminal" in controls(), "The shortcut did not restore the queued-hidden terminal")
+    assert pid() == running
     h.results.append("Ctrl+Shift+A hid the tab from the focused terminal; the Agent button showed and hid it; the agent kept running")
 
     # 17. Both themes at two sizes: header and terminal inside the sidebar, nothing overlapping.
