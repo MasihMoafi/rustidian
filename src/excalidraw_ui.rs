@@ -2130,14 +2130,14 @@ fn rough_pass_count(element: &Value) -> usize {
 }
 
 fn rough_amplitude(zoom: f32, scale: f32) -> f32 {
-    (1.05 * zoom * scale).clamp(0.08, 3.8)
+    (2.0 * zoom * scale).clamp(0.15, 5.0)
 }
 
 fn smooth_noise(seed: u64, sample: usize, salt: u64) -> f32 {
     let at = sample as f32;
     let first = noise_unit(seed, salt) * std::f32::consts::TAU;
     let second = noise_unit(seed, salt + 101) * std::f32::consts::TAU;
-    0.68 * (at * 0.61 + first).sin() + 0.32 * (at * 0.23 + second).sin()
+    0.68 * (at * 0.45 + first).sin() + 0.32 * (at * 0.17 + second).sin()
 }
 
 fn smooth_noise_vec(seed: u64, sample: usize) -> Vec2 {
@@ -2479,7 +2479,25 @@ fn paint_hatch_fill(painter: &egui::Painter, polygon: &[Pos2], color: Color32, c
             if let Some((start, end)) =
                 xgeometry::clip_segment_to_polygon(model_point(a), model_point(b), &polygon_model)
             {
-                painter.line_segment([egui_point(start), egui_point(end)], stroke);
+                // Hachure strokes in a hand-drawn fill are never machine-even: each
+                // line is nudged a little and overshoots the outline slightly.
+                let line_seed = (x * 97.0) as i64 as u64;
+                let jitter = noise_unit(line_seed, 7) * 1.4;
+                let overshoot = 1.2 + noise_unit(line_seed, 13).abs() * 1.6;
+                let dx = end.x - start.x;
+                let dy = end.y - start.y;
+                let length = (dx * dx + dy * dy).sqrt().max(1.0);
+                let (ux, uy) = (dx / length, dy / length);
+                let (px, py) = (-uy, ux);
+                let start_out = egui::pos2(
+                    start.x - ux * overshoot + px * jitter,
+                    start.y - uy * overshoot + py * jitter,
+                );
+                let end_out = egui::pos2(
+                    end.x + ux * overshoot + px * jitter,
+                    end.y + uy * overshoot + py * jitter,
+                );
+                painter.line_segment([start_out, end_out], stroke);
             }
         }
         x += spacing;
@@ -4154,6 +4172,11 @@ pub fn show(
                                                         element["type"].as_str(),
                                                         Some("line" | "arrow")
                                                     ) && selected(element, &state.selected)
+                                                        && !(element["type"].as_str()
+                                                            == Some("arrow")
+                                                            && element["elbowed"]
+                                                                .as_bool()
+                                                                .unwrap_or(false))
                                                 })
                                                 .and_then(|element| element["id"].as_str())
                                                 .map(str::to_owned)
