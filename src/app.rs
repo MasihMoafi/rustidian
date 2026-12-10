@@ -4476,12 +4476,15 @@ impl NotesApp {
         let scroll = self.page_pan.scroll_area(scroll_id, area).show(ui, |ui| {
             theme::document_style(ui, self.document_font_size);
             let width = ui.available_width();
+            // Obsidian's readable column is narrow (about 40rem) and always
+            // keeps a comfortable gutter: when the pane is close to the cap the
+            // margin must not collapse, or the text jams against the edge.
             let content_width = if self.editor_preferences.readable_line_length {
-                width.min(920.0)
+                width.min(820.0)
             } else {
                 width
             }
-            .min((width - 48.0).max(100.0));
+            .min((width - 96.0).max(100.0));
             crate::ui_probe::metric(ui.ctx(), "document-content-width", content_width);
             let margin = ((width - content_width) / 2.0).max(0.0);
             if view == View::Split {
