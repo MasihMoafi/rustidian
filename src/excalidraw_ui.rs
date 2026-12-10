@@ -3923,7 +3923,7 @@ pub fn show(
                                                         option(ui, kind);
                                                     }
                                                 });
-                                                let more_id = egui::Id::new((
+                                                let more_id = egui::Id::unique((
                                                     "drawing-arrowhead-more",
                                                     start,
                                                 ));

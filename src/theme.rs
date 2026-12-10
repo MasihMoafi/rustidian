@@ -1709,12 +1709,14 @@ fn ice_walk(
         }
         if depth > 1 && rng.next() < 0.22 {
             let branch = if rng.next() < 0.5 { 1.0 } else { -1.0 };
+            let branch_angle = angle + branch * (0.5 + rng.next() * 0.7);
+            let branch_length = length * (0.3 + rng.next() * 0.25);
             ice_walk(
                 rng,
                 nx,
                 ny,
-                angle + branch * (0.5 + rng.next() * 0.7),
-                length * (0.3 + rng.next() * 0.25),
+                branch_angle,
+                branch_length,
                 depth - 1,
                 rect,
                 out,
