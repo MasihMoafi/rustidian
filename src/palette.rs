@@ -86,6 +86,19 @@ impl Palette {
         )
     }
 
+    /// Optional exact foreground (primary text) color. `None` keeps the shared
+    /// default; themes with a strong surface tint can ask for a matched ink.
+    pub fn foreground(self, dark: bool) -> Option<Color32> {
+        let _ = dark;
+        None
+    }
+
+    /// Optional exact muted text color, paired with `foreground`.
+    pub fn muted(self, dark: bool) -> Option<Color32> {
+        let _ = dark;
+        None
+    }
+
     pub fn logo(self) -> (&'static str, &'static [u8]) {
         match self {
             Self::Teal | Self::Forest => (

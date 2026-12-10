@@ -402,6 +402,9 @@ fn apply_style(ctx: &egui::Context, dark: bool) {
         visuals.selection.bg_fill = accent.gamma_multiply(0.20);
         visuals.selection.stroke = Stroke::new(1.0, accent);
     }
+    if let Some(foreground) = palette.foreground(dark) {
+        visuals.override_text_color = Some(foreground);
+    }
     let background = visuals.window_fill;
     let foreground = visuals.text_color();
     // Chrome uses the same opaque surfaces in every palette. Accent-tinted
@@ -452,7 +455,11 @@ fn apply_style(ctx: &egui::Context, dark: bool) {
     visuals.widgets.open.weak_bg_fill = hover;
     visuals.widgets.open.bg_stroke = border;
     visuals.window_stroke = border;
-    visuals.weak_text_color = Some(blend(background, foreground, 0.80));
+    visuals.weak_text_color = Some(
+        palette
+            .muted(dark)
+            .unwrap_or_else(|| blend(background, foreground, 0.80)),
+    );
     visuals.faint_bg_color = blend(background, Color32::WHITE, if dark { 0.025 } else { 0.42 });
     visuals.widgets.noninteractive.bg_stroke =
         Stroke::new(1.0, blend(background, foreground, 0.15));
