@@ -3079,11 +3079,14 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, state: &mut ExcalidrawVi
             }
         }
     }
+    let outer_clip = ui.clip_rect();
+    ui.shrink_clip_rect(rect);
     for element in &elements {
         if state.text_id.as_deref() != element["id"].as_str() || state.text_id.is_none() {
             paint(ui, rect, state, element, &drawing.data["files"]);
         }
     }
+    ui.set_clip_rect(outer_clip);
     if let Some(draft) = &state.linear_draft {
         let mut points: Vec<Pos2> = draft
             .points

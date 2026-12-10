@@ -12803,6 +12803,23 @@ int rename(const char *source, const char *destination) {
                 assert {"rectangle", "text", "image", "arrow"} <= {e.get("type") for e in data["elements"]}
                 capture("native-drawing-reopened.png")
                 assert path.read_bytes() == after_save
+
+                click_control("drawing-tool:hand", hold=.15)
+                canvas = control_bounds("drawing-canvas")
+                start = (round((canvas[0] + canvas[2]) / 2), round(canvas[1] + 500))
+                drag(start, (start[0], round(canvas[1] + 12)))
+                capture("native-drawing-pan-clip.png")
+                picture = Image.open(reports / "native-drawing-pan-clip.png").convert("RGB")
+                canvas = control_bounds("drawing-canvas")
+                stray = []
+                for y in range(max(0, round(canvas[1] - 130)), round(canvas[1])):
+                    for x in range(round(canvas[0]), round(canvas[2])):
+                        red, green, blue = picture.getpixel((x, y))[:3]
+                        if blue > 120 and blue > red * 1.5 and blue > green * 1.25:
+                            stray.append((x, y))
+                assert not stray, ("Hand-panning painted a filled drawing element above its canvas", canvas, stray[:12], len(stray))
+                assert path.read_bytes() == after_save
+                results.append("Hand-panning a filled drawing upward kept every element clipped inside the canvas and did not edit its bytes")
                 open_note("Agent family map")
                 title_contains("Agent family map")
                 data = payload(sample)
