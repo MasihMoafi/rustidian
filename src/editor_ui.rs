@@ -3335,6 +3335,9 @@ impl Editor {
                     state.set_undoer(undoer);
                     state.store(ui.ctx(), id);
                     tab.edited();
+                    self.focus = true;
+                    ui.memory_mut(|memory| memory.request_focus(id));
+                    ui.ctx().request_repaint();
                 }
                 ui.ctx().data_mut(|data| {
                     data.remove::<(String, egui::Rect, usize)>(popup_key);

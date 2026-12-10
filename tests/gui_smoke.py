@@ -4821,6 +4821,25 @@ int rename(const char *source, const char *destination) {
                     set_theme(True)
 
             def table_input_checks():
+                linked = fixture / "Notes/Table unlink focus.md"
+                linked_source = "# Table unlink focus\n\nA link to [[Home]] here.\n\n| Day | Plan |\n| --- | --- |\n| Monday | Keep this cell |\n"
+                linked.write_text(linked_source);time.sleep(.6)
+                open_note("Table unlink focus");command("Live preview")
+                click_control("edit-table-cell:0:1:1")
+                bounds=control_bounds("editor-link:Home")
+                xdo("mousemove",str(round((bounds[0]+bounds[2])/2)),str(round((bounds[1]+bounds[3])/2)));pause(.8)
+                click_control("editor-link-unlink");key("ctrl+s")
+                unlinked_source=linked_source.replace("[[Home]]","Home")
+                assert linked.read_text()==unlinked_source
+                key("ctrl+z");key("ctrl+s")
+                assert linked.read_text()==linked_source
+                key("ctrl+y");key("ctrl+s")
+                assert linked.read_text()==unlinked_source
+                type_text("Restored focus");key("ctrl+s")
+                assert linked.read_text()==unlinked_source.replace("Home","Restored focus")
+                capture("native-table-unlink-focus.png")
+                results.append("Removing a paragraph link after cell editing restores text focus: immediate Undo, Redo and typing work without another click and leave the table unchanged")
+
                 unbordered = fixture / "Notes/Unbordered table.md"
                 unbordered_source = "# Unbordered table\n\nItem | Notes\n--- | ---\nMonday | Beta\n"
                 unbordered.write_text(unbordered_source)
