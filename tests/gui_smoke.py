@@ -13313,6 +13313,7 @@ int rename(const char *source, const char *destination) {
                 )
                 capture("native-drawing-arrowhead-end.png")
                 results.append("Arrowheads use compact visual pickers on one row: opening the end picker shows glyph options, choosing the triangle writes Excalidraw metadata and Undo restores the original")
+                assert control_bounds("drawing-action:line-editor", required=False) is not None
 
                 click_control("drawing-tool:arrow")
                 drag(canvas_point(850, 500), canvas_point(1030, 620))
@@ -13324,6 +13325,7 @@ int rename(const char *source, const char *destination) {
                     lambda: (lambda d: d if d["elements"][-1].get("elbowed") is True else None)(payload(path)),
                     "the Elbow control did not mark the selected arrow as an Excalidraw elbow arrow",
                 )
+                assert control_bounds("drawing-action:line-editor", required=False) is None
                 arrow_panel = control_bounds("drawing-properties")
                 arrow_duplicate = control_bounds("drawing-action:duplicate")
                 assert arrow_duplicate[3] < arrow_panel[3] - 2, (arrow_panel, arrow_duplicate)
