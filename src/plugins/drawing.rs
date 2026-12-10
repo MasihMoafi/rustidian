@@ -66,7 +66,7 @@ impl DocumentRenderer for DrawingPlugin {
             text: before.clone(),
             vault: vault_root.to_owned(),
             input,
-            style: (**ui.style()).clone(),
+            style: crate::plugin_protocol::wire_style(ui.style()),
             show_drawing: true,
             context_only: false,
             selection: None,

@@ -56,6 +56,16 @@ pub struct Painted {
     pub controls: BTreeMap<String, [f32; 4]>,
 }
 
+/// JSON cannot represent infinity; an effectively unbounded scroll speed
+/// preserves the host's zero-duration scrolling without emitting null.
+pub fn wire_style(style: &egui::Style) -> egui::Style {
+    let mut style = style.clone();
+    if !style.scroll_animation.points_per_second.is_finite() {
+        style.scroll_animation.points_per_second = f32::MAX;
+    }
+    style
+}
+
 pub fn write<T: Serialize>(writer: &mut impl Write, value: &T) -> Result<(), String> {
     let bytes = serde_json::to_vec(value).map_err(|e| e.to_string())?;
     if bytes.len() > MAX_PACKET {

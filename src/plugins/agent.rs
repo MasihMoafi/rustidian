@@ -109,7 +109,7 @@ impl SidebarPanel for AgentPlugin {
             text: self.note.1.clone(),
             vault: vault.to_owned(),
             input,
-            style: (**ui.style()).clone(),
+            style: crate::plugin_protocol::wire_style(ui.style()),
             show_drawing: false,
             context_only: false,
             selection: self.note.2,
