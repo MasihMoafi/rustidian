@@ -13398,6 +13398,42 @@ int rename(const char *source, const char *destination) {
                 key("Delete")
                 wait_elements(path,0)
                 results.append("Single and nested groups drill down one level per double click without opening text; only the member moves, Escape restores group movement, Undo preserves siblings, and empty-canvas double click creates text")
+                # Import an externally laid-out diagram, then edit it through
+                # the canvas: moving one box must not reformat the other label.
+                imported = []
+                for index, x in enumerate((420, 740)):
+                    box_id, label_id = "box-" + str(index), "label-" + str(index)
+                    common = dict(angle=0, strokeColor="#1e1e1e", backgroundColor="transparent", fillStyle="solid", strokeWidth=1, strokeStyle="solid", roughness=0, opacity=100, groupIds=[], seed=10, version=1, versionNonce=1, isDeleted=False, locked=False)
+                    imported.append(dict(common, id=box_id, type="rectangle", x=x, y=300, width=240, height=110, backgroundColor="#e3f2fd", boundElements=[dict(id=label_id, type="text")]))
+                    imported.append(dict(common, id=label_id, type="text", x=x+20, y=315, width=200, height=50, text="Vault files on disk\nSaved as Markdown", originalText="Vault files on disk\nSaved as Markdown", fontSize=20, fontFamily=2, textAlign="left", verticalAlign="top", lineHeight=1.25, containerId=box_id))
+                click_control("drawing-tool:select")
+                click_point(*canvas_point(700, 400))
+                paste_text(json.dumps(dict(type="excalidraw/clipboard", elements=imported, files={})))
+                imported_scene = wait_elements(path, 4)["elements"]
+                boxes = sorted((e for e in imported_scene if e["type"] == "rectangle"), key=lambda e:e["x"])
+                target = boxes[0]
+                label = next(e for e in imported_scene if e.get("containerId") == target["id"])
+                click_point(*canvas_point(960,650))
+                double_click_point(*canvas_point(label["x"]+30, label["y"]+12))
+                control_bounds("drawing-text-editor")
+                key("Escape")
+                assert payload(path)["elements"] == imported_scene, "Accepting unchanged imported text altered its layout"
+                click_point(*canvas_point(960,650))
+                drag(canvas_point(target["x"]+120,target["y"]+100),canvas_point(target["x"]+150,target["y"]+140))
+                moved = wait_for(lambda: es if (es:=payload(path)["elements"]) != imported_scene else None, "Imported box did not move")
+                for old in imported_scene:
+                    new = next(e for e in moved if e["id"] == old["id"])
+                    if old["id"] not in (target["id"], label["id"]):
+                        assert new == old, ("Moving one box changed an unrelated element", old, new)
+                    elif old["type"] == "text":
+                        for field in ("text","originalText","width","height","textAlign","verticalAlign"):
+                            assert new[field] == old[field], (field, old, new)
+                        assert abs(new["x"]-old["x"]-30)<2 and abs(new["y"]-old["y"]-40)<2, (old,new)
+                capture("native-drawing-preserved-import-layout.png")
+                click_control("drawing-undo")
+                wait_for(lambda: payload(path)["elements"] == imported_scene, "Undo did not restore the imported layout exactly")
+                key("ctrl+a"); key("Delete"); wait_elements(path,0)
+                results.append("Imported multiline labels retain exact layout when accepted unchanged; moving a box translates its offset label without changing wrapping/alignment or unrelated elements, and Undo restores the scene")
                 if args.section == "drawing-gestures":
                     if plugin_package.is_dir():
                         click_control("drawing-tool:rectangle")
