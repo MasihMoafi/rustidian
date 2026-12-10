@@ -26,7 +26,7 @@ fn serve() -> Result<(), String> {
     let context = egui::Context::default();
     plugin_repaint::install(&context)?;
     theme::install_fonts(&context);
-    egui_extras::install_image_loaders(&context);
+    theme::install_icons(&context);
     let mut panel = terminal_ui::Panel::default();
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
