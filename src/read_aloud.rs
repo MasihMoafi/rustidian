@@ -937,6 +937,19 @@ pub fn floating_button_rect(
     }
 }
 
+fn floating_close_rect(rect: egui::Rect) -> egui::Rect {
+    egui::Rect::from_center_size(
+        rect.right_top() + egui::vec2(-6.0, 6.0),
+        egui::Vec2::splat(14.0),
+    )
+}
+
+fn hide_floating_button() {
+    let mut cfg = SHARED.floating.lock().unwrap_or_else(|e| e.into_inner());
+    cfg.hidden = true;
+    SHARED.floating_dirty.store(true, Ordering::SeqCst);
+}
+
 /// Take a selection saved when its speaker was drawn, only if that speaker was clicked
 /// (ignoring drags to reposition/pin the button and right-click context actions).
 pub fn selection_speaker_pressed(
@@ -979,6 +992,23 @@ pub fn selection_speaker_pressed(
     let (rect, text) = ui
         .ctx()
         .data(|data| data.get_temp::<(egui::Rect, String)>(shown))?;
+    let close = floating_close_rect(rect);
+    let close_pressed = ui.input(|input| {
+        input.pointer.primary_pressed()
+            && input.pointer.interact_pos().is_some_and(|pos| {
+                close.contains(pos)
+                    && ui.clip_rect().contains(pos)
+                    && ui.ctx().layer_id_at(pos) == Some(ui.layer_id())
+            })
+    });
+    if close_pressed {
+        hide_floating_button();
+        ui.ctx()
+            .data_mut(|data| data.remove::<(egui::Rect, String)>(shown));
+        ui.ctx()
+            .data_mut(|data| data.remove::<(egui::Rect, String)>(armed_id));
+        return None;
+    }
     let response = response?;
     if !speaker_pressed(ui, &response, rect) {
         return None;
@@ -1100,10 +1130,7 @@ pub fn floating_speaker_button(
         egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(crate::theme::space::ICON));
     paint_speaker(painter, icon_rect, ink);
     let close = response.container_contains_pointer().then(|| {
-        let close_rect = egui::Rect::from_center_size(
-            rect.right_top() + egui::vec2(-6.0, 6.0),
-            egui::Vec2::splat(14.0),
-        );
+        let close_rect = floating_close_rect(rect);
         let close = ui.interact(close_rect, id.with("hide"), egui::Sense::click());
         crate::ui_probe::record(ui.ctx(), "read-aloud-hide-floating", close_rect);
         let fill = if close.hovered() {
@@ -1137,9 +1164,7 @@ pub fn floating_speaker_button(
         .clone()
         .is_some_and(|close| close.on_hover_text("Hide floating button").clicked())
     {
-        let mut cfg = SHARED.floating.lock().unwrap_or_else(|e| e.into_inner());
-        cfg.hidden = true;
-        SHARED.floating_dirty.store(true, Ordering::SeqCst);
+        hide_floating_button();
     }
     response.context_menu(|ui| {
         crate::theme::menu_style(ui);
@@ -1166,9 +1191,7 @@ pub fn floating_speaker_button(
             ui.close();
         }
         if ui.button("Hide floating button").clicked() {
-            let mut cfg = SHARED.floating.lock().unwrap_or_else(|e| e.into_inner());
-            cfg.hidden = true;
-            SHARED.floating_dirty.store(true, Ordering::SeqCst);
+            hide_floating_button();
             ui.close();
         }
     });

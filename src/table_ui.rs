@@ -781,6 +781,7 @@ impl Tables {
             self.selection_keys(ui, tab);
         }
         let mut clear_selection = false;
+        let mut keep_selection = false;
         let mut table_areas = Vec::new();
         for (placement, origin) in placements.iter().zip(origins) {
             let table = placement.ordinal;
@@ -1228,6 +1229,7 @@ impl Tables {
                                             anchor: (0, 0),
                                             head: (count - 1, columns - 1),
                                         });
+                                        keep_selection = true;
                                         ui.close();
                                     }
                                     ui.separator();
@@ -1742,7 +1744,7 @@ impl Tables {
                     .interact_pos()
                     .is_some_and(|pointer| !table_areas.iter().any(|area| area.contains(pointer)))
         });
-        if clear_selection || outside && !egui::Popup::is_any_open(ui.ctx()) {
+        if clear_selection || outside && !keep_selection && !egui::Popup::is_any_open(ui.ctx()) {
             self.selection = None;
         }
         if let Some((table, action)) = edit {
