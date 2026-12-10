@@ -861,22 +861,21 @@ pub fn link_span_at(text: &str, caret: usize) -> Option<(Range<usize>, Range<usi
         }
     }
     let mut found = None;
-    let mut active: Option<(
-        Range<usize>,
-        String,
-        Option<Range<usize>>,
-        Option<Range<usize>>,
-    )> = None;
+    let mut whole: Option<(Range<usize>, String)> = None;
+    let mut first: Option<Range<usize>> = None;
+    let mut last: Option<Range<usize>> = None;
     for (event, range) in Parser::new(text).into_offset_iter() {
         match event {
             Event::Start(Tag::Link { dest_url, .. }) => {
-                active = Some((range, dest_url.into_string(), None, None));
+                whole = Some((range, dest_url.into_string()));
+                first = None;
+                last = None;
             }
             Event::End(TagEnd::Link) => {
-                if let Some((whole, target, first, last)) = active.take()
-                    && let (Some(first), Some(last)) = (first, last)
+                if let Some((whole, target)) = whole.take()
+                    && let (Some(start), Some(end)) = (first.take(), last.take())
                 {
-                    let visible = first.start..last.end;
+                    let visible = start.start..end.end;
                     if whole.contains(&byte) || whole.end == byte {
                         found = Some((whole, visible, target));
                         break;
@@ -884,11 +883,11 @@ pub fn link_span_at(text: &str, caret: usize) -> Option<(Range<usize>, Range<usi
                 }
             }
             Event::Text(_) | Event::Code(_) => {
-                if let Some((_, _, first, last)) = &mut active {
+                if whole.is_some() {
                     if first.is_none() {
-                        *first = Some(range.clone());
+                        first = Some(range.clone());
                     }
-                    *last = Some(range);
+                    last = Some(range);
                 }
             }
             _ => {}
