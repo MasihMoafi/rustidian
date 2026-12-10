@@ -5988,6 +5988,16 @@ int rename(const char *source, const char *destination) {
                     owner.wait(timeout=5)
                 results.append("Paste from the editor menu inserted the clipboard at the right-clicked position")
 
+                # Select paragraph uses the right-clicked line, even when the pointer is past its end.
+                line = caret_at(6, 0)
+                xdo("mousemove", "--sync", str(round(line[0] + 600)), str(round((line[1] + line[3]) / 2)), "click", "3")
+                pause()
+                menu_item("editor-menu:Select paragraph")
+                key("ctrl+c")
+                wait_clipboard("second line of prose" + pasted)
+                assert note.read_text() == expected
+                results.append("Select paragraph from the editor menu selected exactly the right-clicked paragraph")
+
                 # Select all, then Copy: the whole note.
                 editor = control_bounds("editor")
                 xdo("mousemove", "--sync", str(round(editor[0] + 40)), str(round(editor[1] + 12)), "click", "3")

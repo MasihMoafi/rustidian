@@ -2,6 +2,32 @@
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use std::ops::Range;
 
+fn markdown_options() -> Options {
+    Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_TABLES
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_MATH
+}
+
+/// The Markdown paragraph containing a byte position, without its trailing line break.
+/// A caret at the end of the paragraph's last visible character still counts as inside it.
+pub fn paragraph_range_at(text: &str, byte: usize) -> Option<Range<usize>> {
+    let at_line_start = byte == 0 || text.as_bytes().get(byte.wrapping_sub(1)) == Some(&b'\n');
+    Parser::new_ext(text, markdown_options())
+        .into_offset_iter()
+        .find_map(|(event, range)| {
+            if !matches!(event, Event::Start(Tag::Paragraph)) {
+                return None;
+            }
+            let inside = range.contains(&byte) || (byte == range.end && !at_line_start);
+            if !inside {
+                return None;
+            }
+            let len = text[range.clone()].trim_end_matches(['\r', '\n']).len();
+            (len > 0).then_some(range.start..range.start + len)
+        })
+}
+
 pub fn link_at(text: &str, caret: usize) -> Option<String> {
     let byte = text
         .char_indices()
@@ -273,15 +299,7 @@ impl Markdown {
         let mut current_item = 0;
         let mut task_positions = text.char_indices().enumerate().peekable();
         let mut table = None;
-        for (event, range) in Parser::new_ext(
-            text,
-            Options::ENABLE_STRIKETHROUGH
-                | Options::ENABLE_TABLES
-                | Options::ENABLE_TASKLISTS
-                | Options::ENABLE_MATH,
-        )
-        .into_offset_iter()
-        {
+        for (event, range) in Parser::new_ext(text, markdown_options()).into_offset_iter() {
             all_maths.extend(crate::math::span(text, &event, range.clone()));
             match event {
                 Event::Start(Tag::Table(alignments)) => {
@@ -1141,6 +1159,33 @@ pub fn edge_scroll(top: f32, bottom: f32, pointer: f32, dt: f32) -> f32 {
 #[cfg(test)]
 mod span_tests {
     use super::*;
+
+    #[test]
+    fn paragraph_range_covers_the_markdown_block_at_the_caret() {
+        let source = "# A
+foo
+## B
+bar
+# C
+baz
+";
+        for needle in ["foo", "bar", "baz"] {
+            let byte = source.find(needle).unwrap();
+            for caret in [byte, byte + needle.len()] {
+                let range = paragraph_range_at(source, caret)
+                    .unwrap_or_else(|| panic!("no paragraph at {needle:?} caret {caret}"));
+                assert_eq!(&source[range], needle);
+            }
+        }
+        assert_eq!(
+            paragraph_range_at(source, source.find("## B").unwrap()),
+            None
+        );
+        assert_eq!(
+            paragraph_range_at(source, source.find("# C").unwrap()),
+            None
+        );
+    }
 
     /// Random notes built from every construct the parser decorates, then
     /// damaged by random single-byte edits; `Styles::spans` checks itself

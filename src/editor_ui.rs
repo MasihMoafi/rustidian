@@ -4,7 +4,9 @@ use eframe::egui::{
     widgets::text_edit::TextEditState,
 };
 use rustidian::{
-    editor::{Markdown, complete_link, find_matches, link_at, link_completion, wrap},
+    editor::{
+        Markdown, complete_link, find_matches, link_at, link_completion, paragraph_range_at, wrap,
+    },
     highlight::Color,
     search::FileMatcher,
     tab::Tab,
@@ -1420,6 +1422,33 @@ impl Editor {
                     CCursor::new(body_start),
                     CCursor::new(tab.document.text.chars().count()),
                 ),
+            );
+            self.focus = true;
+            done = true;
+        }
+        let caret_byte =
+            self.selection
+                .filter(|(owner, _)| *owner == tab.id())
+                .map(|(_, range)| {
+                    tab.document
+                        .text
+                        .char_indices()
+                        .nth(range.primary.index.0)
+                        .map_or(tab.document.text.len(), |(byte, _)| byte)
+                });
+        let characters = |bytes: Range<usize>| {
+            tab.document.text[..bytes.start].chars().count()
+                ..tab.document.text[..bytes.end].chars().count()
+        };
+        let paragraph = caret_byte.and_then(|byte| paragraph_range_at(&tab.document.text, byte));
+        if item(ui, "Select paragraph", "", paragraph.is_some())
+            && let Some(bytes) = paragraph
+        {
+            let range = characters(bytes);
+            set_cursor_range(
+                ui.ctx(),
+                id,
+                CCursorRange::two(CCursor::new(range.start), CCursor::new(range.end)),
             );
             self.focus = true;
             done = true;
