@@ -3213,6 +3213,25 @@ int rename(const char *source, const char *destination) {
                     assert source.read_text()==original, "Reading view must reject typing"
                     key("ctrl+e");time.sleep(.2);control_bounds("view-mode:"+mode)
                 results.append("Live Preview and Source accept edits; Reading rejects typing; Ctrl+E restores the chosen editing mode")
+
+                line_breaks = fixture / "Notes" / "Reading line breaks.md"
+                line_break_source = "Plain one\nPlain two\n\n> Quote one\n> Quote two\n"
+                line_breaks.write_text(line_break_source)
+                command("Refresh vault")
+                open_note("Reading line breaks", title="Reading line breaks")
+                command("Reading view")
+                control_bounds("view-mode:Reading")
+                probe = json.loads((base / "ui-probe.json").read_text())
+                def reading_rect_containing(text):
+                    matches = [bounds for name, bounds in probe.items() if name.startswith("reading-text:") and text in name]
+                    assert len(matches) == 1, (text, [name for name in probe if name.startswith("reading-text:")])
+                    return matches[0]
+                for text in ("Plain one", "Quote one"):
+                    bounds = reading_rect_containing(text)
+                    assert bounds[3] - bounds[1] > 40, (text, bounds, "single source lines must stay visibly separate in Reading")
+                capture("native-reading-line-breaks.png")
+                assert line_breaks.read_text() == line_break_source
+                results.append("Reading view kept single line breaks visible in ordinary paragraphs and quotes without rewriting the Markdown bytes")
                 preferred = "Source mode"
                 for choice,mode in (("Reading","Reading"),("Source mode","Source mode"),("Live Preview","Live preview")):
                     probe=json.loads(Path(environment["RUSTIDIAN_UI_PROBE"]).read_text())
@@ -11760,6 +11779,11 @@ int rename(const char *source, const char *destination) {
                 plain = fixture / "Notes" / "Continue literal.txt"
                 plain.write_bytes(b"- Alpha")
                 fixtures.append((plain, "Source editing", "- Alpha", "- Alpha\n", "Beta", []))
+                quote_exits = []
+                for prefix, mode in [("Source", "Source editing"), ("Live", "Live preview")]:
+                    path = fixture / "Notes" / f"Quote exit {prefix}.md"
+                    path.write_bytes(b"> Alpha")
+                    quote_exits.append((path, mode))
                 command("Refresh vault")
 
                 def saved(path, expected):
@@ -11782,8 +11806,18 @@ int rename(const char *source, const char *destination) {
                         paste_text(suffix); saved(path, entered + suffix)
                     if "unicode" in path.stem:
                         capture(f"native-list-enter-{mode.split()[0].lower()}.png")
+                for path, mode in quote_exits:
+                    open_note(path.name, title=path.stem); command(mode); editor_end()
+                    key("Return"); saved(path, "> Alpha\n> ")
+                    key("Return"); saved(path, "> Alpha\n\n")
+                    type_text("Outside"); saved(path, "> Alpha\n\nOutside")
+                    command("Reading view")
+                    control_bounds("reading-text:Outside")
+                    if mode == "Live preview":
+                        capture("native-quote-enter-exit.png")
                 results.append("Source and Live Enter continued bullets, numbered items, unchecked task markers, nested/quoted and Unicode lists; empty items exited, mid-item splits retained text, and exact saved bytes survived Undo/Redo")
                 results.append("Indented code and plain text Enter inserted an ordinary newline without continuing a Markdown-looking list")
+                results.append("Entering out of a quote left a real Markdown blank line, so the next typed paragraph stayed outside the quote in exact bytes and Reading view")
 
             def tab_drag_checks():
                 nonlocal app, window

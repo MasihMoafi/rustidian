@@ -472,7 +472,7 @@ impl Parsed {
                     ..style.clone()
                 }),
                 Event::SoftBreak => block.parts.push(Inline {
-                    text: " ".into(),
+                    text: "\n".into(),
                     ..style.clone()
                 }),
                 Event::HardBreak => block.parts.push(Inline {
@@ -2796,6 +2796,21 @@ mod tests {
         Parsed, TableCell, append_highlighted_text, count_matches_in_blocks, find_match_bg, prepare,
     };
     use eframe::egui;
+
+    #[test]
+    fn reading_soft_breaks_render_as_line_breaks() {
+        for source in ["Alpha\nBeta", "> Alpha\n> Beta"] {
+            let parsed = Parsed::new(source);
+            assert!(!parsed.fallback, "{source} must use the native renderer");
+            let rendered: String = parsed
+                .blocks
+                .iter()
+                .flat_map(|block| block.parts.iter())
+                .map(|part| part.text.as_str())
+                .collect();
+            assert_eq!(rendered, "Alpha\nBeta", "{source}");
+        }
+    }
 
     #[test]
     fn markdown_layout_html_breaks_render_in_paragraphs_quotes_and_table_cells() {

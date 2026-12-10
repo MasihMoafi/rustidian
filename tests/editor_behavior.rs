@@ -256,7 +256,7 @@ fn enter_continues_lists_tasks_quotes_and_exits_empty_items() {
         ("- ", ""),
         ("  - [ ] ", "  "),
         ("> - ", "> "),
-        ("> ", ""),
+        ("> ", "\n"),
         ("- فارسی 🦀", "- فارسی 🦀\n- "),
     ] {
         let mut text = source.to_owned();
@@ -279,6 +279,23 @@ fn enter_continues_lists_tasks_quotes_and_exits_empty_items() {
     let mut text = "- First and second".to_owned();
     assert_eq!(markdown_enter(&mut text, 7..12), Some(10..10));
     assert_eq!(text, "- First\n- second");
+}
+
+#[test]
+fn leaving_a_quote_inserts_a_markdown_blank_line_before_new_text() {
+    use rustidian::editor::markdown_enter;
+    let mut text = "> Quote\n> ".to_owned();
+    let end = text.chars().count();
+    let cursor = markdown_enter(&mut text, end..end).unwrap();
+    assert_eq!(text, "> Quote\n\n");
+    assert_eq!(cursor, text.chars().count()..text.chars().count());
+    text.insert_str(cursor.start, "Outside");
+    assert_eq!(text, "> Quote\n\nOutside");
+
+    let mut nested = "> > Quote\n> > ".to_owned();
+    let end = nested.chars().count();
+    markdown_enter(&mut nested, end..end).unwrap();
+    assert_eq!(nested, "> > Quote\n> ");
 }
 
 #[test]

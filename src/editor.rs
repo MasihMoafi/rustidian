@@ -1010,6 +1010,11 @@ pub fn markdown_enter(text: &mut String, selection: Range<usize>) -> Option<Rang
                     .unwrap_or("")
             )
         };
+        let remaining = if marker.is_none() && !quote.is_empty() && !remaining.contains('>') {
+            format!("{remaining}\n")
+        } else {
+            remaining
+        };
         let cursor = text[..line_start].chars().count() + remaining.chars().count();
         text.replace_range(line_start..line_end, &remaining);
         return Some(cursor..cursor);
