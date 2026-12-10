@@ -31,6 +31,9 @@ def main():
             shutil.copy2(args.notices, bundle / 'THIRD_PARTY_NOTICES.txt')
         for license in (root / 'assets/fonts').glob('LICENSE-*.txt'):
             shutil.copy2(license, bundle / license.name)
+        licenses = root / 'docs/licenses'
+        if licenses.is_dir():
+            shutil.copytree(licenses, bundle / 'licenses')
         shutil.copytree(root / 'demo-vault', bundle / 'demo-vault')
         (bundle / 'START_HERE.txt').write_text(
             version + '\n\nRun ./rustidian to try the included demo.\n'

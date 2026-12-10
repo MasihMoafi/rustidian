@@ -1,0 +1,19 @@
+#!/usr/bin/env python3
+"""Stage an independently installable native plugin, without modifying the host."""
+import argparse
+import json
+from pathlib import Path
+import shutil
+
+parser = argparse.ArgumentParser()
+parser.add_argument('--binary', type=Path, required=True)
+parser.add_argument('--output', type=Path, required=True)
+parser.add_argument('--id', required=True)
+parser.add_argument('--version', required=True)
+args = parser.parse_args()
+args.output.mkdir(parents=True, exist_ok=True)
+shutil.copy2(args.binary, args.output / args.binary.name)
+(args.output / 'plugin.json').write_text(json.dumps({
+    'id': args.id, 'version': args.version, 'protocol': 1,
+    'platform': 'linux-x86_64', 'executable': args.binary.name,
+}, indent=2) + '\n')

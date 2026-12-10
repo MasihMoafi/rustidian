@@ -5,7 +5,6 @@ mod diagrams;
 mod dictation;
 mod dictation_service;
 mod editor_ui;
-mod excalidraw_ui;
 mod explorer_selection;
 mod file_move_ui;
 mod file_tree;
@@ -23,7 +22,10 @@ mod notices;
 mod page_pan;
 mod page_preview;
 mod plugin_job;
+mod plugin_packages;
+mod plugin_protocol;
 mod plugin_settings;
+mod plugin_surface;
 mod plugins;
 mod preview;
 mod properties_ui;
@@ -50,6 +52,22 @@ use std::{path::PathBuf, time::Instant};
 fn main() -> eframe::Result {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(voice_worker::ARGUMENT)) {
         std::process::exit(if voice_worker::serve().is_ok() { 0 } else { 1 });
+    }
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--install-plugin")) {
+        let result = std::env::args_os()
+            .nth(2)
+            .ok_or_else(|| "Pass an extracted plugin package directory".to_owned())
+            .and_then(|path| plugin_packages::install(&PathBuf::from(path)));
+        match result {
+            Ok(id) => {
+                println!("Installed {id}");
+                return Ok(());
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+        }
     }
     let started = Instant::now();
     #[cfg(target_os = "linux")]

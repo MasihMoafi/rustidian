@@ -1,0 +1,42 @@
+name: External plugin behavior
+on:
+  workflow_dispatch:
+  push:
+    branches: ['work/external-native-plugins']
+permissions:
+  contents: read
+jobs:
+  drawing:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      RUSTUP_TOOLCHAIN: '1.95.0'
+      LIBGL_ALWAYS_SOFTWARE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libx11-dev libxcursor-dev libxi-dev libxrandr-dev libxinerama-dev libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libegl1-mesa-dev libgl1-mesa-dri libsonic0 xvfb xdotool xclip x11-utils openbox zenity python3-pil python3-xlib fontconfig fonts-dejavu-core fonts-liberation
+          rustup toolchain install 1.95.0 --profile minimal --component rustfmt --component clippy
+      - run: cargo fmt --all -- --check
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          cache-on-failure: true
+      - name: Check separate host and plugin targets
+        run: cargo clippy --bins -- -D warnings
+      - name: Build separate host and plugin executables
+        run: cargo build --locked --release --bins
+      - name: Stage independently installable package
+        run: python3 scripts/package-plugin.py --binary target/release/rustidian-drawing-plugin --output target/release/plugins/drawing --id drawing --version 0.1.0
+      - name: Exercise real canvas across the process boundary
+        run: python3 tests/gui_smoke.py --binary target/release/rustidian --section drawing-gestures
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: external-plugin-candidate
+          path: |
+            Cargo.lock
+            reports/
+            target/release/rustidian
+            target/release/plugins/
+          retention-days: 1

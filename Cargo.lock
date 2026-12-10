@@ -3766,6 +3766,7 @@ dependencies = [
  "chrono",
  "eframe",
  "egui-winit",
+ "egui",
  "egui_commonmark",
  "egui_extras",
  "epaint",

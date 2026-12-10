@@ -1,5 +1,9 @@
-//! Excalidraw editing as a document-renderer plugin.
+//! Drawboard adapter. The canvas implementation is loaded from its package.
 use super::{DocumentRender, DocumentRenderer, Plugin};
+use crate::{
+    plugin_protocol::{Frame, VERSION},
+    plugin_surface::Surface,
+};
 use rustidian::vault::Document;
 use std::{
     collections::HashMap,
@@ -8,23 +12,24 @@ use std::{
 
 #[derive(Default)]
 pub struct DrawingPlugin {
-    states: HashMap<(u64, PathBuf), crate::excalidraw_ui::ExcalidrawViewState>,
+    states: HashMap<(u64, PathBuf), (Surface, bool)>,
 }
-
 impl Plugin for DrawingPlugin {
     fn id(&self) -> &'static str {
         "drawing"
     }
-
     fn name(&self) -> &'static str {
         "Drawboard"
     }
-
     fn document_renderer(&mut self) -> Option<&mut dyn DocumentRenderer> {
         Some(self)
     }
+    fn on_event(&mut self, event: &super::PluginEvent<'_>) {
+        if matches!(event, super::PluginEvent::VaultClosed) {
+            self.states.clear();
+        }
+    }
 }
-
 impl DocumentRenderer for DrawingPlugin {
     fn render(
         &mut self,
@@ -36,14 +41,58 @@ impl DocumentRenderer for DrawingPlugin {
         if !rustidian::excalidraw::is_drawing(&document.path, &document.text) {
             return DocumentRender::NotHandled;
         }
-        let state = self.states.entry(key.clone()).or_default();
-        if !state.show_markdown {
-            let changed = crate::excalidraw_ui::show(ui, document, vault_root, state);
-            return DocumentRender::Handled { changed };
+        let (surface, markdown) = self.states.entry(key.clone()).or_default();
+        if *markdown {
+            if ui.button("Drawing").clicked() {
+                *markdown = false;
+            }
+            return DocumentRender::Fallthrough;
         }
-        if ui.button("Drawing").clicked() {
-            state.show_markdown = false;
+        let executable = match crate::plugin_packages::executable("drawing") {
+            Ok(path) => path,
+            Err(error) => {
+                ui.label(error);
+                return DocumentRender::Fallthrough;
+            }
+        };
+        let before = document.text.clone();
+        let mut input = ui.input(|input| input.raw.clone());
+        input.events = ui.input(|input| input.events.clone());
+        input.screen_rect = Some(ui.available_rect_before_wrap());
+        let request = Frame {
+            protocol: VERSION,
+            sequence: 0,
+            key: key.clone(),
+            text: before.clone(),
+            vault: vault_root.to_owned(),
+            input,
+            style: (**ui.style()).clone(),
+            show_drawing: true,
+        };
+        match surface.frame(ui, &executable, request) {
+            Ok((edit, fallthrough)) => {
+                *markdown = fallthrough;
+                let changed = if let Some(text) = edit {
+                    if document.text != before {
+                        return DocumentRender::Handled { changed: false };
+                    }
+                    document.text = text;
+                    document.text != before
+                } else {
+                    false
+                };
+                ui.allocate_space(ui.available_size());
+                DocumentRender::Handled { changed }
+            }
+            Err(error) => {
+                ui.label(format!(
+                    "Drawboard stopped: {error}. Your note is preserved."
+                ));
+                if ui.button("Restart Drawboard").clicked() {
+                    *surface = Surface::default();
+                }
+                DocumentRender::Fallthrough
+            }
         }
-        DocumentRender::Fallthrough
     }
 }

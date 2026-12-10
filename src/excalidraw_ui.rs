@@ -1,5 +1,7 @@
 //! An editable vector canvas for Excalidraw documents.
+#[path = "excalidraw_ui/chrome.rs"]
 mod chrome;
+#[path = "excalidraw_ui/icons.rs"]
 mod icons;
 
 use crate::theme::{self, space};
@@ -5949,7 +5951,7 @@ pub fn show(
             )
             .expand(4.0);
             dash_polyline(
-                painter,
+                &painter,
                 &[
                     outline.left_top(),
                     outline.right_top(),

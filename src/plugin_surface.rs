@@ -1,0 +1,160 @@
+//! Host renderer and bounded process supervision for external native surfaces.
+use crate::plugin_protocol::{self, Frame, Painted, VERSION};
+use eframe::egui;
+use std::{
+    collections::HashMap,
+    path::Path,
+    process::{Child, Command, Stdio},
+    sync::mpsc,
+    time::Duration,
+};
+
+struct Process {
+    child: Child,
+    requests: mpsc::SyncSender<Frame>,
+    replies: mpsc::Receiver<Result<Painted, String>>,
+}
+impl Drop for Process {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+impl Process {
+    fn start(executable: &Path) -> Result<Self, String> {
+        let mut child = Command::new(executable)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .map_err(|e| format!("Cannot start plugin: {e}"))?;
+        let mut input = child.stdin.take().ok_or("Plugin has no input pipe")?;
+        let mut output = child.stdout.take().ok_or("Plugin has no output pipe")?;
+        let (requests, incoming) = mpsc::sync_channel::<Frame>(1);
+        let (outgoing, replies) = mpsc::sync_channel(1);
+        std::thread::spawn(move || {
+            while let Ok(request) = incoming.recv() {
+                let result = plugin_protocol::write(&mut input, &request)
+                    .and_then(|()| plugin_protocol::read(&mut output));
+                let failed = result.is_err();
+                if outgoing.send(result).is_err() || failed {
+                    break;
+                }
+            }
+        });
+        Ok(Self {
+            child,
+            requests,
+            replies,
+        })
+    }
+}
+#[derive(Default)]
+pub struct Surface {
+    process: Option<Process>,
+    textures: HashMap<egui::TextureId, egui::TextureHandle>,
+    last: Option<Painted>,
+    pass: Option<u64>,
+    sequence: u64,
+    error: Option<String>,
+}
+impl Surface {
+    pub fn frame(
+        &mut self,
+        ui: &mut egui::Ui,
+        executable: &Path,
+        mut request: Frame,
+    ) -> Result<(Option<String>, bool), String> {
+        if let Some(error) = &self.error {
+            return Err(error.clone());
+        }
+        let mut edit = None;
+        let pass = ui.ctx().cumulative_frame_nr();
+        if self.pass != Some(pass) {
+            let result = (|| {
+                if self.process.is_none() {
+                    self.process = Some(Process::start(executable)?);
+                }
+                self.sequence += 1;
+                request.sequence = self.sequence;
+                let process = self.process.as_ref().ok_or("Plugin stopped")?;
+                process
+                    .requests
+                    .try_send(request)
+                    .map_err(|e| e.to_string())?;
+                let painted = process
+                    .replies
+                    .recv_timeout(Duration::from_secs(2))
+                    .map_err(|e| format!("Plugin did not respond: {e}"))??;
+                if painted.protocol != VERSION || painted.sequence != self.sequence {
+                    return Err("Plugin returned an incompatible response".into());
+                }
+                Ok(painted)
+            })();
+            match result {
+                Ok(mut painted) => {
+                    for (id, updates) in &painted.textures {
+                        for delta in updates {
+                            if let Some(position) = delta.pos {
+                                let texture = self
+                                    .textures
+                                    .get_mut(id)
+                                    .ok_or("Plugin patched an unknown image")?;
+                                texture.set_partial(position, delta.image.clone(), delta.options);
+                            } else {
+                                self.textures.insert(
+                                    *id,
+                                    ui.ctx().load_texture(
+                                        format!("plugin-{}-{id:?}", self.sequence),
+                                        delta.image.clone(),
+                                        delta.options,
+                                    ),
+                                );
+                            }
+                        }
+                    }
+                    painted.textures.clear();
+                    edit = painted.text.take();
+                    ui.ctx()
+                        .output_mut(|output| output.append(painted.platform.clone()));
+                    self.last = Some(painted);
+                    self.pass = Some(pass);
+                }
+                Err(error) => {
+                    self.process.take();
+                    self.error = Some(error.clone());
+                    return Err(error);
+                }
+            }
+        }
+        let Some(painted) = &self.last else {
+            return Ok((None, false));
+        };
+        for shape in &painted.meshes {
+            let texture = self
+                .textures
+                .get(&shape.mesh.texture_id)
+                .ok_or("Plugin used an unknown image")?;
+            let mut mesh = shape.mesh.clone();
+            mesh.texture_id = texture.id();
+            if !mesh.is_valid() {
+                return Err("Plugin returned an invalid mesh".into());
+            }
+            ui.painter()
+                .with_clip_rect(shape.clip.intersect(ui.clip_rect()))
+                .add(egui::Shape::mesh(mesh));
+        }
+        crate::ui_probe::append(ui.ctx(), &painted.controls);
+        // A focus proxy makes shell shortcuts respect text editing in the child.
+        let focus = ui.id().with("plugin-text-focus");
+        if painted.text_focus {
+            egui::text_edit::TextEditState::default().store(ui.ctx(), focus);
+            ui.memory_mut(|memory| memory.request_focus(focus));
+        } else if ui.memory(|memory| memory.has_focus(focus)) {
+            ui.memory_mut(|memory| memory.surrender_focus(focus));
+        }
+        // Keep child animations, picker completion and held keys responsive.
+        ui.ctx().request_repaint_after(Duration::from_millis(16));
+        Ok((edit, painted.fallthrough))
+    }
+}

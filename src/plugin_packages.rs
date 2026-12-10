@@ -1,0 +1,149 @@
+//! Independently versioned packages selected by an atomic pointer file.
+use crate::plugin_protocol::VERSION;
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    path::{Component, Path, PathBuf},
+};
+
+#[derive(Serialize, Deserialize)]
+pub struct Manifest {
+    pub id: String,
+    pub version: String,
+    pub protocol: u32,
+    pub platform: String,
+    pub executable: String,
+}
+fn component(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 100
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+        && value != "."
+        && value != ".."
+}
+fn root() -> Result<PathBuf, String> {
+    std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))
+        .map(|base| base.join("rustidian/plugins"))
+        .ok_or("Cannot locate plugin storage".into())
+}
+fn manifest(directory: &Path) -> Result<Manifest, String> {
+    let path = directory.join("plugin.json");
+    if fs::metadata(&path).map_err(|e| e.to_string())?.len() > 16_384 {
+        return Err("Plugin manifest is too large".into());
+    }
+    let manifest: Manifest = serde_json::from_slice(&fs::read(path).map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?;
+    if !component(&manifest.id) || !component(&manifest.version) || manifest.protocol != VERSION {
+        return Err("Unsupported plugin identity, version or protocol".into());
+    }
+    if manifest.platform != format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH) {
+        return Err("Plugin was built for another platform".into());
+    }
+    if !matches!(
+        Path::new(&manifest.executable)
+            .components()
+            .collect::<Vec<_>>()
+            .as_slice(),
+        [Component::Normal(_)]
+    ) {
+        return Err("Plugin executable must be inside its package".into());
+    }
+    let executable = directory.join(&manifest.executable);
+    if fs::symlink_metadata(&executable)
+        .map_err(|e| e.to_string())?
+        .file_type()
+        .is_symlink()
+        || !executable.is_file()
+    {
+        return Err("Plugin executable is not a regular file".into());
+    }
+    Ok(manifest)
+}
+pub fn executable(id: &str) -> Result<PathBuf, String> {
+    if !component(id) {
+        return Err("Invalid plugin identifier".into());
+    }
+    let directory = root()?.join(id);
+    let version = fs::read_to_string(directory.join("active")).map_err(|_| {
+        "Install the Drawboard package in Settings → Plugins to edit this drawing.".to_owned()
+    })?;
+    if !component(version.trim()) {
+        return Err("Invalid installed plugin version".into());
+    }
+    let package = directory.join("versions").join(version.trim());
+    let metadata = manifest(&package)?;
+    if metadata.id != id || metadata.version != version.trim() {
+        return Err("Installed plugin identity does not match its manifest".into());
+    }
+    Ok(package.join(metadata.executable))
+}
+pub fn install(source: &Path) -> Result<String, String> {
+    let metadata = manifest(source)?;
+    let directory = root()?.join(&metadata.id);
+    let versions = directory.join("versions");
+    fs::create_dir_all(&versions).map_err(|e| e.to_string())?;
+    let staged = tempfile::Builder::new()
+        .prefix(".install-")
+        .tempdir_in(&versions)
+        .map_err(|e| e.to_string())?;
+    for file in ["plugin.json", metadata.executable.as_str()] {
+        fs::copy(source.join(file), staged.path().join(file)).map_err(|e| e.to_string())?;
+    }
+    let destination = versions.join(&metadata.version);
+    if destination.exists() {
+        // Versions are immutable: reinstalling cannot silently replace executable bytes.
+        if fs::read(destination.join(&metadata.executable)).map_err(|e| e.to_string())?
+            != fs::read(staged.path().join(&metadata.executable)).map_err(|e| e.to_string())?
+        {
+            return Err("This version is already installed with different contents".into());
+        }
+    } else {
+        fs::rename(staged.path(), &destination).map_err(|e| e.to_string())?;
+    }
+    let mut active = tempfile::NamedTempFile::new_in(&directory).map_err(|e| e.to_string())?;
+    use std::io::Write;
+    active
+        .write_all(metadata.version.as_bytes())
+        .and_then(|()| active.as_file().sync_all())
+        .map_err(|e| e.to_string())?;
+    active
+        .persist(directory.join("active"))
+        .map_err(|e| e.to_string())?;
+    Ok(metadata.id)
+}
+
+pub fn install_available(id: &str) -> Result<(), String> {
+    if executable(id).is_ok() {
+        return Ok(());
+    }
+    let app = std::env::current_exe().map_err(|e| e.to_string())?;
+    let directory = app
+        .parent()
+        .ok_or("Cannot locate application packages")?
+        .join("plugins")
+        .join(id);
+    let installed = install(&directory)?;
+    if installed != id {
+        return Err("The package has a different identity".into());
+    }
+    Ok(())
+}
+
+pub fn uninstall(id: &str) -> Result<(), String> {
+    if !component(id) {
+        return Err("Invalid plugin identifier".into());
+    }
+    let directory = root()?.join(id);
+    // Preserve user-created artwork and settings; remove only executable versions.
+    if directory.join("active").exists() {
+        fs::remove_file(directory.join("active")).map_err(|e| e.to_string())?;
+    }
+    if directory.join("versions").exists() {
+        fs::remove_dir_all(directory.join("versions")).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}

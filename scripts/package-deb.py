@@ -76,6 +76,9 @@ def main():
         shutil.copy2(args.notices, documents / 'THIRD_PARTY_NOTICES.txt')
         for license in (root / 'assets/fonts').glob('LICENSE-*.txt'):
             shutil.copy2(license, documents / license.name)
+        licenses = root / 'docs/licenses'
+        if licenses.is_dir():
+            shutil.copytree(licenses, documents / 'licenses')
         desktop = package / 'usr/share/applications/rustidian.desktop'
         desktop.write_text('[Desktop Entry]\nType=Application\nName=Rustidian\nComment=Local Markdown notes and source code\nExec=rustidian %f\nIcon=rustidian\nTerminal=false\nCategories=Office;TextEditor;\nKeywords=Markdown;Notes;Code;\nStartupWMClass=rustidian\nStartupNotify=true\nMimeType=' + mime_types + '\n')
         subprocess.run(['desktop-file-validate', str(desktop)], check=True)

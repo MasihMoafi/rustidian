@@ -98,13 +98,24 @@ pub fn frame_time(ctx: &egui::Context, started: std::time::Instant) {
         .and_then(|mut file| file.write_all(line.as_bytes()));
 }
 
+pub fn take(ctx: &egui::Context) -> Bounds {
+    ctx.data_mut(|data| {
+        std::mem::take(data.get_temp_mut_or_default::<Bounds>(egui::Id::unique("ui-probe")))
+    })
+}
+
+pub fn append(ctx: &egui::Context, controls: &Bounds) {
+    ctx.data_mut(|data| {
+        data.get_temp_mut_or_default::<Bounds>(egui::Id::unique("ui-probe"))
+            .extend(controls.iter().map(|(key, value)| (key.clone(), *value)));
+    });
+}
+
 pub fn flush(ctx: &egui::Context) {
     let Some(path) = destination() else {
         return;
     };
-    let controls = ctx.data_mut(|data| {
-        std::mem::take(data.get_temp_mut_or_default::<Bounds>(egui::Id::unique("ui-probe")))
-    });
+    let controls = take(ctx);
     let result = (|| -> Result<(), Box<dyn std::error::Error>> {
         let temporary = path.with_extension("tmp");
         std::fs::write(&temporary, serde_json::to_vec(&controls)?)?;

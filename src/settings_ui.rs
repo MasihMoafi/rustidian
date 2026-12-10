@@ -176,6 +176,18 @@ impl NotesApp {
     }
 
     pub(crate) fn set_plugin_installed(&mut self, id: &str, installed: bool) {
+        if id == "drawing" {
+            let result = if installed {
+                crate::plugin_packages::install_available(id)
+            } else {
+                self.unload_plugin(id);
+                crate::plugin_packages::uninstall(id)
+            };
+            if let Err(error) = result {
+                self.error = Some(error);
+                return;
+            }
+        }
         let was_loaded = self.plugins.is_loaded(id);
         if installed
             && !was_loaded
