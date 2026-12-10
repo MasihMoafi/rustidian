@@ -38,6 +38,17 @@ pub fn offer(ui: &egui::Ui, from: &Path, target: &str, anchor: Rect) {
     });
 }
 
+/// Keep the preview clear of the source link's action strip in this frame.
+pub fn reserve_link_controls(ctx: &egui::Context, anchor: Rect, controls: Rect) {
+    let frame = ctx.cumulative_frame_nr();
+    ctx.data_mut(|data| {
+        data.insert_temp(
+            egui::Id::unique("page-preview-link-controls"),
+            (frame, anchor.union(controls)),
+        );
+    });
+}
+
 #[derive(Default)]
 pub struct Manager {
     pending: Option<(Request, f64)>,
@@ -207,12 +218,34 @@ impl Manager {
             }
         }
         let width = (ctx.content_rect().width() - 32.0).clamp(180.0, 452.0);
-        let height = (ctx.content_rect().height() - 100.0).clamp(100.0, 400.0);
+        let mut height = (ctx.content_rect().height() - 100.0).clamp(100.0, 400.0);
+        let mut position = card.request.anchor.left_bottom() + egui::vec2(0.0, 4.0);
+        if let Some((frame, reserved)) = ctx.data(|data| {
+            data.get_temp::<(u64, Rect)>(egui::Id::unique("page-preview-link-controls"))
+        }) && frame == ctx.cumulative_frame_nr()
+        {
+            let screen = ctx.content_rect();
+            let below = (screen.bottom() - reserved.bottom() - 12.0).max(0.0);
+            let above = (reserved.top() - screen.top() - 12.0).max(0.0);
+            let use_below = below >= 208.0 || below >= above;
+            let room = if use_below { below } else { above };
+            let frame_margin = 2.0 * theme::space::XXL + 2.0;
+            height = height.min((room - frame_margin).max(32.0));
+            position.x = position.x.clamp(
+                screen.left() + 8.0,
+                (screen.right() - width - 8.0).max(screen.left() + 8.0),
+            );
+            position.y = if use_below {
+                reserved.bottom() + 8.0
+            } else {
+                reserved.top() - 8.0 - height - frame_margin
+            };
+        }
         let mut action = None;
         let response = egui::Area::new(egui::Id::unique("page-preview-card"))
             .order(egui::Order::Foreground)
             .movable(false)
-            .fixed_pos(card.request.anchor.left_bottom() + egui::vec2(0.0, 4.0))
+            .fixed_pos(position)
             .constrain(true)
             .show(ctx, |ui| {
                 let frame = egui::Frame::popup(ui.style())

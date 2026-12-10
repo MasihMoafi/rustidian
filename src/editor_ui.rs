@@ -3314,6 +3314,7 @@ impl Editor {
                         });
                     });
                 });
+            crate::page_preview::reserve_link_controls(ui.ctx(), anchor, popup.response.rect);
             if open_clicked {
                 follow = Some(target.clone());
             }

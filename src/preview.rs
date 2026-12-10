@@ -1260,6 +1260,7 @@ fn render(
                         });
                     });
                 });
+            crate::page_preview::reserve_link_controls(ui.ctx(), anchor_rect, popup.response.rect);
             if unlink_clicked {
                 if rustidian::editor::unlink_ordinal(&mut tab.document.text, ordinal).is_some() {
                     tab.edited();
