@@ -154,6 +154,10 @@ Edits autosave after 600 ms of inactivity; **Ctrl+S** saves at once. If another 
 
 </details>
 
+## Sync between computers
+
+Rustidian has no sync service or account. Because a vault is an ordinary Markdown folder, [Syncthing can synchronize it directly between your computers](docs/SYNCING.md), with optional file versioning and explicit conflict copies.
+
 ## Speed
 
 | Test | Rustidian | Other |
