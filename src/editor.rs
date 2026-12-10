@@ -882,13 +882,11 @@ pub fn link_span_at(text: &str, caret: usize) -> Option<(Range<usize>, Range<usi
                     }
                 }
             }
-            Event::Text(_) | Event::Code(_) => {
-                if whole.is_some() {
-                    if first.is_none() {
-                        first = Some(range.clone());
-                    }
-                    last = Some(range);
+            Event::Text(_) | Event::Code(_) if whole.is_some() => {
+                if first.is_none() {
+                    first = Some(range.clone());
                 }
+                last = Some(range);
             }
             _ => {}
         }
