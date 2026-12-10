@@ -12,6 +12,21 @@ def main():
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         try:
+            context = browser.new_context(viewport={"width": 1200, "height": 800})
+            try:
+                page=context.new_page()
+                page.goto("https://excalidraw.com", wait_until="domcontentloaded")
+                page.get_by_role("button", name="Arrow", exact=True).wait_for()
+                page.keyboard.press("a")
+                page.get_by_test_id("round-arrow").locator("..").click()
+                page.locator('input[name="sloppiness"][value="0"]').locator("..").click()
+                for x,y in [(420,260),(620,405),(850,260)]:
+                    page.mouse.click(x,y)
+                page.keyboard.press("Enter")
+                page.mouse.click(1000,650)
+                page.screenshot(path=str(reports / "smooth-curve.png"))
+            finally:
+                context.close()
             for route in ("sharp", "round", "elbow", "line"):
                 context = browser.new_context(viewport={"width": 1200, "height": 800})
                 try:

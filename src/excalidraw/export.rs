@@ -1,5 +1,5 @@
 use super::elements::{bounds, linear_points, normalized_arrowhead, number, visible};
-use super::geometry::{Point, catmull_rom, elbow_route, end_tangents};
+use super::geometry::{Point, elbow_route, end_tangents, smooth_curve};
 use serde_json::Value;
 
 fn escape(text: &str) -> String {
@@ -78,7 +78,7 @@ fn render_linear_points(element: &Value) -> Vec<Point> {
     } else if matches!(element["type"].as_str(), Some("line" | "arrow"))
         && !element["roundness"].is_null()
     {
-        catmull_rom(&control, 8)
+        smooth_curve(&control)
     } else {
         control
     }
