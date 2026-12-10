@@ -1685,8 +1685,7 @@ impl IceRng {
 
 fn ice_walk(
     rng: &mut IceRng,
-    x: f32,
-    y: f32,
+    start: egui::Pos2,
     angle: f32,
     length: f32,
     depth: u8,
@@ -1697,7 +1696,7 @@ fn ice_walk(
         return;
     }
     let steps = 6;
-    let (mut px, mut py) = (x, y);
+    let (mut px, mut py) = (start.x, start.y);
     let mut angle = angle;
     for _ in 0..steps {
         angle += (rng.next() - 0.5) * 0.55;
@@ -1713,8 +1712,7 @@ fn ice_walk(
             let branch_length = length * (0.3 + rng.next() * 0.25);
             ice_walk(
                 rng,
-                nx,
-                ny,
+                egui::pos2(nx, ny),
                 branch_angle,
                 branch_length,
                 depth - 1,
@@ -1745,7 +1743,15 @@ pub fn ice_cracks(ui: &egui::Ui, rect: egui::Rect) {
         let y = rect.top() + rect.height() * (0.08 + 0.84 * rng.next());
         let angle = rng.next() * std::f32::consts::TAU;
         let length = rect.width().max(rect.height()) * (0.3 + 0.3 * rng.next());
-        ice_walk(&mut rng, x, y, angle, length, 3, rect, &mut segments);
+        ice_walk(
+            &mut rng,
+            egui::pos2(x, y),
+            angle,
+            length,
+            3,
+            rect,
+            &mut segments,
+        );
     }
     let core = if dark {
         Color32::from_rgba_unmultiplied(150, 200, 240, 42)
