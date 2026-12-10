@@ -1196,7 +1196,7 @@ fn wrap_text_for_width(text: &str, font_size: f32, width: f32) -> String {
     lines.join("\n")
 }
 
-fn sync_container_texts(elements: &mut [Value]) -> bool {
+fn sync_container_texts(elements: &mut [Value], before: &[Value]) -> bool {
     let containers: Vec<(String, String, Rect, f32)> = elements
         .iter()
         .filter(|element| visible(element))
@@ -1230,33 +1230,92 @@ fn sync_container_texts(elements: &mut [Value]) -> bool {
         else {
             continue;
         };
-        let font_size = element["fontSize"].as_f64().unwrap_or(20.0) as f32;
-        let factor = match container_type.as_str() {
-            "diamond" => 0.56,
-            "ellipse" => 0.72,
-            _ => 0.84,
-        };
-        let wrap_width = (container_bounds.width() * factor).max(24.0);
-        let original = element["originalText"]
-            .as_str()
-            .unwrap_or_else(|| element["text"].as_str().unwrap_or(""))
-            .to_owned();
-        let wrapped = wrap_text_for_width(&original, font_size, wrap_width);
-        if element["text"].as_str() != Some(wrapped.as_str()) {
-            element["text"] = json!(wrapped);
-            changed = true;
-        }
-        let before_width = number(element, "width");
-        let before_height = number(element, "height");
-        update_text_metrics(element);
-        if (number(element, "width") - before_width).abs() > 0.01
-            || (number(element, "height") - before_height).abs() > 0.01
+        let old_text = before.iter().find(|old| old["id"] == element["id"]);
+        let old_container = before
+            .iter()
+            .find(|old| old["id"].as_str() == Some(container_id));
+        let text_changed = old_text.is_none_or(|old| {
+            [
+                "originalText",
+                "text",
+                "fontFamily",
+                "fontSize",
+                "textAlign",
+            ]
+            .iter()
+            .any(|key| old[*key] != element[*key])
+        });
+        let resized = old_container.is_none_or(|old| {
+            let previous = unrotated_bounds(old);
+            (previous.width() - container_bounds.width()).abs() > 0.01
+                || (previous.height() - container_bounds.height()).abs() > 0.01
+        });
+        if !text_changed
+            && !resized
+            && old_container.is_some_and(|old| {
+                unrotated_bounds(old) == container_bounds && element_angle(old) == container_angle
+            })
         {
+            continue;
+        }
+        if !text_changed
+            && !resized
+            && let (Some(old_label), Some(old_box)) = (old_text, old_container)
+        {
+            let previous = unrotated_bounds(old_box);
+            let delta_angle = container_angle - element_angle(old_box);
+            let label_center = rotate_point(
+                unrotated_bounds(old_label).center(),
+                previous.center(),
+                delta_angle,
+            ) + (container_bounds.center() - previous.center());
+            element["x"] = json!(label_center.x - number(old_label, "width") / 2.0);
+            element["y"] = json!(label_center.y - number(old_label, "height") / 2.0);
+            element["angle"] = json!(normalized_angle(element_angle(old_label) + delta_angle));
             changed = true;
+            continue;
+        }
+        if text_changed || resized {
+            let font_size = element["fontSize"].as_f64().unwrap_or(20.0) as f32;
+            let factor = match container_type.as_str() {
+                "diamond" => 0.56,
+                "ellipse" => 0.72,
+                _ => 0.84,
+            };
+            let wrap_width = (container_bounds.width() * factor).max(24.0);
+            let original = element["originalText"]
+                .as_str()
+                .unwrap_or_else(|| element["text"].as_str().unwrap_or(""))
+                .to_owned();
+            let wrapped = wrap_text_for_width(&original, font_size, wrap_width);
+            if element["text"].as_str() != Some(wrapped.as_str()) {
+                element["text"] = json!(wrapped);
+                changed = true;
+            }
+            let before_width = number(element, "width");
+            let before_height = number(element, "height");
+            update_text_metrics(element);
+            if (number(element, "width") - before_width).abs() > 0.01
+                || (number(element, "height") - before_height).abs() > 0.01
+            {
+                changed = true;
+            }
+        }
+        if old_text.is_none() {
+            element["textAlign"] = json!("center");
+            element["verticalAlign"] = json!("middle");
         }
         let center = container_bounds.center();
-        let x = center.x - number(element, "width") / 2.0;
-        let y = center.y - number(element, "height") / 2.0;
+        let x = match element["textAlign"].as_str() {
+            Some("left") => container_bounds.left() + 5.0,
+            Some("right") => container_bounds.right() - 5.0 - number(element, "width"),
+            _ => center.x - number(element, "width") / 2.0,
+        };
+        let y = match element["verticalAlign"].as_str() {
+            Some("top") => container_bounds.top() + 5.0,
+            Some("bottom") => container_bounds.bottom() - 5.0 - number(element, "height"),
+            _ => center.y - number(element, "height") / 2.0,
+        };
         if (number(element, "x") - x).abs() > 0.01 {
             element["x"] = json!(x);
             changed = true;
@@ -1267,14 +1326,6 @@ fn sync_container_texts(elements: &mut [Value]) -> bool {
         }
         if (element_angle(element) - container_angle).abs() > 0.001 {
             element["angle"] = json!(container_angle);
-            changed = true;
-        }
-        if element["textAlign"].as_str() != Some("center") {
-            element["textAlign"] = json!("center");
-            changed = true;
-        }
-        if element["verticalAlign"].as_str() != Some("middle") {
-            element["verticalAlign"] = json!("middle");
             changed = true;
         }
     }
@@ -1933,6 +1984,15 @@ fn finish_text(
     let existing = text_id
         .as_deref()
         .and_then(|id| elements.iter().position(|e| e["id"].as_str() == Some(id)));
+    if let Some(index) = existing
+        && elements[index]["originalText"]
+            .as_str()
+            .or_else(|| elements[index]["text"].as_str())
+            == Some(state.text.as_str())
+    {
+        state.text.clear();
+        return false;
+    }
     if state.text.is_empty() {
         if let Some(index) = existing {
             let before = snapshot(elements, drawing);
@@ -1974,7 +2034,7 @@ fn finish_text(
             add_bound_text(elements, &container_id, &id);
         }
     }
-    sync_container_texts(elements);
+    sync_container_texts(elements, &before.elements);
     state.selected = elements
         .iter()
         .position(|element| element["id"].as_str() == Some(id.as_str()))
@@ -3076,7 +3136,22 @@ fn paint(ui: &egui::Ui, rect: Rect, state: &ExcalidrawViewState, element: &Value
             let text_color = stroke.color;
             let text = element["text"].as_str().unwrap_or("").to_owned();
             let bound = !element["containerId"].is_null();
-            let galley = painter.layout_no_wrap(text, font, text_color);
+            let horizontal =
+                element["textAlign"]
+                    .as_str()
+                    .unwrap_or(if bound { "center" } else { "left" });
+            let mut job =
+                egui::text::LayoutJob::simple(text, font.clone(), text_color, f32::INFINITY);
+            job.halign = match horizontal {
+                "center" => egui::Align::Center,
+                "right" => egui::Align::Max,
+                _ => egui::Align::Min,
+            };
+            for section in &mut job.sections {
+                section.format.line_height =
+                    Some(font.size * element["lineHeight"].as_f64().unwrap_or(1.25) as f32);
+            }
+            let galley = painter.layout_job(job);
             let element_size = egui::vec2(
                 number(element, "width") * state.zoom,
                 number(element, "height") * state.zoom,
@@ -3102,7 +3177,7 @@ fn paint(ui: &egui::Ui, rect: Rect, state: &ExcalidrawViewState, element: &Value
             };
             let center = screen_pos(rotation_center(element), rect, state)
                 + rotate_delta(egui::vec2(x, y), angle);
-            let pos = center - galley_size / 2.0;
+            let pos = center - galley_size / 2.0 - galley.rect.min.to_vec2();
             painter.add(
                 epaint::TextShape::new(pos, galley, text_color)
                     .with_angle_and_anchor(angle, egui::Align2::CENTER_CENTER)
@@ -3544,7 +3619,7 @@ fn mutate_selection(
     if !moved.is_empty() {
         xbinding::refresh_bound_arrows(elements, &moved);
         xbinding::bind_selected_arrows(elements, &moved, 8.0 / state.zoom.max(0.1));
-        sync_container_texts(elements);
+        sync_container_texts(elements, &before);
     }
     remember(state, snapshot(&before, drawing));
     true
@@ -4667,7 +4742,7 @@ pub fn show(
             || style_before.font_size != style_after.font_size
             || style_before.text_align != style_after.text_align
         {
-            sync_container_texts(&mut elements);
+            sync_container_texts(&mut elements, &before);
         }
         if elements != before {
             remember(state, snapshot(&before, &drawing));
@@ -5172,7 +5247,7 @@ pub fn show(
                 );
                 xbinding::refresh_bound_arrows(&mut elements, &moved);
                 xbinding::bind_selected_arrows(&mut elements, &moved, 8.0 / state.zoom.max(0.1));
-                sync_container_texts(&mut elements);
+                sync_container_texts(&mut elements, &before);
                 if elements != before {
                     remember(state, snapshot(&before, &drawing));
                     changed = true;
@@ -5215,7 +5290,7 @@ pub fn show(
                         .to_owned();
                     xbinding::bind_arrow_endpoints(&mut elements, &id, 8.0 / state.zoom.max(0.1));
                     state.selected_point = None;
-                    sync_container_texts(&mut elements);
+                    sync_container_texts(&mut elements, &before);
                 } else if state.point_edit.is_none() || edited_point.is_some() {
                     let removal = deletion_ids(&elements, &state.selected);
                     elements.retain(|e| !selected(e, &removal));
@@ -5689,7 +5764,7 @@ pub fn show(
                         e["y"] = json!(number(e, "y") + shift.y);
                     }
                     xbinding::refresh_bound_arrows(&mut elements, &state.selected);
-                    sync_container_texts(&mut elements);
+                    sync_container_texts(&mut elements, &drag.baseline);
                 } else if state.tool == Tool::Select
                     && let Some(handle) = drag.resize
                     && let Some(from) = drag.selection_bounds
@@ -5706,7 +5781,7 @@ pub fn show(
                         resize_element(e, from, to);
                     }
                     xbinding::refresh_bound_arrows(&mut elements, &state.selected);
-                    sync_container_texts(&mut elements);
+                    sync_container_texts(&mut elements, &drag.baseline);
                 } else if state.tool == Tool::Select
                     && (index.is_some() || drag.selection_bounds.is_some_and(|r| r.contains(start)))
                 {
@@ -5737,7 +5812,7 @@ pub fn show(
                         &moved,
                     );
                     xbinding::refresh_bound_arrows(&mut elements, &moved);
-                    sync_container_texts(&mut elements);
+                    sync_container_texts(&mut elements, &drag.baseline);
                 } else if state.tool == Tool::Select {
                     let hits = marquee_select(&elements, Rect::from_two_pos(start, current));
                     let mut ids = Vec::new();
@@ -5889,6 +5964,9 @@ pub fn show(
             changed = true;
             if !state.tool_locked && !matches!(state.tool, Tool::Select | Tool::Freedraw) {
                 state.tool = Tool::Select;
+            }
+            if state.tool == Tool::Freedraw {
+                state.selected.clear();
             }
         }
     }
@@ -6330,6 +6408,7 @@ pub fn show(
         }
     }
     if state.crop_edit.is_none()
+        && state.tool != Tool::Freedraw
         && state.point_edit.is_none()
         && let Some(r) = selection_bounds(&elements, &state.selected)
     {
@@ -6917,7 +6996,7 @@ mod tests {
             element["x"] = json!(number(element, "x") + 70.0);
             element["y"] = json!(number(element, "y") + 50.0);
         }
-        sync_container_texts(&mut copied);
+        sync_container_texts(&mut copied, &elements);
         let original = copied
             .iter()
             .find(|element| element["id"] == "shape")
