@@ -2740,7 +2740,7 @@ fn paint_freehand(painter: &egui::Painter, points: &[Pos2], color: Color32, id: 
         (p.y - bounds.min.y).to_bits().hash(&mut hash);
     }
     let fingerprint = hash.finish();
-    let cache_id = egui::Id::new("drawing-freehand-textures");
+    let cache_id = egui::Id::unique("drawing-freehand-textures");
     let cached = painter.ctx().data_mut(|data| {
         data.get_temp_mut_or_default::<std::collections::HashMap<String, FreehandTexture>>(cache_id)
             .get(id)
@@ -6593,7 +6593,7 @@ pub fn show(
             egui::TextEdit::multiline(&mut state.text)
                 .id_salt("drawing-text")
                 .desired_rows(1)
-                .frame(false)
+                .frame(egui::Frame::NONE)
                 .margin(0)
                 .font(font.clone())
                 .text_color(text_color)

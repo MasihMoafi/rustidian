@@ -4821,6 +4821,39 @@ int rename(const char *source, const char *destination) {
                     set_theme(True)
 
             def table_input_checks():
+                refreshed = fixture / "Notes/Table refreshed draft.md"
+                original = "# Table refreshed draft\n\n| Item | Notes |\n| --- | --- |\n| Monday | Alpha<br>Beta |\n| Tuesday | Other |\n\nAfter\n"
+                refreshed.write_text(original)
+                time.sleep(.6)
+                open_note("Table refreshed draft")
+                command("Live preview")
+                click_control("edit-table-cell:0:1:1")
+                key("ctrl+End")
+                type_text("!")
+                key("ctrl+s")
+                first = original.replace("Beta", "Beta!")
+                assert refreshed.read_text() == first, repr(refreshed.read_text())
+                appended = first.replace("Beta!", "Beta! ADDED_AFTER_DRAFT")
+                refreshed.write_text(appended)
+                time.sleep(1.3)
+                click_control("edit-table-cell:0:2:1")
+                click_control("edit-table-cell:0:1:1")
+                key("ctrl+End")
+                type_text("END")
+                key("ctrl+s")
+                expected = appended.replace("ADDED_AFTER_DRAFT", "ADDED_AFTER_DRAFTEND")
+                assert refreshed.read_text() == expected, repr(refreshed.read_text())
+                key("ctrl+a")
+                key("BackSpace")
+                key("ctrl+s")
+                empty = expected.replace("Alpha<br>Beta! ADDED_AFTER_DRAFTEND", "")
+                assert refreshed.read_text() == empty, repr(refreshed.read_text())
+                key("ctrl+z")
+                key("ctrl+s")
+                assert refreshed.read_text() == expected, repr(refreshed.read_text())
+                capture("native-table-refreshed-draft.png")
+                results.append("An externally extended multiline cell refreshes its full editing text; append, select-all deletion and Undo preserve exact complete Markdown")
+
                 source = "# Table input\n\n| A | B |\n| --- | --- |\n| old | 1 |\n| other | 2 |\n\nAfter\n"
                 note = fixture / "Notes/Table input.md"
                 note.write_text(source)
@@ -13131,6 +13164,45 @@ int rename(const char *source, const char *destination) {
                     center = picture.getpixel((cx, cy))
                     assert max(abs(a - b) for a, b in zip(center, background)) < 12, "Installed SVG transparency was lost"
                     results.append("An installed SVG renders all four diagnostic edges and its transparent center in the real plugin toolbar")
+
+                # User journeys: a blank-canvas double click should create one
+                # line, Escape commits it, and the pen remains active for sketches.
+                click_control("drawing-tool:select")
+                double_click_point(*canvas_point(700, 220))
+                left, top, right, bottom = control_bounds("drawing-text-editor")
+                assert right - left <= 16 and 20 <= bottom - top <= 32, (left, top, right, bottom)
+                type_text("Plan")
+                left, top, right, bottom = control_bounds("drawing-text-editor")
+                assert 20 <= right - left <= 90 and bottom - top <= 32, (left, top, right, bottom)
+                capture("native-drawing-compact-text.png")
+                key("Escape")
+                text = wait_elements(path, 1)["elements"][0]
+                assert text["type"] == "text" and text["text"] == "Plan", text
+                click_control("drawing-undo")
+                wait_elements(path, 0)
+                click_control("drawing-tool:draw")
+                for row in (380, 490):
+                    import math
+                    points = [canvas_point(420 + step * 4, row + math.sin(step / 10) * 35) for step in range(81)]
+                    xdo("mousemove", "--sync", *map(str, points[0]), "mousedown", "1")
+                    try:
+                        for point in points[1:]:
+                            xdo("mousemove", "--sync", *map(str, point))
+                            time.sleep(.01)
+                    finally:
+                        xdo("mouseup", "1")
+                    pause()
+                strokes = wait_elements(path, 2)["elements"]
+                assert all(e["type"] == "freedraw" and len(e["points"]) >= 60 for e in strokes), strokes
+                assert all(e["lastCommittedPoint"] == e["points"][-1] for e in strokes), strokes
+                click_point(*canvas_point(800, 550))
+                dot = wait_elements(path, 3)["elements"][-1]
+                assert dot["type"] == "freedraw" and len(dot["points"]) == 1, dot
+                capture("native-drawing-continuous-pen.png")
+                for remaining in (2, 1, 0):
+                    click_control("drawing-undo")
+                    wait_elements(path, remaining)
+                results.append("Double-click text starts at one line, grows with text and commits on Escape; successive wavy pen strokes retain samples and pen mode, click makes a dot, and each gesture undoes separately")
 
                 click_control("drawing-tool:rectangle")
                 key("ctrl+p")
