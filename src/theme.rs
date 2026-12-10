@@ -345,7 +345,7 @@ pub fn apply(ctx: &egui::Context, dark: bool) {
 
 /// App-wide control styling, independent of the open vault.
 pub fn button_outlines(ctx: &egui::Context) -> bool {
-    let id = egui::Id::new("button-outlines");
+    let id = egui::Id::unique("button-outlines");
     if let Some(value) = ctx.data(|data| data.get_temp::<bool>(id)) {
         return value;
     }
@@ -370,7 +370,7 @@ pub fn set_button_outlines(ctx: &egui::Context, enabled: bool) -> std::io::Resul
     let mut file = tempfile::NamedTempFile::new_in(parent)?;
     file.write_all(if enabled { b"true" } else { b"false" })?;
     file.persist(&path)?;
-    ctx.data_mut(|data| data.insert_temp(egui::Id::new("button-outlines"), enabled));
+    ctx.data_mut(|data| data.insert_temp(egui::Id::unique("button-outlines"), enabled));
     ctx.request_repaint();
     Ok(())
 }
@@ -397,7 +397,7 @@ impl egui::theme::StyleProvider<egui::widget_style::ButtonStyle> for ButtonOutli
 }
 
 pub fn apply_appearance(ctx: &egui::Context, appearance: Appearance) {
-    ctx.add_widget_theme::<egui::widget_style::ButtonStyle>(ButtonOutlineStyle {
+    ctx.replace_widget_theme::<egui::widget_style::ButtonStyle>(ButtonOutlineStyle {
         enabled: button_outlines(ctx),
     });
     ctx.set_theme(appearance.preference());

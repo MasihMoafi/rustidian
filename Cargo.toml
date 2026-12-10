@@ -40,7 +40,7 @@ path = "src/bin/read_aloud_plugin.rs"
 required-features = ["desktop"]
 
 [dependencies]
-egui = { version = "0.37", default-features = false, features = ["serde"] }
+egui = { version = "0.37", default-features = false, features = ["serde", "experimental"] }
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 eframe = { version = "0.37", default-features = false, features = ["glow", "x11", "wayland", "clipboard", "links"] }
 epaint = { version = "0.37", default-features = false, features = ["color_fonts"] }
