@@ -4480,6 +4480,7 @@ fn layout(
             let format = egui::TextFormat {
                 font_id: FontId::new(size, family),
                 color,
+                breakable: !hidden,
                 line_height: Some(if html_break {
                     0.01
                 } else if live && style.callout_header && !active {
@@ -5221,6 +5222,57 @@ mod tests {
             }
         });
         output.textures_delta.clear();
+    }
+
+    #[test]
+    fn hidden_heading_markers_do_not_blank_the_first_wrapped_row() {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let source = "# aaaaaa\n# aaaaaa\n# aaaaaa\n# aaaaaaaaaaaaaaaaaaaaaa\n\n";
+        let parsed = Markdown::parse(source);
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            crate::theme::document_style(ui, crate::theme::DEFAULT_DOCUMENT_FONT_SIZE);
+            let job = layout(
+                ui,
+                source,
+                &parsed,
+                222.0,
+                Decorations {
+                    live: true,
+                    active_line: None,
+                    matched: None,
+                    images: &[],
+                },
+            );
+            let indents = paragraph_indents(source, &parsed, &job, true);
+            let (mut galley, _) =
+                ui.fonts_mut(|fonts| fonts.layout_job_incremental_indented(job, None, &indents));
+            space_rows(&mut galley, source, &parsed, true, &[], None);
+            let marker_only: Vec<_> = galley
+                .rows
+                .iter()
+                .filter(|row| {
+                    row.char_count_excluding_newline().0 > 0
+                        && !row.glyphs.iter().any(|glyph| glyph.chr.is_alphabetic())
+                })
+                .map(|row| row.text())
+                .collect();
+            assert!(marker_only.is_empty(), "{marker_only:?}");
+            let tops: Vec<_> = galley
+                .rows
+                .iter()
+                .filter(|row| row.glyphs.iter().any(|glyph| glyph.chr.is_alphabetic()))
+                .map(|row| row.pos.y)
+                .collect();
+            assert!(tops.len() >= 4, "{tops:?}");
+            let ordinary_gap = tops[1] - tops[0];
+            let wrapped_heading_gap = tops[3] - tops[2];
+            assert!(
+                (wrapped_heading_gap - ordinary_gap).abs() < 2.0,
+                "the long heading gained a blank row: {tops:?}"
+            );
+        })
+        .drop_without_applying_deltas();
     }
 
     #[test]

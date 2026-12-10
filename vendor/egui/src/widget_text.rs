@@ -488,6 +488,7 @@ impl RichText {
                 line_height,
                 color: text_color,
                 background: background_color,
+                breakable: true,
                 coords,
                 italics,
                 underline,

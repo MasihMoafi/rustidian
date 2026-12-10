@@ -14442,34 +14442,79 @@ int rename(const char *source, const char *destination) {
                 click_control("local-graph:node:Beta.md", hold=.15)
                 title_contains("Beta");ready("local-graph", 4, 3)
                 set_theme(False);capture("native-graph-local-light.png")
+                def drag_local_graph(hit, target, steps):
+                    xdo("mousemove", "--sync", str(hit), "500", "mousedown", "1")
+                    try:
+                        for step in range(1, steps + 1):
+                            xdo("mousemove", "--sync", str(round(hit + (target - hit) * step / steps)), "500")
+                            time.sleep(.04)
+                    finally:
+                        xdo("mouseup", "1")
+                    pause()
+
                 pane = control_bounds("local-graph-pane")
-                hit = round(pane[0] - 12)
-                target = hit - 380
-                xdo("mousemove", "--sync", str(hit), "500", "mousedown", "1")
-                try:
-                    for step in range(1, 8):
-                        xdo("mousemove", "--sync", str(round(hit + (target - hit) * step / 7)), "500")
-                        time.sleep(.04)
-                finally:
-                    xdo("mouseup", "1")
-                pause()
+                hit = round(pane[0] - 10)
+                drag_local_graph(hit, hit - 380, 7)
                 narrow_pane = control_bounds("local-graph-pane")
-                narrow_hit = round(narrow_pane[0] - 12)
+                assert narrow_pane[0] <= pane[0] - 250, ("The local graph delimiter did not narrow the document", pane, narrow_pane)
+                narrow_hit = round(narrow_pane[0] - 10)
                 viewport = control_bounds("document-viewport")
                 assert viewport[2] <= narrow_hit + 1, ("The document viewport must stop before the graph delimiter", viewport, narrow_hit)
+                assert control_bounds("document-content-width")[0] < 330
                 capture("native-graph-local-narrow.png")
-                target = narrow_hit + 180
-                xdo("mousemove", "--sync", str(narrow_hit), "500", "mousedown", "1")
-                try:
-                    for step in range(1, 6):
-                        xdo("mousemove", "--sync", str(round(narrow_hit + (target - narrow_hit) * step / 5)), "500")
-                        time.sleep(.04)
-                finally:
-                    xdo("mouseup", "1")
-                pause()
+
+                heading_source = "# aaaaaa\n# aaaaaa\n# aaaaaa\n# aaaaaaaaaaaaaaaaaaaaaa\n\n"
+                command("Live preview")
+                editor_end()
+                key("ctrl+a")
+                paste_text(heading_source)
+                editor_end()
+                key("ctrl+s")
+                capture("native-graph-heading-wrap.png")
+                editor = control_bounds("editor")
+                picture = Image.open(reports / "native-graph-heading-wrap.png").convert("RGB")
+                background = picture.getpixel((round(editor[0] + 4), round(editor[1] + 4)))
+                left = round(editor[0] + 4)
+                right = min(round(editor[2]), left + 310)
+                ink_columns = {}
+                for y in range(round(editor[1]), round(min(editor[3], editor[1] + 430))):
+                    xs = [
+                        x
+                        for x in range(left, right)
+                        if pixel_contrast(picture.getpixel((x, y)), background) >= 3
+                    ]
+                    if len(xs) >= 4:
+                        ink_columns[y] = xs
+                bands = []
+                for y in ink_columns:
+                    if not bands or y > bands[-1][-1] + 1:
+                        bands.append([y])
+                    else:
+                        bands[-1].append(y)
+                bands = [(band[0], band[-1]) for band in bands if len(band) >= 2]
+                widths = []
+                for band in bands:
+                    xs = [x for y in range(band[0], band[1] + 1) for x in ink_columns.get(y, [])]
+                    widths.append(max(xs) - min(xs) + 1)
+                assert len(bands) >= 5, ("Expected three short heading rows and a wrapped long heading", bands)
+                assert widths[3] > 60 and widths[4] > 60, ("The long heading must wrap onto two text rows rather than merely reaching its caret", bands, widths)
+                ordinary_gap = bands[1][0] - bands[0][0]
+                wrapped_heading_gap = bands[3][0] - bands[2][0]
+                assert abs(wrapped_heading_gap - ordinary_gap) <= 3, ("The wrapped heading gained a blank row", bands, widths, ordinary_gap, wrapped_heading_gap)
+                (reports / "heading-wrap-bands.json").write_text(json.dumps({"bands": bands, "widths": widths, "ordinary_gap": ordinary_gap, "wrapped_heading_gap": wrapped_heading_gap}, indent=2) + "\n")
+                assert (graph_root / "Beta.md").read_text() == heading_source
+                results.append("A narrow local graph wrapped a long heading without inserting a false blank row before it")
+
+                drag_local_graph(narrow_hit, narrow_hit + 180, 5)
                 widened_pane = control_bounds("local-graph-pane")
                 assert widened_pane[0] >= narrow_pane[0] + 120, ("The graph delimiter must remain draggable after narrowing", narrow_pane, widened_pane)
                 results.append("Narrowing the local graph kept the document viewport behind its delimiter, and that delimiter remained draggable back open")
+                editor_end()
+                key("ctrl+a")
+                paste_text(sources["Beta.md"])
+                key("ctrl+s")
+                command("Refresh vault")
+                assert (graph_root / "Beta.md").read_text() == sources["Beta.md"]
                 click_control("local-graph:close", hold=.15)
                 assert control_bounds("local-graph:canvas", required=False) is None
                 set_theme(True)
