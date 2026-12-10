@@ -2529,6 +2529,10 @@ impl NotesApp {
         let exact = |path: &PathBuf| {
             path.file_name()
                 .is_some_and(|name| name.to_string_lossy().to_lowercase() == lower)
+                || rustidian::vault::is_markdown(path)
+                    && path
+                        .file_stem()
+                        .is_some_and(|name| name.to_string_lossy().to_lowercase() == lower)
         };
         let (vault_exact, vault_rest): (Vec<_>, Vec<_>) =
             vault_matches.into_iter().partition(exact);

@@ -3067,7 +3067,7 @@ int rename(const char *source, const char *destination) {
             def quick_ranking_checks():
                 close_tabs()
                 # The list of files elsewhere is built at the first Ctrl+O, so its folders exist first.
-                for folder in ("p/skills","p/Deep/skills"):
+                for folder in ("p/skills","p/Deep/skills","Home"):
                     (base/"home"/folder).mkdir(parents=True,exist_ok=True)
                 originals={}
                 for label in ("Closed A","Closed B","Closed C"):
@@ -3088,6 +3088,13 @@ int rename(const char *source, const char *destination) {
                             capture("native-quick-ranking-failure.png")
                             raise AssertionError((value,expected,sorted(actual)))
                         time.sleep(.03)
+                query("Home")
+                probe=json.loads((base/"ui-probe.json").read_text())
+                ranked=sorted((rect[1],name) for name,rect in probe.items() if name.startswith("quick-open:"))
+                assert ranked[0][1]=="quick-open:Home.md",ranked
+                key("Return");title_contains("Home")
+                control_bounds("tab-full:Home.md")
+                results.append("Typing a note title without .md keeps the vault's Home note above an exact Home folder elsewhere and opens the note")
                 for value in ("Closed C","closed c"):
                     query(value,["Closed C.md"]);capture("native-quick-ranking-"+value.replace(" ","-")+".png")
                     key("Return");title_contains("Closed C")
