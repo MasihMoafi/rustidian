@@ -1648,6 +1648,7 @@ int rename(const char *source, const char *destination) {
                 key("ctrl+s")
                 time.sleep(.3)
                 assert link_note.read_text() == "# Unlink GUI\n\nA link to Home here.\n", repr(link_note.read_text())
+                editor_end()
                 key("ctrl+z")
                 key("ctrl+s")
                 time.sleep(.3)
