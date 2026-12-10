@@ -993,13 +993,14 @@ pub fn selection_speaker_pressed(
         .ctx()
         .data(|data| data.get_temp::<(egui::Rect, String)>(shown))?;
     let close = floating_close_rect(rect);
+    let interactive = ui.memory(|memory| memory.allows_interaction(ui.layer_id()));
     let close_pressed = ui.input(|input| {
-        input.pointer.primary_pressed()
-            && input.pointer.interact_pos().is_some_and(|pos| {
-                close.contains(pos)
-                    && ui.clip_rect().contains(pos)
-                    && ui.ctx().layer_id_at(pos) == Some(ui.layer_id())
-            })
+        interactive
+            && input.pointer.primary_pressed()
+            && input
+                .pointer
+                .interact_pos()
+                .is_some_and(|pos| close.contains(pos))
     });
     if close_pressed {
         hide_floating_button();
@@ -1160,10 +1161,11 @@ pub fn floating_speaker_button(
         }
         close
     });
-    if close
-        .clone()
-        .is_some_and(|close| close.on_hover_text("Hide floating button").clicked())
-    {
+    if close.clone().is_some_and(|close| {
+        close
+            .on_hover_text("Hide floating button")
+            .is_pointer_button_down_on()
+    }) {
         hide_floating_button();
     }
     response.context_menu(|ui| {
