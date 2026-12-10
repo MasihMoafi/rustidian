@@ -1267,9 +1267,23 @@ fn render(
                 });
             crate::page_preview::reserve_link_controls(ui.ctx(), anchor_rect, popup.response.rect);
             if unlink_clicked {
+                let before = tab.document.clone();
                 if rustidian::editor::unlink_ordinal(&mut tab.document.text, ordinal).is_some() {
+                    if let Some(vault) = vault {
+                        crate::editor_ui::record_document_edit(
+                            ui.ctx(),
+                            &vault.root,
+                            &before,
+                            &tab.document,
+                        );
+                    }
                     tab.edited();
                 }
+                ui.memory_mut(|memory| {
+                    if let Some(focused) = memory.focused() {
+                        memory.surrender_focus(focused);
+                    }
+                });
                 ui.ctx().data_mut(|data| {
                     data.remove::<(String, egui::Rect, usize)>(strip_key);
                 });

@@ -4446,6 +4446,39 @@ impl NotesApp {
                 &mut state,
                 shortcuts,
             ) {}
+            if view == View::Read && shortcuts {
+                let request = ui.input_mut(|input| {
+                    if input.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::Z)
+                        || input.consume_key(egui::Modifiers::COMMAND, Key::Y)
+                    {
+                        Some(true)
+                    } else if input.consume_key(egui::Modifiers::COMMAND, Key::Z) {
+                        Some(false)
+                    } else {
+                        None
+                    }
+                });
+                if let Some(redo) = request {
+                    let mut history = state.undoer();
+                    let current = (
+                        state.cursor.char_range().unwrap_or_default(),
+                        tab.document.text.clone(),
+                    );
+                    let restored = if redo {
+                        history.redo(&current)
+                    } else {
+                        history.undo(&current)
+                    }
+                    .cloned();
+                    if let Some((cursor, text)) = restored {
+                        tab.document.text = text;
+                        state.cursor.set_char_range(Some(cursor));
+                        tab.edited();
+                        ui.ctx().request_repaint();
+                    }
+                    state.set_undoer(history);
+                }
+            }
             state.store(ui.ctx(), id);
         }
         crate::editor_ui::find_bar(ui, &mut self.find, tab, id);

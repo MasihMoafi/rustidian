@@ -1695,7 +1695,11 @@ int rename(const char *source, const char *destination) {
                 capture("native-reading-link-controls-with-preview.png")
                 click_control("reading-link-unlink");key("ctrl+s")
                 assert internal.read_text()==internal_source.replace("[Home](Home.md)","Home")
-                results.append("An internal note preview leaves its link controls visible and clickable; removing the link preserves its text")
+                key("ctrl+z");key("ctrl+s")
+                assert internal.read_text()==internal_source
+                key("ctrl+y");key("ctrl+s")
+                assert internal.read_text()==internal_source.replace("[Home](Home.md)","Home")
+                results.append("An internal note preview leaves link controls accessible; unlink, immediate Undo and Redo preserve exact Markdown in Reading view")
                 before_search = property_file.read_text()
                 key("ctrl+o")
                 type_text("Home")
