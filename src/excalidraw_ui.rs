@@ -4260,13 +4260,14 @@ pub fn show(
                                     ui.separator();
                                     ui.label(egui::RichText::new("Layers").strong());
                                     ui.horizontal_wrapped(|ui| {
-                                        for (label, action, description) in [
-                                            ("⇓", "back", "Send to back"),
-                                            ("↓", "backward", "Send backward"),
-                                            ("↑", "forward", "Bring forward"),
-                                            ("⇑", "front", "Bring to front"),
+                                        for (label, action, artwork, description) in [
+                                            ("⇓", "back", "send-to-back", "Send to back"),
+                                            ("↓", "backward", "send-backward", "Send backward"),
+                                            ("↑", "forward", "bring-forward", "Bring forward"),
+                                            ("⇑", "front", "bring-to-front", "Bring to front"),
                                         ] {
-                                            if ui.button(label).on_hover_text(description).clicked()
+                                            if icons::button(ui, artwork, label, description)
+                                                .clicked()
                                             {
                                                 let before = snapshot(&elements, &drawing);
                                                 if reorder_selected(
@@ -4284,15 +4285,23 @@ pub fn show(
                                 if selection_len > 1 {
                                     ui.label(egui::RichText::new("Align").strong());
                                     ui.horizontal_wrapped(|ui| {
-                                        for (label, align) in [
-                                            ("Left", xelements::Align::Left),
-                                            ("Center", xelements::Align::Center),
-                                            ("Right", xelements::Align::Right),
-                                            ("Top", xelements::Align::Top),
-                                            ("Middle", xelements::Align::Middle),
-                                            ("Bottom", xelements::Align::Bottom),
+                                        for (label, artwork, align) in [
+                                            ("Left", "align-left", xelements::Align::Left),
+                                            (
+                                                "Center",
+                                                "center-horizontally",
+                                                xelements::Align::Center,
+                                            ),
+                                            ("Right", "align-right", xelements::Align::Right),
+                                            ("Top", "align-top", xelements::Align::Top),
+                                            (
+                                                "Middle",
+                                                "center-vertically",
+                                                xelements::Align::Middle,
+                                            ),
+                                            ("Bottom", "align-bottom", xelements::Align::Bottom),
                                         ] {
-                                            if ui.button(label).clicked() {
+                                            if icons::button(ui, artwork, label, label).clicked() {
                                                 changed |= mutate_selection(
                                                     &mut elements,
                                                     &drawing,
@@ -4308,7 +4317,14 @@ pub fn show(
                                     });
                                     if selection_len > 2 {
                                         ui.horizontal(|ui| {
-                                            if ui.button("Distribute H").clicked() {
+                                            if icons::button(
+                                                ui,
+                                                "distribute-horizontally",
+                                                "H",
+                                                "Distribute horizontally",
+                                            )
+                                            .clicked()
+                                            {
                                                 changed |= mutate_selection(
                                                     &mut elements,
                                                     &drawing,
@@ -4322,7 +4338,14 @@ pub fn show(
                                                     },
                                                 );
                                             }
-                                            if ui.button("Distribute V").clicked() {
+                                            if icons::button(
+                                                ui,
+                                                "distribute-vertically",
+                                                "V",
+                                                "Distribute vertically",
+                                            )
+                                            .clicked()
+                                            {
                                                 changed |= mutate_selection(
                                                     &mut elements,
                                                     &drawing,

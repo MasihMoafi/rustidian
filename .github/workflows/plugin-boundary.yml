@@ -8,7 +8,7 @@ permissions:
 jobs:
   drawing:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 55
     env:
       RUSTUP_TOOLCHAIN: '1.95.0'
       LIBGL_ALWAYS_SOFTWARE: '1'
@@ -36,7 +36,10 @@ jobs:
           python3 scripts/package-plugin.py --binary target/release/rustidian-read-aloud-plugin --output target/release/plugins/read-aloud --id read-aloud --version "0.1.0-${GITHUB_SHA:0:12}"
       - name: Exercise actual package installation and failed updates
         if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
-        run: python3 tests/plugin_package_behavior.py target/release/rustidian target/release/plugins/drawing
+        run: |
+          for package in target/release/plugins/*; do
+            python3 tests/plugin_package_behavior.py target/release/rustidian "$package"
+          done
       - name: Exercise real canvas across the process boundary
         if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
         run: python3 tests/gui_smoke.py --binary target/release/rustidian --section drawing-gestures
@@ -49,9 +52,13 @@ jobs:
       - name: Exercise speech playback and cancellation
         if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
         run: python3 tests/gui_smoke.py --binary target/release/rustidian --section read-aloud
+      - name: Exercise full drawing behavior through the installed package
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        run: python3 tests/gui_smoke.py --binary target/release/rustidian --section drawing
       - name: Package host and independent plugins
         if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
         run: |
+          sha256sum target/release/rustidian target/release/plugins/*/rustidian-*-plugin > reports/plugin-binaries.sha256
           python3 scripts/package-linux.py --binary target/release/rustidian --output reports/rustidian-linux-x86_64.tar.gz
           for plugin in target/release/plugins/*; do
             tar -czf "reports/rustidian-$(basename "$plugin")-linux-x86_64.tar.gz" -C "$plugin" .

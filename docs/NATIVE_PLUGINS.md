@@ -1,0 +1,51 @@
+# Native feature packages
+
+Drawboard, Agent, Speech to Text and Read Aloud run in separate executables.
+The host owns vault files, saves, settings and the narrow UI adapters. Drawing
+and terminal surfaces cross the process boundary as native egui meshes and input;
+speech services exchange commands and playback/transcription status. These are
+native Rust packages, not Obsidian JavaScript extensions.
+
+## Install, update and roll back
+
+The Linux bundle contains optional packages in `plugins/`. Choose **Install**
+under **Settings → Plugins** to activate a bundled package. A host with no
+installed packages does not load their contributions.
+
+For an independently downloaded package, extract its archive and run:
+
+```sh
+rustidian --install-plugin /path/to/extracted/package
+```
+
+The folder contains `plugin.json` and its executable. Installation validates the
+platform and protocol and checks that the executable can start before selecting
+its version. Versions are immutable: different executable bytes require a new
+version. Installing an older package selects that version again without
+rebuilding the host. Existing processes pick up a changed package path on their
+next request.
+
+Installed packages live under `$XDG_DATA_HOME/rustidian/plugins/` (normally
+`~/.local/share/rustidian/plugins/`). Each package has a `versions/` directory
+and an atomic `active` version pointer. Failed activation leaves the previous
+version selected. Uninstall removes executable versions while retaining notes,
+configuration and local drawing artwork. Disable retains the installed package.
+
+The catalog currently recognizes these four feature IDs: `drawing`, `agent`,
+`dictation`, and `read-aloud`. Loading arbitrary third-party capabilities is not
+implemented. Executable packages run with the user's permissions, not in a
+security sandbox.
+
+## Build and verification
+
+`cargo build --locked --release --bins` builds the host and each service.
+`scripts/package-plugin.py` stages one versioned package; `package-linux.py`
+and `package-deb.py` include adjacent `plugins/` packages when present.
+The external-plugin workflow runs compilation remotely and exercises actual
+installation, rejected updates, rollback, native drawing, terminal interaction,
+online dictation and speech playback with disposable profiles and test services.
+Test speech providers do not download or run inference models.
+
+Drawing failure exposes a restart control and keeps the host-owned saved
+note unchanged. Service requests have bounded response deadlines. Normal
+unload closes the service and cancels its owned work.

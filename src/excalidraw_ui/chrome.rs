@@ -112,7 +112,15 @@ pub(super) fn action_button(
     icon: &str,
 ) -> egui::Response {
     let response = theme::toolbar_button(ui, tooltip, false, |ui, rect, color| {
-        paint_action(ui.painter(), rect, color, ui.visuals().window_fill, icon);
+        let artwork = match icon {
+            "duplicate" => Some("duplicate"),
+            "delete" => Some("delete"),
+            "link" => Some("link"),
+            _ => None,
+        };
+        if !artwork.is_some_and(|name| super::icons::paint(ui, name, rect, color)) {
+            paint_action(ui.painter(), rect, color, ui.visuals().window_fill, icon);
+        }
     });
     crate::ui_probe::record(ui.ctx(), probe, response.rect);
     response

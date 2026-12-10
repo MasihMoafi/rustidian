@@ -35,6 +35,22 @@ impl Icons {
             "lock",
             "undo",
             "redo",
+            "send-to-back",
+            "send-backward",
+            "bring-forward",
+            "bring-to-front",
+            "duplicate",
+            "delete",
+            "link",
+            "unlock",
+            "align-left",
+            "center-horizontally",
+            "align-right",
+            "align-top",
+            "center-vertically",
+            "align-bottom",
+            "distribute-horizontally",
+            "distribute-vertically",
         ] {
             let path = root.join(format!("{name}.svg"));
             if std::fs::metadata(&path).is_ok_and(|m| m.len() <= 128 * 1024)
@@ -62,4 +78,27 @@ pub(super) fn paint(ui: &egui::Ui, name: &'static str, rect: Rect, color: Color3
         .tint(color)
         .paint_at(ui, Rect::from_center_size(rect.center(), Vec2::splat(20.0)));
     true
+}
+
+/// Keep the existing fallback until locally approved artwork is installed.
+pub(super) fn button(
+    ui: &mut egui::Ui,
+    name: &'static str,
+    label: &str,
+    tooltip: &str,
+) -> egui::Response {
+    let available = ui.ctx().data_mut(|data| {
+        data.get_temp_mut_or_insert_with(egui::Id::unique("drawing-plugin-icons"), Icons::load)
+            .0
+            .contains_key(name)
+    });
+    let response = if available {
+        crate::theme::toolbar_button(ui, tooltip, false, |ui, rect, color| {
+            paint(ui, name, rect, color);
+        })
+    } else {
+        ui.button(label).on_hover_text(tooltip)
+    };
+    crate::ui_probe::record(ui.ctx(), format!("drawing-action:{name}"), response.rect);
+    response
 }
