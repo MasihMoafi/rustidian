@@ -569,6 +569,33 @@ fn handles(r: Rect) -> [Pos2; 8] {
     ]
 }
 
+/// Desktop Excalidraw hides side handles but retains an outside resize band.
+/// The element's painted edge itself remains available for moving the selection.
+fn selection_resize_handle(r: Rect, p: Pos2, zoom: f32) -> Option<usize> {
+    if let Some((index, _)) = handles(r)
+        .iter()
+        .enumerate()
+        .find(|(index, point)| index % 2 == 0 && point.distance(p) <= 7.0 / zoom)
+    {
+        return Some(index);
+    }
+    let spacing = 4.0 / zoom;
+    let border = r.expand(spacing);
+    [
+        (1, border.left_top(), border.right_top()),
+        (3, border.right_top(), border.right_bottom()),
+        (5, border.right_bottom(), border.left_bottom()),
+        (7, border.left_bottom(), border.left_top()),
+    ]
+    .into_iter()
+    .find(|(_, a, b)| {
+        let delta = *b - *a;
+        let fraction = ((p - *a).dot(delta) / delta.length_sq().max(0.001)).clamp(0.0, 1.0);
+        (*a + fraction * delta).distance(p) < spacing - 0.001
+    })
+    .map(|(index, _, _)| index)
+}
+
 fn resized_bounds(from: Rect, handle: usize, delta: Vec2, centered: bool, aspect: bool) -> Rect {
     let left = matches!(handle, 0 | 6 | 7);
     let right = matches!(handle, 2..=4);
@@ -5155,13 +5182,7 @@ pub fn show(
         let resize =
             if !pan && state.tool == Tool::Select && rotate.is_none() && state.point_edit.is_none()
             {
-                selection.and_then(|r| {
-                    handles(r)
-                        .iter()
-                        .enumerate()
-                        .find(|(index, h)| index % 2 == 0 && h.distance(start) <= 7.0 / state.zoom)
-                        .map(|(index, _)| index)
-                })
+                selection.and_then(|r| selection_resize_handle(r, start, state.zoom))
             } else {
                 None
             };
@@ -6112,13 +6133,8 @@ pub fn show(
                 .input(|i| i.pointer.hover_pos())
                 .map(|p| canvas_pos(p, rect, state));
             let handle = p.filter(|_| state.point_edit.is_none()).and_then(|p| {
-                selection_bounds(&elements, &state.selected).and_then(|r| {
-                    handles(r)
-                        .iter()
-                        .enumerate()
-                        .find(|(index, h)| index % 2 == 0 && h.distance(p) <= 7.0 / state.zoom)
-                        .map(|(index, _)| index)
-                })
+                selection_bounds(&elements, &state.selected)
+                    .and_then(|r| selection_resize_handle(r, p, state.zoom))
             });
             match handle {
                 Some(0 | 4) => egui::CursorIcon::ResizeNwSe,
