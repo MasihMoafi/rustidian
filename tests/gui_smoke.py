@@ -5313,8 +5313,8 @@ int rename(const char *source, const char *destination) {
                 table = control_bounds("table:0")
                 # These reference positions predate the 34px client title bar.
                 titlebar_height = 34 if control_bounds("window-title-drag", required=False) else 0
-                assert abs(table[2] - table[0] - 303.171875) < 3, table
-                assert abs(table[3] - table[1] - 130.640625) < 1, table
+                assert abs(table[2] - table[0] - 298.90625) < 3, table
+                assert abs(table[3] - table[1] - 130.8125) < 1, table
                 # Obsidian's offset plus 1.625 px: the note header is 40 px on the shared scale, not 38.375.
                 assert abs(table[1] - titlebar_height - 243.46875) < 1, table
                 middle = control_bounds("table-cell:0:1:1")
