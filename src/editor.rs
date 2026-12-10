@@ -911,6 +911,19 @@ pub fn unlink_at(text: &mut String, caret: usize) -> Option<Range<usize>> {
 /// or None when the lines already sit at the document boundary. Selections use
 /// Unicode scalar indices, as egui does.
 pub fn move_lines(text: &mut String, selection: Range<usize>, up: bool) -> Option<Range<usize>> {
+    // Split into lines without their endings; the trailing newline is a
+    // document property, so moving lines never gains or loses it.
+    let trailing = text.ends_with('\n');
+    let body_end = text.len() - usize::from(trailing);
+    let body = &text[..body_end];
+    let mut lines: Vec<&str> = body.split('\n').collect();
+    // Byte offset of every line start, for translating the selection.
+    let mut starts = Vec::with_capacity(lines.len());
+    let mut offset = 0;
+    for line in &lines {
+        starts.push(offset);
+        offset += line.len() + 1;
+    }
     let offsets: Vec<_> = text
         .char_indices()
         .map(|(i, _)| i)
@@ -919,64 +932,29 @@ pub fn move_lines(text: &mut String, selection: Range<usize>, up: bool) -> Optio
     let (&sel_start, &sel_end) = offsets
         .get(selection.start)
         .zip(offsets.get(selection.end))?;
-    let line_start = text[..sel_start].rfind('\n').map_or(0, |i| i + 1);
-    let line_end = text[sel_end..]
-        .find('\n')
-        .map_or(text.len(), |i| sel_end + i);
-    if up {
-        if line_start == 0 {
-            return None;
-        }
-        let prev_end = line_start - 1; // newline ending the previous line
-        let prev_start = text[..prev_end].rfind('\n').map_or(0, |i| i + 1);
-        let block = &text[line_start..line_end];
-        let prev = &text[prev_start..prev_end];
-        let newline_after = text[line_end..].starts_with('\n');
-        let mut rebuilt = String::with_capacity(text.len());
-        rebuilt.push_str(&text[..prev_start]);
-        rebuilt.push_str(block);
-        rebuilt.push('\n');
-        rebuilt.push_str(prev);
-        if newline_after || line_end < text.len() {
-            rebuilt.push('\n');
-            rebuilt.push_str(&text[line_end + 1..]);
-        }
-        // If the moved block was the last line without a trailing newline the
-        // previous line gains the block's newline-free ending.
-        *text = rebuilt;
-        let shift = sel_start - line_start;
-        let shift_end = sel_end - line_start;
-        let new_start = prev_start + shift;
-        let new_end = prev_start + shift_end;
-        Some(chars_in(text, new_start)..chars_in(text, new_end))
-    } else {
-        if line_end >= text.len() {
-            return None;
-        }
-        let next_start = line_end + 1;
-        let next_end = text[next_start..]
-            .find('\n')
-            .map_or(text.len(), |i| next_start + i);
-        let block = &text[line_start..line_end];
-        let next = &text[next_start..next_end];
-        let trailing = text[next_end..].starts_with('\n');
-        let mut rebuilt = String::with_capacity(text.len());
-        rebuilt.push_str(&text[..line_start]);
-        rebuilt.push_str(next);
-        rebuilt.push('\n');
-        rebuilt.push_str(block);
-        if trailing {
-            rebuilt.push('\n');
-        }
-        rebuilt.push_str(&text[next_end + usize::from(trailing)..]);
-        *text = rebuilt;
-        let shift = sel_start - line_start;
-        let shift_end = sel_end - line_start;
-        let new_line_start = line_start + (next_end - next_start) + 1;
-        let new_start = new_line_start + shift;
-        let new_end = new_line_start + shift_end;
-        Some(chars_in(text, new_start)..chars_in(text, new_end))
+    let first = starts.partition_point(|&start| start <= sel_start) - 1;
+    let last = starts.partition_point(|&start| start <= sel_end) - 1;
+    if up && first == 0 || !up && last + 1 >= lines.len() {
+        return None;
     }
+    let count = last + 1 - first;
+    let block: Vec<&str> = lines.drain(first..first + count).collect();
+    let insert = if up { first - 1 } else { first + 1 };
+    for (index, line) in block.into_iter().enumerate() {
+        lines.insert(insert + index, line);
+    }
+    let mut rebuilt = lines.join("\n");
+    if trailing {
+        rebuilt.push('\n');
+    }
+    // The selection keeps its offsets inside the moved block.
+    let sel_in_block = sel_start - starts[first];
+    let sel_end_in_block = sel_end - starts[first];
+    let new_line_start: usize = lines[..insert].iter().map(|line| line.len() + 1).sum();
+    let new_start = new_line_start + sel_in_block;
+    let new_end = new_line_start + sel_end_in_block;
+    *text = rebuilt;
+    Some(chars_in(text, new_start)..chars_in(text, new_end))
 }
 
 fn chars_in(text: &str, byte: usize) -> usize {
@@ -1442,6 +1420,18 @@ mod math_decoration_tests {
         let moved = move_lines(&mut text, 5..11, false).expect("room below");
         assert_eq!(text, "one\nfour\ntwo\nthree");
         assert!(text[moved.start..].starts_with("wo"));
+    }
+
+    #[test]
+    fn move_lines_preserves_the_trailing_newline() {
+        let mut text = "aaa\nbbb\n".to_string();
+        let moved = move_lines(&mut text, 5..5, true).expect("room above");
+        assert_eq!(text, "bbb\naaa\n");
+        assert_eq!(moved, 1..1);
+        // The last content line does not move into the phantom empty line.
+        let mut text = "aaa\nbbb\n".to_string();
+        assert_eq!(move_lines(&mut text, 5..5, false), None);
+        assert_eq!(text, "aaa\nbbb\n");
     }
 
     #[test]

@@ -340,7 +340,7 @@ fn cell_edit_galley(
     ui: &egui::Ui,
     text: &str,
     width: f32,
-    header: bool,
+    _header: bool,
 ) -> std::sync::Arc<egui::Galley> {
     let mut job = egui::text::LayoutJob::default();
     job.wrap.max_width = width.max(1.0);
