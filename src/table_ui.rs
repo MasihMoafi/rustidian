@@ -1216,9 +1216,30 @@ impl Tables {
                                     }
                                     let columns = view.model.alignments.len();
                                     let count = view.model.rows.len();
+                                    let response = ui.button("Select entire table");
+                                    crate::ui_probe::record(
+                                        ui.ctx(),
+                                        "table-action:Select entire table",
+                                        response.rect,
+                                    );
+                                    if response.clicked() {
+                                        self.selection = Some(Selection {
+                                            table,
+                                            anchor: (0, 0),
+                                            head: (count - 1, columns - 1),
+                                        });
+                                        ui.close();
+                                    }
+                                    ui.separator();
                                     if let Some(selection) = selected {
                                         let (rows, chosen) = selection.ranges(count, columns);
-                                        if ui.button("Copy selection").clicked() {
+                                        let copy = ui.button("Copy selection");
+                                        crate::ui_probe::record(
+                                            ui.ctx(),
+                                            "table-action:Copy selection",
+                                            copy.rect,
+                                        );
+                                        if copy.clicked() {
                                             ui.ctx().copy_text(view.model.copy(
                                                 &tab.document.text,
                                                 rows.clone(),
@@ -1226,7 +1247,13 @@ impl Tables {
                                             ));
                                             ui.close();
                                         }
-                                        if ui.button("Clear selection").clicked() {
+                                        let clear = ui.button("Clear selection");
+                                        crate::ui_probe::record(
+                                            ui.ctx(),
+                                            "table-action:Clear selection",
+                                            clear.rect,
+                                        );
+                                        if clear.clicked() {
                                             edit = Some((
                                                 table,
                                                 Action::Clear {

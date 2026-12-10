@@ -5027,6 +5027,27 @@ int rename(const char *source, const char *destination) {
                 key("ctrl+s")
                 assert note.read_text() == expected
                 results.append("Native column insertion/moves/deletion retained escaped pipes and alignment; alignment undo kept all note bytes")
+
+                click_control("edit-table-cell:0:1:0", button="3")
+                click_control("table-action:Select entire table")
+                selected = control_bounds("edit-table-selection:0")
+                table = control_bounds("edit-table:0")
+                assert abs(selected[0] - table[0]) <= 2 and abs(selected[1] - table[1]) <= 2 and abs(selected[2] - table[2]) <= 2 and abs(selected[3] - table[3]) <= 2, (selected, table)
+                capture("native-table-select-entire.png")
+                click_control("edit-table-cell:0:1:0", button="3")
+                click_control("table-action:Copy selection")
+                copied_table = "| Item | Value |\n| --- | --- |\n| Edited π \\| value | 5 |\n| Queued \\| cell | 7 |\n"
+                deadline = time.monotonic() + 3
+                copied = None
+                while time.monotonic() < deadline:
+                    result = subprocess.run(["xclip", "-selection", "clipboard", "-out", "-target", "UTF8_STRING"], env=environment, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=1)
+                    copied = result.stdout.decode() if result.returncode == 0 else None
+                    if copied == copied_table:
+                        break
+                    time.sleep(.05)
+                assert copied == copied_table, (copied_table, copied)
+                assert note.read_text() == expected
+                results.append("Select entire table highlighted the whole visual table and Copy selection copied it as a standalone Markdown table without editing the note")
                 command("Switch appearance")
                 capture("native-edit-table-light.png")
                 command("Switch appearance")
