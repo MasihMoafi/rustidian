@@ -10,6 +10,7 @@ struct State {
     rpc: crate::plugin_rpc::Rpc,
     reply: Reply,
     polled: Option<Instant>,
+    ctx: Option<egui::Context>,
 }
 impl State {
     fn request(&mut self, request: Request) -> Result<(), String> {
@@ -23,6 +24,11 @@ impl State {
         error.map_or(Ok(()), Err)
     }
     fn poll(&mut self) {
+        if self.reply.transcribing
+            && let Some(ctx) = &self.ctx
+        {
+            ctx.request_repaint_after(Duration::from_millis(80));
+        }
         if self
             .polled
             .is_none_or(|when| when.elapsed() >= Duration::from_millis(80))
@@ -69,6 +75,7 @@ impl Dictation for ExternalDictation {
         if !state.reply.recording {
             return false;
         }
+        state.ctx = Some(ctx.clone());
         let result = state.request(Request::Finish).is_ok();
         ctx.request_repaint_after(Duration::from_millis(80));
         result

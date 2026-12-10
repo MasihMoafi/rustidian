@@ -21,6 +21,7 @@ mod note_embed_ui;
 mod notices;
 mod page_pan;
 mod page_preview;
+#[allow(dead_code)] // Shared subprocess support; service binaries use Job.
 mod plugin_job;
 mod plugin_packages;
 mod plugin_protocol;
@@ -32,6 +33,7 @@ mod preview;
 mod properties_ui;
 mod read_aloud;
 mod read_aloud_service;
+mod read_aloud_wire;
 mod recovery_ui;
 mod session;
 mod svg_loader;
@@ -42,7 +44,6 @@ mod theme;
 mod title_ui;
 mod ui_probe;
 mod vault_manager;
-mod voice_worker;
 mod window;
 mod workspace_ui;
 
@@ -50,9 +51,6 @@ use rustidian::vaults::resolve_input;
 use std::{path::PathBuf, time::Instant};
 
 fn main() -> eframe::Result {
-    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(voice_worker::ARGUMENT)) {
-        std::process::exit(if voice_worker::serve().is_ok() { 0 } else { 1 });
-    }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--install-plugin")) {
         let result = std::env::args_os()
             .nth(2)
@@ -60,6 +58,12 @@ fn main() -> eframe::Result {
             .and_then(|path| plugin_packages::install(&PathBuf::from(path)));
         match result {
             Ok(id) => {
+                if let Err(error) = plugin_settings::set_removed(&id, false)
+                    .and_then(|()| plugin_settings::set_disabled(&id, false))
+                {
+                    eprintln!("Package installed, but its settings could not be updated: {error}");
+                    std::process::exit(1);
+                }
                 println!("Installed {id}");
                 return Ok(());
             }

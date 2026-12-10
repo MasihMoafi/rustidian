@@ -5,10 +5,12 @@ use std::time::{Duration, Instant};
 
 pub const PLAYER_STRIP: f32 = 52.0;
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Status {
     pub active: bool,
+    #[serde(skip)]
     pub(crate) paused_at: Option<Instant>,
+    #[serde(skip)]
     pub(crate) paused_for: Duration,
     pub index: usize,
     pub total: usize,
@@ -21,6 +23,7 @@ pub struct Status {
 }
 
 impl Status {
+    #[allow(dead_code)] // The external playback runtime uses this clock.
     pub(crate) fn playback_time(&self) -> Instant {
         self.paused_at.unwrap_or_else(Instant::now) - self.paused_for
     }

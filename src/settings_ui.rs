@@ -176,12 +176,20 @@ impl NotesApp {
     }
 
     pub(crate) fn set_plugin_installed(&mut self, id: &str, installed: bool) {
-        if matches!(id, "drawing" | "agent" | "dictation") {
+        if matches!(id, "drawing" | "agent" | "dictation" | "read-aloud") {
             let result = if installed {
                 crate::plugin_packages::install_available(id)
             } else {
-                self.unload_plugin(id);
-                crate::plugin_packages::uninstall(id)
+                // Persist the choice before touching a running service or its package.
+                if let Err(error) = crate::plugin_settings::set_removed(id, true) {
+                    self.error = Some(error);
+                    return;
+                }
+                let result = crate::plugin_packages::uninstall(id);
+                if result.is_err() {
+                    let _ = crate::plugin_settings::set_removed(id, false);
+                }
+                result
             };
             if let Err(error) = result {
                 self.error = Some(error);
@@ -664,8 +672,8 @@ impl NotesApp {
                                         .removed_plugins
                                         .iter()
                                         .any(|existing| existing == info.id)
-                                        || (matches!(info.id, "drawing" | "agent" | "dictation") && crate::plugin_packages::installed_version(info.id).is_none());
-                                    let version = if matches!(info.id, "drawing" | "agent" | "dictation") {
+                                        || (matches!(info.id, "drawing" | "agent" | "dictation" | "read-aloud") && crate::plugin_packages::installed_version(info.id).is_none());
+                                    let version = if matches!(info.id, "drawing" | "agent" | "dictation" | "read-aloud") {
                                         crate::plugin_packages::installed_version(info.id).unwrap_or_else(|| "Not installed".into())
                                     } else { info.version.to_owned() };
                                     let description = format!("{} Version {}.", info.description, version);
