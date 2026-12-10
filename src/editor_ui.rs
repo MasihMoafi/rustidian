@@ -3110,8 +3110,12 @@ impl Editor {
                 && !active_line
                     .as_ref()
                     .is_some_and(|line| line.contains(&byte));
-            let visible_hit = !rendered
+            let visible_hit = !link
+                || !rendered
                 || self.parsed.spans.get(index).is_some_and(|span| {
+                    if span.style.hidden {
+                        return false;
+                    }
                     let start =
                         character - tab.document.text[span.range.start..byte].chars().count();
                     let end = start + tab.document.text[span.range.clone()].chars().count();
