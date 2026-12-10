@@ -55,6 +55,12 @@ jobs:
       - name: Exercise full drawing behavior through the installed package
         if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
         run: python3 tests/gui_smoke.py --binary target/release/rustidian --section drawing
+      - name: Preserve the integrated editor and reading fixes
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        run: |
+          python3 tests/gui_smoke.py --binary target/release/rustidian --section properties
+          python3 tests/gui_smoke.py --binary target/release/rustidian --section reading-code
+          python3 tests/gui_smoke.py --binary target/release/rustidian --section tables
       - name: Package host and independent plugins
         if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
         run: |

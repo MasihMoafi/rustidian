@@ -4,12 +4,12 @@ Rustidian implements selected Obsidian-style workflows in native Rust. Full pari
 
 | Area | Current coverage |
 | --- | --- |
-| Editing | Markdown Source/Live/Reading, syntax-highlighted text, autosave, Undo/Redo, folding, find/replace |
+| Editing | Markdown Source/Live/Reading, syntax-highlighted text, autosave, Undo/Redo, folding, find/replace, VS Code-style Alt+Up/Down line moves, hover link strips with unlink, line numbers in reading-mode code blocks |
 | Notes | Vault folders, links/backlinks, tags, properties, bookmarks, a configurable home note, daily notes, templates, recovery |
 | Search | Quick search and `query` code blocks rendered as clickable matching-note lists in Reading view; embedded query rendering in Live Preview remains missing |
 | Tables | Cell editing, directional keyboard movement, row/column operations, edge append buttons, bounded resizing and layout Undo |
 | Graph | Global/local views, filters, groups/colors, node dragging, camera/preferences persistence |
-| Excalidraw drawings | Native viewing/editing for `.excalidraw` and `.excalidraw.md`: shapes, bound text, images, multipoint and bound arrows, rotation/resizing, grouping, Alt-drag or Ctrl+Alt-drag duplication, Shift axis-locked movement, curved lines/arrows, elbow arrow segment dragging, z-ordering, stroke/fill styles, opacity, Undo/Redo, basic SVG/PNG export and preservation of plugin data. Exact Excalidraw appearance and behavior, roughjs rendering, image cropping, libraries, collaboration and full plugin parity remain incomplete. |
+| Excalidraw drawings | Native viewing/editing for `.excalidraw` and `.excalidraw.md`: shapes, bound text, images, multipoint and bound arrows, rotation/resizing, grouping, Alt-drag or Ctrl+Alt-drag duplication, Shift axis-locked movement, curved lines/arrows, elbow arrow segment dragging, z-ordering, stroke/fill styles, opacity, Undo/Redo, basic SVG/PNG export and preservation of plugin data. Hand-drawn multi-pass rough rendering, a visual arrowhead picker and image cropping with lockstep resize are implemented and covered; exact Excalidraw appearance and behavior, libraries, collaboration and full plugin parity remain incomplete. |
 | Workspace | Tabs, tab dragging, focused-tab navigation, saved layouts, palettes and recent vaults |
 | Appearance | Signature, Elpis Gold, Love Space and Original teal, plus three additional palettes; light/dark appearance and shared native controls |
 | Feature plugins | Agent, Drawboard, Read aloud and Speech to text share Settings controls to enable, disable, uninstall and install them again. Their notes and saved configuration are preserved. These features ship with Rustidian; a third-party plugin runtime is not implemented. |

@@ -1614,6 +1614,68 @@ int rename(const char *source, const char *destination) {
                 time.sleep(.3)
                 assert property_file.read_text().endswith("```md\n- Code\nliteral"), property_file.read_text()
                 results.append("Native Enter continued a checked task as unchecked, exited an empty item, and left fenced code literal")
+                move_note = fixture / "Notes/Line moves.md"
+                move_source = "# Line moves\n\nalpha\nbravo\ncharlie\n"
+                move_note.write_text(move_source)
+                time.sleep(.6)
+                open_note("Line moves")
+                command("Live preview")
+                key("ctrl+End")
+                key("alt+Up")
+                key("ctrl+s")
+                time.sleep(.3)
+                assert move_note.read_text() == "# Line moves\n\nalpha\ncharlie\nbravo\n", move_note.read_text()
+                key("alt+Down")
+                key("ctrl+s")
+                time.sleep(.3)
+                assert move_note.read_text() == move_source, move_note.read_text()
+                key("ctrl+z")
+                key("ctrl+z")
+                key("ctrl+s")
+                time.sleep(.3)
+                assert move_note.read_text() == move_source, move_note.read_text()
+                results.append("Alt+Up/Down moved the caret line like VS Code, down restored it and undo rewound every step")
+                link_note = fixture / "Notes/Unlink GUI.md"
+                link_source = "# Unlink GUI\n\nA link to [[Home]] here.\n"
+                link_note.write_text(link_source)
+                time.sleep(.6)
+                open_note("Unlink GUI")
+                command("Live preview")
+                key("Escape")
+                left, top, right, bottom = control_bounds("editor-link:Home")
+                xdo("mousemove", str(round((left + right) / 2)), str(round((top + bottom) / 2)))
+                pause()
+                control_bounds("editor-link-popup")
+                capture("native-link-popup.png")
+                click_control("editor-link-unlink")
+                time.sleep(.2)
+                key("ctrl+s")
+                time.sleep(.3)
+                assert link_note.read_text() == "# Unlink GUI\n\nA link to Home here.\n", repr(link_note.read_text())
+                editor_end()
+                key("ctrl+z")
+                key("ctrl+s")
+                time.sleep(.3)
+                assert link_note.read_text() == link_source, repr(link_note.read_text())
+                results.append("Hovering a link opened the unlink strip; x stripped the markup, kept the text and undo restored the link")
+                read_link_note = fixture / "Notes/Reading unlink GUI.md"
+                read_link_source = "[[Home]] trailing text.\n"
+                read_link_note.write_text(read_link_source)
+                time.sleep(.6)
+                open_note("Reading unlink GUI")
+                command("Reading view")
+                key("Escape")
+                block = control_bounds("reading-block:0")
+                xdo("mousemove", str(round(block[0] + 14)), str(round((block[1] + block[3]) / 2)))
+                pause()
+                control_bounds("reading-link-popup")
+                capture("native-reading-link-popup.png")
+                click_control("reading-link-unlink")
+                time.sleep(.2)
+                key("ctrl+s")
+                time.sleep(.3)
+                assert read_link_note.read_text() == "Home trailing text.\n", repr(read_link_note.read_text())
+                results.append("Reading view offered the same unlink strip; x stripped the markup in the saved note and kept the text")
                 before_search = property_file.read_text()
                 key("ctrl+o")
                 type_text("Home")
@@ -5273,8 +5335,8 @@ int rename(const char *source, const char *destination) {
                 table = control_bounds("table:0")
                 # These reference positions predate the 34px client title bar.
                 titlebar_height = 34 if control_bounds("window-title-drag", required=False) else 0
-                assert abs(table[2] - table[0] - 303.171875) < 3, table
-                assert abs(table[3] - table[1] - 130.640625) < 1, table
+                assert abs(table[2] - table[0] - 298.90625) < 3, table
+                assert abs(table[3] - table[1] - 130.8125) < 1, table
                 # Obsidian's offset plus 1.625 px: the note header is 40 px on the shared scale, not 38.375.
                 assert abs(table[1] - titlebar_height - 243.46875) < 1, table
                 middle = control_bounds("table-cell:0:1:1")

@@ -340,7 +340,7 @@ fn cell_edit_galley(
     ui: &egui::Ui,
     text: &str,
     width: f32,
-    header: bool,
+    _header: bool,
 ) -> std::sync::Arc<egui::Galley> {
     let mut job = egui::text::LayoutJob::default();
     job.wrap.max_width = width.max(1.0);
@@ -352,7 +352,7 @@ fn cell_edit_galley(
         egui::TextFormat {
             font_id: egui::FontId::new(
                 crate::theme::document_size(ui, 18.0),
-                crate::theme::fonts::text(if header { "semibold" } else { "regular" }),
+                crate::theme::fonts::text("regular"),
             ),
             color: ui.visuals().text_color(),
             line_height: Some(line_height),
@@ -996,11 +996,7 @@ impl Tables {
                                         .auto_pair(true)
                                         .font(egui::FontId::new(
                                             crate::theme::document_size(ui, 18.0),
-                                            crate::theme::fonts::text(if row == 0 {
-                                                "semibold"
-                                            } else {
-                                                "regular"
-                                            }),
+                                            crate::theme::fonts::text("regular"),
                                         ))
                                         .frame(egui::Frame::NONE)
                                         .margin(0)
