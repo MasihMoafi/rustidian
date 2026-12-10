@@ -53,7 +53,19 @@ def main():
                 observations.append({"gesture":"double click group then drag member", "saved":page.evaluate("JSON.parse(localStorage.getItem('excalidraw') || '[]')")})
                 page.keyboard.press("Escape")
                 page.screenshot(path=str(reports / "group-escape.png"))
-                page.keyboard.press("Control+z")
+                # Start a new scene: Escape changes selection history, so Undo
+                # here is not a reliable way to restore the member's position.
+                page.evaluate("localStorage.clear()")
+                page.reload(wait_until="domcontentloaded")
+                page.get_by_role("button", name="Arrow", exact=True).wait_for()
+                for x in (420,700):
+                    page.keyboard.press("r")
+                    page.mouse.move(x,300)
+                    page.mouse.down()
+                    page.mouse.move(x+120,400,steps=8)
+                    page.mouse.up()
+                page.keyboard.press("Control+a")
+                page.keyboard.press("Control+g")
                 page.keyboard.press("r")
                 page.mouse.move(560,500)
                 page.mouse.down()

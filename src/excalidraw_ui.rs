@@ -5153,7 +5153,9 @@ pub fn show(
                 selection.and_then(|r| {
                     handles(r)
                         .iter()
-                        .position(|h| h.distance(start) <= 7.0 / state.zoom)
+                        .enumerate()
+                        .find(|(index, h)| index % 2 == 0 && h.distance(start) <= 7.0 / state.zoom)
+                        .map(|(index, _)| index)
                 })
             } else {
                 None
@@ -5987,7 +5989,7 @@ pub fn show(
         );
         painter.circle_filled(rotate_screen, 4.0, Color32::WHITE);
         painter.circle_stroke(rotate_screen, 4.0, Stroke::new(1.0, accent));
-        for hp in handles(r) {
+        for hp in handles(r).into_iter().step_by(2) {
             let p = screen_pos(hp, rect, state);
             painter.rect_filled(
                 Rect::from_center_size(p, egui::vec2(8.0, 8.0)),
@@ -6108,7 +6110,9 @@ pub fn show(
                 selection_bounds(&elements, &state.selected).and_then(|r| {
                     handles(r)
                         .iter()
-                        .position(|h| h.distance(p) <= 7.0 / state.zoom)
+                        .enumerate()
+                        .find(|(index, h)| index % 2 == 0 && h.distance(p) <= 7.0 / state.zoom)
+                        .map(|(index, _)| index)
                 })
             });
             match handle {
