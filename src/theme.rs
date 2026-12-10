@@ -663,30 +663,30 @@ pub fn ice_cracks(ui: &egui::Ui, rect: egui::Rect) {
     let dark = ui.visuals().dark_mode;
     let mut rng = IceRng(0x1ce_c0de_5eed_u64);
     let mut segments = Vec::new();
-    for _ in 0..5 {
+    for _ in 0..3 {
         let x = rect.left() + rect.width() * (0.08 + 0.84 * rng.next());
         let y = rect.top() + rect.height() * (0.08 + 0.84 * rng.next());
         let angle = rng.next() * std::f32::consts::TAU;
-        let length = rect.width().max(rect.height()) * (0.3 + 0.3 * rng.next());
+        let length = rect.width().max(rect.height()) * (0.22 + 0.24 * rng.next());
         ice_walk(
             &mut rng,
             egui::pos2(x, y),
             angle,
             length,
-            3,
+            2,
             rect,
             &mut segments,
         );
     }
     let core = if dark {
-        Color32::from_rgba_unmultiplied(150, 200, 240, 42)
+        Color32::from_rgba_unmultiplied(150, 200, 240, 24)
     } else {
-        Color32::from_rgba_unmultiplied(74, 124, 196, 30)
+        Color32::from_rgba_unmultiplied(74, 124, 196, 20)
     };
     let glow = if dark {
-        Color32::from_rgba_unmultiplied(140, 190, 236, 12)
+        Color32::from_rgba_unmultiplied(140, 190, 236, 8)
     } else {
-        Color32::from_rgba_unmultiplied(100, 150, 215, 9)
+        Color32::from_rgba_unmultiplied(100, 150, 215, 7)
     };
     let painter = ui.painter();
     for (a, b, trunk) in &segments {
