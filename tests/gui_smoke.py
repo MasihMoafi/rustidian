@@ -13164,6 +13164,35 @@ int rename(const char *source, const char *destination) {
                 modified_shortcut(xdo, "v")
                 data = wait_elements(path, 4)
                 assert sum(e.get("type") == "image" for e in data["elements"]) == 2, data["elements"]
+
+                crop_target = next(e for e in reversed(data["elements"]) if e.get("type") == "image")
+                crop_cx = crop_target["x"] + crop_target["width"] / 2
+                crop_cy = crop_target["y"] + crop_target["height"] / 2
+                double_click_point(*document_point(crop_cx, crop_cy))
+                pause()
+                capture("native-drawing-crop-editor.png")
+                crop_hx = crop_target["x"] + crop_target["width"]
+                crop_hy = crop_target["y"] + crop_target["height"]
+                drag(document_point(crop_hx - 1, crop_hy - 1), document_point(crop_hx - 13, crop_hy - 9))
+                data = wait_for(
+                    lambda: (lambda d: d if any(isinstance(e.get("crop"), dict) and e["crop"].get("width", 1e9) < e["crop"].get("naturalWidth", 0) for e in d["elements"] if e.get("type") == "image") else None)(payload(path)),
+                    "dragging the crop handle did not write Excalidraw crop metadata narrower than the natural image",
+                )
+                cropped = next(e for e in data["elements"] if e.get("type") == "image" and isinstance(e.get("crop"), dict))
+                assert cropped["width"] < crop_target["width"] - 4, (cropped, crop_target)
+                capture("native-drawing-cropped.png")
+                key("Escape")
+                click_control("drawing-undo")
+                data = wait_for(
+                    lambda: (lambda d: d if all(not isinstance(e.get("crop"), dict) for e in d["elements"]) else None)(payload(path)),
+                    "one drawing Undo did not remove the crop metadata",
+                )
+                click_control("drawing-redo")
+                wait_for(
+                    lambda: (lambda d: d if any(isinstance(e.get("crop"), dict) for e in d["elements"]) else None)(payload(path)),
+                    "drawing Redo did not restore the crop metadata",
+                )
+                results.append("Double-clicking an image opens the crop editor: dragging a crop handle writes Excalidraw crop metadata, shrinks the element in lockstep and Undo/Redo restore both states")
                 def drawing_chord(modifiers, key_name):
                     for modifier in modifiers:
                         xdo("keydown", modifier)
