@@ -1289,17 +1289,17 @@ impl NotesApp {
             self.focus_editor();
             return;
         }
+        if let Some(index) = self.tabs.iter().position(|t| t.document.path == path) {
+            self.active = index;
+            self.tabs[index].show_document();
+            self.focus_editor();
+            return;
+        }
         if !new_tab {
             let path = path.to_owned();
             if self.save_active_then(move |app| app.open_source_note_at(&path, false)) {
                 return;
             }
-        }
-        if new_tab && let Some(index) = self.tabs.iter().position(|t| t.document.path == path) {
-            self.active = index;
-            self.tabs[index].show_document();
-            self.focus_editor();
-            return;
         }
         let Some(vault) = &self.vault else {
             return;
