@@ -508,10 +508,11 @@ impl Tables {
                     // A caret entering the table edits its cell in place, as in Obsidian;
                     // only a selection that reaches into the table shows the Markdown source.
                     match caret.filter(|byte| view.model.range.contains(byte)) {
-                        Some(byte) => {
+                        Some(byte) if byte > view.model.range.start => {
                             let (row, column) = view.model.cell_at(byte);
                             self.focus.get_or_insert((ordinal, row, column));
                         }
+                        Some(_) => {}
                         None => return None,
                     }
                 }

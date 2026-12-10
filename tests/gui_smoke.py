@@ -4752,6 +4752,34 @@ int rename(const char *source, const char *destination) {
                 assert arrows.read_text() == expected_arrows, repr(arrows.read_text())
                 results.append("Up and Down moved vertically between table cells in Live preview without disturbing surrounding Markdown")
 
+                boundary = fixture / "Notes/Table boundary.md"
+                boundary_source = "| a | b | c |\n| --- | --- | --- |\n| 1 | 0 | 0 |\n| 0 | 1 | 0 |\n| 0 | 0 | 1 |\n\ntest\n"
+                boundary.write_text(boundary_source)
+                time.sleep(.6)
+                open_note("Table boundary")
+                command("Live preview")
+                click_control("editor")
+                key("ctrl+End")
+                key("ctrl+Home")
+                type_text("Before")
+                key("Return")
+                key("ctrl+s")
+                assert boundary.read_text() == "Before\n" + boundary_source, repr(boundary.read_text())
+                results.append("Ctrl+Home stopped before a leading table in Live preview, so typing inserted text before it rather than editing the first cell")
+
+                deletion = fixture / "Notes/Table boundary delete.md"
+                deletion_source = "\n| a | b | c |\n| --- | --- | --- |\n| 1 | 0 | 0 |\n| 0 | 1 | 0 |\n| 0 | 0 | 1 |\n"
+                deletion.write_text(deletion_source)
+                time.sleep(.6)
+                open_note("Table boundary delete")
+                command("Live preview")
+                click_control("editor")
+                key("ctrl+Home")
+                key("Delete")
+                key("ctrl+s")
+                assert deletion.read_text() == deletion_source[1:], repr(deletion.read_text())
+                results.append("Deleting the blank line before a Live table removed only that line and preserved the first cell")
+
             def table_link_checks():
                 source = "# Table links\n\n| Destination | Literal |\n| --- | --- |\n| [[Home]] | `[[Never open]]` |\n"
                 note = fixture / "Notes/Table links.md"
