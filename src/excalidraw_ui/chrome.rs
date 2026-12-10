@@ -357,3 +357,76 @@ pub(super) fn color_swatch(
     crate::ui_probe::record(ui.ctx(), probe, rect);
     response.on_hover_text(label).clicked()
 }
+
+/// A miniature line with the arrowhead drawn at one end, matching the canvas
+/// rendering so the picker icons show exactly what the drawing will use.
+pub(super) fn paint_arrowhead_icon(
+    painter: &egui::Painter,
+    rect: Rect,
+    color: Color32,
+    kind: &str,
+    start_side: bool,
+) {
+    let center_y = rect.center().y;
+    let left = rect.left() + 5.0;
+    let right = rect.right() - 5.0;
+    if kind == "none" || kind.is_empty() {
+        let dim = color.gamma_multiply(0.45);
+        let faint = Stroke::new(1.4, dim);
+        let (head, tail) = if start_side {
+            (left, right)
+        } else {
+            (right, left)
+        };
+        let shaft_end = head + (tail - head) * 0.55;
+        painter.line_segment(
+            [egui::pos2(tail, center_y), egui::pos2(shaft_end, center_y)],
+            faint,
+        );
+        let x = egui::pos2(head, center_y);
+        painter.line_segment(
+            [x + egui::vec2(-3.0, -3.0), x + egui::vec2(3.0, 3.0)],
+            faint,
+        );
+        painter.line_segment(
+            [x + egui::vec2(-3.0, 3.0), x + egui::vec2(3.0, -3.0)],
+            faint,
+        );
+        return;
+    }
+    let stroke = Stroke::new(1.4, color);
+    painter.line_segment(
+        [egui::pos2(left, center_y), egui::pos2(right, center_y)],
+        stroke,
+    );
+    let (tip, before) = if start_side {
+        (egui::pos2(left, center_y), egui::pos2(left + 6.0, center_y))
+    } else {
+        (
+            egui::pos2(right, center_y),
+            egui::pos2(right - 6.0, center_y),
+        )
+    };
+    super::paint_arrowhead(painter, tip, before, Some(kind), stroke);
+}
+
+pub(super) fn arrowhead_button(
+    ui: &mut egui::Ui,
+    tooltip: &str,
+    kind: &str,
+    start_side: bool,
+    selected: bool,
+    probe: &str,
+) -> egui::Response {
+    let response = theme::toolbar_button_with_selected_fill(
+        ui,
+        tooltip,
+        selected,
+        selected_fill(ui.visuals().dark_mode),
+        |ui, rect, color| {
+            paint_arrowhead_icon(ui.painter(), rect, color, kind, start_side);
+        },
+    );
+    crate::ui_probe::record(ui.ctx(), probe, response.rect);
+    response
+}

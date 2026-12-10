@@ -3852,47 +3852,116 @@ pub fn show(
                                 }
                                 if arrow_context {
                                     ui.label(egui::RichText::new("Arrowheads").strong());
-                                    for (start, label) in [(true, "Start"), (false, "End")] {
-                                        ui.horizontal(|ui| {
-                                            ui.label(label);
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = space::XXS;
+                                        for start in [true, false] {
+                                            let side = if start { "start" } else { "end" };
+                                            let tooltip = if start {
+                                                "Arrowhead start"
+                                            } else {
+                                                "Arrowhead end"
+                                            };
                                             let current = if start {
                                                 state.start_arrowhead.clone()
                                             } else {
                                                 state.end_arrowhead.clone()
                                             };
-                                            egui::ComboBox::from_id_salt((
-                                                "drawing-arrowhead",
-                                                start,
-                                            ))
-                                            .selected_text(current)
-                                            .show_ui(
+                                            let trigger = chrome::arrowhead_button(
                                                 ui,
-                                                |ui| {
-                                                    for kind in xelements::ARROWHEADS {
-                                                        let mut value = if start {
-                                                            state.start_arrowhead.clone()
-                                                        } else {
-                                                            state.end_arrowhead.clone()
-                                                        };
-                                                        if ui
-                                                            .selectable_value(
-                                                                &mut value,
-                                                                kind.to_owned(),
-                                                                kind,
-                                                            )
-                                                            .changed()
-                                                        {
-                                                            if start {
-                                                                state.start_arrowhead = value;
-                                                            } else {
-                                                                state.end_arrowhead = value;
-                                                            }
-                                                        }
-                                                    }
-                                                },
+                                                tooltip,
+                                                &current,
+                                                start,
+                                                false,
+                                                &format!("drawing-arrowhead:{side}"),
                                             );
-                                        });
-                                    }
+                                            let mut picked: Option<&'static str> = None;
+                                            egui::Popup::menu(&trigger).show(|ui| {
+                                                let primary = [
+                                                    "none",
+                                                    "arrow",
+                                                    "triangle",
+                                                    "triangle_outline",
+                                                ];
+                                                let extra: [&[&str]; 3] = [
+                                                    &[
+                                                        "circle",
+                                                        "circle_outline",
+                                                        "diamond",
+                                                        "diamond_outline",
+                                                    ],
+                                                    &[
+                                                        "bar",
+                                                        "dot",
+                                                        "crowfoot_one",
+                                                        "crowfoot_many",
+                                                    ],
+                                                    &["crowfoot_one_or_many"],
+                                                ];
+                                                let mut option =
+                                                    |ui: &mut egui::Ui, kind: &'static str| {
+                                                        let selected = current == kind
+                                                            || (current.is_empty()
+                                                                && kind == "none");
+                                                        if chrome::arrowhead_button(
+                                                        ui,
+                                                        &format!("{tooltip}: {kind}"),
+                                                        kind,
+                                                        start,
+                                                        selected,
+                                                        &format!(
+                                                            "drawing-arrowhead-option:{side}:{kind}"
+                                                        ),
+                                                    )
+                                                    .clicked()
+                                                    {
+                                                        picked = Some(kind);
+                                                    }
+                                                    };
+                                                ui.horizontal(|ui| {
+                                                    ui.spacing_mut().item_spacing.x = space::XXS;
+                                                    for kind in primary {
+                                                        option(ui, kind);
+                                                    }
+                                                });
+                                                let more_id = egui::Id::new((
+                                                    "drawing-arrowhead-more",
+                                                    start,
+                                                ));
+                                                let more = ui
+                                                    .ctx()
+                                                    .data_mut(|d| d.get_temp::<bool>(more_id))
+                                                    .unwrap_or(false);
+                                                let disclosure = if more {
+                                                    "Fewer options"
+                                                } else {
+                                                    "More options"
+                                                };
+                                                if ui.small_button(disclosure).clicked() {
+                                                    ui.ctx().data_mut(|d| {
+                                                        d.insert_temp(more_id, !more)
+                                                    });
+                                                }
+                                                if more {
+                                                    for row in extra {
+                                                        ui.horizontal(|ui| {
+                                                            ui.spacing_mut().item_spacing.x =
+                                                                space::XXS;
+                                                            for &kind in row {
+                                                                option(ui, kind);
+                                                            }
+                                                        });
+                                                    }
+                                                }
+                                            });
+                                            if let Some(kind) = picked {
+                                                if start {
+                                                    state.start_arrowhead = kind.to_owned();
+                                                } else {
+                                                    state.end_arrowhead = kind.to_owned();
+                                                }
+                                            }
+                                        }
+                                    });
                                 }
                                 if text_context {
                                     ui.label(egui::RichText::new("Text").strong());

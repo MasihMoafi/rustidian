@@ -13293,6 +13293,27 @@ int rename(const char *source, const char *destination) {
                 capture("native-drawing-curved-arrow.png")
                 results.append("Container-bound text, shape-bound arrows and the curved-arrow option use Excalidraw metadata")
 
+                start_trigger = control_bounds("drawing-arrowhead:start")
+                end_trigger = control_bounds("drawing-arrowhead:end")
+                assert abs(start_trigger[1] - end_trigger[1]) < 3 and end_trigger[0] > start_trigger[2] - 2, (start_trigger, end_trigger)
+                assert control_bounds("drawing-arrowhead-option:end:triangle", required=False) is None
+                click_control("drawing-arrowhead:end")
+                control_bounds("drawing-arrowhead-option:end:triangle")
+                capture("native-drawing-arrowhead-picker.png")
+                click_control("drawing-arrowhead-option:end:triangle")
+                data = wait_for(
+                    lambda: (lambda d: d if d["elements"][-1].get("endArrowhead") == "triangle" else None)(payload(path)),
+                    "the visual arrowhead picker did not set the selected arrow's end arrowhead to a triangle",
+                )
+                click_control("drawing-arrowhead:end")
+                click_control("drawing-undo")
+                wait_for(
+                    lambda: (lambda d: d if d["elements"][-1].get("endArrowhead") in (None, "arrow") else None)(payload(path)),
+                    "one drawing Undo did not restore the arrow's original end arrowhead after the picker change",
+                )
+                capture("native-drawing-arrowhead-end.png")
+                results.append("Arrowheads use compact visual pickers on one row: opening the end picker shows glyph options, choosing the triangle writes Excalidraw metadata and Undo restores the original")
+
                 click_control("drawing-tool:arrow")
                 drag(canvas_point(850, 500), canvas_point(1030, 620))
                 data = wait_elements(path, 7)
