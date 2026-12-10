@@ -1,0 +1,53 @@
+//! Optional drawing-plugin artwork stays outside the executable, so a local
+//! icon collection can be installed without rebuilding or publishing it.
+use eframe::egui::{self, Color32, Rect, Vec2};
+use std::{collections::HashMap, sync::Arc};
+
+#[derive(Clone, Default)]
+struct Icons(HashMap<&'static str, Arc<[u8]>>);
+
+impl Icons {
+    fn load() -> Self {
+        let Some(catalog) = rustidian::vaults::location() else {
+            return Self::default();
+        };
+        let Some(root) = catalog.parent() else {
+            return Self::default();
+        };
+        let root = root.join("plugins/drawing/icons");
+        let mut icons = HashMap::new();
+        for name in [
+            "select",
+            "freedraw",
+            "eraser",
+            "arrow-straight",
+            "arrow-curved",
+            "arrow-elbow",
+        ] {
+            let path = root.join(format!("{name}.svg"));
+            if std::fs::metadata(&path).is_ok_and(|m| m.len() <= 128 * 1024)
+                && let Ok(bytes) = std::fs::read(path)
+                && resvg::usvg::Tree::from_data(&bytes, &Default::default()).is_ok()
+            {
+                icons.insert(name, Arc::from(bytes));
+            }
+        }
+        Self(icons)
+    }
+}
+
+/// White path artwork is tinted by the control's actual interaction state.
+/// Missing or invalid local assets retain the host's existing drawing glyph.
+pub(super) fn paint(ui: &egui::Ui, name: &'static str, rect: Rect, color: Color32) -> bool {
+    let key = egui::Id::new("drawing-plugin-icons");
+    let icons = ui
+        .ctx()
+        .data_mut(|data| data.get_temp_mut_or_insert_with(key, Icons::load).clone());
+    let Some(bytes) = icons.0.get(name) else {
+        return false;
+    };
+    egui::Image::from_bytes(format!("bytes://drawing-plugin/{name}.svg"), bytes.clone())
+        .tint(color)
+        .paint_at(ui, Rect::from_center_size(rect.center(), Vec2::splat(20.0)));
+    true
+}

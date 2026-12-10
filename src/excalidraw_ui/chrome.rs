@@ -90,7 +90,15 @@ pub(super) fn choice_button(ui: &mut egui::Ui, label: &str, selected: bool, prob
         selected,
         selected_fill(ui.visuals().dark_mode),
         |ui, rect, color| {
-            paint_choice(ui.painter(), rect, color, label, probe);
+            let artwork = match probe {
+                "drawing-line-shape:sharp" => Some("arrow-straight"),
+                "drawing-line-shape:curve" => Some("arrow-curved"),
+                "drawing-line-shape:elbow" => Some("arrow-elbow"),
+                _ => None,
+            };
+            if !artwork.is_some_and(|name| super::icons::paint(ui, name, rect, color)) {
+                paint_choice(ui.painter(), rect, color, label, probe);
+            }
         },
     );
     crate::ui_probe::record(ui.ctx(), probe, response.rect);

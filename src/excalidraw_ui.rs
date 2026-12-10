@@ -1,5 +1,6 @@
 //! An editable vector canvas for Excalidraw documents.
 mod chrome;
+mod icons;
 
 use crate::theme::{self, space};
 use chrome::{action_button, choice_button, color_swatch};
@@ -2820,124 +2821,133 @@ fn tool_button(ui: &mut egui::Ui, tool: Tool, active: bool, hint: &str, tip: &st
     let color = ui.visuals().text_color();
     let stroke = Stroke::new(1.5, color);
     let p = |x: f32, y: f32| rect.center() + egui::vec2(x - 15.0, y - 15.0) * (space::ICON / 20.0);
-    match tool {
-        Tool::Select => {
-            painter.add(egui::Shape::closed_line(
-                vec![
-                    p(8., 5.),
-                    p(8., 22.),
-                    p(12., 18.),
-                    p(15., 24.),
-                    p(18., 22.),
-                    p(15., 16.),
-                    p(21., 16.),
-                ],
-                stroke,
-            ));
-        }
-        Tool::Hand => {
-            painter.add(egui::Shape::line(
-                vec![
-                    p(8., 17.),
-                    p(7., 13.),
-                    p(9., 12.),
-                    p(11., 16.),
-                    p(11., 7.),
-                    p(13., 6.),
-                    p(14., 13.),
-                    p(14., 5.),
-                    p(16., 5.),
-                    p(17., 13.),
-                    p(17., 7.),
-                    p(19., 7.),
-                    p(20., 14.),
-                    p(20., 10.),
-                    p(22., 10.),
-                    p(22., 18.),
-                    p(20., 23.),
-                    p(12., 23.),
-                    p(8., 17.),
-                ],
-                stroke,
-            ));
-        }
-        Tool::Rect => {
-            painter.rect_stroke(
-                Rect::from_min_max(p(6., 7.), p(23., 22.)),
-                2,
-                stroke,
-                egui::StrokeKind::Middle,
-            );
-        }
-        Tool::Diamond => {
-            painter.add(egui::Shape::closed_line(
-                vec![p(15., 5.), p(24., 15.), p(15., 24.), p(6., 15.)],
-                stroke,
-            ));
-        }
-        Tool::Ellipse => {
-            painter.circle_stroke(p(15., 15.), 8.5 * space::ICON / 20.0, stroke);
-        }
-        Tool::Arrow => {
-            painter.line_segment([p(7., 22.), p(22., 7.)], stroke);
-            painter.line_segment([p(15., 7.), p(22., 7.)], stroke);
-            painter.line_segment([p(22., 7.), p(22., 14.)], stroke);
-        }
-        Tool::Line => {
-            painter.line_segment([p(7., 22.), p(22., 7.)], stroke);
-        }
-        Tool::Freedraw => {
-            painter.add(egui::Shape::closed_line(
-                vec![p(7., 22.), p(9., 17.), p(20., 6.), p(23., 9.), p(12., 20.)],
-                stroke,
-            ));
-            painter.line_segment([p(9., 17.), p(12., 20.)], stroke);
-        }
-        Tool::Text => {
-            painter.line_segment([p(7., 23.), p(14., 6.)], stroke);
-            painter.line_segment([p(14., 6.), p(21., 23.)], stroke);
-            painter.line_segment([p(10., 17.), p(18., 17.)], stroke);
-        }
-        Tool::Image => {
-            painter.rect_stroke(
-                Rect::from_min_max(p(6., 7.), p(24., 22.)),
-                2,
-                stroke,
-                egui::StrokeKind::Middle,
-            );
-            painter.circle_stroke(p(11., 12.), 1.8 * space::ICON / 20.0, stroke);
-            painter.line_segment([p(7., 21.), p(13., 15.)], stroke);
-            painter.line_segment([p(13., 15.), p(17., 19.)], stroke);
-            painter.line_segment([p(17., 19.), p(23., 12.)], stroke);
-        }
-        Tool::Frame => {
-            painter.rect_stroke(
-                Rect::from_min_max(p(6., 9.), p(24., 23.)),
-                1,
-                stroke,
-                egui::StrokeKind::Middle,
-            );
-            painter.line_segment([p(6., 9.), p(6., 5.)], stroke);
-            painter.line_segment([p(6., 5.), p(20., 5.)], stroke);
-        }
-        Tool::Laser => {
-            painter.circle_filled(p(8., 22.), 2.0 * space::ICON / 20.0, color);
-            painter.line_segment([p(10., 20.), p(23., 7.)], stroke);
-            painter.circle_stroke(p(23., 7.), 2.2 * space::ICON / 20.0, stroke);
-        }
-        Tool::Eraser => {
-            painter.add(egui::Shape::closed_line(
-                vec![
-                    p(6., 17.),
-                    p(16., 6.),
-                    p(23., 12.),
-                    p(13., 23.),
-                    p(10., 23.),
-                ],
-                stroke,
-            ));
-            painter.line_segment([p(10., 13.), p(17., 19.)], stroke);
-            painter.line_segment([p(13., 23.), p(23., 23.)], stroke);
+    let artwork = match tool {
+        Tool::Select => Some("select"),
+        Tool::Freedraw => Some("freedraw"),
+        Tool::Eraser => Some("eraser"),
+        Tool::Arrow => Some("arrow-straight"),
+        _ => None,
+    };
+    if !artwork.is_some_and(|name| icons::paint(ui, name, rect, color)) {
+        match tool {
+            Tool::Select => {
+                painter.add(egui::Shape::closed_line(
+                    vec![
+                        p(8., 5.),
+                        p(8., 22.),
+                        p(12., 18.),
+                        p(15., 24.),
+                        p(18., 22.),
+                        p(15., 16.),
+                        p(21., 16.),
+                    ],
+                    stroke,
+                ));
+            }
+            Tool::Hand => {
+                painter.add(egui::Shape::line(
+                    vec![
+                        p(8., 17.),
+                        p(7., 13.),
+                        p(9., 12.),
+                        p(11., 16.),
+                        p(11., 7.),
+                        p(13., 6.),
+                        p(14., 13.),
+                        p(14., 5.),
+                        p(16., 5.),
+                        p(17., 13.),
+                        p(17., 7.),
+                        p(19., 7.),
+                        p(20., 14.),
+                        p(20., 10.),
+                        p(22., 10.),
+                        p(22., 18.),
+                        p(20., 23.),
+                        p(12., 23.),
+                        p(8., 17.),
+                    ],
+                    stroke,
+                ));
+            }
+            Tool::Rect => {
+                painter.rect_stroke(
+                    Rect::from_min_max(p(6., 7.), p(23., 22.)),
+                    2,
+                    stroke,
+                    egui::StrokeKind::Middle,
+                );
+            }
+            Tool::Diamond => {
+                painter.add(egui::Shape::closed_line(
+                    vec![p(15., 5.), p(24., 15.), p(15., 24.), p(6., 15.)],
+                    stroke,
+                ));
+            }
+            Tool::Ellipse => {
+                painter.circle_stroke(p(15., 15.), 8.5 * space::ICON / 20.0, stroke);
+            }
+            Tool::Arrow => {
+                painter.line_segment([p(7., 22.), p(22., 7.)], stroke);
+                painter.line_segment([p(15., 7.), p(22., 7.)], stroke);
+                painter.line_segment([p(22., 7.), p(22., 14.)], stroke);
+            }
+            Tool::Line => {
+                painter.line_segment([p(7., 22.), p(22., 7.)], stroke);
+            }
+            Tool::Freedraw => {
+                painter.add(egui::Shape::closed_line(
+                    vec![p(7., 22.), p(9., 17.), p(20., 6.), p(23., 9.), p(12., 20.)],
+                    stroke,
+                ));
+                painter.line_segment([p(9., 17.), p(12., 20.)], stroke);
+            }
+            Tool::Text => {
+                painter.line_segment([p(7., 23.), p(14., 6.)], stroke);
+                painter.line_segment([p(14., 6.), p(21., 23.)], stroke);
+                painter.line_segment([p(10., 17.), p(18., 17.)], stroke);
+            }
+            Tool::Image => {
+                painter.rect_stroke(
+                    Rect::from_min_max(p(6., 7.), p(24., 22.)),
+                    2,
+                    stroke,
+                    egui::StrokeKind::Middle,
+                );
+                painter.circle_stroke(p(11., 12.), 1.8 * space::ICON / 20.0, stroke);
+                painter.line_segment([p(7., 21.), p(13., 15.)], stroke);
+                painter.line_segment([p(13., 15.), p(17., 19.)], stroke);
+                painter.line_segment([p(17., 19.), p(23., 12.)], stroke);
+            }
+            Tool::Frame => {
+                painter.rect_stroke(
+                    Rect::from_min_max(p(6., 9.), p(24., 23.)),
+                    1,
+                    stroke,
+                    egui::StrokeKind::Middle,
+                );
+                painter.line_segment([p(6., 9.), p(6., 5.)], stroke);
+                painter.line_segment([p(6., 5.), p(20., 5.)], stroke);
+            }
+            Tool::Laser => {
+                painter.circle_filled(p(8., 22.), 2.0 * space::ICON / 20.0, color);
+                painter.line_segment([p(10., 20.), p(23., 7.)], stroke);
+                painter.circle_stroke(p(23., 7.), 2.2 * space::ICON / 20.0, stroke);
+            }
+            Tool::Eraser => {
+                painter.add(egui::Shape::closed_line(
+                    vec![
+                        p(6., 17.),
+                        p(16., 6.),
+                        p(23., 12.),
+                        p(13., 23.),
+                        p(10., 23.),
+                    ],
+                    stroke,
+                ));
+                painter.line_segment([p(10., 13.), p(17., 19.)], stroke);
+                painter.line_segment([p(13., 23.), p(23., 23.)], stroke);
+            }
         }
     }
     if !hint.is_empty() {
