@@ -5496,11 +5496,17 @@ pub fn show(
         if let Some((crop_id, _, _)) = state.crop_edit.clone()
             && !response.double_clicked()
         {
+            // The containment test shares the drag's inverse-rotated frame, so
+            // clicking inside a rotated crop stays in the editor.
             let inside = elements
                 .iter()
                 .find(|element| element["id"].as_str() == Some(crop_id.as_str()))
-                .map(unrotated_bounds)
-                .is_some_and(|bounds| bounds.contains(p));
+                .map(|element| {
+                    let bounds = unrotated_bounds(element);
+                    let local = rotate_point(p, bounds.center(), -element_angle(element));
+                    bounds.contains(local)
+                })
+                .unwrap_or(false);
             if !inside {
                 state.crop_edit = None;
             }
