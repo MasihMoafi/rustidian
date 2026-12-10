@@ -54,6 +54,7 @@ struct Drag {
     selection_bounds: Option<Rect>,
     linear_point: Option<(String, usize)>,
     linear_segment: Option<(String, usize)>,
+    crop_handle: Option<u8>,
     eraser_ids: Vec<String>,
 }
 
@@ -135,6 +136,7 @@ pub struct ExcalidrawViewState {
     style_selection: Vec<String>,
     point_edit: Option<String>,
     selected_point: Option<usize>,
+    crop_edit: Option<(String, f32, f32)>,
     copied_style: Option<Value>,
     grid: bool,
     snap_objects: bool,
@@ -194,6 +196,7 @@ impl Default for ExcalidrawViewState {
             style_selection: Vec::new(),
             point_edit: None,
             selected_point: None,
+            crop_edit: None,
             copied_style: None,
             grid: false,
             snap_objects: false,
@@ -3447,6 +3450,13 @@ pub fn show(
         }
         return false;
     };
+    if let Some((crop_id, _, _)) = &state.crop_edit
+        && !elements
+            .iter()
+            .any(|element| element["id"].as_str() == Some(crop_id.as_str()))
+    {
+        state.crop_edit = None;
+    }
     let scene_before = elements.clone();
     let colors = [
         Color32::from_rgb(30, 30, 30),
@@ -4593,11 +4603,15 @@ pub fn show(
                 changed = true;
             }
             if ui.input(|i| i.key_pressed(Key::Escape)) {
-                if state.point_edit.take().is_some() {
+                if state.crop_edit.take().is_some() {
+                } else if state.point_edit.take().is_some() {
                     state.selected_point = None;
                 } else {
                     state.selected.clear();
                 }
+            }
+            if ui.input(|i| i.key_pressed(Key::Enter)) && state.crop_edit.is_some() {
+                state.crop_edit = None;
             }
             if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::A)) {
                 state.selected = elements
@@ -4796,7 +4810,54 @@ pub fn show(
     let pointer = response.interact_pointer_pos();
     let copy_drag_modifiers = ui.input(|i| i.modifiers.alt);
     let shift_locked = ui.input(|i| i.modifiers.shift);
+    // While the crop editor owns an image its pointer gestures adjust the
+    // crop window itself; clicking outside the image confirms and leaves.
+    let mut crop_intercepted = false;
     if response.drag_started()
+        && let Some(p) = pointer
+        && let Some((crop_id, _, _)) = state.crop_edit.clone()
+    {
+        let start = canvas_pos(
+            ui.input(|i| i.pointer.press_origin()).unwrap_or(p),
+            rect,
+            state,
+        );
+        let crop_bounds = elements
+            .iter()
+            .find(|element| element["id"].as_str() == Some(crop_id.as_str()))
+            .map(unrotated_bounds);
+        if let Some(bounds) = crop_bounds {
+            let handle = handles(bounds)
+                .iter()
+                .position(|h| h.distance(start) <= 7.0 / state.zoom);
+            if let Some(handle) = handle.or(bounds.contains(start).then_some(8)) {
+                state.drag = Some(Drag {
+                    start,
+                    move_origin: start,
+                    baseline: elements.clone(),
+                    original: elements.clone(),
+                    copied: false,
+                    index: None,
+                    points: vec![start],
+                    pan: false,
+                    resize: None,
+                    rotate: None,
+                    selection_bounds: None,
+                    linear_point: None,
+                    linear_segment: None,
+                    crop_handle: Some(handle as u8),
+                    eraser_ids: Vec::new(),
+                });
+                crop_intercepted = true;
+            } else {
+                state.crop_edit = None;
+            }
+        } else {
+            state.crop_edit = None;
+        }
+    }
+    if response.drag_started()
+        && !crop_intercepted
         && let Some(p) = pointer
     {
         state.extras_open = false;
@@ -4926,6 +4987,7 @@ pub fn show(
             selection_bounds: selection,
             linear_point,
             linear_segment,
+            crop_handle: None,
             eraser_ids: Vec::new(),
         });
     }
@@ -4951,7 +5013,73 @@ pub fn show(
                 if moving_selection && copy_drag_modifiers && !drag.copied {
                     duplicate_dragged_selection(&mut elements, drag, &state.selected);
                 }
-                if state.tool == Tool::Laser {
+                if let Some(handle) = drag.crop_handle.map(usize::from) {
+                    elements = drag.baseline.clone();
+                    if let Some((crop_id, natural_w, natural_h)) = state.crop_edit.clone()
+                        && let Some(element) = elements
+                            .iter_mut()
+                            .find(|element| element["id"].as_str() == Some(crop_id.as_str()))
+                    {
+                        let crop = element["crop"].clone();
+                        let object = crop.as_object();
+                        let cx = object.and_then(|crop| crop["x"].as_f64()).unwrap_or(0.0) as f32;
+                        let cy = object.and_then(|crop| crop["y"].as_f64()).unwrap_or(0.0) as f32;
+                        let cw = object
+                            .and_then(|crop| crop["width"].as_f64())
+                            .unwrap_or(natural_w as f64) as f32;
+                        let ch = object
+                            .and_then(|crop| crop["height"].as_f64())
+                            .unwrap_or(natural_h as f64) as f32;
+                        let element_x = number(element, "x");
+                        let element_y = number(element, "y");
+                        let element_w = number(element, "width").max(1.0);
+                        let scale = (element_w / cw.max(1.0)).max(0.001);
+                        let minimum = 8.0;
+                        let delta = current - start;
+                        let (mut x, mut y, mut w, mut h) = (cx, cy, cw, ch);
+                        if handle == 8 {
+                            // Dragging inside the crop slides the window over the
+                            // image; the element itself stays where it is.
+                            x = (cx + delta.x / scale).clamp(0.0, (natural_w - cw).max(0.0));
+                            y = (cy + delta.y / scale).clamp(0.0, (natural_h - ch).max(0.0));
+                        } else {
+                            let left = matches!(handle, 0 | 6 | 7);
+                            let right = matches!(handle, 2..=4);
+                            let top = matches!(handle, 0..=2);
+                            let bottom = matches!(handle, 4..=6);
+                            if right {
+                                w = (cw + delta.x / scale).clamp(minimum, natural_w - cx);
+                            }
+                            if left {
+                                let shift = (delta.x / scale).clamp(-cx, cw - minimum);
+                                x = cx + shift;
+                                w = cw - shift;
+                            }
+                            if bottom {
+                                h = (ch + delta.y / scale).clamp(minimum, natural_h - cy);
+                            }
+                            if top {
+                                let shift = (delta.y / scale).clamp(-cy, ch - minimum);
+                                y = cy + shift;
+                                h = ch - shift;
+                            }
+                            // The crop always fills the element: resize the element
+                            // in lockstep so the crop scale never changes.
+                            element["x"] = json!(element_x + (x - cx) * scale);
+                            element["y"] = json!(element_y + (y - cy) * scale);
+                            element["width"] = json!(w * scale);
+                            element["height"] = json!(h * scale);
+                        }
+                        element["crop"] = json!({
+                            "x": x,
+                            "y": y,
+                            "width": w,
+                            "height": h,
+                            "naturalWidth": natural_w,
+                            "naturalHeight": natural_h,
+                        });
+                    }
+                } else if state.tool == Tool::Laser {
                     drag.points.push(current);
                     state.laser_trail.push((current, Instant::now()));
                     ui.ctx().request_repaint();
@@ -5304,6 +5432,21 @@ pub fn show(
                                     state.text_id = None;
                                     state.text_container = Some(id.to_owned());
                                 }
+                            } else if element_type == "image" && state.crop_edit.is_none() {
+                                let natural = elements[index]["fileId"]
+                                    .as_str()
+                                    .and_then(|file_id| drawing.data["files"].get(file_id))
+                                    .and_then(|file| file["dataURL"].as_str())
+                                    .and_then(rustidian::assets::data_image)
+                                    .and_then(|(bytes, _)| image::load_from_memory(&bytes).ok())
+                                    .map(|decoded| {
+                                        (decoded.width() as f32, decoded.height() as f32)
+                                    });
+                                if let Some((natural_width, natural_height)) = natural {
+                                    state.crop_edit =
+                                        Some((id.to_owned(), natural_width, natural_height));
+                                    state.selected = vec![id.to_owned()];
+                                }
                             }
                         }
                     } else {
@@ -5474,7 +5617,9 @@ pub fn show(
             }
         }
     }
-    if let Some(r) = selection_bounds(&elements, &state.selected) {
+    if state.crop_edit.is_none()
+        && let Some(r) = selection_bounds(&elements, &state.selected)
+    {
         let screen = Rect::from_two_pos(
             screen_pos(r.min, rect, state),
             screen_pos(r.max, rect, state),
@@ -5512,11 +5657,88 @@ pub fn show(
             );
         }
     }
+    if let Some((crop_id, natural_w, natural_h)) = state.crop_edit.clone()
+        && let Some(element) = elements
+            .iter()
+            .find(|element| element["id"].as_str() == Some(crop_id.as_str()))
+        && let Some(data_url) = element["fileId"]
+            .as_str()
+            .and_then(|id| drawing.data["files"].get(id))
+            .and_then(|file| file["dataURL"].as_str())
+        && let Some(data_url) = rustidian::assets::data_image_uri(data_url)
+    {
+        let crop = element["crop"].as_object();
+        let cx = crop.and_then(|crop| crop["x"].as_f64()).unwrap_or(0.0) as f32;
+        let cy = crop.and_then(|crop| crop["y"].as_f64()).unwrap_or(0.0) as f32;
+        let cw = crop
+            .and_then(|crop| crop["width"].as_f64())
+            .unwrap_or(natural_w as f64) as f32;
+        let ch = crop
+            .and_then(|crop| crop["height"].as_f64())
+            .unwrap_or(natural_h as f64) as f32;
+        let scale = (number(element, "width").max(1.0) / cw.max(1.0)).max(0.001);
+        let origin = egui::pos2(number(element, "x"), number(element, "y"));
+        // Canvas-space rect of the whole uncropped image: the crop window is
+        // the element rect, so the full image extends backwards by the crop offset.
+        let full_min = origin - egui::vec2(cx * scale, cy * scale);
+        let full_canvas =
+            Rect::from_min_size(full_min, egui::vec2(natural_w * scale, natural_h * scale));
+        let full_screen = Rect::from_two_pos(
+            screen_pos(full_canvas.min, rect, state),
+            screen_pos(full_canvas.max, rect, state),
+        );
+        let element_screen = Rect::from_two_pos(
+            screen_pos(unrotated_bounds(element).min, rect, state),
+            screen_pos(unrotated_bounds(element).max, rect, state),
+        );
+        let full_uv = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+        // The parts of the image outside the crop sit dimmed underneath; the
+        // crop window itself is repainted opaque so it stays crisp.
+        egui::Image::new(&data_url)
+            .uv(full_uv)
+            .tint(Color32::WHITE.gamma_multiply(0.3))
+            .paint_at(ui, full_screen);
+        let crop_uv = Rect::from_min_max(
+            egui::pos2(
+                (cx / natural_w).clamp(0.0, 1.0),
+                (cy / natural_h).clamp(0.0, 1.0),
+            ),
+            egui::pos2(
+                ((cx + cw) / natural_w).clamp(0.0, 1.0),
+                ((cy + ch) / natural_h).clamp(0.0, 1.0),
+            ),
+        );
+        egui::Image::new(&data_url)
+            .uv(crop_uv)
+            .paint_at(ui, element_screen);
+        let accent = Color32::from_rgb(105, 101, 219);
+        painter.rect_stroke(
+            element_screen,
+            0,
+            Stroke::new(1.5, accent),
+            egui::StrokeKind::Middle,
+        );
+        for hp in handles(unrotated_bounds(element)) {
+            let p = screen_pos(hp, rect, state);
+            painter.rect_filled(
+                Rect::from_center_size(p, egui::vec2(9.0, 9.0)),
+                0,
+                Color32::WHITE,
+            );
+            painter.rect_stroke(
+                Rect::from_center_size(p, egui::vec2(9.0, 9.0)),
+                0,
+                Stroke::new(1.2, accent),
+                egui::StrokeKind::Middle,
+            );
+        }
+    }
     if let Some(drag) = &state.drag
         && !drag.pan
         && drag.index.is_none()
         && drag.selection_bounds.is_none()
         && state.tool == Tool::Select
+        && state.crop_edit.is_none()
         && let Some(p) = pointer
     {
         let r = Rect::from_two_pos(screen_pos(drag.start, rect, state), p);
@@ -6635,6 +6857,7 @@ mod tests {
                 selection_bounds: None,
                 linear_point: None,
                 linear_segment: None,
+                crop_handle: None,
                 eraser_ids: Vec::new(),
             }),
             grid: true,
