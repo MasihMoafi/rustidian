@@ -5590,7 +5590,11 @@ pub fn show(
         }
         let stroke = Stroke::new(state.width, draft.color);
         if points.len() >= 2 {
-            painter.line(points.clone(), stroke);
+            // The in-progress draft previews the same hand-drawn wobble the
+            // finished element will keep, with one pass so it stays light.
+            let preview_element = json!({"roughness": state.roughness});
+            let rough = rough_open_path(&points, 0xd4af7, 0, state.zoom, &preview_element);
+            painter.line(rough, stroke);
             if draft.arrow {
                 paint_arrowhead(
                     &painter,
