@@ -4821,6 +4821,21 @@ int rename(const char *source, const char *destination) {
                     set_theme(True)
 
             def table_input_checks():
+                unbordered = fixture / "Notes/Unbordered table.md"
+                unbordered_source = "# Unbordered table\n\nItem | Notes\n--- | ---\nMonday | Beta\n"
+                unbordered.write_text(unbordered_source)
+                time.sleep(.6)
+                open_note("Unbordered table")
+                command("Live preview")
+                click_control("edit-table-cell:0:1:1")
+                key("End")
+                type_text(" ")
+                time.sleep(.6)
+                type_text("tail")
+                key("ctrl+s")
+                assert unbordered.read_text() == unbordered_source.replace("Beta", "Beta tail"), repr(unbordered.read_text())
+                results.append("A last cell without closing pipes retains a typed space across frames and appends the next word without losing spacing or altering other Markdown")
+
                 refreshed = fixture / "Notes/Table refreshed draft.md"
                 original = "# Table refreshed draft\n\n| Item | Notes |\n| --- | --- |\n| Monday | Alpha<br>Beta |\n| Tuesday | Other |\n\nAfter\n"
                 refreshed.write_text(original)

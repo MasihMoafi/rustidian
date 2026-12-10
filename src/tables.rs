@@ -423,6 +423,10 @@ impl Row {
         }
         if last > first && source.as_bytes()[last - 1] == b'|' && !escaped(source, last - 1) {
             last -= 1;
+        } else {
+            // Without a closing pipe, trailing padding belongs to the last
+            // field. Keep it inside a live draft while the next word is typed.
+            last = content_end;
         }
         let mut fields = Vec::new();
         let mut cell_start = first;
