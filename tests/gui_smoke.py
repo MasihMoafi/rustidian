@@ -68,7 +68,7 @@ def main():
     parser._option_string_actions["--section"].choices += ["background-io", "quiet-warning", "html-standalone", "deletion-undo", "deletion-storage", "quiet-errors"]
     args = parser.parse_args()
     reports = args.report_dir or ROOT / "reports"
-    reports.mkdir(exist_ok=True)
+    reports.mkdir(parents=True, exist_ok=True)
     (ROOT / "reports").mkdir(exist_ok=True)
     run_lock = (ROOT / "reports" / ".gui-smoke.lock").open("w")
     try:
