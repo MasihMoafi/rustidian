@@ -27,6 +27,34 @@ def main():
                 page.screenshot(path=str(reports / "smooth-curve.png"))
             finally:
                 context.close()
+            context = browser.new_context(viewport={"width": 1200, "height": 800})
+            try:
+                page=context.new_page()
+                page.goto("https://excalidraw.com", wait_until="domcontentloaded")
+                page.get_by_role("button", name="Arrow", exact=True).wait_for()
+                for x in (420,700):
+                    page.keyboard.press("r")
+                    page.mouse.move(x,300)
+                    page.mouse.down()
+                    page.mouse.move(x+120,400,steps=8)
+                    page.mouse.up()
+                page.keyboard.press("Control+a")
+                page.keyboard.press("Control+g")
+                page.mouse.dblclick(480,300)
+                page.wait_for_timeout(300)
+                page.screenshot(path=str(reports / "group-double-click.png"))
+                assert page.locator("textarea:visible").count()==0
+                page.mouse.move(480,300)
+                page.mouse.down()
+                page.mouse.move(500,330,steps=8)
+                page.mouse.up()
+                page.wait_for_timeout(600)
+                page.screenshot(path=str(reports / "group-member-moved.png"))
+                observations.append({"gesture":"double click group then drag member", "saved":page.evaluate("JSON.parse(localStorage.getItem('excalidraw') || '[]')")})
+                page.keyboard.press("Escape")
+                page.screenshot(path=str(reports / "group-escape.png"))
+            finally:
+                context.close()
             for route in ("sharp", "round", "elbow", "line"):
                 context = browser.new_context(viewport={"width": 1200, "height": 800})
                 try:
