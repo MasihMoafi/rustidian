@@ -2004,8 +2004,7 @@ impl Editor {
         cp.at(1684);
         if ui.memory(|m| m.has_focus(id)) {
             // VS Code line moves: Alt+Up/Down carries the touched lines with their selection.
-            let line_move = if ui.input_mut(|i| i.consume_key(egui::Modifiers::ALT, Key::ArrowUp))
-            {
+            let line_move = if ui.input_mut(|i| i.consume_key(egui::Modifiers::ALT, Key::ArrowUp)) {
                 Some(true)
             } else if ui.input_mut(|i| i.consume_key(egui::Modifiers::ALT, Key::ArrowDown)) {
                 Some(false)
@@ -3268,8 +3267,9 @@ impl Editor {
                 data.insert_temp(popup_key, (target.clone(), *anchor, *character));
             });
         }
-        let stored_link =
-            ui.ctx().data_mut(|data| data.get_temp::<(String, egui::Rect, usize)>(popup_key));
+        let stored_link = ui
+            .ctx()
+            .data_mut(|data| data.get_temp::<(String, egui::Rect, usize)>(popup_key));
         if let Some((target, anchor, character)) = stored_link {
             let screen = ui.ctx().content_rect();
             let position = egui::pos2(
@@ -3294,32 +3294,20 @@ impl Editor {
                                 egui::Button::new(RichText::new("Open").size(12.5))
                                     .min_size(egui::vec2(0.0, crate::theme::space::CONTROL_SM)),
                             );
-                            crate::ui_probe::record(
-                                ui.ctx(),
-                                "editor-link-open",
-                                open.rect,
-                            );
+                            crate::ui_probe::record(ui.ctx(), "editor-link-open", open.rect);
                             if open.clicked() {
                                 open_clicked = true;
                             }
-                            let unlink = ui.add(
-                                egui::Button::new(RichText::new("✕").size(12.5))
-                                    .min_size(egui::vec2(
+                            let unlink = ui
+                                .add(egui::Button::new(RichText::new("✕").size(12.5)).min_size(
+                                    egui::vec2(
                                         crate::theme::space::CONTROL_SM,
                                         crate::theme::space::CONTROL_SM,
-                                    )),
-                            )
-                            .on_hover_text("Remove link, keep text");
-                            crate::ui_probe::record(
-                                ui.ctx(),
-                                "editor-link-unlink",
-                                unlink.rect,
-                            );
-                            crate::ui_probe::record(
-                                ui.ctx(),
-                                "editor-link-popup",
-                                ui.min_rect(),
-                            );
+                                    ),
+                                ))
+                                .on_hover_text("Remove link, keep text");
+                            crate::ui_probe::record(ui.ctx(), "editor-link-unlink", unlink.rect);
+                            crate::ui_probe::record(ui.ctx(), "editor-link-popup", ui.min_rect());
                             if unlink.clicked() {
                                 unlink_clicked = true;
                             }
@@ -3337,8 +3325,7 @@ impl Editor {
                     .unwrap_or_else(|| CCursorRange::one(CCursor::new(character)));
                 let mut undoer = state.undoer();
                 let before = (previous, tab.document.text.clone());
-                if let Some(range) =
-                    rustidian::editor::unlink_at(&mut tab.document.text, character)
+                if let Some(range) = rustidian::editor::unlink_at(&mut tab.document.text, character)
                 {
                     undoer.add_undo(&before);
                     let cursor =

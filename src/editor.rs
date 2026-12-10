@@ -861,8 +861,12 @@ pub fn link_span_at(text: &str, caret: usize) -> Option<(Range<usize>, Range<usi
         }
     }
     let mut found = None;
-    let mut active: Option<(Range<usize>, String, Option<Range<usize>>, Option<Range<usize>>)> =
-        None;
+    let mut active: Option<(
+        Range<usize>,
+        String,
+        Option<Range<usize>>,
+        Option<Range<usize>>,
+    )> = None;
     for (event, range) in Parser::new(text).into_offset_iter() {
         match event {
             Event::Start(Tag::Link { dest_url, .. }) => {

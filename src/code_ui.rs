@@ -98,7 +98,9 @@ pub fn reading_with_find(
             label_rect = Some(response.rect);
             response
         });
-    if gutter > 0.0 && let Some(origin) = label_rect {
+    if gutter > 0.0
+        && let Some(origin) = label_rect
+    {
         let size = crate::theme::document_size(ui, FONT_SIZE) * 0.86;
         let color = ui.visuals().weak_text_color().gamma_multiply(0.62);
         let painter = ui.painter();

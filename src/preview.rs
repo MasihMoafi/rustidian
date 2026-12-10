@@ -2342,10 +2342,7 @@ fn inline_format(
     if part.html.script.is_some() {
         size *= 0.75;
     }
-    let want_bold = part
-        .html
-        .bold
-        .unwrap_or(part.bold || heading > 0);
+    let want_bold = part.html.bold.unwrap_or(part.bold || heading > 0);
     let want_italic = part.html.italic.unwrap_or(part.italic);
     let family = if part.code {
         egui::FontFamily::Monospace
