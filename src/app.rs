@@ -7319,9 +7319,36 @@ impl eframe::App for NotesApp {
                         if self.editor_preferences.show_mode {
                             self.show_view_mode(ui);
                         }
-                        if let Some(document) = self.tabs.get(self.active).map(|tab| &tab.document)
+                        if let Some(tab) = self.tabs.get(self.active)
                             && self.view() != View::Graph
                         {
+                            let document = &tab.document;
+                            if let Some(range) = self.editor.selection_range(tab) {
+                                let range = range.as_sorted_char_range();
+                                let byte_of = |character: usize| {
+                                    document
+                                        .text
+                                        .char_indices()
+                                        .nth(character)
+                                        .map_or(document.text.len(), |(byte, _)| byte)
+                                };
+                                let selected =
+                                    &document.text[byte_of(range.start.0)..byte_of(range.end.0)];
+                                let label = ui.label(
+                                    RichText::new(format!(
+                                        "{} words   {} characters selected",
+                                        selected.split_whitespace().count(),
+                                        selected.chars().count()
+                                    ))
+                                    .size(11.0)
+                                    .weak(),
+                                );
+                                crate::ui_probe::record(
+                                    ui.ctx(),
+                                    "status-selection-count",
+                                    label.rect,
+                                );
+                            }
                             ui.label(
                                 RichText::new(format!(
                                     "{} words   {} characters",

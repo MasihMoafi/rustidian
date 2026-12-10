@@ -1296,6 +1296,12 @@ impl Editor {
         self.edit(tab, Edit::NativeHighlight(color));
     }
 
+    pub fn selection_range(&self, tab: &Tab) -> Option<CCursorRange> {
+        self.selection
+            .filter(|(id, range)| *id == tab.id() && range.primary.index != range.secondary.index)
+            .map(|(_, range)| range)
+    }
+
     pub fn dictation_selection(&self, tab: &Tab) -> Option<CCursorRange> {
         self.selection
             .filter(|(id, _)| *id == tab.id())

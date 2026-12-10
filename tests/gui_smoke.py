@@ -5930,6 +5930,7 @@ int rename(const char *source, const char *destination) {
                 for dark in (False, True):
                     set_theme(dark)
                     click_control("editor")
+                    assert control_bounds("status-selection-count", required=False) is None
                     start = caret_at(2, 6)
                     key("End")
                     end = control_bounds("editor-caret")
@@ -5945,6 +5946,7 @@ int rename(const char *source, const char *destination) {
                     pause()
                     xdo("mouseup", "1")
                     pause()
+                    assert control_bounds("status-selection-count"), "The footer must count the active selection"
                     theme_name = "dark" if dark else "light"
                     capture(f"native-selection-{theme_name}.png")
                     after, _ = background_share(ImageGrab.grab(xdisplay=display).convert("RGB"), band, background)
@@ -5962,7 +5964,7 @@ int rename(const char *source, const char *destination) {
                     menu_item("editor-menu:Copy")
                     wait_clipboard("beta gamma delta")
                     assert note.read_text() == source
-                results.append("In both themes a drag from one word to another painted its selection (also with an image on another line), a right-click kept it and opened the menu, and Copy put exactly the selected text on the clipboard")
+                results.append("In both themes a drag from one word to another painted its selection and counted it in the footer (also with an image on another line), a right-click kept it and opened the menu, and Copy put exactly the selected text on the clipboard")
 
                 # Paste inserts the clipboard where the right-click placed the caret.
                 pasted = "PASTED_π"
