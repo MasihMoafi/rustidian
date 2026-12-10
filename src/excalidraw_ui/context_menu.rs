@@ -3,7 +3,7 @@ use super::*;
 
 fn item(ui: &mut egui::Ui, label: &str, shortcut: &str, name: &str) -> bool {
     let response = ui.add(
-        egui::Button::new(format!("     {label}"))
+        egui::Button::new(format!("        {label}"))
             .shortcut_text(shortcut)
             .min_size(egui::vec2(240.0, 28.0)),
     );
@@ -107,7 +107,7 @@ pub(super) fn show(
             {
                 changed |= ungroup_selection(elements, drawing, state);
             }
-            ui.menu_button("Arrange", |ui| {
+            ui.menu_button("        Arrange", |ui| {
                 for (label, shortcut, action) in [
                     ("Bring to front", "Ctrl+Shift+]", "front"),
                     ("Bring forward", "Ctrl+]", "forward"),
