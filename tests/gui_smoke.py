@@ -1682,6 +1682,20 @@ int rename(const char *source, const char *destination) {
                 time.sleep(.3)
                 assert read_link_note.read_text() == "Home trailing text.\n", repr(read_link_note.read_text())
                 results.append("Reading view offered the same unlink strip; x stripped the markup in the saved note and kept the text")
+
+                internal=fixture/"Notes/Reading internal link controls.md"
+                internal_source="# Internal link controls\n\n[Home](Home.md) trailing text.\n"
+                internal.write_text(internal_source);time.sleep(.6)
+                open_note("Reading internal link controls");command("Reading view")
+                line=control_bounds("reading-text:Home trailing text.")
+                xdo("mousemove",str(round(line[0]+20)),str(round((line[1]+line[3])/2)));pause(1)
+                controls=control_bounds("reading-link-popup")
+                preview=control_bounds("page-preview-card")
+                assert controls[3] <= preview[1] or preview[3] <= controls[1], (controls,preview)
+                capture("native-reading-link-controls-with-preview.png")
+                click_control("reading-link-unlink");key("ctrl+s")
+                assert internal.read_text()==internal_source.replace("[Home](Home.md)","Home")
+                results.append("An internal note preview leaves its link controls visible and clickable; removing the link preserves its text")
                 before_search = property_file.read_text()
                 key("ctrl+o")
                 type_text("Home")

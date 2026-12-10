@@ -385,7 +385,6 @@ impl egui::theme::StyleProvider<egui::widget_style::ButtonStyle> for ButtonOutli
         &mut self,
         args: &egui::widget_style::StyleArgs<'_>,
     ) -> egui::widget_style::ButtonStyle {
-        use egui::theme::StyleProvider;
         let mut style: egui::widget_style::ButtonStyle = egui::theme::DefaultStyle.style(args);
         if !self.enabled && args.state != egui::widget_style::WidgetState::Active {
             // Preserve padding and hover fill, and keep keyboard focus visible.
