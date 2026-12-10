@@ -11507,6 +11507,36 @@ int rename(const char *source, const char *destination) {
                 assert note.read_text()==original
                 results.append("Actual Appearance dropdown clicks applied and saved both themes; the Editor page stayed readable and original Markdown stayed unchanged")
 
+                command("Open settings");click_control("settings-page:Appearance")
+                click_control("settings-palette:Burnt Brown");key("Escape")
+                assert json.loads((base/"state/rustidian/palette").read_text()) == "burnt-brown"
+                assert json.loads(path.read_text())["dark"] is True
+                pause()
+                brown_pixels = sum(pixel[:3] == (23,17,14) for pixel in ImageGrab.grab(xdisplay=display).getdata())
+                assert brown_pixels > 10000, ("Burnt Brown must visibly render its deep brown canvas", brown_pixels)
+                capture("native-burnt-brown.png")
+                command("Open settings");click_control("settings-page:Appearance")
+                click_control("settings-button-outlines");key("Escape")
+                outline_path=base/"state/rustidian/button-outlines"
+                assert json.loads(outline_path.read_text()) is False
+                confirm_quit();app.wait(timeout=5)
+                app=launch_app(launch_command);window=ready_window()
+                assert json.loads(outline_path.read_text()) is False
+                assert json.loads((base/"state/rustidian/palette").read_text()) == "burnt-brown"
+                command("Open settings");click_control("settings-page:Appearance")
+                capture("native-button-outlines-off-reopened.png")
+                held_outline=base/"held-button-outlines";outline_path.rename(held_outline);outline_path.mkdir()
+                try:
+                    click_control("settings-button-outlines")
+                    assert control_bounds("error-notice")
+                finally:
+                    outline_path.rmdir();held_outline.rename(outline_path)
+                click_control("settings-button-outlines")
+                assert json.loads(outline_path.read_text()) is True
+                click_control("settings-palette:Original teal");key("Escape")
+                assert note.read_text()==original
+                results.append("Burnt Brown rendered a deep brown canvas; the outline switch and palette survived restart; a failed preference write showed an error and retry worked without changing Markdown")
+
                 assert control_bounds("toggle-agent", required=False)
                 command("Open settings");click_control("settings-page:Plugins")
                 click_control("settings-plugin:agent");key("Escape")

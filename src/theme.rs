@@ -343,7 +343,63 @@ pub fn apply(ctx: &egui::Context, dark: bool) {
     apply_appearance(ctx, Appearance::from_dark(dark));
 }
 
+/// App-wide control styling, independent of the open vault.
+pub fn button_outlines(ctx: &egui::Context) -> bool {
+    let id = egui::Id::new("button-outlines");
+    if let Some(value) = ctx.data(|data| data.get_temp::<bool>(id)) {
+        return value;
+    }
+    let value = button_outlines_path()
+        .and_then(|path| std::fs::read(path).ok())
+        .and_then(|bytes| serde_json::from_slice::<bool>(&bytes).ok())
+        .unwrap_or(true);
+    ctx.data_mut(|data| data.insert_temp(id, value));
+    value
+}
+
+fn button_outlines_path() -> Option<std::path::PathBuf> {
+    palette::state_base().map(|base| rustidian::paths::app_directory(&base).join("button-outlines"))
+}
+
+pub fn set_button_outlines(ctx: &egui::Context, enabled: bool) -> std::io::Result<()> {
+    use std::io::Write;
+    let path = button_outlines_path()
+        .ok_or_else(|| std::io::Error::other("No settings directory is available"))?;
+    let parent = path.parent().expect("settings path has a parent");
+    std::fs::create_dir_all(parent)?;
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    file.write_all(if enabled { b"true" } else { b"false" })?;
+    file.persist(&path)?;
+    ctx.data_mut(|data| data.insert_temp(egui::Id::new("button-outlines"), enabled));
+    ctx.request_repaint();
+    Ok(())
+}
+
+#[derive(Debug)]
+struct ButtonOutlineStyle {
+    enabled: bool,
+}
+
+impl egui::theme::StyleProvider<egui::widget_style::ButtonStyle> for ButtonOutlineStyle {
+    fn style(
+        &mut self,
+        args: &egui::widget_style::StyleArgs<'_>,
+    ) -> egui::widget_style::ButtonStyle {
+        use egui::theme::StyleProvider;
+        let mut style: egui::widget_style::ButtonStyle = egui::theme::DefaultStyle.style(args);
+        if !self.enabled && args.state != egui::widget_style::WidgetState::Active {
+            // Preserve padding and hover fill, and keep keyboard focus visible.
+            // Checkbox and text-field borders retain their normal styles.
+            style.atom_layout.frame.stroke.color = Color32::TRANSPARENT;
+        }
+        style
+    }
+}
+
 pub fn apply_appearance(ctx: &egui::Context, appearance: Appearance) {
+    ctx.add_widget_theme::<egui::widget_style::ButtonStyle>(ButtonOutlineStyle {
+        enabled: button_outlines(ctx),
+    });
     ctx.set_theme(appearance.preference());
     palette::select(ctx, palette::current(ctx));
     configure_input(ctx);

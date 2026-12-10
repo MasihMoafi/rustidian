@@ -10,6 +10,7 @@ pub enum Palette {
     Kanagawa,
     MidnightIce,
     Forest,
+    BurntBrown,
     #[default]
     #[serde(other)]
     Teal,
@@ -25,6 +26,7 @@ impl Palette {
             Self::Kanagawa => "Kanagawa",
             Self::MidnightIce => "Midnight Ice",
             Self::Forest => "Forest",
+            Self::BurntBrown => "Burnt Brown",
         }
     }
 
@@ -44,6 +46,8 @@ impl Palette {
             (Self::MidnightIce, false) => [52, 87, 213],
             (Self::Forest, true) => [116, 184, 141],
             (Self::Forest, false) => [35, 107, 67],
+            (Self::BurntBrown, true) => [187, 139, 95],
+            (Self::BurntBrown, false) => [112, 71, 43],
         };
         Color32::from_rgb(rgb[0], rgb[1], rgb[2])
     }
@@ -66,6 +70,8 @@ impl Palette {
             (Self::MidnightIce, false) => [244, 247, 251],
             (Self::Forest, true) => [22, 29, 25],
             (Self::Forest, false) => [244, 248, 245],
+            (Self::BurntBrown, true) => [23, 17, 14],
+            (Self::BurntBrown, false) => [247, 242, 234],
         };
         Color32::from_rgb(rgb[0], rgb[1], rgb[2])
     }
@@ -73,6 +79,9 @@ impl Palette {
     pub fn side(self, dark: bool) -> Color32 {
         // Midnight Ice mirrors the Elpis Ice theme it is named for, whose
         // sidebar sits closer to the page than a uniform dimming would put it.
+        if self == Self::BurntBrown && dark {
+            return Color32::from_rgb(16, 12, 10);
+        }
         if self == Self::MidnightIce {
             let rgb = if dark { [12, 14, 17] } else { [238, 240, 244] };
             return Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
@@ -89,19 +98,25 @@ impl Palette {
     /// Optional exact foreground (primary text) color. `None` keeps the shared
     /// default; themes with a strong surface tint can ask for a matched ink.
     pub fn foreground(self, dark: bool) -> Option<Color32> {
-        let _ = dark;
-        None
+        (self == Self::BurntBrown).then_some(if dark {
+            Color32::from_rgb(222, 208, 190)
+        } else {
+            Color32::from_rgb(54, 39, 29)
+        })
     }
 
     /// Optional exact muted text color, paired with `foreground`.
     pub fn muted(self, dark: bool) -> Option<Color32> {
-        let _ = dark;
-        None
+        (self == Self::BurntBrown).then_some(if dark {
+            Color32::from_rgb(159, 143, 126)
+        } else {
+            Color32::from_rgb(112, 94, 77)
+        })
     }
 
     pub fn logo(self) -> (&'static str, &'static [u8]) {
         match self {
-            Self::Teal | Self::Forest => (
+            Self::Teal | Self::Forest | Self::BurntBrown => (
                 "bytes://rustidian/original.png",
                 include_bytes!("../assets/brand/rustidian.png"),
             ),
@@ -139,7 +154,7 @@ pub fn global_file(state_base: &std::path::Path) -> std::path::PathBuf {
     rustidian::paths::app_directory(state_base).join("palette")
 }
 
-fn state_base() -> Option<std::path::PathBuf> {
+pub(super) fn state_base() -> Option<std::path::PathBuf> {
     std::env::var_os("XDG_STATE_HOME")
         .map(std::path::PathBuf::from)
         .or_else(|| {
@@ -303,10 +318,12 @@ pub fn picker(ui: &mut egui::Ui, selected: &mut Palette, dark: bool) -> bool {
                     Palette::Kanagawa,
                     Palette::MidnightIce,
                     Palette::Forest,
+                    Palette::BurntBrown,
                 ] {
                     let (rect, response) =
                         ui.allocate_exact_size(egui::vec2(width, 154.0), egui::Sense::click());
                     let active = *selected == palette;
+                    let dark = dark || palette == Palette::BurntBrown;
                     let accent = palette.accent(dark);
                     let background = palette.background(dark);
                     ui.painter()
