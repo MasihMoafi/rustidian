@@ -6,9 +6,9 @@ on:
 permissions:
   contents: read
 jobs:
-  drawing:
+  build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: 25
     env:
       RUSTUP_TOOLCHAIN: '1.95.0'
       LIBGL_ALWAYS_SOFTWARE: '1'
@@ -55,27 +55,6 @@ jobs:
           for package in target/release/plugins/*; do
             python3 tests/plugin_package_behavior.py target/release/rustidian "$package"
           done
-      - name: Exercise real canvas across the process boundary
-        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
-        run: python3 tests/gui_smoke.py --binary target/release/rustidian --section drawing-gestures
-      - name: Exercise terminal input and lifecycle through its installed package
-        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
-        run: python3 tests/gui_smoke.py --binary target/release/rustidian --section agent-terminal
-      - name: Exercise online transcription insertion and cancellation
-        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
-        run: python3 tests/gui_smoke.py --binary target/release/rustidian --section dictation
-      - name: Exercise speech playback and cancellation
-        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
-        run: python3 tests/gui_smoke.py --binary target/release/rustidian --section read-aloud
-      - name: Exercise full drawing behavior through the installed package
-        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
-        run: python3 tests/gui_smoke.py --binary target/release/rustidian --section drawing
-      - name: Preserve the integrated editor and reading fixes
-        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
-        run: |
-          python3 tests/gui_smoke.py --binary target/release/rustidian --section properties
-          python3 tests/gui_smoke.py --binary target/release/rustidian --section reading-code
-          python3 tests/gui_smoke.py --binary target/release/rustidian --section tables
       - name: Package host and independent plugins
         if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
         run: |
@@ -86,6 +65,62 @@ jobs:
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
+        with:
+          name: external-plugin-package
+          path: |
+            Cargo.lock
+            reports/
+            target/release/rustidian
+            target/release/plugins/
+          retention-days: 1
+
+  behavior:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        section: [drawing, agent-terminal, drawing-gestures, dictation, read-aloud, properties, reading-code, tables]
+    env:
+      LIBGL_ALWAYS_SOFTWARE: '1'
+      SECTION: ${{ matrix.section }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Install native interaction tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libx11-6 libxcursor1 libxi6 libxrandr2 libxinerama1 libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libegl1-mesa-dev libgl1-mesa-dri libsonic0 xvfb xdotool xclip x11-utils x11-xserver-utils openbox zenity python3-pil python3-xlib fontconfig fonts-dejavu-core fonts-liberation
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: external-plugin-binaries
+          path: target/release
+      - name: Exercise the installed feature in the real native window
+        run: |
+          chmod +x target/release/rustidian target/release/plugins/*/rustidian-*-plugin
+          python3 tests/gui_smoke.py --binary target/release/rustidian --section "$SECTION" --report-dir "reports/$SECTION"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: plugin-behavior-${{ matrix.section }}
+          path: reports/
+          retention-days: 1
+
+  candidate:
+    needs: [build, behavior]
+    if: ${{ always() && needs.build.result == 'success' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: external-plugin-package
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: plugin-behavior-*
+          path: reports
+          merge-multiple: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: external-plugin-candidate
           path: |
