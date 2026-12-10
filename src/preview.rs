@@ -1245,7 +1245,7 @@ fn render(
                             ui.label(egui::RichText::new(label).size(12.5).weak());
                             let unlink = ui
                                 .add(
-                                    egui::Button::new(egui::RichText::new("✕").size(12.5))
+                                    egui::Button::new(egui::RichText::new("×").size(12.5))
                                         .min_size(egui::vec2(
                                             crate::theme::space::CONTROL_SM,
                                             crate::theme::space::CONTROL_SM,
@@ -2725,7 +2725,7 @@ fn show_table(
             heights[row] = height + 9.0;
         }
     }
-    let border = ui.visuals().widgets.noninteractive.bg_stroke;
+    let border = crate::theme::table_border(ui);
     let mut follow = None;
     let mut active_match_rect = None;
     egui::ScrollArea::horizontal()

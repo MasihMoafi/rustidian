@@ -847,7 +847,7 @@ impl Tables {
                             format!("edit-table:{table}"),
                             outer.intersect(ui.clip_rect()),
                         );
-                        let border = ui.visuals().widgets.noninteractive.bg_stroke;
+                        let border = crate::theme::table_border(ui);
                         ui.painter().rect_filled(outer, 0, ui.visuals().window_fill);
                         let row_count = view.cells.len();
                         let mut y = outer.top() + 0.5;

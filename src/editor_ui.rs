@@ -3299,7 +3299,7 @@ impl Editor {
                                 open_clicked = true;
                             }
                             let unlink = ui
-                                .add(egui::Button::new(RichText::new("✕").size(12.5)).min_size(
+                                .add(egui::Button::new(RichText::new("×").size(12.5)).min_size(
                                     egui::vec2(
                                         crate::theme::space::CONTROL_SM,
                                         crate::theme::space::CONTROL_SM,

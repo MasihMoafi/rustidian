@@ -280,7 +280,22 @@ pub fn accent(ui: &egui::Ui) -> Color32 {
 /// present enough to be discovered, quiet enough not to read as text.
 pub fn subtle_control(ui: &egui::Ui) -> Color32 {
     let visuals = ui.visuals();
-    blend(visuals.window_fill, visuals.text_color(), 0.42)
+    blend(
+        visuals.window_fill,
+        visuals.text_color(),
+        if visuals.dark_mode { 0.42 } else { 0.16 },
+    )
+}
+
+pub fn table_border(ui: &egui::Ui) -> Stroke {
+    if ui.visuals().dark_mode {
+        ui.visuals().widgets.noninteractive.bg_stroke
+    } else {
+        Stroke::new(
+            1.0,
+            blend(ui.visuals().window_fill(), ui.visuals().text_color(), 0.08),
+        )
+    }
 }
 
 pub fn marker(ui: &egui::Ui) -> Color32 {
@@ -482,7 +497,7 @@ fn apply_style(ctx: &egui::Context, dark: bool) {
     }
     // The same track and thumb serve every ScrollArea. Keep text/focus colors
     // independent; light handles darken on hover, dark handles brighten.
-    let handle_color = blend(background, foreground, 0.8);
+    let handle_color = blend(background, foreground, if dark { 0.8 } else { 0.55 });
     let track_color = blend(background, foreground, 0.1);
     ctx.style_mut_of(egui::Theme::from_dark_mode(dark), |style| {
         style.visuals = visuals;
@@ -503,9 +518,9 @@ fn apply_style(ctx: &egui::Context, dark: bool) {
             dormant_background_opacity: 0.08,
             active_background_opacity: 0.12,
             interact_background_opacity: 0.20,
-            dormant_handle_opacity: if dark { 0.50 } else { 0.26 },
+            dormant_handle_opacity: if dark { 0.50 } else { 0.20 },
             active_handle_opacity: if dark { 0.52 } else { 0.28 },
-            interact_handle_opacity: if dark { 0.62 } else { 0.44 },
+            interact_handle_opacity: if dark { 0.62 } else { 0.40 },
             ..egui::style::ScrollStyle::thin()
         };
         style.visuals.window_corner_radius = egui::CornerRadius::same(radius::DIALOG);
