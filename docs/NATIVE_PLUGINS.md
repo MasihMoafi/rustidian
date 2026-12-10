@@ -46,6 +46,10 @@ installation, rejected updates, rollback, native drawing, terminal interaction,
 online dictation and speech playback with disposable profiles and test services.
 Test speech providers do not download or run inference models.
 
+Protocol 3 transfers texture patches as losslessly compressed premultiplied RGBA,
+with a 32 MiB encoded-message limit and a 64 MiB total decoded-texture limit
+per frame. High-zoom font atlases therefore do not expand into JSON pixel arrays.
+
 Drawing failure exposes a restart control and keeps the host-owned saved
 note unchanged. Service requests have bounded response deadlines. Normal
 unload closes the service and cancels its owned work.

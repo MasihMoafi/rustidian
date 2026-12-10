@@ -7,7 +7,7 @@ use std::{
     path::PathBuf,
 };
 
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 pub const MAX_PACKET: usize = 32 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
@@ -45,6 +45,7 @@ pub struct Painted {
     pub text: Option<String>,
     pub fallthrough: bool,
     pub meshes: Vec<Mesh>,
+    #[serde(with = "textures")]
     pub textures: Vec<(egui::TextureId, Vec<egui::epaint::ImageDelta>)>,
     pub free: Vec<egui::TextureId>,
     pub platform: egui::PlatformOutput,
@@ -58,6 +59,120 @@ pub struct Painted {
     #[serde(default)]
     pub viewport_commands: Vec<egui::ViewportCommand>,
     pub controls: BTreeMap<String, [f32; 4]>,
+}
+
+/// Pixel arrays are particularly wasteful as JSON numbers. Keep meshes and
+/// commands readable, but transfer texture patches as lossless compressed RGBA.
+mod textures {
+    use super::*;
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
+    use serde::{Deserializer, Serializer};
+
+    const MAX_DECODED: usize = 64 * 1024 * 1024;
+    type Updates = Vec<(egui::TextureId, Vec<egui::epaint::ImageDelta>)>;
+
+    #[derive(Serialize, Deserialize)]
+    struct Packed {
+        size: [usize; 2],
+        source_size: egui::Vec2,
+        pixels: String,
+        options: egui::TextureOptions,
+        pos: Option<[usize; 2]>,
+    }
+
+    fn reserve(size: [usize; 2], used: &mut usize) -> Result<usize, String> {
+        let bytes = size[0]
+            .checked_mul(size[1])
+            .and_then(|pixels| pixels.checked_mul(4))
+            .filter(|bytes| *bytes > 0 && *bytes <= MAX_DECODED)
+            .ok_or("Plugin texture dimensions exceed the decoded limit")?;
+        *used = used
+            .checked_add(bytes)
+            .filter(|total| *total <= MAX_DECODED)
+            .ok_or("Plugin texture updates exceed the decoded limit")?;
+        Ok(bytes)
+    }
+
+    pub fn serialize<S: Serializer>(updates: &Updates, serializer: S) -> Result<S::Ok, S::Error> {
+        let packed = (|| -> Result<Vec<(egui::TextureId, Vec<Packed>)>, String> {
+            let mut used = 0;
+            updates
+                .iter()
+                .map(|(id, changes)| {
+                    let changes = changes
+                        .iter()
+                        .map(|change| {
+                            let egui::ImageData::Color(image) = &change.image;
+                            let bytes = reserve(image.size, &mut used)?;
+                            if image.pixels.len() != bytes / 4 {
+                                return Err("Plugin texture has inconsistent dimensions".into());
+                            }
+                            let rgba: Vec<u8> =
+                                image.pixels.iter().flat_map(|p| p.to_array()).collect();
+                            let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
+                            encoder.write_all(&rgba).map_err(|e| e.to_string())?;
+                            Ok(Packed {
+                                size: image.size,
+                                source_size: image.source_size,
+                                pixels: STANDARD
+                                    .encode(encoder.finish().map_err(|e| e.to_string())?),
+                                options: change.options,
+                                pos: change.pos,
+                            })
+                        })
+                        .collect::<Result<_, String>>()?;
+                    Ok((*id, changes))
+                })
+                .collect()
+        })()
+        .map_err(serde::ser::Error::custom)?;
+        packed.serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Updates, D::Error> {
+        let packed = Vec::<(egui::TextureId, Vec<Packed>)>::deserialize(deserializer)?;
+        (|| -> Result<Updates, String> {
+            let mut used = 0;
+            packed
+                .into_iter()
+                .map(|(id, changes)| {
+                    let changes = changes
+                        .into_iter()
+                        .map(|change| {
+                            let expected = reserve(change.size, &mut used)?;
+                            if !change.source_size.is_finite()
+                                || change.source_size.x <= 0.0
+                                || change.source_size.y <= 0.0
+                            {
+                                return Err("Plugin texture has an invalid source size".into());
+                            }
+                            let compressed =
+                                STANDARD.decode(change.pixels).map_err(|e| e.to_string())?;
+                            let mut rgba = Vec::with_capacity(expected);
+                            ZlibDecoder::new(compressed.as_slice())
+                                .take(expected as u64 + 1)
+                                .read_to_end(&mut rgba)
+                                .map_err(|e| e.to_string())?;
+                            if rgba.len() != expected {
+                                return Err("Plugin texture has an invalid decoded length".into());
+                            }
+                            let image =
+                                egui::ColorImage::from_rgba_premultiplied(change.size, &rgba)
+                                    .with_source_size(change.source_size);
+                            Ok(egui::epaint::ImageDelta {
+                                image: image.into(),
+                                options: change.options,
+                                pos: change.pos,
+                            })
+                        })
+                        .collect::<Result<_, String>>()?;
+                    Ok((id, changes))
+                })
+                .collect()
+        })()
+        .map_err(serde::de::Error::custom)
+    }
 }
 
 /// JSON cannot represent infinity; an effectively unbounded scroll speed
