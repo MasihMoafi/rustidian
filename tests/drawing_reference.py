@@ -1,0 +1,48 @@
+"""Capture actual reference gestures in a disposable browser context."""
+import json
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+
+def main():
+    reports = Path("reports/drawing-reference")
+    reports.mkdir(parents=True, exist_ok=True)
+    observations = []
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        try:
+            for route in ("sharp", "round", "elbow"):
+                context = browser.new_context(viewport={"width": 1200, "height": 800})
+                try:
+                    page = context.new_page()
+                    page.goto("https://excalidraw.com", wait_until="domcontentloaded")
+                    page.get_by_role("button", name="Arrow", exact=True).wait_for()
+                    page.keyboard.press("a")
+                    page.get_by_test_id(route + "-arrow").click()
+                    page.mouse.click(440, 320)
+                    page.mouse.click(650, 500)
+                    page.mouse.move(900, 320)
+                    page.wait_for_timeout(250)
+                    page.screenshot(path=str(reports / (route + "-preview.png")))
+                    page.mouse.click(900, 320)
+                    page.keyboard.press("Enter")
+                    page.mouse.click(1000, 650)
+                    page.screenshot(path=str(reports / (route + "-committed.png")))
+                    page.mouse.dblclick(650, 500)
+                    page.wait_for_timeout(250)
+                    page.screenshot(path=str(reports / (route + "-double-click.png")))
+                    observations.append({
+                        "route": route,
+                        "text_editor_visible_after_double_click": page.locator("textarea:visible").count(),
+                        "controls": page.locator("body").inner_text(),
+                    })
+                finally:
+                    context.close()
+        finally:
+            browser.close()
+    (reports / "observations.json").write_text(json.dumps(observations, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    main()
