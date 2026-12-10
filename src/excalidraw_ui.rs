@@ -2309,6 +2309,7 @@ fn paint_arrowhead(
     before: Pos2,
     kind: Option<&str>,
     stroke: Stroke,
+    rough: Option<(u64, f32)>,
 ) {
     let Some(kind) = xelements::normalized_arrowhead(kind) else {
         return;
@@ -2321,9 +2322,18 @@ fn paint_arrowhead(
     let side = egui::vec2(-direction.y, direction.x);
     let size = (10.0 + stroke.width * 2.0).max(12.0);
     let half = size * 0.48;
-    let back = tip - direction * size;
-    let left = back + side * half;
-    let right = back - side * half;
+    // Hand-drawn arrowheads are irregular mostly at their vertices: displace
+    // the control points once so every segment of the head stays connected.
+    let nudge = |p: Pos2, sample: usize| -> Pos2 {
+        match rough {
+            Some((seed, amplitude)) => p + smooth_noise_vec(seed, sample) * amplitude,
+            None => p,
+        }
+    };
+    let tip = nudge(tip, 0);
+    let back = nudge(tip - direction * size, 1);
+    let left = nudge(back + side * half, 2);
+    let right = nudge(back - side * half, 3);
     let triangle = |fill: Option<Color32>| {
         if let Some(fill) = fill {
             painter.add(egui::Shape::convex_polygon(
@@ -2711,12 +2721,16 @@ fn paint(ui: &egui::Ui, rect: Rect, state: &ExcalidrawViewState, element: &Value
                 paint_polyline(painter, points.clone(), stroke, element, state.zoom);
                 if element["type"] == "arrow" {
                     let end_kind = element["endArrowhead"].as_str().or(Some("arrow"));
+                    let head_amplitude =
+                        rough_amplitude(state.zoom, roughness_scale(element)) * 0.5;
+                    let seed = element_seed(element);
                     paint_arrowhead(
                         painter,
                         points[points.len() - 1],
                         points[points.len() - 2],
                         end_kind,
                         stroke,
+                        Some((pass_seed(seed, 101), head_amplitude)),
                     );
                     paint_arrowhead(
                         painter,
@@ -2724,6 +2738,7 @@ fn paint(ui: &egui::Ui, rect: Rect, state: &ExcalidrawViewState, element: &Value
                         points[1],
                         element["startArrowhead"].as_str(),
                         stroke,
+                        Some((pass_seed(seed, 202), head_amplitude)),
                     );
                 }
             }
@@ -5560,6 +5575,7 @@ pub fn show(
                     points[points.len() - 2],
                     Some("arrow"),
                     stroke,
+                    None,
                 );
             }
         }

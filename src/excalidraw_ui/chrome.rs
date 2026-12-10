@@ -407,7 +407,7 @@ pub(super) fn paint_arrowhead_icon(
             egui::pos2(right - 6.0, center_y),
         )
     };
-    super::paint_arrowhead(painter, tip, before, Some(kind), stroke);
+    super::paint_arrowhead(painter, tip, before, Some(kind), stroke, None);
 }
 
 pub(super) fn arrowhead_button(
