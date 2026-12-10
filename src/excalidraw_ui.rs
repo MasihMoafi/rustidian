@@ -5694,7 +5694,7 @@ pub fn show(
         let full_uv = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
         // The parts of the image outside the crop sit dimmed underneath; the
         // crop window itself is repainted opaque so it stays crisp.
-        egui::Image::new(&data_url)
+        egui::Image::new(data_url.as_str())
             .uv(full_uv)
             .tint(Color32::WHITE.gamma_multiply(0.3))
             .paint_at(ui, full_screen);
@@ -5708,7 +5708,7 @@ pub fn show(
                 ((cy + ch) / natural_h).clamp(0.0, 1.0),
             ),
         );
-        egui::Image::new(&data_url)
+        egui::Image::new(data_url.as_str())
             .uv(crop_uv)
             .paint_at(ui, element_screen);
         let accent = Color32::from_rgb(105, 101, 219);
