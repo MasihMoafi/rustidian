@@ -13915,10 +13915,15 @@ int rename(const char *source, const char *destination) {
                 expect_zoom(1.1, "the zoom-in button did not use Excalidraw's additive 10% step")
                 click_control("drawing-zoom-in")
                 expect_zoom(1.2, "the second zoom-in click did not reach 120%")
+                canvas_before_shortcut_zoom = control_bounds("drawing-canvas")
+                toolbar_before_shortcut_zoom = control_bounds("drawing-tool:rectangle")
                 key("ctrl+equal")
                 expect_zoom(1.3, "Ctrl+= did not use Excalidraw's additive 10% zoom step")
+                assert control_bounds("drawing-canvas") == canvas_before_shortcut_zoom, "Canvas zoom resized the application layout"
+                assert control_bounds("drawing-tool:rectangle") == toolbar_before_shortcut_zoom, "Canvas zoom resized its toolbar"
                 key("ctrl+minus")
                 expect_zoom(1.2, "Ctrl+- did not subtract Excalidraw's 10% zoom step")
+                assert control_bounds("drawing-canvas") == canvas_before_shortcut_zoom, "Canvas zoom-out resized the application layout"
                 key("shift+equal")
                 expect_zoom(1.3, "Shift+= did not use Excalidraw's additive 10% zoom step")
                 key("shift+minus")
@@ -14202,6 +14207,7 @@ int rename(const char *source, const char *destination) {
                 anchor_y = round(min(scene_bottom + 60, bottom - 180))
                 click_control("drawing-tool:rectangle")
                 drag((anchor_x, anchor_y), (anchor_x + 40, anchor_y + 40))
+                wait_elements(path, len(before_bulk["elements"]) + 1)
                 click_control("drawing-tool:select")
                 key("Escape")
                 wait_for(

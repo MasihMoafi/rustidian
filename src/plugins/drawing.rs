@@ -81,6 +81,21 @@ impl DocumentRenderer for DrawingPlugin {
         };
         match surface.frame(ui, &executable, request) {
             Ok((edit, fallthrough)) => {
+                if !self.input_blocked && ui.is_enabled() && !fallthrough {
+                    // The child consumes these for canvas zoom. Its input state
+                    // is separate, so also reserve them here before egui's
+                    // end-of-pass application zoom handles the same keys.
+                    ui.input_mut(|input| {
+                        for key in [
+                            eframe::egui::Key::Num0,
+                            eframe::egui::Key::Plus,
+                            eframe::egui::Key::Equals,
+                            eframe::egui::Key::Minus,
+                        ] {
+                            input.consume_key(eframe::egui::Modifiers::COMMAND, key);
+                        }
+                    });
+                }
                 *markdown = fallthrough;
                 let changed = if let Some(text) = edit {
                     if document.text != before {
