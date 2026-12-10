@@ -27,13 +27,20 @@ jobs:
       - name: Build separate host and plugin executables
         id: build
         run: cargo build --locked --release --bins
+      - name: Generate notices for the exact dependencies
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cargo fetch --locked --target x86_64-unknown-linux-gnu
+          gh release download v0.1.0 --repo "$GITHUB_REPOSITORY" --pattern THIRD_PARTY_NOTICES.txt --dir reports/baseline-notices/ --skip-existing
+          python3 scripts/language-notices.py --baseline-notices reports/baseline-notices/THIRD_PARTY_NOTICES.txt --output reports/THIRD_PARTY_NOTICES.txt
       - name: Stage independently installable package
         id: packages
         run: |
-          python3 scripts/package-plugin.py --binary target/release/rustidian-drawing-plugin --output target/release/plugins/drawing --id drawing --version "0.1.0-${GITHUB_SHA:0:12}"
-          python3 scripts/package-plugin.py --binary target/release/rustidian-agent-plugin --output target/release/plugins/agent --id agent --version "0.1.0-${GITHUB_SHA:0:12}"
-          python3 scripts/package-plugin.py --binary target/release/rustidian-dictation-plugin --output target/release/plugins/dictation --id dictation --version "0.1.0-${GITHUB_SHA:0:12}"
-          python3 scripts/package-plugin.py --binary target/release/rustidian-read-aloud-plugin --output target/release/plugins/read-aloud --id read-aloud --version "0.1.0-${GITHUB_SHA:0:12}"
+          python3 scripts/package-plugin.py --binary target/release/rustidian-drawing-plugin --output target/release/plugins/drawing --id drawing --version "0.1.0-${GITHUB_SHA:0:12}" --notices reports/THIRD_PARTY_NOTICES.txt
+          python3 scripts/package-plugin.py --binary target/release/rustidian-agent-plugin --output target/release/plugins/agent --id agent --version "0.1.0-${GITHUB_SHA:0:12}" --notices reports/THIRD_PARTY_NOTICES.txt
+          python3 scripts/package-plugin.py --binary target/release/rustidian-dictation-plugin --output target/release/plugins/dictation --id dictation --version "0.1.0-${GITHUB_SHA:0:12}" --notices reports/THIRD_PARTY_NOTICES.txt
+          python3 scripts/package-plugin.py --binary target/release/rustidian-read-aloud-plugin --output target/release/plugins/read-aloud --id read-aloud --version "0.1.0-${GITHUB_SHA:0:12}" --notices reports/THIRD_PARTY_NOTICES.txt
       - name: Share the exact executables for independent inspection
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -73,7 +80,7 @@ jobs:
         if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
         run: |
           sha256sum target/release/rustidian target/release/plugins/*/rustidian-*-plugin > reports/plugin-binaries.sha256
-          python3 scripts/package-linux.py --binary target/release/rustidian --output reports/rustidian-linux-x86_64.tar.gz
+          python3 scripts/package-linux.py --binary target/release/rustidian --notices reports/THIRD_PARTY_NOTICES.txt --output reports/rustidian-linux-x86_64.tar.gz
           for plugin in target/release/plugins/*; do
             tar -czf "reports/rustidian-$(basename "$plugin")-linux-x86_64.tar.gz" -C "$plugin" .
           done

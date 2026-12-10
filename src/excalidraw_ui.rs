@@ -3509,7 +3509,12 @@ fn lock_button(ui: &mut egui::Ui, active: bool) -> bool {
     }
     let p = |x: f32, y: f32| rect.center() + egui::vec2(x - 15.0, y - 15.0) * (space::ICON / 20.0);
     let stroke = Stroke::new(1.5, ui.visuals().text_color());
-    if !active || !icons::paint(ui, "lock", rect, stroke.color) {
+    if !icons::paint(
+        ui,
+        if active { "lock" } else { "unlock" },
+        rect,
+        stroke.color,
+    ) {
         painter.rect_stroke(
             Rect::from_min_max(p(8., 14.), p(22., 24.)),
             2,

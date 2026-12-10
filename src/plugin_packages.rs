@@ -127,6 +127,14 @@ pub fn install(source: &Path) -> Result<String, String> {
     for file in ["plugin.json", metadata.executable.as_str()] {
         fs::copy(source.join(file), staged.path().join(file)).map_err(|e| e.to_string())?;
     }
+    let licenses = source.join("LICENSES.txt");
+    if let Ok(info) = fs::symlink_metadata(&licenses) {
+        if !info.is_file() || info.len() > 16 * 1024 * 1024 {
+            return Err("Plugin license notices must be a regular text file".into());
+        }
+        fs::copy(licenses, staged.path().join("LICENSES.txt"))
+            .map_err(|error| error.to_string())?;
+    }
     let destination = versions.join(&metadata.version);
     if destination.exists() {
         // Versions are immutable: reinstalling cannot silently replace executable bytes.

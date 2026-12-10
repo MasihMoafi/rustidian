@@ -31,6 +31,8 @@ with tempfile.TemporaryDirectory(prefix='rustidian-package-') as temporary:
     executable = installed / 'versions' / first / manifest['executable']
     digest = hashlib.sha256(executable.read_bytes()).hexdigest()
     assert executable.is_file() and os.access(executable, os.X_OK)
+    if (source / 'LICENSES.txt').is_file():
+        assert (executable.parent / 'LICENSES.txt').read_bytes() == (source / 'LICENSES.txt').read_bytes()
     install(True)
     assert (installed / 'active').read_text() == first
     update(version='0.1.1', protocol=999)
