@@ -4193,6 +4193,11 @@ pub fn show(
         || selected_elements
             .iter()
             .any(|element| element["type"].as_str() == Some("text"));
+    let text_only_context = editing_text
+        || (text_context
+            && selected_elements
+                .iter()
+                .all(|element| element["type"] == "text"));
     let drawing_tool = matches!(
         state.tool,
         Tool::Rect
@@ -4311,7 +4316,7 @@ pub fn show(
                                     });
                                 }
                                 ui.add_space(space::XS);
-                                if !text_context {
+                                if !text_only_context {
                                     ui.label(egui::RichText::new("Stroke width").strong());
                                     ui.horizontal(|ui| {
                                         for (label, width) in
