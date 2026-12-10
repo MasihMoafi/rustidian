@@ -4395,7 +4395,7 @@ impl NotesApp {
         let mut area = ScrollArea::vertical()
             .id_salt(("document", tab.id(), tab.editor_path()))
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
-            .auto_shrink([false, false]);
+            .auto_shrink([true, false]);
         // A tab restored from the last session returns to where it was read, once.
         if let Some(offset) = tab.restore_scroll.take() {
             area = area.vertical_scroll_offset(offset);
@@ -4430,6 +4430,7 @@ impl NotesApp {
         let scroll = self.page_pan.scroll_area(scroll_id, area).show(ui, |ui| {
             theme::document_style(ui, self.document_font_size);
             let width = ui.available_width();
+            ui.set_min_width(width);
             let content_width = if self.editor_preferences.readable_line_length {
                 width.min(920.0)
             } else {

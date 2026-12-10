@@ -14408,6 +14408,34 @@ int rename(const char *source, const char *destination) {
                 click_control("local-graph:node:Beta.md", hold=.15)
                 title_contains("Beta");ready("local-graph", 4, 3)
                 set_theme(False);capture("native-graph-local-light.png")
+                pane = control_bounds("local-graph-pane")
+                hit = round(pane[0] - 12)
+                target = hit - 380
+                xdo("mousemove", "--sync", str(hit), "500", "mousedown", "1")
+                try:
+                    for step in range(1, 8):
+                        xdo("mousemove", "--sync", str(round(hit + (target - hit) * step / 7)), "500")
+                        time.sleep(.04)
+                finally:
+                    xdo("mouseup", "1")
+                pause()
+                narrow_pane = control_bounds("local-graph-pane")
+                narrow_hit = round(narrow_pane[0] - 12)
+                viewport = control_bounds("document-viewport")
+                assert viewport[2] <= narrow_hit + 1, ("The document viewport must stop before the graph delimiter", viewport, narrow_hit)
+                capture("native-graph-local-narrow.png")
+                target = narrow_hit + 180
+                xdo("mousemove", "--sync", str(narrow_hit), "500", "mousedown", "1")
+                try:
+                    for step in range(1, 6):
+                        xdo("mousemove", "--sync", str(round(narrow_hit + (target - narrow_hit) * step / 5)), "500")
+                        time.sleep(.04)
+                finally:
+                    xdo("mouseup", "1")
+                pause()
+                widened_pane = control_bounds("local-graph-pane")
+                assert widened_pane[0] >= narrow_pane[0] + 120, ("The graph delimiter must remain draggable after narrowing", narrow_pane, widened_pane)
+                results.append("Narrowing the local graph kept the document viewport behind its delimiter, and that delimiter remained draggable back open")
                 click_control("local-graph:close", hold=.15)
                 assert control_bounds("local-graph:canvas", required=False) is None
                 set_theme(True)
