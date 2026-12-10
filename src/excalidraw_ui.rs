@@ -5038,10 +5038,11 @@ pub fn show(
                         let delta = current - start;
                         let (mut x, mut y, mut w, mut h) = (cx, cy, cw, ch);
                         if handle == 8 {
-                            // Dragging inside the crop slides the window over the
-                            // image; the element itself stays where it is.
-                            x = (cx + delta.x / scale).clamp(0.0, (natural_w - cw).max(0.0));
-                            y = (cy + delta.y / scale).clamp(0.0, (natural_h - ch).max(0.0));
+                            // Dragging inside the crop pulls the image with the
+                            // pointer, so the window slides the other way over the
+                            // natural image; the element itself stays where it is.
+                            x = (cx - delta.x / scale).clamp(0.0, (natural_w - cw).max(0.0));
+                            y = (cy - delta.y / scale).clamp(0.0, (natural_h - ch).max(0.0));
                         } else {
                             let left = matches!(handle, 0 | 6 | 7);
                             let right = matches!(handle, 2..=4);
