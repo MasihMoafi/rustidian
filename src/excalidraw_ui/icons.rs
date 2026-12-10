@@ -23,6 +23,18 @@ impl Icons {
             "arrow-straight",
             "arrow-curved",
             "arrow-elbow",
+            "hand",
+            "rectangle",
+            "diamond",
+            "ellipse",
+            "line",
+            "text",
+            "image",
+            "frame",
+            "laser",
+            "lock",
+            "undo",
+            "redo",
         ] {
             let path = root.join(format!("{name}.svg"));
             if std::fs::metadata(&path).is_ok_and(|m| m.len() <= 128 * 1024)

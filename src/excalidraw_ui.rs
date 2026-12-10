@@ -2836,13 +2836,21 @@ fn tool_button(ui: &mut egui::Ui, tool: Tool, active: bool, hint: &str, tip: &st
     let stroke = Stroke::new(1.5, color);
     let p = |x: f32, y: f32| rect.center() + egui::vec2(x - 15.0, y - 15.0) * (space::ICON / 20.0);
     let artwork = match tool {
-        Tool::Select => Some("select"),
-        Tool::Freedraw => Some("freedraw"),
-        Tool::Eraser => Some("eraser"),
-        Tool::Arrow => Some("arrow-straight"),
-        _ => None,
+        Tool::Select => "select",
+        Tool::Freedraw => "freedraw",
+        Tool::Eraser => "eraser",
+        Tool::Arrow => "arrow-straight",
+        Tool::Hand => "hand",
+        Tool::Rect => "rectangle",
+        Tool::Diamond => "diamond",
+        Tool::Ellipse => "ellipse",
+        Tool::Line => "line",
+        Tool::Text => "text",
+        Tool::Image => "image",
+        Tool::Frame => "frame",
+        Tool::Laser => "laser",
     };
-    if !artwork.is_some_and(|name| icons::paint(ui, name, rect, color)) {
+    if !icons::paint(ui, artwork, rect, color) {
         match tool {
             Tool::Select => {
                 painter.add(egui::Shape::closed_line(
@@ -3388,23 +3396,25 @@ fn lock_button(ui: &mut egui::Ui, active: bool) -> bool {
     }
     let p = |x: f32, y: f32| rect.center() + egui::vec2(x - 15.0, y - 15.0) * (space::ICON / 20.0);
     let stroke = Stroke::new(1.5, ui.visuals().text_color());
-    painter.rect_stroke(
-        Rect::from_min_max(p(8., 14.), p(22., 24.)),
-        2,
-        stroke,
-        egui::StrokeKind::Middle,
-    );
-    painter.add(egui::Shape::line(
-        vec![
-            p(11., 14.),
-            p(11., 9.),
-            p(13., 6.),
-            p(17., 6.),
-            p(19., 9.),
-            p(19., if active { 14. } else { 10. }),
-        ],
-        stroke,
-    ));
+    if !active || !icons::paint(ui, "lock", rect, stroke.color) {
+        painter.rect_stroke(
+            Rect::from_min_max(p(8., 14.), p(22., 24.)),
+            2,
+            stroke,
+            egui::StrokeKind::Middle,
+        );
+        painter.add(egui::Shape::line(
+            vec![
+                p(11., 14.),
+                p(11., 9.),
+                p(13., 6.),
+                p(17., 6.),
+                p(19., 9.),
+                p(19., if active { 14. } else { 10. }),
+            ],
+            stroke,
+        ));
+    }
     response.widget_info(|| {
         egui::WidgetInfo::selected(
             egui::Role::Button,
@@ -3424,22 +3434,24 @@ fn history_button(ui: &mut egui::Ui, redo: bool) -> bool {
     }
     let p = |x: f32, y: f32| r.min + egui::vec2(if redo { 28.0 - x } else { x }, y);
     let stroke = Stroke::new(1.5, ui.visuals().text_color());
-    ui.painter().add(egui::Shape::line(
-        vec![p(7., 11.), p(11., 7.), p(7., 11.), p(11., 15.)],
-        stroke,
-    ));
-    ui.painter().add(egui::Shape::line(
-        vec![
-            p(7., 11.),
-            p(17., 11.),
-            p(20., 13.),
-            p(21., 16.),
-            p(20., 19.),
-            p(17., 21.),
-            p(12., 21.),
-        ],
-        stroke,
-    ));
+    if !icons::paint(ui, if redo { "redo" } else { "undo" }, r, stroke.color) {
+        ui.painter().add(egui::Shape::line(
+            vec![p(7., 11.), p(11., 7.), p(7., 11.), p(11., 15.)],
+            stroke,
+        ));
+        ui.painter().add(egui::Shape::line(
+            vec![
+                p(7., 11.),
+                p(17., 11.),
+                p(20., 13.),
+                p(21., 16.),
+                p(20., 19.),
+                p(17., 21.),
+                p(12., 21.),
+            ],
+            stroke,
+        ));
+    }
     crate::ui_probe::record(
         ui.ctx(),
         if redo { "drawing-redo" } else { "drawing-undo" },
@@ -3673,12 +3685,22 @@ pub fn show(
                             (Tool::Frame, "Frame                    F"),
                             (Tool::Laser, "Laser pointer          K"),
                         ] {
-                            let row = ui.selectable_label(state.tool == tool, label);
+                            let row =
+                                ui.selectable_label(state.tool == tool, format!("      {label}"));
                             let name = if tool == Tool::Frame {
                                 "frame"
                             } else {
                                 "laser"
                             };
+                            icons::paint(
+                                ui,
+                                name,
+                                Rect::from_center_size(
+                                    egui::pos2(row.rect.left() + 12.0, row.rect.center().y),
+                                    Vec2::splat(20.0),
+                                ),
+                                ui.visuals().text_color(),
+                            );
                             crate::ui_probe::record(
                                 ui.ctx(),
                                 format!("drawing-tool:{name}"),
