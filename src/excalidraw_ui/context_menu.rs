@@ -17,7 +17,6 @@ pub(super) fn show(
     elements: &mut Vec<Value>,
     drawing: &mut Drawing,
     state: &mut ExcalidrawViewState,
-    rect: Rect,
 ) -> bool {
     ui.set_min_width(220.0);
     let mut changed = false;
@@ -42,8 +41,7 @@ pub(super) fn show(
         }
     }
     if !state.view_mode && item(ui, "Paste", "Ctrl+V", "paste") {
-        // The popup position is stable while the pointer moves through its rows.
-        state.paste_position = Some(canvas_pos(ui.min_rect().min, rect, state));
+        state.paste_position = Some(state.context_position);
         ui.ctx()
             .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
     }

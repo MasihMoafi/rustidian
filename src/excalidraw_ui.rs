@@ -172,6 +172,7 @@ pub struct ExcalidrawViewState {
     text_container: Option<String>,
     last_click: Option<(String, Instant)>,
     context_selection: bool,
+    context_position: Pos2,
     paste_position: Option<Pos2>,
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
@@ -235,6 +236,7 @@ impl Default for ExcalidrawViewState {
             text_container: None,
             last_click: None,
             context_selection: false,
+            context_position: Pos2::ZERO,
             paste_position: None,
             undo: Vec::new(),
             redo: Vec::new(),
@@ -933,16 +935,18 @@ fn sync_style_from_selection(
     colors: &[Color32],
     fills: &[Color32],
 ) {
-    if state.style_selection == state.selected {
+    let ids = if state.text_position.is_some() {
+        state.text_id.iter().cloned().collect::<Vec<_>>()
+    } else {
+        state.selected.clone()
+    };
+    if state.style_selection == ids {
         return;
     }
-    if let Some(element) = elements
-        .iter()
-        .find(|element| selected(element, &state.selected))
-    {
+    if let Some(element) = elements.iter().find(|element| selected(element, &ids)) {
         load_style_from_element(state, element, colors, fills);
     }
-    state.style_selection = state.selected.clone();
+    state.style_selection = ids;
 }
 
 fn set_state_arrow_type(state: &mut ExcalidrawViewState, arrow_type: xelements::ArrowType) {
@@ -5421,6 +5425,7 @@ pub fn show(
             hit_in_frame(&elements, &unlocked, at, state.zoom)
         });
         state.context_selection = index.is_some();
+        state.context_position = at;
         if let Some(index) = index {
             let members = group_member_selection(&elements, index, state.editing_group.as_deref());
             if !members.iter().all(|id| state.selected.contains(id)) {
@@ -5430,7 +5435,7 @@ pub fn show(
         state.last_click = None;
     }
     response.context_menu(|ui| {
-        changed |= context_menu::show(ui, &mut elements, &mut drawing, state, rect);
+        changed |= context_menu::show(ui, &mut elements, &mut drawing, state);
     });
     let copy_drag_modifiers = ui.input(|i| i.modifiers.alt);
     let shift_locked = ui.input(|i| i.modifiers.shift);
@@ -6423,7 +6428,8 @@ pub fn show(
         );
     }
     for element in elements.iter().filter(|element| {
-        matches!(element["type"].as_str(), Some("line" | "arrow"))
+        state.text_position.is_none()
+            && matches!(element["type"].as_str(), Some("line" | "arrow"))
             && visible(element)
             && selected(element, &state.selected)
     }) {
@@ -6502,6 +6508,7 @@ pub fn show(
     if state.crop_edit.is_none()
         && state.tool != Tool::Freedraw
         && state.point_edit.is_none()
+        && state.text_position.is_none()
         && let Some(r) = selection_bounds(&elements, &state.selected)
     {
         let screen = Rect::from_two_pos(
