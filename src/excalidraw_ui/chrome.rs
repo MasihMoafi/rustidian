@@ -423,7 +423,17 @@ pub(super) fn paint_arrowhead_icon(
             egui::pos2(right - 6.0, center_y),
         )
     };
-    super::paint_arrowhead(painter, tip, before, Some(kind), stroke, None);
+    // Icons scale the head to the drawn shaft like a short real arrow would.
+    super::paint_arrowhead(
+        painter,
+        tip,
+        before,
+        Some(kind),
+        stroke,
+        None,
+        Some((right - left, 0.0)),
+        1.0,
+    );
 }
 
 pub(super) fn arrowhead_button(
