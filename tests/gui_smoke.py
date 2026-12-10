@@ -13507,6 +13507,7 @@ int rename(const char *source, const char *destination) {
                              "One blank click did not dismiss properties after text editing")
                     original = wait_elements(path,2)["elements"]
                     double_click_point(*canvas_point(540,330))
+                    capture("native-drawing-label-selected.png")
                     type_text("Replaced label")
                     key("ctrl+Return")
                     wait_for(lambda: any(e.get("originalText")=="Replaced label" for e in payload(path)["elements"]),
@@ -13531,6 +13532,10 @@ int rename(const char *source, const char *destination) {
 
                     context_at(*canvas_point(540,330))
                     control_bounds("drawing-context:duplicate")
+                    key("Escape")
+                    assert drawing_metric("selection-count") == 1, "Closing the context menu deselected the object"
+                    assert control_bounds("drawing-context:duplicate",required=False) is None
+                    context_at(*canvas_point(540,330))
                     capture("native-drawing-object-context.png")
                     click_control("drawing-context:duplicate")
                     wait_elements(path,4)

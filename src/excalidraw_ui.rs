@@ -4674,7 +4674,7 @@ pub fn show(
                                         });
                                     }
                                 }
-                                if selection_len > 0 {
+                                if selection_len > 0 && !editing_text {
                                     ui.separator();
                                     ui.label(egui::RichText::new("Actions").strong());
                                     ui.horizontal_wrapped(|ui| {
@@ -5008,7 +5008,13 @@ pub fn show(
             ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
         }
     }
-    if ui.is_enabled() && !ui.ctx().text_edit_focused() {
+    let dismissing_popup = ui.input(|i| i.key_pressed(Key::Escape))
+        && (state.menu_open
+            || state.extras_open
+            || state.help_open
+            || state.link_edit.is_some()
+            || response.context_menu_opened());
+    if ui.is_enabled() && !ui.ctx().text_edit_focused() && !dismissing_popup {
         let copy_styles = editing_action_available(state)
             && ui.input_mut(|i| {
                 i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::ALT, Key::C)
@@ -5434,9 +5440,16 @@ pub fn show(
         }
         state.last_click = None;
     }
-    response.context_menu(|ui| {
-        changed |= context_menu::show(ui, &mut elements, &mut drawing, state);
-    });
+    egui::Popup::context_menu(&response)
+        .frame(
+            egui::Frame::popup(ui.style())
+                .fill(chrome::surface(ui.visuals().dark_mode))
+                .stroke(Stroke::new(1.0, chrome::border(ui.visuals().dark_mode)))
+                .corner_radius(8.0),
+        )
+        .show(|ui| {
+            changed |= context_menu::show(ui, &mut elements, &mut drawing, state);
+        });
     let copy_drag_modifiers = ui.input(|i| i.modifiers.alt);
     let shift_locked = ui.input(|i| i.modifiers.shift);
     // While the crop editor owns an image its pointer gestures adjust the

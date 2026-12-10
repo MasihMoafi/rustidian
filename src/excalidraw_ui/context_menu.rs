@@ -2,7 +2,33 @@
 use super::*;
 
 fn item(ui: &mut egui::Ui, label: &str, shortcut: &str, name: &str) -> bool {
-    let response = ui.add(egui::Button::new(label).shortcut_text(shortcut));
+    let response = ui.add(
+        egui::Button::new(format!("     {label}"))
+            .shortcut_text(shortcut)
+            .min_size(egui::vec2(240.0, 28.0)),
+    );
+    let artwork = match name {
+        "copy" | "duplicate" => Some("duplicate"),
+        "delete" => Some("delete"),
+        "link" => Some("link"),
+        "lock" => Some(if label == "Unlock" { "unlock" } else { "lock" }),
+        "front" => Some("bring-to-front"),
+        "forward" => Some("bring-forward"),
+        "backward" => Some("send-backward"),
+        "back" => Some("send-to-back"),
+        _ => None,
+    };
+    if let Some(artwork) = artwork {
+        icons::paint(
+            ui,
+            artwork,
+            Rect::from_center_size(
+                egui::pos2(response.rect.left() + 13.0, response.rect.center().y),
+                Vec2::splat(16.0),
+            ),
+            ui.visuals().text_color(),
+        );
+    }
     crate::ui_probe::record(ui.ctx(), format!("drawing-context:{name}"), response.rect);
     if response.clicked() {
         ui.close();
@@ -18,7 +44,10 @@ pub(super) fn show(
     drawing: &mut Drawing,
     state: &mut ExcalidrawViewState,
 ) -> bool {
-    ui.set_min_width(220.0);
+    chrome::compact(ui);
+    ui.spacing_mut().item_spacing.y = 2.0;
+    ui.spacing_mut().interact_size.y = 28.0;
+    ui.set_min_width(240.0);
     let mut changed = false;
     let selection = state.context_selection && !state.selected.is_empty();
     let locked = selection && !xelements::should_lock(elements, &state.selected);
