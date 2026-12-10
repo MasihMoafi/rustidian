@@ -1443,7 +1443,7 @@ mod math_decoration_tests {
         // Select from inside "two" to inside "three" (chars 5..11).
         let moved = move_lines(&mut text, 5..11, false).expect("room below");
         assert_eq!(text, "one\nfour\ntwo\nthree");
-        assert_eq!(text[moved.start..].starts_with("wo"), true);
+        assert!(text[moved.start..].starts_with("wo"));
     }
 
     #[test]
