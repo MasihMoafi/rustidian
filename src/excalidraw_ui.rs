@@ -5949,7 +5949,7 @@ pub fn show(
             )
             .expand(4.0);
             dash_polyline(
-                painter,
+                &painter,
                 &[
                     outline.left_top(),
                     outline.right_top(),
