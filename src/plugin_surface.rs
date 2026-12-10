@@ -86,6 +86,27 @@ pub struct Surface {
     error: Option<String>,
 }
 impl Surface {
+    pub fn context_frame(&mut self, mut request: Frame) -> Result<bool, String> {
+        let Some(process) = &self.process else {
+            return Ok(false);
+        };
+        self.sequence += 1;
+        request.sequence = self.sequence;
+        process
+            .requests
+            .as_ref()
+            .ok_or("Plugin stopped")?
+            .try_send(request)
+            .map_err(|error| error.to_string())?;
+        let reply = process
+            .replies
+            .recv_timeout(Duration::from_secs(2))
+            .map_err(|error| error.to_string())??;
+        if reply.protocol != VERSION || reply.sequence != self.sequence {
+            return Err("Incompatible plugin context reply".into());
+        }
+        Ok(true)
+    }
     pub fn set_focus_id(&mut self, id: egui::Id) {
         self.focus_id = Some(id);
     }

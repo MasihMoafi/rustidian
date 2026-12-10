@@ -1195,6 +1195,7 @@ pub fn dialog_style(ui: &mut egui::Ui) {
 
 /// Navigation selection is a surface state; text selection retains the palette
 /// accent. Scope this to the tab strip so editors keep their selection color.
+#[allow(dead_code)] // Shared theme used by the independently built Agent package.
 pub fn tab_style(ui: &mut egui::Ui) {
     let text = ui.visuals().text_color();
     let selected = ui.visuals().widgets.active.bg_fill;

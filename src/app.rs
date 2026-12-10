@@ -4418,8 +4418,6 @@ impl NotesApp {
             state.share_undoer_with(&shared);
             self.plugins
                 .dispatch(&crate::plugins::PluginEvent::NoteContext {
-                    ctx: ui.ctx(),
-                    root: &vault.root,
                     path: &tab.document.path,
                     text: &tab.document.text,
                     cursor: state.cursor.char_range(),

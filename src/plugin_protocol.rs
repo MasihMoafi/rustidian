@@ -21,6 +21,8 @@ pub struct Frame {
     pub style: egui::Style,
     pub show_drawing: bool,
     #[serde(default)]
+    pub context_only: bool,
+    #[serde(default)]
     pub selection: Option<[usize; 2]>,
     #[serde(default)]
     pub focus: bool,
@@ -34,7 +36,7 @@ pub struct Mesh {
     pub mesh: egui::epaint::Mesh,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 pub struct Painted {
     pub protocol: u32,
     pub sequence: u64,

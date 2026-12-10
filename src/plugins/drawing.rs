@@ -68,6 +68,7 @@ impl DocumentRenderer for DrawingPlugin {
             input,
             style: (**ui.style()).clone(),
             show_drawing: true,
+            context_only: false,
             selection: None,
             focus: false,
             font: None,

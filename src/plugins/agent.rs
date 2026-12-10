@@ -15,6 +15,7 @@ pub fn focus_id() -> egui::Id {
 pub struct AgentPlugin {
     surface: Surface,
     focus: bool,
+    context_changed: bool,
     input: Option<egui::RawInput>,
     note: (PathBuf, String, Option<[usize; 2]>),
 }
@@ -31,13 +32,41 @@ impl Plugin for AgentPlugin {
             PluginEvent::NoteContext {
                 path, text, cursor, ..
             } => {
-                self.note = (
-                    path.to_path_buf(),
-                    (*text).to_owned(),
-                    cursor.map(|range| [range.primary.index.0, range.secondary.index.0]),
-                );
+                let selection =
+                    cursor.map(|range| [range.primary.index.0, range.secondary.index.0]);
+                if self.note.0 != *path || self.note.1 != *text || self.note.2 != selection {
+                    self.note = (path.to_path_buf(), (*text).to_owned(), selection);
+                    self.context_changed = true;
+                }
             }
-            PluginEvent::FrameBegin { .. } => {}
+            PluginEvent::FrameBegin { ctx, vault_root } => {
+                if self.context_changed
+                    && let Some(root) = vault_root
+                {
+                    let frame = Frame {
+                        protocol: VERSION,
+                        sequence: 0,
+                        key: (0, self.note.0.clone()),
+                        text: self.note.1.clone(),
+                        vault: root.to_path_buf(),
+                        input: egui::RawInput::default(),
+                        style: egui::Style::default(),
+                        show_drawing: false,
+                        context_only: true,
+                        selection: self.note.2,
+                        focus: false,
+                        font: None,
+                    };
+                    match self.surface.context_frame(frame) {
+                        Ok(true) => self.context_changed = false,
+                        Ok(false) => {}
+                        Err(error) => {
+                            crate::notices::once(ctx, "agent-context", error);
+                            self.context_changed = false;
+                        }
+                    }
+                }
+            }
         }
     }
     fn sidebar_panel(&mut self) -> Option<&mut dyn SidebarPanel> {
@@ -82,6 +111,7 @@ impl SidebarPanel for AgentPlugin {
             input,
             style: (**ui.style()).clone(),
             show_drawing: false,
+            context_only: false,
             selection: self.note.2,
             focus: std::mem::take(&mut self.focus),
             font: Some(context.monospace_font),

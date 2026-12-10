@@ -139,8 +139,6 @@ pub enum PluginEvent<'a> {
     },
     /// The visible note, cursor line and selection changed or were redrawn.
     NoteContext {
-        ctx: &'a egui::Context,
-        root: &'a Path,
         path: &'a Path,
         text: &'a str,
         cursor: Option<egui::text::CCursorRange>,

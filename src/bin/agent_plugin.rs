@@ -46,6 +46,17 @@ fn serve() -> Result<(), String> {
         if panel.running() {
             terminal_ui::write_note_context(&context, &frame.vault);
         }
+        if frame.context_only {
+            plugin_protocol::write(
+                &mut output,
+                &Painted {
+                    protocol: VERSION,
+                    sequence: frame.sequence,
+                    ..Default::default()
+                },
+            )?;
+            continue;
+        }
         if frame.focus {
             panel.focus();
         }
