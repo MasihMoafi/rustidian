@@ -14,6 +14,8 @@ mod read_aloud;
 mod read_aloud_service;
 #[path = "../read_aloud_wire.rs"]
 mod read_aloud_wire;
+#[path = "../svg_loader.rs"]
+mod svg_loader;
 #[allow(unused_imports)]
 #[path = "../theme.rs"]
 mod theme;
