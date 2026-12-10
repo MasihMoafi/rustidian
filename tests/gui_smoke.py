@@ -8834,6 +8834,45 @@ int rename(const char *source, const char *destination) {
                 assert not lines(voiced) and not lines(played) and control_bounds("read-aloud-player", required=False) is None, "A click on a hidden former speaker started reading"
                 assert note.read_bytes() == before
                 results.append("Clicking a hidden former paragraph speaker did not start reading or change the note")
+                # The hover speakers beside text can be turned off without disabling read aloud itself.
+                block = control_bounds("reading-block:1")
+                block_x = round(block[0] + 40)
+                block_y = round((block[1] + block[3]) / 2)
+                xdo("mousemove", "--sync", str(block_x), str(block_y)); pause()
+                shown_speaker = control_bounds("read-aloud-block:1")
+                state = base / "state" / "rustidian" / "voice.json"
+
+                def text_speaker_hidden(hidden):
+                    deadline = time.monotonic() + 3
+                    while time.monotonic() < deadline:
+                        present = control_bounds("read-aloud-block:1", required=False) is not None
+                        if present != hidden:
+                            return
+                        time.sleep(.05)
+                    raise AssertionError(("text speaker visibility", hidden, present))
+
+                key("ctrl+comma")
+                click_control("settings-page:Read aloud")
+                click_control("settings-voice-text-buttons-visible")
+                assert json.loads(state.read_text())["text_buttons_hidden"] is True
+                capture("native-read-aloud-hide-text-buttons.png")
+                key("Escape")
+                xdo("mousemove", "--sync", "1100", "800"); pause()
+                xdo("mousemove", "--sync", str(block_x), str(block_y)); pause()
+                text_speaker_hidden(True)
+                reset()
+                xdo("mousemove", "--sync", str(round((shown_speaker[0] + shown_speaker[2]) / 2)), str(round((shown_speaker[1] + shown_speaker[3]) / 2)), "click", "1")
+                time.sleep(.4)
+                assert not lines(voiced) and not lines(played) and control_bounds("read-aloud-player", required=False) is None, "A disabled text speaker started reading"
+                key("ctrl+comma")
+                click_control("settings-page:Read aloud")
+                click_control("settings-voice-text-buttons-visible")
+                assert json.loads(state.read_text())["text_buttons_hidden"] is False
+                key("Escape")
+                xdo("mousemove", "--sync", "1100", "800"); pause()
+                xdo("mousemove", "--sync", str(block_x), str(block_y)); pause()
+                text_speaker_hidden(False)
+                results.append("Settings hid the hover speakers beside headings and paragraphs, saved the choice, blocked their press, and restored them when re-enabled")
                 # Local speed changes affect playback without cancelling or revoicing a sentence.
                 requests = log.with_suffix(".requests")
                 for speed in (1.3, 1.4):

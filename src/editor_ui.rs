@@ -4159,10 +4159,11 @@ fn editor_speakers(
         };
         let speaker =
             egui::Rect::from_center_size(egui::pos2(x, first.center().y), egui::vec2(18.0, 18.0));
-        if block_bounds
-            .union(speaker)
-            .expand2(egui::vec2(6.0, 2.0))
-            .contains(pointer)
+        if !crate::read_aloud::text_speakers_hidden()
+            && block_bounds
+                .union(speaker)
+                .expand2(egui::vec2(6.0, 2.0))
+                .contains(pointer)
             && (pressed.is_some() || !ui.input(|input| input.pointer.any_down()))
         {
             crate::ui_probe::record(

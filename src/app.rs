@@ -415,6 +415,7 @@ impl NotesApp {
             graph: Default::default(),
             always_update_links: false,
         };
+        crate::read_aloud::sync_read_aloud_config(&app.voice);
         theme::palette::select(&cc.egui_ctx, app.palette);
         app.load_vault(root);
         app
@@ -708,7 +709,7 @@ impl NotesApp {
                 self.voice = before;
             }
         }
-        crate::read_aloud::sync_floating_config(&self.voice);
+        crate::read_aloud::sync_read_aloud_config(&self.voice);
         if let Some(error) = crate::read_aloud::take_error() {
             crate::notices::report(ctx, error);
         }
@@ -7490,7 +7491,7 @@ impl NotesApp {
             self.voice = before;
             return;
         }
-        crate::read_aloud::sync_floating_config(&self.voice);
+        crate::read_aloud::sync_read_aloud_config(&self.voice);
         self.status = if self.voice.floating_button_hidden {
             "Floating read aloud button hidden".into()
         } else {

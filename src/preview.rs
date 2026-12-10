@@ -2120,7 +2120,10 @@ fn show_blocks(
                     egui::vec2(18.0, 18.0),
                 );
                 let pressing = ui.input(|input| input.pointer.primary_pressed());
-                if ui.rect_contains_pointer(response.rect.union(rect).expand2(egui::vec2(6.0, 2.0)))
+                if !crate::read_aloud::text_speakers_hidden()
+                    && ui.rect_contains_pointer(
+                        response.rect.union(rect).expand2(egui::vec2(6.0, 2.0)),
+                    )
                     && (pressing || !ui.input(|input| input.pointer.any_down()))
                 {
                     crate::ui_probe::record(ui.ctx(), format!("read-aloud-block:{index}"), rect);

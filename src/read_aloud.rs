@@ -134,6 +134,7 @@ struct Shared {
     jump: AtomicBool,
     floating: Mutex<FloatingConfig>,
     floating_dirty: AtomicBool,
+    text_buttons_hidden: AtomicBool,
 }
 
 static SHARED: LazyLock<Shared> = LazyLock::new(|| Shared {
@@ -143,6 +144,7 @@ static SHARED: LazyLock<Shared> = LazyLock::new(|| Shared {
     jump: AtomicBool::new(false),
     floating: Mutex::new(FloatingConfig::default()),
     floating_dirty: AtomicBool::new(false),
+    text_buttons_hidden: AtomicBool::new(false),
 });
 static SERVICE: OnceLock<Result<worker::Service, String>> = OnceLock::new();
 
@@ -879,7 +881,10 @@ fn speaker_pressed(ui: &egui::Ui, response: &egui::Response, rect: egui::Rect) -
         })
 }
 
-pub fn sync_floating_config(settings: &voice_account::Settings) {
+pub fn sync_read_aloud_config(settings: &voice_account::Settings) {
+    SHARED
+        .text_buttons_hidden
+        .store(settings.text_buttons_hidden, Ordering::SeqCst);
     if SHARED.floating_dirty.load(Ordering::SeqCst) {
         return;
     }
@@ -887,6 +892,10 @@ pub fn sync_floating_config(settings: &voice_account::Settings) {
     cfg.hidden = settings.floating_button_hidden;
     cfg.pinned = settings.floating_button_pinned;
     cfg.pos = settings.floating_button_pos;
+}
+
+pub fn text_speakers_hidden() -> bool {
+    SHARED.text_buttons_hidden.load(Ordering::SeqCst)
 }
 
 pub fn take_floating_config_changed() -> Option<FloatingConfig> {

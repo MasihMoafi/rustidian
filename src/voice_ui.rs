@@ -174,6 +174,17 @@ impl NotesApp {
             crate::read_aloud::set_speed(self.voice.speed);
         }
         ui.separator();
+        let mut text_visible = !self.voice.text_buttons_hidden;
+        if settings_ui::voice_toggle(
+            ui,
+            "Text read aloud buttons",
+            "Show hover speakers beside headings and paragraphs.",
+            "settings-voice-text-buttons-visible",
+            &mut text_visible,
+        ) {
+            self.voice.text_buttons_hidden = !text_visible;
+        }
+        ui.separator();
         let mut visible = !self.voice.floating_button_hidden;
         if settings_ui::voice_toggle(
             ui,
