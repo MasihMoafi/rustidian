@@ -596,6 +596,109 @@ pub fn set_fonts(ctx: &egui::Context, chosen: &fonts::Fonts) -> Vec<String> {
     missing
 }
 
+struct IceRng(u64);
+
+impl IceRng {
+    fn next(&mut self) -> f32 {
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        ((self.0 >> 33) as u32) as f32 / u32::MAX as f32
+    }
+}
+
+fn ice_walk(
+    rng: &mut IceRng,
+    start: egui::Pos2,
+    angle: f32,
+    length: f32,
+    depth: u8,
+    rect: egui::Rect,
+    out: &mut Vec<(egui::Pos2, egui::Pos2, bool)>,
+) {
+    if depth == 0 || length < 7.0 {
+        return;
+    }
+    let steps = 6;
+    let (mut px, mut py) = (start.x, start.y);
+    let mut angle = angle;
+    for _ in 0..steps {
+        angle += (rng.next() - 0.5) * 0.55;
+        let step = length / steps as f32;
+        let nx = px + angle.cos() * step;
+        let ny = py + angle.sin() * step;
+        if rect.expand(24.0).contains(egui::pos2(nx, ny)) {
+            out.push((egui::pos2(px, py), egui::pos2(nx, ny), depth > 1));
+        }
+        if depth > 1 && rng.next() < 0.22 {
+            let branch = if rng.next() < 0.5 { 1.0 } else { -1.0 };
+            let branch_angle = angle + branch * (0.5 + rng.next() * 0.7);
+            let branch_length = length * (0.3 + rng.next() * 0.25);
+            ice_walk(
+                rng,
+                egui::pos2(nx, ny),
+                branch_angle,
+                branch_length,
+                depth - 1,
+                rect,
+                out,
+            );
+        }
+        px = nx;
+        py = ny;
+    }
+}
+
+/// Midnight Ice panels carry faint glacial crack veins beneath their content,
+/// like fractures frozen into ice. The pattern is deterministic: the same surface
+/// shows the same ice on every frame and every launch.
+pub fn ice_cracks(ui: &egui::Ui, rect: egui::Rect) {
+    if crate::theme::palette::current(ui.ctx()) != palette::Palette::MidnightIce
+        || rect.width() < 48.0
+        || rect.height() < 48.0
+    {
+        return;
+    }
+    let dark = ui.visuals().dark_mode;
+    let mut rng = IceRng(0x1ce_c0de_5eed_u64);
+    let mut segments = Vec::new();
+    for _ in 0..5 {
+        let x = rect.left() + rect.width() * (0.08 + 0.84 * rng.next());
+        let y = rect.top() + rect.height() * (0.08 + 0.84 * rng.next());
+        let angle = rng.next() * std::f32::consts::TAU;
+        let length = rect.width().max(rect.height()) * (0.3 + 0.3 * rng.next());
+        ice_walk(
+            &mut rng,
+            egui::pos2(x, y),
+            angle,
+            length,
+            3,
+            rect,
+            &mut segments,
+        );
+    }
+    let core = if dark {
+        Color32::from_rgba_unmultiplied(150, 200, 240, 42)
+    } else {
+        Color32::from_rgba_unmultiplied(74, 124, 196, 30)
+    };
+    let glow = if dark {
+        Color32::from_rgba_unmultiplied(140, 190, 236, 12)
+    } else {
+        Color32::from_rgba_unmultiplied(100, 150, 215, 9)
+    };
+    let painter = ui.painter();
+    for (a, b, trunk) in &segments {
+        let width = if *trunk { 2.6 } else { 1.8 };
+        painter.line_segment([*a, *b], Stroke::new(width, glow));
+    }
+    for (a, b, trunk) in &segments {
+        let width = if *trunk { 1.1 } else { 0.7 };
+        painter.line_segment([*a, *b], Stroke::new(width, core));
+    }
+}
+
 #[cfg(test)]
 #[path = "emoji_tests.rs"]
 mod emoji_tests;
@@ -1668,108 +1771,5 @@ mod tests {
                 );
             }
         }
-    }
-}
-
-struct IceRng(u64);
-
-impl IceRng {
-    fn next(&mut self) -> f32 {
-        self.0 = self
-            .0
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        ((self.0 >> 33) as u32) as f32 / u32::MAX as f32
-    }
-}
-
-fn ice_walk(
-    rng: &mut IceRng,
-    start: egui::Pos2,
-    angle: f32,
-    length: f32,
-    depth: u8,
-    rect: egui::Rect,
-    out: &mut Vec<(egui::Pos2, egui::Pos2, bool)>,
-) {
-    if depth == 0 || length < 7.0 {
-        return;
-    }
-    let steps = 6;
-    let (mut px, mut py) = (start.x, start.y);
-    let mut angle = angle;
-    for _ in 0..steps {
-        angle += (rng.next() - 0.5) * 0.55;
-        let step = length / steps as f32;
-        let nx = px + angle.cos() * step;
-        let ny = py + angle.sin() * step;
-        if rect.expand(24.0).contains(egui::pos2(nx, ny)) {
-            out.push((egui::pos2(px, py), egui::pos2(nx, ny), depth > 1));
-        }
-        if depth > 1 && rng.next() < 0.22 {
-            let branch = if rng.next() < 0.5 { 1.0 } else { -1.0 };
-            let branch_angle = angle + branch * (0.5 + rng.next() * 0.7);
-            let branch_length = length * (0.3 + rng.next() * 0.25);
-            ice_walk(
-                rng,
-                egui::pos2(nx, ny),
-                branch_angle,
-                branch_length,
-                depth - 1,
-                rect,
-                out,
-            );
-        }
-        px = nx;
-        py = ny;
-    }
-}
-
-/// Midnight Ice panels carry faint glacial crack veins beneath their content,
-/// like fractures frozen into ice. The pattern is deterministic: the same surface
-/// shows the same ice on every frame and every launch.
-pub fn ice_cracks(ui: &egui::Ui, rect: egui::Rect) {
-    if crate::theme::palette::current(ui.ctx()) != palette::Palette::MidnightIce
-        || rect.width() < 48.0
-        || rect.height() < 48.0
-    {
-        return;
-    }
-    let dark = ui.visuals().dark_mode;
-    let mut rng = IceRng(0x1ce_c0de_5eed_u64);
-    let mut segments = Vec::new();
-    for _ in 0..5 {
-        let x = rect.left() + rect.width() * (0.08 + 0.84 * rng.next());
-        let y = rect.top() + rect.height() * (0.08 + 0.84 * rng.next());
-        let angle = rng.next() * std::f32::consts::TAU;
-        let length = rect.width().max(rect.height()) * (0.3 + 0.3 * rng.next());
-        ice_walk(
-            &mut rng,
-            egui::pos2(x, y),
-            angle,
-            length,
-            3,
-            rect,
-            &mut segments,
-        );
-    }
-    let core = if dark {
-        Color32::from_rgba_unmultiplied(150, 200, 240, 42)
-    } else {
-        Color32::from_rgba_unmultiplied(74, 124, 196, 30)
-    };
-    let glow = if dark {
-        Color32::from_rgba_unmultiplied(140, 190, 236, 12)
-    } else {
-        Color32::from_rgba_unmultiplied(100, 150, 215, 9)
-    };
-    let painter = ui.painter();
-    for (a, b, trunk) in &segments {
-        let width = if *trunk { 2.6 } else { 1.8 };
-        painter.line_segment([*a, *b], Stroke::new(width, glow));
-    }
-    for (a, b, trunk) in &segments {
-        let width = if *trunk { 1.1 } else { 0.7 };
-        painter.line_segment([*a, *b], Stroke::new(width, core));
     }
 }
