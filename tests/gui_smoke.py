@@ -13197,7 +13197,7 @@ int rename(const char *source, const char *destination) {
                 assert all(e["lastCommittedPoint"] == e["points"][-1] for e in strokes), strokes
                 click_point(*canvas_point(800, 550))
                 dot = wait_elements(path, 3)["elements"][-1]
-                assert dot["type"] == "freedraw" and len(dot["points"]) == 1, dot
+                assert dot["type"] == "freedraw" and len(dot["points"]) == 2 and math.dist(*dot["points"]) < .001, dot
                 capture("native-drawing-continuous-pen.png")
                 for remaining in (2, 1, 0):
                     click_control("drawing-undo")

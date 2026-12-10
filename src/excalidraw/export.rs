@@ -426,6 +426,13 @@ fn painted_bounds(element: &Value) -> super::geometry::Box2 {
             b = b.union(super::geometry::Box2::new(point, point));
         }
     }
+    if element["type"] == "freedraw" {
+        let origin = Point::new(number(element, "x"), number(element, "y"));
+        for point in super::freehand::outline(element) {
+            let point = point + origin;
+            b = b.union(super::geometry::Box2::new(point, point));
+        }
+    }
     let angle = number(element, "angle");
     if angle.abs() <= f32::EPSILON {
         return b;

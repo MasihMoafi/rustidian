@@ -44,7 +44,11 @@ fn radius(size: f32, pressure: f32) -> f32 {
 pub fn outline(element: &Value) -> Vec<Point> {
     let size = element["strokeWidth"].as_f64().unwrap_or(1.0).max(0.01) as f32 * 4.25;
     let simulate = element["simulatePressure"].as_bool().unwrap_or(true);
-    let complete = !element["lastCommittedPoint"].is_null();
+    let streamline = element["strokeOptions"]["streamline"]
+        .as_f64()
+        .unwrap_or(0.5)
+        .clamp(0.0, 1.0) as f32;
+    let interpolation = 0.15 + (1.0 - streamline) * 0.85;
     let mut input: Vec<(Point, f32)> = element["points"]
         .as_array()
         .into_iter()
@@ -85,10 +89,10 @@ pub fn outline(element: &Value) -> Vec<Point> {
     let mut minimum_reached = false;
     for (i, &(p, force)) in input.iter().enumerate().skip(1) {
         let previous = *samples.last().unwrap();
-        let point = if complete && i == input.len() - 1 {
+        let point = if i == input.len() - 1 {
             p
         } else {
-            lerp(previous.point, p, 0.575)
+            lerp(previous.point, p, interpolation)
         };
         let distance = point.distance(previous.point);
         if distance <= f32::EPSILON {

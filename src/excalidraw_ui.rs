@@ -5565,7 +5565,7 @@ pub fn show(
         });
     }
     if let Some(p) = pointer {
-        let current = canvas_pos(p, rect, state);
+        let mut current = canvas_pos(p, rect, state);
         let style_width = state.width;
         let style_stroke = active_stroke(state, &colors);
         let style_fill = active_fill(state, &fills);
@@ -5574,7 +5574,7 @@ pub fn show(
             let events = &input.events;
             let first = events
                 .iter()
-                .rposition(|event| {
+                .position(|event| {
                     matches!(
                         event,
                         egui::Event::PointerButton {
@@ -5585,20 +5585,34 @@ pub fn show(
                     )
                 })
                 .map_or(0, |i| i + 1);
-            events[first..]
-                .iter()
-                .filter_map(|event| match event {
-                    egui::Event::PointerMoved(p) => Some(canvas_pos(*p, rect, state)),
+            let mut samples = Vec::new();
+            let mut released = false;
+            for event in &events[first..] {
+                match event {
+                    egui::Event::PointerMoved(p) => samples.push(canvas_pos(*p, rect, state)),
                     egui::Event::PointerButton {
                         pos,
                         button: egui::PointerButton::Primary,
                         pressed: false,
                         ..
-                    } => Some(canvas_pos(*pos, rect, state)),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
+                    } => {
+                        samples.push(canvas_pos(*pos, rect, state));
+                        released = true;
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            if !released {
+                samples.push(current);
+            }
+            samples
         });
+        if state.tool == Tool::Freedraw
+            && let Some(last) = pointer_samples.last()
+        {
+            current = *last;
+        }
         if let Some(drag) = state.drag.as_mut() {
             if drag.pan {
                 state.pan += response.drag_delta();
@@ -5841,11 +5855,7 @@ pub fn show(
                         | Tool::Frame
                 ) {
                     if state.tool == Tool::Freedraw {
-                        for sample in pointer_samples
-                            .iter()
-                            .copied()
-                            .chain(std::iter::once(current))
-                        {
+                        for sample in pointer_samples.iter().copied() {
                             if drag
                                 .points
                                 .last()
@@ -6225,8 +6235,8 @@ pub fn show(
                         active_stroke(state, &colors),
                         None,
                     );
-                    element["points"] = json!([[0.0, 0.0]]);
-                    element["lastCommittedPoint"] = json!([0.0, 0.0]);
+                    element["points"] = json!([[0.0, 0.0], [0.0001, 0.0001]]);
+                    element["lastCommittedPoint"] = json!([0.0001, 0.0001]);
                     state.selected = vec![element["id"].as_str().unwrap_or_default().to_owned()];
                     elements.push(element);
                     changed = true;
