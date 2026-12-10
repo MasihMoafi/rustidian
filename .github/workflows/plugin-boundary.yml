@@ -81,9 +81,9 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 8
       matrix:
-        section: [drawing, agent-terminal, drawing-gestures, dictation, read-aloud, properties, reading-code, tables, table-input, table-resize, settings]
+        section: [table-input, drawing-gestures, drawing, table-resize, agent-terminal, dictation, read-aloud, tables, properties, reading-code, settings]
     env:
       LIBGL_ALWAYS_SOFTWARE: '1'
       SECTION: ${{ matrix.section }}
