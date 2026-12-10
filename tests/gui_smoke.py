@@ -10783,7 +10783,20 @@ int rename(const char *source, const char *destination) {
                 originals={p.relative_to(fixture).as_posix():p.read_bytes() for p in fixture.rglob("*.md")}
                 notes={"Pinned first.md":b"# Pinned first\n\n[[Pinned third]]\n", "Pinned second.md":b"# Pinned second\n\nKeep second.\n", "Pinned third.md":b"# Pinned third\n\nKeep third.\n", "Pinned fourth.md":b"# Pinned fourth\n\nKeep fourth.\n"}
                 for name,data in notes.items():(fixture/name).write_bytes(data)
-                command("Refresh vault");pause();open_note("Pinned first")
+                (fixture/"Dedupe one.md").write_text("# Dedupe one\n")
+                (fixture/"Dedupe two.md").write_text("# Dedupe two\n")
+                command("Refresh vault");pause()
+                open_note("Dedupe one")
+                key("ctrl+t")
+                open_note("Dedupe two")
+                open_note("Dedupe one")
+                title_contains("Dedupe one")
+                controls=json.loads((base/"ui-probe.json").read_text())
+                dedupe_tabs={name.removeprefix("tab-full:") for name in controls if name.startswith("tab-full:Dedupe ")}
+                assert dedupe_tabs == {"Dedupe one.md", "Dedupe two.md"}, dedupe_tabs
+                results.append("Opening a file that already had a tab switched to it instead of replacing the current tab with a duplicate")
+                close_tabs()
+                open_note("Pinned first")
                 key("ctrl+p");type_text("Save note");assert control_bounds("command:Save note");key("Escape")
                 command("Toggle pin")
                 control_bounds("unpin-tab:Pinned first.md")
