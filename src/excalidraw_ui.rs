@@ -3879,6 +3879,9 @@ pub fn show(
             .fixed_pos(panel_pos)
             .show(ui.ctx(), |ui| {
                 chrome::compact(ui);
+                // A tall property panel must not steal width from its swatch rows.
+                ui.spacing_mut().scroll.floating = true;
+                ui.spacing_mut().scroll.floating_allocated_width = 0.0;
                 egui::Frame::popup(ui.style())
                     .inner_margin(space::margin(space::S, space::S))
                     .show(ui, |ui| {
