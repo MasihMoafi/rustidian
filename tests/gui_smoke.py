@@ -4585,6 +4585,37 @@ int rename(const char *source, const char *destination) {
                 saved(rows_note, head + "| A | B |\n| --- | --- |\n| 5 | 6 |\n" + tail, "Delete key over selected rows removes them")
                 assert app.poll() is None, "The app must survive range selection"
 
+                drag_note = fixture / "Notes/Table drag stability.md"
+                lines = ["# Table drag stability", "", "| A | B |", "| --- | --- |", "| one | two |", "| three | four |", ""]
+                lines += [f"After line {index} with enough words to select" for index in range(1, 15)]
+                drag_source = "\n".join(lines) + "\n"
+                drag_note.write_text(drag_source)
+                time.sleep(.6)
+                open_note("Table drag stability")
+                command("Live preview")
+                left, top, right, bottom = control_bounds("edit-table:0")
+                x = round((left + right) / 2)
+                start_y = round(bottom + 80)
+                end_y = round((top + bottom) / 2)
+                xdo("mousemove", "--sync", str(x), str(start_y), "mousedown", "1")
+                try:
+                    for step in range(1, 7):
+                        y = round(start_y + (end_y - start_y) * step / 6)
+                        xdo("mousemove", "--sync", str(x), str(y))
+                        time.sleep(.04)
+                    states = []
+                    for _ in range(8):
+                        states.append(control_bounds("edit-table:0", required=False) is not None)
+                        time.sleep(.04)
+                    assert all(states), ("The rendered table must stay stable while the drag crosses it", states)
+                    capture("native-table-document-drag-stable.png")
+                finally:
+                    xdo("mouseup", "1")
+                pause()
+                assert control_bounds("edit-table:0", required=False) is None, "After release the selection reaching the table shows its Markdown source"
+                assert drag_note.read_text() == drag_source
+                results.append("Dragging prose upward into a Live table kept its rendered layout stable during the gesture, then revealed the selected Markdown source on release")
+
             def table_edge_checks():
                 observations = []
 
