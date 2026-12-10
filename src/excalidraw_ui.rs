@@ -138,6 +138,7 @@ pub struct ExcalidrawViewState {
     style_selection: Vec<String>,
     point_edit: Option<String>,
     selected_point: Option<usize>,
+    editing_group: Option<String>,
     crop_edit: Option<(String, f32, f32)>,
     copied_style: Option<Value>,
     grid: bool,
@@ -198,6 +199,7 @@ impl Default for ExcalidrawViewState {
             style_selection: Vec::new(),
             point_edit: None,
             selected_point: None,
+            editing_group: None,
             crop_edit: None,
             copied_style: None,
             grid: false,
@@ -1033,7 +1035,11 @@ fn ids_with_group_members(elements: &[Value], ids: &[String]) -> Vec<String> {
     }
 }
 
-fn group_member_selection(elements: &[Value], index: usize) -> Vec<String> {
+fn group_member_selection(
+    elements: &[Value],
+    index: usize,
+    editing_group: Option<&str>,
+) -> Vec<String> {
     let element = &elements[index];
     let target = if element["type"].as_str() == Some("text") {
         element["containerId"].as_str().and_then(|container| {
@@ -1050,10 +1056,31 @@ fn group_member_selection(elements: &[Value], index: usize) -> Vec<String> {
         None
     }
     .unwrap_or(element);
-    target["id"]
-        .as_str()
-        .map(|id| ids_with_group_members(elements, &[id.to_owned()]))
-        .unwrap_or_default()
+    let Some(id) = target["id"].as_str() else {
+        return Vec::new();
+    };
+    let groups = target["groupIds"].as_array().cloned().unwrap_or_default();
+    let outer = editing_group
+        .and_then(|group| {
+            groups
+                .iter()
+                .position(|value| value.as_str() == Some(group))
+        })
+        .unwrap_or(groups.len());
+    if outer == 0 {
+        return vec![id.to_owned()];
+    }
+    let group = &groups[outer - 1];
+    elements
+        .iter()
+        .filter(|element| {
+            visible(element)
+                && element["groupIds"]
+                    .as_array()
+                    .is_some_and(|groups| groups.contains(group))
+        })
+        .filter_map(|element| element["id"].as_str().map(str::to_owned))
+        .collect()
 }
 
 fn clipboard_files(elements: &[Value], files: &Value) -> Value {
@@ -1618,6 +1645,7 @@ fn clear_canvas(
     }
     drawing.data["files"] = json!({});
     state.selected.clear();
+    state.editing_group = None;
     state.point_edit = None;
     state.selected_point = None;
     state.linear_draft = None;
@@ -1921,7 +1949,7 @@ fn finish_text(
     state.selected = elements
         .iter()
         .position(|element| element["id"].as_str() == Some(id.as_str()))
-        .map(|index| group_member_selection(elements, index))
+        .map(|index| group_member_selection(elements, index, state.editing_group.as_deref()))
         .unwrap_or_else(|| vec![id]);
     remember(state, before);
     state.text.clear();
@@ -4758,6 +4786,8 @@ pub fn show(
                 if state.crop_edit.take().is_some() {
                 } else if state.point_edit.take().is_some() {
                     state.selected_point = None;
+                } else if state.editing_group.take().is_some() {
+                    state.selected = ids_with_group_members(&elements, &state.selected);
                 } else {
                     state.selected.clear();
                 }
@@ -4769,6 +4799,13 @@ pub fn show(
                 state.selected = elements
                     .iter()
                     .filter(|e| bulk_selectable(e))
+                    .filter(|e| {
+                        state.editing_group.as_deref().is_none_or(|group| {
+                            e["groupIds"]
+                                .as_array()
+                                .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(group)))
+                        })
+                    })
                     .filter_map(|e| e["id"].as_str().map(str::to_owned))
                     .collect();
             }
@@ -5126,7 +5163,8 @@ pub fn show(
                 // Excalidraw gives the existing selection precedence inside its
                 // bounds, even where a newer unselected element overlaps it.
             } else if let Some(index) = index {
-                let members = group_member_selection(&elements, index);
+                let members =
+                    group_member_selection(&elements, index, state.editing_group.as_deref());
                 if !members.is_empty()
                     && !members
                         .iter()
@@ -5385,10 +5423,22 @@ pub fn show(
                     xbinding::refresh_bound_arrows(&mut elements, &moved);
                     sync_container_texts(&mut elements);
                 } else if state.tool == Tool::Select {
-                    state.selected = ids_with_group_members(
-                        &elements,
-                        &marquee_select(&elements, Rect::from_two_pos(start, current)),
-                    );
+                    let hits = marquee_select(&elements, Rect::from_two_pos(start, current));
+                    let mut ids = Vec::new();
+                    for (index, _) in elements
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, element)| selected(element, &hits))
+                    {
+                        for id in
+                            group_member_selection(&elements, index, state.editing_group.as_deref())
+                        {
+                            if !ids.contains(&id) {
+                                ids.push(id);
+                            }
+                        }
+                    }
+                    state.selected = ids;
                 } else if matches!(
                     state.tool,
                     Tool::Rect
@@ -5572,7 +5622,18 @@ pub fn show(
             match state.tool {
                 Tool::Select => {
                     if let Some(index) = index {
-                        let members = group_member_selection(&elements, index);
+                        if state.editing_group.as_deref().is_some_and(|group| {
+                            !elements[index]["groupIds"]
+                                .as_array()
+                                .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(group)))
+                        }) {
+                            state.editing_group = None;
+                        }
+                        let members = group_member_selection(
+                            &elements,
+                            index,
+                            state.editing_group.as_deref(),
+                        );
                         let id = elements[index]["id"]
                             .as_str()
                             .unwrap_or_default()
@@ -5605,7 +5666,27 @@ pub fn show(
                             let element_type = elements[index]["type"].as_str().unwrap_or("");
                             state.point_edit = None;
                             state.selected_point = None;
-                            if state.selected.len() == 1
+                            let groups = elements[index]["groupIds"]
+                                .as_array()
+                                .cloned()
+                                .unwrap_or_default();
+                            let outer = state
+                                .editing_group
+                                .as_deref()
+                                .and_then(|group| {
+                                    groups
+                                        .iter()
+                                        .position(|value| value.as_str() == Some(group))
+                                })
+                                .unwrap_or(groups.len());
+                            if outer > 0 {
+                                state.editing_group = groups[outer - 1].as_str().map(str::to_owned);
+                                state.selected = group_member_selection(
+                                    &elements,
+                                    index,
+                                    state.editing_group.as_deref(),
+                                );
+                            } else if state.selected.len() == 1
                                 && (element_type == "line"
                                     || (element_type == "arrow"
                                         && ui.input(|i| i.modifiers.command)
@@ -5681,6 +5762,13 @@ pub fn show(
                         state.selected.clear();
                         state.point_edit = None;
                         state.selected_point = None;
+                        state.editing_group = None;
+                        if response.double_clicked() && !ui.input(|i| i.modifiers.alt) {
+                            state.text.clear();
+                            state.text_position = Some(p);
+                            state.text_id = None;
+                            state.text_container = None;
+                        }
                     }
                 }
                 Tool::Eraser => {
@@ -5839,6 +5927,38 @@ pub fn show(
                     painter.circle_stroke(screen, 4.0, Stroke::new(1.0, Color32::WHITE));
                 }
             }
+        }
+    }
+    if let Some(group) = state.editing_group.as_deref() {
+        let members: Vec<String> = elements
+            .iter()
+            .filter(|e| {
+                visible(e)
+                    && e["groupIds"]
+                        .as_array()
+                        .is_some_and(|groups| groups.iter().any(|id| id.as_str() == Some(group)))
+            })
+            .filter_map(|e| e["id"].as_str().map(str::to_owned))
+            .collect();
+        if let Some(bounds) = selection_bounds(&elements, &members) {
+            let outline = Rect::from_two_pos(
+                screen_pos(bounds.min, rect, state),
+                screen_pos(bounds.max, rect, state),
+            )
+            .expand(4.0);
+            dash_polyline(
+                painter,
+                &[
+                    outline.left_top(),
+                    outline.right_top(),
+                    outline.right_bottom(),
+                    outline.left_bottom(),
+                    outline.left_top(),
+                ],
+                Stroke::new(1.0, Color32::from_gray(128)),
+                6.0,
+                4.0,
+            );
         }
     }
     if state.crop_edit.is_none()
@@ -6339,7 +6459,10 @@ mod tests {
             .iter()
             .position(|element| element["type"] == "text")
             .unwrap();
-        assert_eq!(group_member_selection(&elements, text_index), vec!["shape"]);
+        assert_eq!(
+            group_member_selection(&elements, text_index, None),
+            vec!["shape"]
+        );
 
         let mut copied = drag_copy_baseline(&elements, &state.selected).unwrap();
         for element in copied

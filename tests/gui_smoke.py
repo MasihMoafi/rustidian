@@ -13079,6 +13079,42 @@ int rename(const char *source, const char *destination) {
                     click_control("drawing-undo")
                     wait_elements(path, 0)
                 results.append("Straight, curved and elbow drafts follow the hovering pointer before a click, remain unsaved until finished, retain their visible shape when committed and disappear with one Undo")
+                # Raster samples come from a real Excalidraw browser capture,
+                # independent of Rustidian's curve construction.
+                click_control("drawing-tool:arrow")
+                click_control("drawing-line-shape:curve")
+                click_control("drawing-roughness:0")
+                for x,y in ((420,260),(620,405),(850,260)):
+                    click_point(*canvas_point(x,y))
+                key("Return")
+                wait_elements(path,1)
+                click_point(*canvas_point(960,650))
+                capture("native-drawing-smooth-reference.png")
+                reference=json.loads((Path(__file__).parent / "fixtures/excalidraw-smooth-curve.json").read_text())["profile"]
+                picture=Image.open(reports/"native-drawing-smooth-reference.png").convert("RGB")
+                for x,expected_y in reference:
+                    screen_x,origin_y=canvas_point(x,0)
+                    rows=[y for y in range(260,420) if max(picture.getpixel((screen_x,origin_y+y)))<100]
+                    assert rows, (x,"curve is absent at a reference sample")
+                    observed=(min(rows)+max(rows))/2
+                    assert abs(observed-expected_y)<=1.0,(x,observed,expected_y,"visible curve differs from live reference")
+                click_point(*canvas_point(620,405))
+                click_control("drawing-stroke-style:dashed")
+                click_point(*canvas_point(960,650))
+                capture("native-drawing-smooth-dashed.png")
+                dashed=Image.open(reports/"native-drawing-smooth-dashed.png").convert("RGB")
+                covered=[]
+                for x,y in reference:
+                    sx,sy=canvas_point(x,round(y))
+                    covered.append(any(max(dashed.getpixel((sx,yy)))<100 for yy in range(sy-2,sy+3)))
+                assert sum(covered)>8 and covered.count(False)>8, ("curved dashes lost their strokes or gaps",covered)
+                key("ctrl+a")
+                key("Delete")
+                wait_elements(path,0)
+                click_control("drawing-tool:arrow")
+                click_control("drawing-roughness:1")
+                click_control("drawing-stroke-style:solid")
+                results.append("Smooth curve raster follows the live reference within one pixel across 39 sampled columns; dashed curves keep visible strokes and gaps")
                 # Reference gestures: arrows edit labels unless Ctrl is held;
                 # lines enter point editing on an ordinary double click.
                 for tool, modifier in (("arrow", None), ("arrow", "ctrl"), ("line", None)):
@@ -13145,6 +13181,59 @@ int rename(const char *source, const char *destination) {
                     key("Delete")
                     wait_elements(path, 0)
                 results.append("Arrow double-click accepts a bound label; Ctrl+double-click on an arrow and double-click on a line move only the bend point, keep endpoints fixed and Undo exactly")
+                for nested in (False,True):
+                    for x in (420,700):
+                        click_control("drawing-tool:rectangle")
+                        drag(canvas_point(x,300),canvas_point(x+120,400))
+                    wait_elements(path,2)
+                    key("ctrl+a")
+                    key("ctrl+g")
+                    wait_for(lambda: all(e.get("groupIds") for e in payload(path)["elements"]), "Grouping did not persist")
+                    if nested:
+                        click_control("drawing-tool:rectangle")
+                        drag(canvas_point(560,500),canvas_point(680,600))
+                        wait_elements(path,3)
+                        key("ctrl+a")
+                        key("ctrl+g")
+                        wait_for(lambda: len(payload(path)["elements"][0].get("groupIds",[]))==2,"Nested group did not persist")
+                    original_group=payload(path)["elements"]
+                    click_point(*canvas_point(960,650))
+                    double_click_point(*canvas_point(480,300))
+                    assert control_bounds("drawing-text-editor",required=False) is None
+                    wait_for(lambda: drawing_metric("selection-count")== (2 if nested else 1), "Double click did not enter one group level")
+                    if nested:
+                        time.sleep(.6)
+                        double_click_point(*canvas_point(480,300))
+                        wait_for(lambda: drawing_metric("selection-count")==1, "Second double click did not enter the nested group")
+                    capture("native-drawing-group-edit-"+str(nested)+".png")
+                    drag(canvas_point(480,300),canvas_point(500,330))
+                    moved=wait_for(lambda: (es if abs(es[0]["x"]-original_group[0]["x"]-20)<2 else None) if (es:=payload(path)["elements"]) else None,"Group member did not move independently")
+                    assert abs(moved[0]["y"]-original_group[0]["y"]-30)<2
+                    assert moved[1:]==original_group[1:],"Dragging one group member changed its siblings"
+                    assert moved[0]["groupIds"]==original_group[0]["groupIds"]
+                    click_control("drawing-undo")
+                    wait_for(lambda: payload(path)["elements"]==original_group,"Undo did not restore group member")
+                    if not nested:
+                        key("Escape")
+                        wait_for(lambda: drawing_metric("selection-count")==2,"Escape did not restore whole-group selection")
+                        drag(canvas_point(480,300),canvas_point(500,330))
+                        moved=wait_for(lambda: (es if all(abs(e["x"]-o["x"]-20)<2 for e,o in zip(es,original_group)) else None) if (es:=payload(path)["elements"]) else None,"Group did not move together after exiting member editing")
+                        click_control("drawing-undo")
+                        wait_for(lambda: payload(path)["elements"]==original_group,"Undo did not restore the whole group")
+                    click_point(*canvas_point(960,650))
+                    key("ctrl+a")
+                    key("Delete")
+                    wait_elements(path,0)
+                double_click_point(*canvas_point(600,500))
+                control_bounds("drawing-text-editor")
+                type_text("Canvas double click")
+                click_point(*canvas_point(960,650))
+                text_scene=wait_elements(path,1)["elements"]
+                assert text_scene[0]["type"]=="text" and text_scene[0]["originalText"]=="Canvas double click"
+                key("ctrl+a")
+                key("Delete")
+                wait_elements(path,0)
+                results.append("Single and nested groups drill down one level per double click without opening text; only the member moves, Escape restores group movement, Undo preserves siblings, and empty-canvas double click creates text")
                 if args.section == "drawing-gestures":
                     return
                 click_control("drawing-tool:arrow")
