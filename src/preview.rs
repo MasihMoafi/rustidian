@@ -2345,7 +2345,7 @@ fn inline_format(
     let want_bold = part
         .html
         .bold
-        .unwrap_or(part.bold || heading > 0 || table_header == Some(true));
+        .unwrap_or(part.bold || heading > 0);
     let want_italic = part.html.italic.unwrap_or(part.italic);
     let family = if part.code {
         egui::FontFamily::Monospace
@@ -2383,7 +2383,7 @@ fn inline_format(
         extra_letter_spacing: if heading > 0 { -0.025 * size } else { 0.0 },
         line_height: Some(
             size * if table_header.is_some() {
-                1.3
+                1.45
             } else if heading > 0 {
                 1.2
             } else {

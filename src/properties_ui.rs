@@ -521,7 +521,7 @@ impl Properties {
         if let Some(error) = self.error.take() {
             crate::notices::report(ui.ctx(), error);
         }
-        ui.add_space(crate::theme::space::S);
+        ui.add_space(crate::theme::space::L);
         let add = ui
             .scope(|ui| {
                 ui.spacing_mut().button_padding =
