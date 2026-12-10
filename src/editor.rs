@@ -212,12 +212,20 @@ pub fn link_completion(text: &str, caret: usize) -> Option<LinkCompletion> {
     {
         return None;
     }
-    let end = caret
-        + if text[caret..].starts_with("]]") {
-            2
-        } else {
-            0
-        };
+    let end = crate::vault::wiki_spans(text)
+        .into_iter()
+        .find(|(range, _)| range.start == start && range.end > caret)
+        .map_or_else(
+            || {
+                caret
+                    + if text[caret..].starts_with("]]") {
+                        2
+                    } else {
+                        0
+                    }
+            },
+            |(range, _)| range.end,
+        );
     Some(LinkCompletion {
         query: query.into(),
         range: start..end,

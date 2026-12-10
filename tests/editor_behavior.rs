@@ -68,6 +68,16 @@ fn link_completion_handles_unicode_and_existing_closing_brackets() {
 }
 
 #[test]
+fn link_completion_inside_an_existing_link_replaces_the_whole_link() {
+    for caret in 2..=4 {
+        let mut text = "[[nod]]".to_owned();
+        let completion = link_completion(&text, caret).unwrap();
+        complete_link(&mut text, &completion, "node");
+        assert_eq!(text, "[[node]]", "caret {caret}");
+    }
+}
+
+#[test]
 fn inline_preview_styles_prose_and_preserves_every_source_byte() {
     let source = "# Heading\n\n**Bold** and *soft* with [[Notes/你好|你好]] and `**literal**`.\n\n```rust\n**not bold**\n```\n";
     let parsed = Markdown::parse(source);
