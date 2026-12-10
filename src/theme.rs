@@ -276,6 +276,13 @@ pub fn accent(ui: &egui::Ui) -> Color32 {
     ui.visuals().hyperlink_color
 }
 
+/// Resting-state grab and selection affordances (table grips, drag handles):
+/// present enough to be discovered, quiet enough not to read as text.
+pub fn subtle_control(ui: &egui::Ui) -> Color32 {
+    let visuals = ui.visuals();
+    blend(visuals.window_fill, visuals.text_color(), 0.42)
+}
+
 pub fn marker(ui: &egui::Ui) -> Color32 {
     if ui.visuals().dark_mode {
         DARK_FAINT
