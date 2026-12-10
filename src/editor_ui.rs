@@ -2003,6 +2003,36 @@ impl Editor {
         }
         cp.at(1684);
         if ui.memory(|m| m.has_focus(id)) {
+            // VS Code line moves: Alt+Up/Down carries the touched lines with their selection.
+            let line_move = if ui.input_mut(|i| i.consume_key(egui::Modifiers::ALT, Key::ArrowUp))
+            {
+                Some(true)
+            } else if ui.input_mut(|i| i.consume_key(egui::Modifiers::ALT, Key::ArrowDown)) {
+                Some(false)
+            } else {
+                None
+            };
+            if let Some(up) = line_move {
+                let mut state = TextEditState::load(ui.ctx(), id).unwrap_or_default();
+                if let Some(selection) = state.cursor.char_range() {
+                    let sorted = selection.as_sorted_char_range();
+                    let characters = sorted.start.0..sorted.end.0;
+                    let mut undoer = state.undoer();
+                    let before = (selection, tab.document.text.clone());
+                    if let Some(range) =
+                        rustidian::editor::move_lines(&mut tab.document.text, characters, up)
+                    {
+                        undoer.add_undo(&before);
+                        let cursor =
+                            CCursorRange::two(CCursor::new(range.start), CCursor::new(range.end));
+                        state.cursor.set_char_range(Some(cursor));
+                        undoer.add_undo(&(cursor, tab.document.text.clone()));
+                        state.set_undoer(undoer);
+                        state.store(ui.ctx(), id);
+                        tab.edited();
+                    }
+                }
+            }
             let pending = self.pending_edit.take();
             // Typing `*`, `_`, a backtick, `~` or `=` over a selection wraps it instead of
             // replacing it, so `**` makes bold. The typed character never reaches TextEdit.
@@ -3062,6 +3092,7 @@ impl Editor {
             self.pressed_link = None;
         }
         cp.at(2551);
+        let mut hovered_link: Option<(String, egui::Rect, usize)> = None;
         if let Some(pointer) = output.response.hover_pos() {
             let character = output
                 .galley
@@ -3088,8 +3119,7 @@ impl Editor {
                     .is_some_and(|line| line.contains(&byte));
             if link && (rendered || ui.input(|input| input.modifiers.command)) {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                if ui.input(|input| input.modifiers.command)
-                    && let Some(target) = link_at(&tab.document.text, character)
+                if let Some(target) = link_at(&tab.document.text, character)
                     && let Some(span) = self.parsed.spans.get(index)
                 {
                     let start = tab.document.text[..span.range.start].chars().count();
@@ -3097,7 +3127,10 @@ impl Editor {
                     let first = output.galley.pos_from_cursor(CCursor::new(start));
                     let last = output.galley.pos_from_cursor(CCursor::new(end));
                     let anchor = first.union(last).translate(output.galley_pos.to_vec2());
-                    crate::page_preview::offer(ui, &tab.document.path, &target, anchor);
+                    hovered_link = Some((target.clone(), anchor, character));
+                    if ui.input(|input| input.modifiers.command) {
+                        crate::page_preview::offer(ui, &tab.document.path, &target, anchor);
+                    }
                 }
                 if let Some(button) = pressed_button
                     && let Some(target) = link_at(&tab.document.text, character)
@@ -3223,6 +3256,112 @@ impl Editor {
             self.completion_popup = Some((id, popup.response.rect));
             if let Some(candidate) = chosen.and_then(|index| candidates.get(index)) {
                 self.choose_link_candidate(ui.ctx(), tab, id, &completion, candidate);
+            }
+        }
+
+        // Notion-style link strip: hovering a rendered link offers its target,
+        // Open, and an x that strips the markup while keeping the visible text.
+        cp.at(2680);
+        let popup_key = id.with("link-hover-state");
+        if let Some((target, anchor, character)) = &hovered_link {
+            ui.ctx().data_mut(|data| {
+                data.insert_temp(popup_key, (target.clone(), *anchor, *character));
+            });
+        }
+        let stored_link =
+            ui.ctx().data_mut(|data| data.get_temp::<(String, egui::Rect, usize)>(popup_key));
+        if let Some((target, anchor, character)) = stored_link {
+            let screen = ui.ctx().content_rect();
+            let position = egui::pos2(
+                anchor.left().min(screen.right() - 250.0).max(screen.left()),
+                anchor.bottom() + 4.0,
+            );
+            let mut open_clicked = false;
+            let mut unlink_clicked = false;
+            let popup = egui::Area::new(id.with("link-unlink"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(position)
+                .show(ui.ctx(), |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = crate::theme::space::S;
+                            let mut label = target.clone();
+                            if label.chars().count() > 34 {
+                                label = label.chars().take(33).collect::<String>() + "…";
+                            }
+                            ui.label(RichText::new(label).size(12.5).weak());
+                            let open = ui.add(
+                                egui::Button::new(RichText::new("Open").size(12.5))
+                                    .min_size(egui::vec2(0.0, crate::theme::space::CONTROL_SM)),
+                            );
+                            crate::ui_probe::record(
+                                ui.ctx(),
+                                "editor-link-open",
+                                open.rect,
+                            );
+                            if open.clicked() {
+                                open_clicked = true;
+                            }
+                            let unlink = ui.add(
+                                egui::Button::new(RichText::new("✕").size(12.5))
+                                    .min_size(egui::vec2(
+                                        crate::theme::space::CONTROL_SM,
+                                        crate::theme::space::CONTROL_SM,
+                                    )),
+                            )
+                            .on_hover_text("Remove link, keep text");
+                            crate::ui_probe::record(
+                                ui.ctx(),
+                                "editor-link-unlink",
+                                unlink.rect,
+                            );
+                            crate::ui_probe::record(
+                                ui.ctx(),
+                                "editor-link-popup",
+                                ui.min_rect(),
+                            );
+                            if unlink.clicked() {
+                                unlink_clicked = true;
+                            }
+                        });
+                    });
+                });
+            if open_clicked {
+                follow = Some(target.clone());
+            }
+            if unlink_clicked {
+                let mut state = TextEditState::load(ui.ctx(), id).unwrap_or_default();
+                let previous = state
+                    .cursor
+                    .char_range()
+                    .unwrap_or_else(|| CCursorRange::one(CCursor::new(character)));
+                let mut undoer = state.undoer();
+                let before = (previous, tab.document.text.clone());
+                if let Some(range) =
+                    rustidian::editor::unlink_at(&mut tab.document.text, character)
+                {
+                    undoer.add_undo(&before);
+                    let cursor =
+                        CCursorRange::two(CCursor::new(range.start), CCursor::new(range.end));
+                    state.cursor.set_char_range(Some(cursor));
+                    undoer.add_undo(&(cursor, tab.document.text.clone()));
+                    state.set_undoer(undoer);
+                    state.store(ui.ctx(), id);
+                    tab.edited();
+                }
+                ui.ctx().data_mut(|data| {
+                    data.remove::<(String, egui::Rect, usize)>(popup_key);
+                });
+            } else {
+                let pointer = ui.input(|input| input.pointer.interact_pos());
+                let over_link = pointer.is_some_and(|pos| anchor.expand(4.0).contains(pos));
+                let over_popup =
+                    pointer.is_some_and(|pos| popup.response.rect.expand(8.0).contains(pos));
+                if !over_link && !over_popup && hovered_link.is_none() {
+                    ui.ctx().data_mut(|data| {
+                        data.remove::<(String, egui::Rect, usize)>(popup_key);
+                    });
+                }
             }
         }
         // Finish source-indexed overlays before changing a marker's byte length.
