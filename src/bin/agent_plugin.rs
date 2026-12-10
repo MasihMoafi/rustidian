@@ -25,6 +25,7 @@ use std::io;
 fn serve() -> Result<(), String> {
     let context = egui::Context::default();
     plugin_repaint::install(&context)?;
+    theme::configure_input(&context);
     theme::install_fonts(&context);
     theme::install_icons(&context);
     let mut panel = terminal_ui::Panel::default();

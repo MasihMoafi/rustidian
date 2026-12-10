@@ -324,13 +324,18 @@ pub fn apply(ctx: &egui::Context, dark: bool) {
 pub fn apply_appearance(ctx: &egui::Context, appearance: Appearance) {
     ctx.set_theme(appearance.preference());
     palette::select(ctx, palette::current(ctx));
+    configure_input(ctx);
+    for dark in [false, true] {
+        apply_style(ctx, dark);
+    }
+}
+
+/// Use the same wheel behavior in the host and independent native surfaces.
+pub fn configure_input(ctx: &egui::Context) {
     ctx.options_mut(|options| {
         options.input_options.line_scroll_speed = 150.0;
         options.input_options.wheel_smoothing = false;
     });
-    for dark in [false, true] {
-        apply_style(ctx, dark);
-    }
 }
 
 fn apply_style(ctx: &egui::Context, dark: bool) {

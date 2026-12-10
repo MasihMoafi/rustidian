@@ -13124,9 +13124,12 @@ int rename(const char *source, const char *destination) {
                     picture = Image.open(reports / "native-drawing-installed-svg.png").convert("RGB")
                     left, top, right, bottom = control_bounds("drawing-tool:rectangle")
                     cx, cy = round((left + right) / 2), round((top + bottom) / 2)
+                    background = picture.getpixel((cx + 13, cy))
                     for dx, dy in ((-8, 0), (8, 0), (0, -8), (0, 8)):
-                        assert max(picture.getpixel((cx + dx, cy + dy))) < 150, "Installed SVG edge is missing"
-                    assert min(picture.getpixel((cx, cy))) > 200, "Installed SVG transparency was lost"
+                        edge = picture.getpixel((cx + dx, cy + dy))
+                        assert min(abs(a - b) for a, b in zip(edge, background)) > 100, "Installed SVG edge is missing"
+                    center = picture.getpixel((cx, cy))
+                    assert max(abs(a - b) for a, b in zip(center, background)) < 12, "Installed SVG transparency was lost"
                     results.append("An installed SVG renders all four diagnostic edges and its transparent center in the real plugin toolbar")
 
                 # The unfinished route must follow a hovering pointer, and
