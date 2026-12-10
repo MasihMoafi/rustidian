@@ -81,8 +81,43 @@ pub fn executable(id: &str) -> Result<PathBuf, String> {
     }
     Ok(package.join(metadata.executable))
 }
+pub fn installed_version(id: &str) -> Option<String> {
+    executable(id)
+        .ok()
+        .and_then(|path| manifest(path.parent()?).ok())
+        .map(|package| package.version)
+}
+
 pub fn install(source: &Path) -> Result<String, String> {
     let metadata = manifest(source)?;
+    // Reject packages that cannot start before changing the active version.
+    let mut child = std::process::Command::new(source.join(&metadata.executable))
+        .arg("--plugin-check")
+        .arg(VERSION.to_string())
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|error| format!("Plugin did not start: {error}"))?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => break,
+            Ok(Some(_)) => {
+                return Err("Plugin activation failed; the previous version is unchanged".into());
+            }
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(10))
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(
+                    "Plugin activation timed out; the previous version is unchanged".into(),
+                );
+            }
+        }
+    }
     let directory = root()?.join(&metadata.id);
     let versions = directory.join("versions");
     fs::create_dir_all(&versions).map_err(|e| e.to_string())?;
@@ -126,6 +161,9 @@ pub fn install_available(id: &str) -> Result<(), String> {
         .ok_or("Cannot locate application packages")?
         .join("plugins")
         .join(id);
+    if manifest(&directory)?.id != id {
+        return Err("The package has a different identity".into());
+    }
     let installed = install(&directory)?;
     if installed != id {
         return Err("The package has a different identity".into());

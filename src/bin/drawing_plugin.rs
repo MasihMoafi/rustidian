@@ -10,6 +10,7 @@ mod notices;
 mod plugin_protocol;
 #[path = "../svg_loader.rs"]
 mod svg_loader;
+#[allow(unused_imports)]
 #[path = "../theme.rs"]
 mod theme;
 #[path = "../ui_probe.rs"]
@@ -24,7 +25,8 @@ fn serve() -> Result<(), String> {
     let context = egui::Context::default();
     theme::install_fonts(&context);
     egui_extras::install_image_loaders(&context);
-    let mut states = HashMap::new();
+    let mut states: HashMap<(u64, std::path::PathBuf), excalidraw_ui::ExcalidrawViewState> =
+        HashMap::new();
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
     loop {
@@ -32,19 +34,19 @@ fn serve() -> Result<(), String> {
         if frame.protocol != VERSION {
             return Err("Unsupported plugin protocol".into());
         }
-        context.set_style(frame.style);
-        let state = states
-            .entry(frame.key.clone())
-            .or_insert_with(excalidraw_ui::ExcalidrawViewState::default);
+        let theme = if frame.style.visuals.dark_mode {
+            egui::Theme::Dark
+        } else {
+            egui::Theme::Light
+        };
+        context.set_theme(theme);
+        context.set_style_of(theme, frame.style);
+        let state = states.entry(frame.key.clone()).or_default();
         state.show_markdown = !frame.show_drawing;
         let mut document = Document::new(frame.key.1.clone());
         document.text.clone_from(&frame.text);
-        let rendered = context.run(frame.input, |ctx| {
-            egui::CentralPanel::default()
-                .frame(egui::Frame::NONE)
-                .show(ctx, |ui| {
-                    excalidraw_ui::show(ui, &mut document, &frame.vault, state);
-                });
+        let rendered = context.run_ui(frame.input, |ui| {
+            excalidraw_ui::show(ui, &mut document, &frame.vault, state);
         });
         let meshes = context
             .tessellate(rendered.shapes, rendered.pixels_per_point)
@@ -80,6 +82,13 @@ fn serve() -> Result<(), String> {
     }
 }
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--plugin-check") {
+        std::process::exit(if std::env::args().nth(2).as_deref() == Some("1") {
+            0
+        } else {
+            1
+        });
+    }
     if let Err(error) = serve() {
         eprintln!("Drawboard: {error}");
         std::process::exit(1);

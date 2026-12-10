@@ -52,6 +52,7 @@ impl Process {
 #[derive(Default)]
 pub struct Surface {
     process: Option<Process>,
+    executable: Option<std::path::PathBuf>,
     textures: HashMap<egui::TextureId, egui::TextureHandle>,
     last: Option<Painted>,
     pass: Option<u64>,
@@ -65,13 +66,21 @@ impl Surface {
         executable: &Path,
         mut request: Frame,
     ) -> Result<(Option<String>, bool), String> {
+        if self
+            .executable
+            .as_deref()
+            .is_some_and(|active| active != executable)
+        {
+            *self = Self::default();
+        }
+        self.executable = Some(executable.to_owned());
         if let Some(error) = &self.error {
             return Err(error.clone());
         }
         let mut edit = None;
         let pass = ui.ctx().cumulative_frame_nr();
         if self.pass != Some(pass) {
-            let result = (|| {
+            let result: Result<Painted, String> = (|| {
                 if self.process.is_none() {
                     self.process = Some(Process::start(executable)?);
                 }
@@ -144,9 +153,12 @@ impl Surface {
                 .with_clip_rect(shape.clip.intersect(ui.clip_rect()))
                 .add(egui::Shape::mesh(mesh));
         }
+        for texture in &painted.free {
+            self.textures.remove(texture);
+        }
         crate::ui_probe::append(ui.ctx(), &painted.controls);
         // A focus proxy makes shell shortcuts respect text editing in the child.
-        let focus = ui.id().with("plugin-text-focus");
+        let focus = ui.scope_id().with("plugin-text-focus");
         if painted.text_focus {
             egui::text_edit::TextEditState::default().store(ui.ctx(), focus);
             ui.memory_mut(|memory| memory.request_focus(focus));

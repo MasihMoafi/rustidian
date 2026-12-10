@@ -88,7 +88,9 @@ impl DocumentRenderer for DrawingPlugin {
                 ui.label(format!(
                     "Drawboard stopped: {error}. Your note is preserved."
                 ));
-                if ui.button("Restart Drawboard").clicked() {
+                let restart = ui.button("Restart Drawboard");
+                crate::ui_probe::record(ui.ctx(), "drawing-plugin-restart", restart.rect);
+                if restart.clicked() {
                     *surface = Surface::default();
                 }
                 DocumentRender::Fallthrough

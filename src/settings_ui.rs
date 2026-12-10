@@ -663,9 +663,12 @@ impl NotesApp {
                                     let removed = self
                                         .removed_plugins
                                         .iter()
-                                        .any(|existing| existing == info.id);
-                                    let description =
-                                        format!("{} Version {}.", info.description, info.version);
+                                        .any(|existing| existing == info.id)
+                                        || (info.id == "drawing" && crate::plugin_packages::installed_version(info.id).is_none());
+                                    let version = if info.id == "drawing" {
+                                        crate::plugin_packages::installed_version(info.id).unwrap_or_else(|| "Not installed".into())
+                                    } else { info.version.to_owned() };
+                                    let description = format!("{} Version {}.", info.description, version);
                                     let mut action = 0;
                                     row(ui, info.name, &description, |ui| {
                                         if removed {
