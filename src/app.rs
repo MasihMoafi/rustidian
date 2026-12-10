@@ -1309,10 +1309,16 @@ impl NotesApp {
             .tabs
             .get(self.active)
             .is_some_and(|tab| tab.document.is_blank());
-        if !new_tab
-            && !active_blank
-            && let Some(index) = self.tabs.iter().position(|t| t.document.path == path)
-        {
+        let existing_document = self
+            .tabs
+            .iter()
+            .position(|tab| tab.document.path == path && tab.view != View::Graph);
+        let existing_graph = self
+            .tabs
+            .iter()
+            .position(|tab| tab.document.path == path && tab.view == View::Graph);
+        let reuse = existing_document.or(if active_blank { None } else { existing_graph });
+        if !new_tab && let Some(index) = reuse {
             self.active = index;
             self.tabs[index].show_document();
             self.focus_editor();

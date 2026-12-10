@@ -10940,6 +10940,17 @@ int rename(const char *source, const char *destination) {
                 dedupe_tabs={name.removeprefix("tab-full:") for name in controls if name.startswith("tab-full:Dedupe ")}
                 assert dedupe_tabs == {"Dedupe one.md", "Dedupe two.md"}, dedupe_tabs
                 results.append("Opening a file that already had a tab switched to it instead of replacing the current tab with a duplicate")
+
+                close_tabs()
+                open_note("Dedupe one")
+                key("ctrl+t")
+                open_note("Dedupe one")
+                title_contains("Dedupe one")
+                assert control_bounds("tab-count")[0] == 2
+                controls=json.loads((base/"ui-probe.json").read_text())
+                dedupe_tabs={name.removeprefix("tab-full:") for name in controls if name.startswith("tab-full:Dedupe ")}
+                assert dedupe_tabs == {"Dedupe one.md"}, dedupe_tabs
+                results.append("Opening a file from a blank tab activated its existing document tab instead of filling the blank with a duplicate")
                 close_tabs()
                 open_note("Pinned first")
                 key("ctrl+p");type_text("Save note");assert control_bounds("command:Save note");key("Escape")
