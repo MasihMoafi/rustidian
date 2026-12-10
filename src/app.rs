@@ -2197,6 +2197,7 @@ impl NotesApp {
                     .inner_margin(theme::space::margin(theme::space::S, theme::space::XS)),
             )
             .show(ui, |ui| {
+                theme::ice_cracks(ui, ui.max_rect());
                 if icon_button(ui, Icon::SidebarLeft, "Toggle left sidebar").clicked() {
                     self.show_left = !self.show_left;
                 }
@@ -2938,6 +2939,7 @@ impl NotesApp {
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 ui.set_max_width(ui.available_width());
+                theme::ice_cracks(ui, ui.max_rect());
                 ui.spacing_mut().item_spacing.y = 0.0;
                 ui.allocate_ui_with_layout(
                     egui::vec2(ui.available_width(), 40.0),
@@ -3545,6 +3547,7 @@ impl NotesApp {
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 ui.set_max_width(ui.available_width());
+                theme::ice_cracks(ui, ui.max_rect());
                 ui.horizontal(|ui| {
                     let mut active_rect = None;
                     for (tab, icon, tip, key) in [
