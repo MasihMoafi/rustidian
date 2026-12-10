@@ -63,7 +63,7 @@ def main():
     parser.add_argument("--default-vault", action="store_true", help="Test an extracted executable beside its sample vault, without a vault argument")
     parser.add_argument("--open-file", choices=["md", "txt", "rs", "py", "html", "json", "toml"], help="Check opening and saving an individual document")
     parser.add_argument("--scroll-document", type=Path, help="Read-only source copied into the private scrolling fixture")
-    parser.add_argument("--section", choices=["all", "html-media", "view-modes", "narrow-html", "html-import", "system-open", "system-theme", "graph", "graph-relationships", "graph-state", "graph-animation", "sidebar-boundary", "toolbar-fill", "middle-pan", "agent-terminal", "lifecycle", "quit", "idle-cpu", "emoji", "properties", "images", "tasks", "large-search", "folders", "folder-create", "watch-limit", "instance", "speed", "explorer", "explorer-multi", "reveal", "vault-switch", "vaults", "desktop-vault", "tab-state", "file-toolbar", "folding", "typography", "font-controls", "font-families", "visual-controls", "home-note", "settings", "code", "tab-overflow", "tab-drag", "list-indent", "list-enter", "external-rename", "delimiter-pairs", "image-import", "note-dialogs", "syntax", "sidebar-keys", "tree-scroll", "context-menu", "keyboard-focus", "reading-code", "tables", "inline-styles", "table-edit", "table-links", "table-input", "table-resize", "table-edges", "table-select", "chrome-spacing", "find-navigation", "trash-options", "palettes", "callouts", "persian", "attachments", "bookmarks", "essential", "colors", "native-highlights", "page-preview", "quick-ranking", "quick-create", "navigation", "hover", "title", "scrolling", "diagrams", "math", "chrome", "note-aids", "note-creators", "tab-actions", "tab-restore", "tab-close-menu", "link-fragments", "block-completion", "note-embeds", "backlink-context", "file-copy", "folder-copy", "file-move", "drag-move", "explorer-order", "read-aloud", "dictation", "voice-account", "workspaces", "recovery", "palette-queued", "unicode-queued", "undo", "drawing"], default="all")
+    parser.add_argument("--section", choices=["all", "html-media", "view-modes", "narrow-html", "html-import", "system-open", "system-theme", "graph", "graph-relationships", "graph-state", "graph-animation", "sidebar-boundary", "toolbar-fill", "middle-pan", "agent-terminal", "lifecycle", "quit", "idle-cpu", "emoji", "properties", "images", "tasks", "large-search", "folders", "folder-create", "watch-limit", "instance", "speed", "explorer", "explorer-multi", "reveal", "vault-switch", "vaults", "desktop-vault", "tab-state", "file-toolbar", "folding", "typography", "font-controls", "font-families", "visual-controls", "home-note", "settings", "code", "tab-overflow", "tab-drag", "list-indent", "list-enter", "external-rename", "delimiter-pairs", "image-import", "note-dialogs", "syntax", "sidebar-keys", "tree-scroll", "context-menu", "keyboard-focus", "reading-code", "tables", "inline-styles", "table-edit", "table-links", "table-input", "table-resize", "table-edges", "table-select", "chrome-spacing", "find-navigation", "trash-options", "palettes", "callouts", "persian", "attachments", "bookmarks", "essential", "colors", "native-highlights", "page-preview", "quick-ranking", "quick-create", "navigation", "hover", "title", "scrolling", "diagrams", "math", "chrome", "note-aids", "note-creators", "tab-actions", "tab-restore", "tab-close-menu", "link-fragments", "block-completion", "note-embeds", "backlink-context", "file-copy", "folder-copy", "file-move", "drag-move", "explorer-order", "read-aloud", "dictation", "voice-account", "workspaces", "recovery", "palette-queued", "unicode-queued", "undo", "drawing", "drawing-gestures"], default="all")
     parser.add_argument("--report-dir", type=Path, help="Retain this run in a separate evidence directory")
     parser._option_string_actions["--section"].choices += ["background-io", "quiet-warning", "html-standalone", "deletion-undo", "deletion-storage", "quiet-errors"]
     args = parser.parse_args()
@@ -13079,6 +13079,60 @@ int rename(const char *source, const char *destination) {
                     click_control("drawing-undo")
                     wait_elements(path, 0)
                 results.append("Straight, curved and elbow drafts follow the hovering pointer before a click, remain unsaved until finished, retain their visible shape when committed and disappear with one Undo")
+                # Reference gestures: arrows edit labels unless Ctrl is held;
+                # lines enter point editing on an ordinary double click.
+                for tool, modifier in (("arrow", None), ("arrow", "ctrl"), ("line", None)):
+                    click_control("drawing-tool:" + tool)
+                    if tool == "arrow":
+                        click_control("drawing-line-shape:sharp")
+                    click_point(*canvas_point(420, 260))
+                    click_point(*canvas_point(620, 405))
+                    click_point(*canvas_point(850, 260))
+                    key("Return")
+                    original = wait_elements(path, 1)["elements"][0]
+                    click_point(*canvas_point(960, 650))
+                    if modifier:
+                        xdo("keydown", modifier)
+                    try:
+                        double_click_point(*canvas_point(620, 405))
+                    finally:
+                        if modifier:
+                            xdo("keyup", modifier)
+                    capture("native-drawing-edit-" + tool + ("-ctrl" if modifier else "") + ".png")
+                    if tool == "arrow" and modifier is None:
+                        control_bounds("drawing-text-editor")
+                        type_text("Connector label")
+                        click_point(*canvas_point(960, 650))
+                        labeled = wait_elements(path, 2)["elements"]
+                        label = next(e for e in labeled if e["type"] == "text")
+                        assert label["originalText"] == "Connector label"
+                        assert label["containerId"] == original["id"]
+                        assert next(e for e in labeled if e["type"] == "arrow")["points"] == original["points"]
+                    else:
+                        assert control_bounds("drawing-text-editor", required=False) is None, "Point editing unexpectedly opened a text editor"
+                        drag(canvas_point(620, 405), canvas_point(650, 445))
+                        moved = wait_for(
+                            lambda: next((e for e in payload(path)["elements"] if e["id"] == original["id"] and e["points"] != original["points"]), None),
+                            "Dragging the bend point did not edit the connector",
+                        )
+                        assert len(payload(path)["elements"]) == 1
+                        old_absolute = [(original["x"] + p[0], original["y"] + p[1]) for p in original["points"]]
+                        new_absolute = [(moved["x"] + p[0], moved["y"] + p[1]) for p in moved["points"]]
+                        assert len(new_absolute) == len(old_absolute) == 3
+                        for endpoint in (0, 2):
+                            assert math.dist(old_absolute[endpoint], new_absolute[endpoint]) < 1
+                        assert abs(new_absolute[1][0] - old_absolute[1][0] - 30) < 3
+                        assert abs(new_absolute[1][1] - old_absolute[1][1] - 40) < 3
+                        click_control("drawing-undo")
+                        wait_for(lambda: payload(path)["elements"] == [original], "Undo did not restore the original connector after editing its point")
+                    key("Escape")
+                    key("Escape")
+                    key("ctrl+a")
+                    key("Delete")
+                    wait_elements(path, 0)
+                results.append("Arrow double-click accepts a bound label; Ctrl+double-click on an arrow and double-click on a line move only the bend point, keep endpoints fixed and Undo exactly")
+                if args.section == "drawing-gestures":
+                    return
                 click_control("drawing-tool:arrow")
                 click_control("drawing-line-shape:curve")
 
@@ -16485,10 +16539,10 @@ int rename(const char *source, const char *destination) {
                 (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
                 print(json.dumps({"status": "passed", "checks": len(results), "section": "tab-actions"}))
                 return
-            if args.section == "drawing":
+            if args.section in ("drawing", "drawing-gestures"):
                 drawing_checks()
                 (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
-                print(json.dumps({"status": "passed", "checks": len(results), "section": "drawing"}))
+                print(json.dumps({"status": "passed", "checks": len(results), "section": args.section}))
                 return
 
             if args.section == "note-creators":

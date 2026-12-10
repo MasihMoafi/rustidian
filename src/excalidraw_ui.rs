@@ -5381,20 +5381,6 @@ pub fn show(
             }
         }
     }
-    if editing_action_available(state)
-        && response.double_clicked()
-        && state.tool == Tool::Select
-        && let Some(p) = pointer
-    {
-        let at = canvas_pos(p, rect, state);
-        if let Some(index) = elements.iter().rposition(|element| {
-            matches!(element["type"].as_str(), Some("line" | "arrow"))
-                && visible(element)
-                && hit_in_frame(&elements, element, at, state.zoom)
-        }) {
-            state.point_edit = elements[index]["id"].as_str().map(str::to_owned);
-        }
-    }
     if state.view_mode
         && (response.clicked() || response.drag_stopped())
         && !state.selected.is_empty()
@@ -5460,9 +5446,19 @@ pub fn show(
                             });
                         let double_click = response.double_clicked() || repeated_click;
                         state.last_click = Some((id.clone(), Instant::now()));
-                        if double_click {
+                        if double_click && !ui.input(|i| i.modifiers.alt) {
                             let element_type = elements[index]["type"].as_str().unwrap_or("");
-                            if element_type == "text" {
+                            state.point_edit = None;
+                            state.selected_point = None;
+                            if state.selected.len() == 1
+                                && (element_type == "line"
+                                    || (element_type == "arrow"
+                                        && ui.input(|i| i.modifiers.command)
+                                        && xelements::arrow_type(&elements[index])
+                                            != xelements::ArrowType::Elbow))
+                            {
+                                state.point_edit = Some(id.clone());
+                            } else if element_type == "text" {
                                 state.text = elements[index]["originalText"]
                                     .as_str()
                                     .or_else(|| elements[index]["text"].as_str())
@@ -5879,6 +5875,7 @@ pub fn show(
                 .text_color(text_color)
                 .desired_width(width - 16.0),
         );
+        crate::ui_probe::record(ui.ctx(), "drawing-text-editor", response.rect);
         if !response.has_focus() && !response.lost_focus() {
             response.request_focus();
         }
