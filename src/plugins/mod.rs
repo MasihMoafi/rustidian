@@ -16,6 +16,7 @@ use rustidian::vault::Document;
 use std::path::{Path, PathBuf};
 
 pub use agent::AgentPlugin;
+pub use agent::focus_id as agent_focus_id;
 pub use dictation::DictationPlugin;
 pub use drawing::DrawingPlugin;
 pub use read_aloud::ReadAloudPlugin;

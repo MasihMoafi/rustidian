@@ -1,0 +1,113 @@
+//! Independently launched Agent package, using the same native canvas.
+#![allow(dead_code)]
+#[path = "../font_assets.rs"]
+mod font_assets;
+#[path = "../notices.rs"]
+mod notices;
+#[path = "../plugin_protocol.rs"]
+mod plugin_protocol;
+#[path = "../svg_loader.rs"]
+mod svg_loader;
+#[path = "../terminal_ui.rs"]
+mod terminal_ui;
+#[allow(unused_imports)]
+#[path = "../theme.rs"]
+mod theme;
+#[path = "../ui_probe.rs"]
+mod ui_probe;
+
+use eframe::egui;
+use plugin_protocol::{Frame, Mesh, Painted, VERSION};
+use std::io;
+
+fn serve() -> Result<(), String> {
+    let context = egui::Context::default();
+    theme::install_fonts(&context);
+    egui_extras::install_image_loaders(&context);
+    let mut panel = terminal_ui::Panel::default();
+    let mut input = io::stdin().lock();
+    let mut output = io::stdout().lock();
+    loop {
+        let mut frame: Frame = plugin_protocol::read(&mut input)?;
+        if frame.protocol != VERSION {
+            return Err("Unsupported plugin protocol".into());
+        }
+        let theme = if frame.style.visuals.dark_mode {
+            egui::Theme::Dark
+        } else {
+            egui::Theme::Light
+        };
+        context.set_theme(theme);
+        context.set_style_of(theme, frame.style);
+        let selection = frame.selection.map(|[a, b]| {
+            egui::text::CCursorRange::two(egui::text::CCursor::new(a), egui::text::CCursor::new(b))
+        });
+        terminal_ui::note_context(&context, &frame.vault, &frame.key.1, &frame.text, selection);
+        if panel.running() {
+            terminal_ui::write_note_context(&context, &frame.vault);
+        }
+        if frame.focus {
+            panel.focus();
+        }
+        panel.raw_input(&context, &mut frame.input);
+        let font = frame.font.unwrap_or_else(|| egui::FontId::monospace(14.0));
+        let mut rendered = context.run_ui(frame.input, |ui| {
+            panel.show(ui, &frame.vault, &font);
+            notices::show(ui.ctx(), ui.max_rect(), None);
+        });
+        let meshes = context
+            .tessellate(rendered.shapes, rendered.pixels_per_point)
+            .into_iter()
+            .filter_map(|shape| match shape.primitive {
+                egui::epaint::Primitive::Mesh(mesh) => Some(Mesh {
+                    clip: shape.clip_rect,
+                    mesh,
+                }),
+                egui::epaint::Primitive::Callback(_) => None,
+            })
+            .collect();
+        plugin_protocol::write(
+            &mut output,
+            &Painted {
+                protocol: VERSION,
+                sequence: frame.sequence,
+                text: None,
+                fallthrough: false,
+                meshes,
+                textures: std::mem::take(&mut rendered.textures_delta.set)
+                    .into_iter()
+                    .map(|(id, updates)| (id, updates.into_vec()))
+                    .collect(),
+                free: std::mem::take(&mut rendered.textures_delta.free)
+                    .into_iter()
+                    .collect(),
+                platform: rendered.platform_output,
+                text_focus: context.text_edit_focused(),
+                keyboard_focus: context.egui_wants_keyboard_input(),
+                fullscreen: panel.fullscreen,
+                repaint_ms: rendered
+                    .viewport_output
+                    .values()
+                    .map(|output| output.repaint_delay.as_millis().min(250) as u64)
+                    .min()
+                    .unwrap_or(250),
+                controls: ui_probe::take(&context),
+            },
+        )?;
+    }
+}
+fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--plugin-check") {
+        std::process::exit(if std::env::args().nth(2).as_deref() == Some("1") {
+            0
+        } else {
+            1
+        });
+    }
+    let result = serve();
+    rustidian::terminal::wait_for_closing();
+    if let Err(error) = result {
+        eprintln!("Agent: {error}");
+        std::process::exit(1);
+    }
+}

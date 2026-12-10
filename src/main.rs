@@ -37,7 +37,6 @@ mod svg_loader;
 mod syntax;
 mod table_layout;
 mod table_ui;
-mod terminal_ui;
 mod theme;
 mod title_ui;
 mod ui_probe;
@@ -233,6 +232,5 @@ fn main() -> eframe::Result {
     // replaces it. Removing it here could remove a newer window's socket.
     // The window is gone; an agent that ignores SIGTERM still gets its SIGKILL.
     read_aloud_service::wait_for_closing();
-    rustidian::terminal::wait_for_closing();
     result
 }

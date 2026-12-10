@@ -2075,7 +2075,7 @@ impl NotesApp {
             }) {
                 if self.show_right
                     && self.right_tab == self.plugins.panel_tab("agent").unwrap_or(u8::MAX)
-                    && ctx.memory(|memory| memory.has_focus(crate::terminal_ui::focus_id()))
+                    && ctx.memory(|memory| memory.has_focus(crate::plugins::agent_focus_id()))
                 {
                     self.show_right = false;
                     self.focus_editor();

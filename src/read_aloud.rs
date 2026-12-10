@@ -761,7 +761,7 @@ pub fn space_shortcut(ctx: &egui::Context) {
         .active
         || egui::Popup::is_any_open(ctx)
         || ctx.memory(|m| m.focused()).is_some_and(|id| {
-            id == crate::terminal_ui::focus_id()
+            id == crate::plugins::agent_focus_id()
                 || egui::widgets::text_edit::TextEditState::load(ctx, id).is_some()
         })
     {

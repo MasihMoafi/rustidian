@@ -68,9 +68,8 @@ pub fn executable(id: &str) -> Result<PathBuf, String> {
         return Err("Invalid plugin identifier".into());
     }
     let directory = root()?.join(id);
-    let version = fs::read_to_string(directory.join("active")).map_err(|_| {
-        "Install the Drawboard package in Settings → Plugins to edit this drawing.".to_owned()
-    })?;
+    let version = fs::read_to_string(directory.join("active"))
+        .map_err(|_| format!("Install the {id} package in Settings → Plugins."))?;
     if !component(version.trim()) {
         return Err("Invalid installed plugin version".into());
     }

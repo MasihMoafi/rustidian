@@ -68,6 +68,9 @@ impl DocumentRenderer for DrawingPlugin {
             input,
             style: (**ui.style()).clone(),
             show_drawing: true,
+            selection: None,
+            focus: false,
+            font: None,
         };
         match surface.frame(ui, &executable, request) {
             Ok((edit, fallthrough)) => {

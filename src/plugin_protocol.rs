@@ -20,6 +20,12 @@ pub struct Frame {
     pub input: egui::RawInput,
     pub style: egui::Style,
     pub show_drawing: bool,
+    #[serde(default)]
+    pub selection: Option<[usize; 2]>,
+    #[serde(default)]
+    pub focus: bool,
+    #[serde(default)]
+    pub font: Option<egui::FontId>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -39,6 +45,12 @@ pub struct Painted {
     pub free: Vec<egui::TextureId>,
     pub platform: egui::PlatformOutput,
     pub text_focus: bool,
+    #[serde(default)]
+    pub keyboard_focus: bool,
+    #[serde(default)]
+    pub fullscreen: bool,
+    #[serde(default)]
+    pub repaint_ms: u64,
     pub controls: BTreeMap<String, [f32; 4]>,
 }
 

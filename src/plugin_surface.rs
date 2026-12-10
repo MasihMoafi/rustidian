@@ -10,19 +10,44 @@ use std::{
 };
 
 struct Process {
-    child: Child,
-    requests: mpsc::SyncSender<Frame>,
+    child: Option<Child>,
+    requests: Option<mpsc::SyncSender<Frame>>,
     replies: mpsc::Receiver<Result<Painted, String>>,
 }
 impl Drop for Process {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        self.requests.take();
+        if let Some(mut child) = self.child.take() {
+            // Closing stdin lets the plugin release its terminals and jobs.
+            // Reap away from the UI, with a deadline for a stuck plugin.
+            std::thread::spawn(move || {
+                let deadline = std::time::Instant::now() + Duration::from_secs(4);
+                loop {
+                    match child.try_wait() {
+                        Ok(Some(_)) => return,
+                        Ok(None) if std::time::Instant::now() < deadline => {
+                            std::thread::sleep(Duration::from_millis(10))
+                        }
+                        _ => {
+                            crate::plugin_job::kill_group(&mut child);
+                            let _ = child.wait();
+                            return;
+                        }
+                    }
+                }
+            });
+        }
     }
 }
 impl Process {
     fn start(executable: &Path) -> Result<Self, String> {
-        let mut child = Command::new(executable)
+        let mut command = Command::new(executable);
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            command.process_group(0);
+        }
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -43,8 +68,8 @@ impl Process {
             }
         });
         Ok(Self {
-            child,
-            requests,
+            child: Some(child),
+            requests: Some(requests),
             replies,
         })
     }
@@ -53,6 +78,7 @@ impl Process {
 pub struct Surface {
     process: Option<Process>,
     executable: Option<std::path::PathBuf>,
+    focus_id: Option<egui::Id>,
     textures: HashMap<egui::TextureId, egui::TextureHandle>,
     last: Option<Painted>,
     pass: Option<u64>,
@@ -60,6 +86,17 @@ pub struct Surface {
     error: Option<String>,
 }
 impl Surface {
+    pub fn set_focus_id(&mut self, id: egui::Id) {
+        self.focus_id = Some(id);
+    }
+    pub fn keyboard_focused(&self) -> bool {
+        self.last
+            .as_ref()
+            .is_some_and(|output| output.keyboard_focus)
+    }
+    pub fn fullscreen(&self) -> bool {
+        self.last.as_ref().is_some_and(|output| output.fullscreen)
+    }
     pub fn frame(
         &mut self,
         ui: &mut egui::Ui,
@@ -89,6 +126,8 @@ impl Surface {
                 let process = self.process.as_ref().ok_or("Plugin stopped")?;
                 process
                     .requests
+                    .as_ref()
+                    .ok_or("Plugin stopped")?
                     .try_send(request)
                     .map_err(|e| e.to_string())?;
                 let painted = process
@@ -158,15 +197,18 @@ impl Surface {
         }
         crate::ui_probe::append(ui.ctx(), &painted.controls);
         // A focus proxy makes shell shortcuts respect text editing in the child.
-        let focus = ui.scope_id().with("plugin-text-focus");
-        if painted.text_focus {
+        let focus = self
+            .focus_id
+            .unwrap_or_else(|| ui.scope_id().with("plugin-text-focus"));
+        if painted.text_focus || (self.focus_id.is_some() && painted.keyboard_focus) {
             egui::text_edit::TextEditState::default().store(ui.ctx(), focus);
             ui.memory_mut(|memory| memory.request_focus(focus));
         } else if ui.memory(|memory| memory.has_focus(focus)) {
             ui.memory_mut(|memory| memory.surrender_focus(focus));
         }
         // Keep child animations, picker completion and held keys responsive.
-        ui.ctx().request_repaint_after(Duration::from_millis(16));
+        ui.ctx()
+            .request_repaint_after(Duration::from_millis(painted.repaint_ms.clamp(8, 250)));
         Ok((edit, painted.fallthrough))
     }
 }

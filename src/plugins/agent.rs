@@ -1,47 +1,49 @@
-//! The coding-agent feature as an internal plugin.
+//! Host adapter for the separately installed Agent terminal package.
 use super::{PanelContext, PanelSpec, Plugin, PluginEvent, SidebarPanel};
-use crate::{terminal_ui, theme};
-use eframe::egui::{self, RichText};
+use crate::{
+    plugin_protocol::{Frame, VERSION},
+    plugin_surface::Surface,
+    theme,
+};
+use eframe::egui;
+use std::path::PathBuf;
 
+pub fn focus_id() -> egui::Id {
+    egui::Id::unique("agent-terminal")
+}
 #[derive(Default)]
 pub struct AgentPlugin {
-    panel: terminal_ui::Panel,
+    surface: Surface,
+    focus: bool,
+    input: Option<egui::RawInput>,
+    note: (PathBuf, String, Option<[usize; 2]>),
 }
-
 impl Plugin for AgentPlugin {
     fn id(&self) -> &'static str {
         "agent"
     }
-
     fn name(&self) -> &'static str {
         "Agent"
     }
-
     fn on_event(&mut self, event: &PluginEvent<'_>) {
         match event {
-            PluginEvent::VaultClosed => self.panel = Default::default(),
-            PluginEvent::FrameBegin { ctx, vault_root } => {
-                if self.panel.running()
-                    && let Some(root) = vault_root
-                {
-                    terminal_ui::write_note_context(ctx, root);
-                }
-            }
+            PluginEvent::VaultClosed => *self = Self::default(),
             PluginEvent::NoteContext {
-                ctx,
-                root,
-                path,
-                text,
-                cursor,
-            } => terminal_ui::note_context(ctx, root, path, text, *cursor),
+                path, text, cursor, ..
+            } => {
+                self.note = (
+                    path.to_path_buf(),
+                    (*text).to_owned(),
+                    cursor.map(|range| [range.primary.index.0, range.secondary.index.0]),
+                );
+            }
+            PluginEvent::FrameBegin { .. } => {}
         }
     }
-
     fn sidebar_panel(&mut self) -> Option<&mut dyn SidebarPanel> {
         Some(self)
     }
 }
-
 impl SidebarPanel for AgentPlugin {
     fn spec(&self) -> PanelSpec {
         PanelSpec {
@@ -53,25 +55,71 @@ impl SidebarPanel for AgentPlugin {
             requires_vault: true,
         }
     }
-
     fn show(&mut self, ui: &mut egui::Ui, context: PanelContext<'_>) {
-        match context.vault_root {
-            Some(root) => self.panel.show(ui, root, &context.monospace_font),
-            None => {
-                ui.label(RichText::new("Open a vault to use the agent").weak());
+        let Some(vault) = context.vault_root else {
+            ui.weak("Open a vault to use the agent");
+            return;
+        };
+        let executable = match crate::plugin_packages::executable("agent") {
+            Ok(path) => path,
+            Err(error) => {
+                ui.label(error);
+                return;
+            }
+        };
+        let mut input = self
+            .input
+            .take()
+            .unwrap_or_else(|| ui.input(|input| input.raw.clone()));
+        input.screen_rect = Some(ui.available_rect_before_wrap());
+        self.surface.set_focus_id(focus_id());
+        let frame = Frame {
+            protocol: VERSION,
+            sequence: 0,
+            key: (0, self.note.0.clone()),
+            text: self.note.1.clone(),
+            vault: vault.to_owned(),
+            input,
+            style: (**ui.style()).clone(),
+            show_drawing: false,
+            selection: self.note.2,
+            focus: std::mem::take(&mut self.focus),
+            font: Some(context.monospace_font),
+        };
+        match self.surface.frame(ui, &executable, frame) {
+            Ok(_) => {
+                ui.allocate_space(ui.available_size());
+            }
+            Err(error) => {
+                ui.label(format!("Agent stopped: {error}"));
+                if ui.button("Restart Agent").clicked() {
+                    self.surface = Surface::default();
+                }
             }
         }
     }
-
-    fn raw_input(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
-        self.panel.raw_input(ctx, raw);
+    fn raw_input(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        self.input = Some(raw.clone());
+        if self.surface.keyboard_focused() {
+            raw.events.retain(|event| match event {
+                egui::Event::Key {
+                    key: egui::Key::A,
+                    modifiers,
+                    ..
+                } if modifiers.command && modifiers.shift => true,
+                egui::Event::Key { .. }
+                | egui::Event::Text(_)
+                | egui::Event::Paste(_)
+                | egui::Event::Copy
+                | egui::Event::Cut => false,
+                _ => true,
+            });
+        }
     }
-
     fn focus(&mut self) {
-        self.panel.focus();
+        self.focus = true;
     }
-
     fn fullscreen(&self) -> bool {
-        self.panel.fullscreen
+        self.surface.fullscreen()
     }
 }

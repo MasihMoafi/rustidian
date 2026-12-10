@@ -47,6 +47,7 @@ fn serve() -> Result<(), String> {
         document.text.clone_from(&frame.text);
         let mut rendered = context.run_ui(frame.input, |ui| {
             excalidraw_ui::show(ui, &mut document, &frame.vault, state);
+            notices::show(ui.ctx(), ui.max_rect(), None);
         });
         let meshes = context
             .tessellate(rendered.shapes, rendered.pixels_per_point)
@@ -76,6 +77,14 @@ fn serve() -> Result<(), String> {
                     .collect(),
                 platform: rendered.platform_output,
                 text_focus: context.text_edit_focused(),
+                keyboard_focus: context.egui_wants_keyboard_input(),
+                fullscreen: false,
+                repaint_ms: rendered
+                    .viewport_output
+                    .values()
+                    .map(|output| output.repaint_delay.as_millis().min(250) as u64)
+                    .min()
+                    .unwrap_or(250),
                 controls: ui_probe::take(&context),
             },
         )?;

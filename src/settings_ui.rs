@@ -176,7 +176,7 @@ impl NotesApp {
     }
 
     pub(crate) fn set_plugin_installed(&mut self, id: &str, installed: bool) {
-        if id == "drawing" {
+        if matches!(id, "drawing" | "agent") {
             let result = if installed {
                 crate::plugin_packages::install_available(id)
             } else {
@@ -664,8 +664,8 @@ impl NotesApp {
                                         .removed_plugins
                                         .iter()
                                         .any(|existing| existing == info.id)
-                                        || (info.id == "drawing" && crate::plugin_packages::installed_version(info.id).is_none());
-                                    let version = if info.id == "drawing" {
+                                        || (matches!(info.id, "drawing" | "agent") && crate::plugin_packages::installed_version(info.id).is_none());
+                                    let version = if matches!(info.id, "drawing" | "agent") {
                                         crate::plugin_packages::installed_version(info.id).unwrap_or_else(|| "Not installed".into())
                                     } else { info.version.to_owned() };
                                     let description = format!("{} Version {}.", info.description, version);

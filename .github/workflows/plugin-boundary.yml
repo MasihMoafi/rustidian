@@ -27,11 +27,15 @@ jobs:
       - name: Build separate host and plugin executables
         run: cargo build --locked --release --bins
       - name: Stage independently installable package
-        run: python3 scripts/package-plugin.py --binary target/release/rustidian-drawing-plugin --output target/release/plugins/drawing --id drawing --version 0.1.0
+        run: |
+          python3 scripts/package-plugin.py --binary target/release/rustidian-drawing-plugin --output target/release/plugins/drawing --id drawing --version 0.1.0
+          python3 scripts/package-plugin.py --binary target/release/rustidian-agent-plugin --output target/release/plugins/agent --id agent --version 0.1.0
       - name: Exercise actual package installation and failed updates
         run: python3 tests/plugin_package_behavior.py target/release/rustidian target/release/plugins/drawing
       - name: Exercise real canvas across the process boundary
         run: python3 tests/gui_smoke.py --binary target/release/rustidian --section drawing-gestures
+      - name: Exercise terminal input and lifecycle through its installed package
+        run: python3 tests/gui_smoke.py --binary target/release/rustidian --section agent-terminal
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:

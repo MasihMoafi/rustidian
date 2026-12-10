@@ -282,8 +282,8 @@ def main():
             import vault_loading_checks
             fixture = vault_loading_checks.prepare(base, environment, fixture)
         plugin_package = (ROOT / args.binary).parent / "plugins/drawing"
-        if plugin_package.is_dir():
-            subprocess.run([str(ROOT / args.binary), "--install-plugin", str(plugin_package)],
+        for package in ((ROOT / args.binary).parent / "plugins").glob("*/plugin.json"):
+            subprocess.run([str(ROOT / args.binary), "--install-plugin", str(package.parent)],
                            env=environment, check=True, timeout=10)
         launch_command = [str(ROOT / args.binary), str(fixture)]
         if args.section == "desktop-vault":
