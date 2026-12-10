@@ -109,7 +109,7 @@ fn grip(
         let color = if selected || response.hovered() {
             crate::theme::accent(ui)
         } else {
-            ui.visuals().weak_text_color()
+            crate::theme::subtle_control(ui)
         };
         ui.painter().rect_filled(rect.shrink(1.0), 3, color);
         crate::ui_probe::record(ui.ctx(), probe, rect);
