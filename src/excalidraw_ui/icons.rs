@@ -39,7 +39,7 @@ impl Icons {
 /// White path artwork is tinted by the control's actual interaction state.
 /// Missing or invalid local assets retain the host's existing drawing glyph.
 pub(super) fn paint(ui: &egui::Ui, name: &'static str, rect: Rect, color: Color32) -> bool {
-    let key = egui::Id::new("drawing-plugin-icons");
+    let key = egui::Id::unique("drawing-plugin-icons");
     let icons = ui
         .ctx()
         .data_mut(|data| data.get_temp_mut_or_insert_with(key, Icons::load).clone());
