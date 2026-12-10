@@ -56,13 +56,14 @@ impl NotesApp {
             settings_ui::voice_row(
                 ui,
                 "Dictation",
-                "Choose WhisperType or an OpenRouter transcription model.",
+                "Choose Codex / ChatGPT or an OpenRouter transcription model.",
                 |ui| {
                     let mut backend = self.voice.dictation_backend;
                     let label = |backend| match backend {
                         DictationBackend::Codex => "Codex / ChatGPT",
-                        DictationBackend::Whisper => "Local Whisper",
-                        DictationBackend::Parakeet => "Local Parakeet",
+                        DictationBackend::Whisper | DictationBackend::Parakeet => {
+                            "Choose an online service"
+                        }
                         DictationBackend::OpenRouter => "OpenRouter",
                     };
                     let response = egui::ComboBox::from_id_salt("settings-dictation-backend")
@@ -70,12 +71,7 @@ impl NotesApp {
                         .selected_text(label(backend))
                         .show_ui(ui, |ui| {
                             theme::menu_style(ui);
-                            for value in [
-                                DictationBackend::Codex,
-                                DictationBackend::Whisper,
-                                DictationBackend::Parakeet,
-                                DictationBackend::OpenRouter,
-                            ] {
+                            for value in [DictationBackend::Codex, DictationBackend::OpenRouter] {
                                 let option = ui.selectable_value(&mut backend, value, label(value));
                                 crate::ui_probe::record(
                                     ui.ctx(),

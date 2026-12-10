@@ -29,6 +29,11 @@ name = "rustidian-agent-plugin"
 path = "src/bin/agent_plugin.rs"
 required-features = ["desktop"]
 
+[[bin]]
+name = "rustidian-dictation-plugin"
+path = "src/bin/dictation_plugin.rs"
+required-features = ["desktop"]
+
 [dependencies]
 egui = { version = "0.37", default-features = false, features = ["serde"] }
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }

@@ -1,83 +1,89 @@
 use super::Plugin;
 use crate::dictation_service::{Dictation, Transcriber, register, unregister};
+use crate::dictation_wire::{Reply, Request};
 use eframe::egui;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 #[derive(Default)]
-struct DictationState {
-    recording: Option<crate::dictation::Recording>,
-    result: Option<crate::dictation::Transcription>,
+struct State {
+    rpc: crate::plugin_rpc::Rpc,
+    reply: Reply,
+    polled: Option<Instant>,
 }
-
+impl State {
+    fn request(&mut self, request: Request) -> Result<(), String> {
+        let mut reply: Reply = self.rpc.request("dictation", request)?;
+        if reply.result.is_none() {
+            reply.result = self.reply.result.take();
+        }
+        self.polled = Some(Instant::now());
+        let error = reply.error.clone();
+        self.reply = reply;
+        error.map_or(Ok(()), Err)
+    }
+    fn poll(&mut self) {
+        if self
+            .polled
+            .is_none_or(|when| when.elapsed() >= Duration::from_millis(80))
+            && let Err(error) = self.request(Request::Poll)
+        {
+            self.polled = Some(Instant::now());
+            self.reply = Reply {
+                result: (self.reply.recording || self.reply.transcribing).then_some(Err(error)),
+                ..Default::default()
+            };
+        }
+    }
+}
 #[derive(Default)]
-struct BuiltInDictation {
-    state: Mutex<DictationState>,
+struct ExternalDictation {
+    state: Mutex<State>,
 }
-
-impl BuiltInDictation {
-    fn lock(&self) -> std::sync::MutexGuard<'_, DictationState> {
+impl ExternalDictation {
+    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|error| error.into_inner())
     }
 }
-
-impl Dictation for BuiltInDictation {
+impl Dictation for ExternalDictation {
     fn available(&self) -> bool {
-        crate::dictation::available()
+        let mut state = self.lock();
+        state.poll();
+        state.reply.available
     }
-
     fn recording(&self) -> bool {
-        self.lock().recording.is_some()
+        let mut state = self.lock();
+        state.poll();
+        state.reply.recording
     }
-
     fn transcribing(&self) -> bool {
-        self.lock().result.is_some()
+        let mut state = self.lock();
+        state.poll();
+        state.reply.transcribing
     }
-
-    fn finish(&self, ctx: egui::Context) -> bool {
-        let recording = self.lock().recording.take();
-        let Some(recording) = recording else {
-            return false;
-        };
-        let result = recording.finish(ctx);
-        self.lock().result = Some(result);
-        true
-    }
-
     fn start(&self, transcriber: Transcriber) -> Result<(), String> {
-        let mut state = self.lock();
-        if state.recording.is_some() || state.result.is_some() {
-            return Err("Transcription is still in progress.".into());
-        }
-        let recording = crate::dictation::Recording::start(transcriber)?;
-        state.recording = Some(recording);
-        Ok(())
+        self.lock().request(Request::Start(transcriber))
     }
-
-    fn take_result(&self) -> Option<Result<String, String>> {
+    fn finish(&self, ctx: egui::Context) -> bool {
         let mut state = self.lock();
-        let result = state
-            .result
-            .as_ref()
-            .and_then(|receiver| match receiver.try_recv() {
-                Ok(result) => Some(result),
-                Err(std::sync::mpsc::TryRecvError::Empty) => None,
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    Some(Err("Transcription was interrupted.".into()))
-                }
-            });
-        if result.is_some() {
-            state.result = None;
+        if !state.reply.recording {
+            return false;
         }
+        let result = state.request(Request::Finish).is_ok();
+        ctx.request_repaint_after(Duration::from_millis(80));
         result
     }
-
+    fn take_result(&self) -> Option<Result<String, String>> {
+        let mut state = self.lock();
+        state.poll();
+        state.reply.result.take()
+    }
     fn shutdown(&self) {
-        let (recording, result) = {
-            let mut state = self.lock();
-            (state.recording.take(), state.result.take())
-        };
-        drop(recording);
-        drop(result);
+        let mut state = self.lock();
+        if state.reply.recording || state.reply.transcribing {
+            let _ = state.request(Request::Stop);
+        }
+        *state = State::default();
     }
 }
 
@@ -89,7 +95,7 @@ pub struct DictationPlugin {
 impl Default for DictationPlugin {
     fn default() -> Self {
         Self {
-            service: Arc::new(BuiltInDictation::default()),
+            service: Arc::new(ExternalDictation::default()),
         }
     }
 }

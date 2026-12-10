@@ -60,6 +60,7 @@ pub(crate) fn speak(job: &Job, route: &Route, text: &str, speed: f32) -> Result<
     )
 }
 
+#[allow(dead_code)] // Used by the separately compiled transcription package.
 pub(crate) fn transcribe(
     job: &Job,
     route: &Route,

@@ -2,6 +2,7 @@ use eframe::egui;
 use rustidian::voice_account::{DictationBackend, Route};
 use std::sync::{Arc, RwLock};
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Transcriber {
     WhisperType(DictationBackend),
     OpenRouter { route: Route, model: String },

@@ -76,6 +76,20 @@ impl Job {
         });
     }
 
+    /// The external service must signal owned jobs before its process exits.
+    #[allow(dead_code)] // Used by independently compiled service packages.
+    pub(crate) fn cancel_now(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+        let mut state = self.lock();
+        if let Some((child, group)) = &mut state.child {
+            if *group {
+                kill_group(child);
+            } else {
+                let _ = child.kill();
+            }
+        }
+    }
+
     pub(crate) fn check(&self) -> Result<(), String> {
         if self.cancelled.load(Ordering::SeqCst) {
             Err("Transcription was cancelled.".into())

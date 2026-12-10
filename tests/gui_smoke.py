@@ -10153,7 +10153,7 @@ int rename(const char *source, const char *destination) {
                     key("Escape")
                     results.append("Missing Kokoro and WhisperType opened the key field with the setup message; the key was kept for this session")
 
-                    for backend in ("Codex / ChatGPT", "Local Whisper", "Local Parakeet"):
+                    for backend in ("Codex / ChatGPT",):
                         command("Open settings")
                         click_control("settings-page:Read aloud")
                         click_control("settings-dictation-backend")
@@ -10170,7 +10170,7 @@ int rename(const char *source, const char *destination) {
                     click_control("settings-dictation-backend")
                     click_control("settings-dictation-backend:Codex / ChatGPT")
                     key("Escape")
-                    results.append("All three local dictation choices asked before using OpenRouter")
+                    results.append("Codex dictation asked before using OpenRouter")
 
                     played = base / "read-aloud.played"
                     played_bytes = played.stat().st_size if played.exists() else 0

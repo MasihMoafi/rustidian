@@ -29,7 +29,7 @@ impl Transcription {
 
 impl Drop for Transcription {
     fn drop(&mut self) {
-        self.job.cancel();
+        self.job.cancel_now();
     }
 }
 
@@ -80,6 +80,12 @@ impl Drop for Recording {
 
 impl Recording {
     pub fn start(transcriber: Transcriber) -> Result<Self, String> {
+        if matches!(&transcriber, Transcriber::WhisperType(backend) if backend.command() != "codex")
+        {
+            return Err(
+                "Speech to text uses online services. Choose Codex / ChatGPT or OpenRouter.".into(),
+            );
+        }
         let wav = tempfile::Builder::new()
             .suffix(".wav")
             .tempfile()
@@ -148,9 +154,6 @@ impl Recording {
                     }
                     Transcriber::WhisperType(backend) => backend.command(),
                 };
-                if backend != "codex" && std::env::var_os("RUSTIDIAN_DICTATION_COMMAND").is_none() {
-                    return transcribe_local(self.wav.path(), backend, &worker_job);
-                }
                 let program = std::env::var_os("RUSTIDIAN_DICTATION_COMMAND")
                     .unwrap_or_else(|| "whispertype".into());
                 let mut command = Command::new(program);
@@ -175,86 +178,6 @@ impl Recording {
             result: receiver,
             job,
         }
-    }
-}
-
-// WhisperType's `transcribe FILE` currently routes non-Codex backends to
-// OpenRouter, so use the same local engines and models as its recorder.
-fn transcribe_local(wav: &std::path::Path, backend: &str, job: &Job) -> Result<String, String> {
-    let executable = executable(std::ffi::OsStr::new("whispertype"))
-        .and_then(|path| path.canonicalize().ok())
-        .ok_or("WhisperType was not found.")?;
-    let root = executable.parent().ok_or("WhisperType was not found.")?;
-    let (mut command, libraries) = if backend == "local" {
-        let base = root.join("whisper.cpp");
-        let build = [base.join("build-whispertype"), base.join("build")]
-            .into_iter()
-            .find(|dir| dir.join("bin/whisper-cli").is_file())
-            .ok_or("Local Whisper is not installed.")?;
-        let mut command = Command::new(build.join("bin/whisper-cli"));
-        command
-            .arg("-m")
-            .arg(base.join("models/ggml-medium.en.bin"))
-            .arg("-f")
-            .arg(wav)
-            .args(["-nt", "-l", "en"]);
-        let libs = ["bin", "src", "ggml/src", "ggml/src/ggml-cuda"].map(|part| build.join(part));
-        (command, libs.to_vec())
-    } else {
-        let base = root.join("parakeet.cpp");
-        let executable = [
-            base.join("build/bin/parakeet-cli"),
-            base.join("build/examples/cli/parakeet-cli"),
-        ]
-        .into_iter()
-        .find(|path| path.is_file())
-        .ok_or("Local Parakeet is not installed.")?;
-        let mut command = Command::new(executable);
-        command
-            .arg("transcribe")
-            .arg("--model")
-            .arg(base.join("models/tdt-0.6b-v2-f16.gguf"))
-            .arg("--input")
-            .arg(wav)
-            .env("PARAKEET_DEVICE", "CUDA0");
-        (
-            command,
-            vec![
-                base.join("build/third_party/ggml/src"),
-                base.join("build/third_party/ggml/src/ggml-cuda"),
-            ],
-        )
-    };
-    let mut paths = libraries;
-    paths.extend(std::env::split_paths(
-        &std::env::var_os("LD_LIBRARY_PATH").unwrap_or_default(),
-    ));
-    if let Ok(paths) = std::env::join_paths(paths) {
-        command.env("LD_LIBRARY_PATH", paths);
-    }
-    command.env("CUDA_VISIBLE_DEVICES", "0");
-    let (status, stdout) = job
-        .output(&mut command, None)
-        .map_err(|_| "Could not start the local transcription model.")?;
-    if !status.success() {
-        return Err("Local transcription failed. Check the WhisperType model.".into());
-    }
-    let text = String::from_utf8_lossy(&stdout);
-    let cleaned = text
-        .lines()
-        .map(str::trim)
-        .filter(|line| {
-            !line.is_empty()
-                && !["ggml_", "[parakeet]", "pk::", "system_info:"]
-                    .iter()
-                    .any(|prefix| line.starts_with(prefix))
-        })
-        .collect::<Vec<_>>()
-        .join(" ");
-    if cleaned.is_empty() {
-        Err("No speech was transcribed.".into())
-    } else {
-        Ok(cleaned)
     }
 }
 
