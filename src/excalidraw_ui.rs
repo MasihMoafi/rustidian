@@ -1,6 +1,8 @@
 //! An editable vector canvas for Excalidraw documents.
 #[path = "excalidraw_ui/chrome.rs"]
 mod chrome;
+#[path = "excalidraw_ui/context_menu.rs"]
+mod context_menu;
 #[path = "excalidraw_ui/icons.rs"]
 mod icons;
 
@@ -169,6 +171,8 @@ pub struct ExcalidrawViewState {
     text_id: Option<String>,
     text_container: Option<String>,
     last_click: Option<(String, Instant)>,
+    context_selection: bool,
+    paste_position: Option<Pos2>,
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
     last_text: Option<String>,
@@ -230,6 +234,8 @@ impl Default for ExcalidrawViewState {
             text_id: None,
             text_container: None,
             last_click: None,
+            context_selection: false,
+            paste_position: None,
             undo: Vec::new(),
             redo: Vec::new(),
             last_text: None,
@@ -3901,6 +3907,7 @@ pub fn show(
     {
         state.crop_edit = None;
     }
+    let was_editing_text = state.text_position.is_some();
     let scene_before = elements.clone();
     let colors = [
         Color32::from_rgb(30, 30, 30),
@@ -3944,7 +3951,14 @@ pub fn show(
             }
         });
     }
-    let paste_center = canvas_pos(rect.center(), rect, state);
+    let paste_center = if pasted_image.is_some() || pasted_text.is_some() {
+        state
+            .paste_position
+            .take()
+            .unwrap_or_else(|| canvas_pos(rect.center(), rect, state))
+    } else {
+        canvas_pos(rect.center(), rect, state)
+    };
     if !state.view_mode
         && let Some(image) = pasted_image
     {
@@ -4142,10 +4156,20 @@ pub fn show(
                     });
             });
     }
+    let editing_text = state.text_position.is_some();
     let style_before = StyleControls::from_state(state);
     let selected_elements: Vec<&Value> = elements
         .iter()
-        .filter(|element| selected(element, &state.selected))
+        .filter(|element| {
+            if editing_text {
+                state
+                    .text_id
+                    .as_deref()
+                    .is_some_and(|id| element["id"].as_str() == Some(id))
+            } else {
+                selected(element, &state.selected)
+            }
+        })
         .collect();
     let selection_len = selected_elements.len();
     let arrow_context = state.tool == Tool::Arrow
@@ -4160,7 +4184,8 @@ pub fn show(
         || selected_elements
             .iter()
             .any(|element| xelements::shape(element));
-    let text_context = state.tool == Tool::Text
+    let text_context = editing_text
+        || state.tool == Tool::Text
         || selected_elements
             .iter()
             .any(|element| element["type"].as_str() == Some("text"));
@@ -4177,7 +4202,7 @@ pub fn show(
             | Tool::Frame
     );
     let show_properties =
-        !state.zen_mode && !state.view_mode && (selection_len > 0 || drawing_tool);
+        !state.zen_mode && !state.view_mode && (editing_text || selection_len > 0 || drawing_tool);
     let panel_pos = egui::pos2(rect.left() + space::M, toolbar_bounds.bottom() + space::S);
     if show_properties {
         let panel_height =
@@ -4282,147 +4307,148 @@ pub fn show(
                                     });
                                 }
                                 ui.add_space(space::XS);
-                                ui.label(egui::RichText::new("Stroke width").strong());
-                                ui.horizontal(|ui| {
-                                    for (label, width) in
-                                        [("Thin", 1.0), ("Bold", 2.0), ("Extra", 4.0)]
-                                    {
-                                        if choice_button(
-                                            ui,
-                                            label,
-                                            (state.width - width).abs() < 0.01,
-                                            &format!("drawing-width:{label}"),
-                                        ) {
-                                            state.width = width;
-                                        }
-                                    }
-                                });
-                                ui.label(egui::RichText::new("Stroke style").strong());
-                                ui.horizontal(|ui| {
-                                    for (index, label) in
-                                        ["Solid", "Dashed", "Dotted"].iter().enumerate()
-                                    {
-                                        if choice_button(
-                                            ui,
-                                            label,
-                                            state.stroke_style == index,
-                                            &format!(
-                                                "drawing-stroke-style:{}",
-                                                label.to_ascii_lowercase()
-                                            ),
-                                        ) {
-                                            state.stroke_style = index;
-                                        }
-                                    }
-                                });
-                                ui.label(egui::RichText::new("Sloppiness").strong());
-                                ui.horizontal(|ui| {
-                                    for (label, value) in
-                                        [("Architect", 0), ("Artist", 1), ("Cartoonist", 2)]
-                                    {
-                                        if choice_button(
-                                            ui,
-                                            label,
-                                            state.roughness == value,
-                                            &format!("drawing-roughness:{value}"),
-                                        ) {
-                                            state.roughness = value;
-                                        }
-                                    }
-                                });
-                                if shape_context || (line_context && !arrow_context) {
-                                    ui.label(egui::RichText::new("Edges").strong());
+                                if !text_context {
+                                    ui.label(egui::RichText::new("Stroke width").strong());
                                     ui.horizontal(|ui| {
-                                        if choice_button(
-                                            ui,
-                                            "Sharp",
-                                            !state.edges_round,
-                                            "drawing-edges:sharp",
-                                        ) {
-                                            state.edges_round = false;
-                                        }
-                                        if choice_button(
-                                            ui,
-                                            "Round",
-                                            state.edges_round,
-                                            "drawing-edges:round",
-                                        ) {
-                                            state.edges_round = true;
-                                        }
-                                    });
-                                }
-                                if arrow_context {
-                                    ui.label(egui::RichText::new("Arrow type").strong());
-                                    ui.horizontal(|ui| {
-                                        for (label, kind, probe) in [
-                                            ("Sharp", xelements::ArrowType::Sharp, "sharp"),
-                                            ("Round", xelements::ArrowType::Curved, "curve"),
-                                            ("Elbow", xelements::ArrowType::Elbow, "elbow"),
-                                        ] {
+                                        for (label, width) in
+                                            [("Thin", 1.0), ("Bold", 2.0), ("Extra", 4.0)]
+                                        {
                                             if choice_button(
                                                 ui,
                                                 label,
-                                                state.arrow_type == kind,
-                                                &format!("drawing-line-shape:{probe}"),
+                                                (state.width - width).abs() < 0.01,
+                                                &format!("drawing-width:{label}"),
                                             ) {
-                                                set_state_arrow_type(state, kind);
+                                                state.width = width;
                                             }
                                         }
                                     });
-                                }
-                                if arrow_context {
-                                    ui.label(egui::RichText::new("Arrowheads").strong());
+                                    ui.label(egui::RichText::new("Stroke style").strong());
                                     ui.horizontal(|ui| {
-                                        ui.spacing_mut().item_spacing.x = space::XXS;
-                                        for start in [true, false] {
-                                            let side = if start { "start" } else { "end" };
-                                            let tooltip = if start {
-                                                "Arrowhead start"
-                                            } else {
-                                                "Arrowhead end"
-                                            };
-                                            let current = if start {
-                                                state.start_arrowhead.clone()
-                                            } else {
-                                                state.end_arrowhead.clone()
-                                            };
-                                            let trigger = chrome::arrowhead_button(
+                                        for (index, label) in
+                                            ["Solid", "Dashed", "Dotted"].iter().enumerate()
+                                        {
+                                            if choice_button(
                                                 ui,
-                                                tooltip,
-                                                &current,
-                                                start,
-                                                false,
-                                                &format!("drawing-arrowhead:{side}"),
-                                            );
-                                            let mut picked: Option<&'static str> = None;
-                                            egui::Popup::menu(&trigger).show(|ui| {
-                                                let primary = [
-                                                    "none",
-                                                    "arrow",
-                                                    "triangle",
-                                                    "triangle_outline",
-                                                ];
-                                                let extra: [&[&str]; 3] = [
-                                                    &[
-                                                        "circle",
-                                                        "circle_outline",
-                                                        "diamond",
-                                                        "diamond_outline",
-                                                    ],
-                                                    &[
-                                                        "bar",
-                                                        "dot",
-                                                        "crowfoot_one",
-                                                        "crowfoot_many",
-                                                    ],
-                                                    &["crowfoot_one_or_many"],
-                                                ];
-                                                let mut option =
-                                                    |ui: &mut egui::Ui, kind: &'static str| {
-                                                        let selected = current == kind
-                                                            || (current.is_empty()
-                                                                && kind == "none");
-                                                        if chrome::arrowhead_button(
+                                                label,
+                                                state.stroke_style == index,
+                                                &format!(
+                                                    "drawing-stroke-style:{}",
+                                                    label.to_ascii_lowercase()
+                                                ),
+                                            ) {
+                                                state.stroke_style = index;
+                                            }
+                                        }
+                                    });
+                                    ui.label(egui::RichText::new("Sloppiness").strong());
+                                    ui.horizontal(|ui| {
+                                        for (label, value) in
+                                            [("Architect", 0), ("Artist", 1), ("Cartoonist", 2)]
+                                        {
+                                            if choice_button(
+                                                ui,
+                                                label,
+                                                state.roughness == value,
+                                                &format!("drawing-roughness:{value}"),
+                                            ) {
+                                                state.roughness = value;
+                                            }
+                                        }
+                                    });
+                                    if shape_context || (line_context && !arrow_context) {
+                                        ui.label(egui::RichText::new("Edges").strong());
+                                        ui.horizontal(|ui| {
+                                            if choice_button(
+                                                ui,
+                                                "Sharp",
+                                                !state.edges_round,
+                                                "drawing-edges:sharp",
+                                            ) {
+                                                state.edges_round = false;
+                                            }
+                                            if choice_button(
+                                                ui,
+                                                "Round",
+                                                state.edges_round,
+                                                "drawing-edges:round",
+                                            ) {
+                                                state.edges_round = true;
+                                            }
+                                        });
+                                    }
+                                    if arrow_context {
+                                        ui.label(egui::RichText::new("Arrow type").strong());
+                                        ui.horizontal(|ui| {
+                                            for (label, kind, probe) in [
+                                                ("Sharp", xelements::ArrowType::Sharp, "sharp"),
+                                                ("Round", xelements::ArrowType::Curved, "curve"),
+                                                ("Elbow", xelements::ArrowType::Elbow, "elbow"),
+                                            ] {
+                                                if choice_button(
+                                                    ui,
+                                                    label,
+                                                    state.arrow_type == kind,
+                                                    &format!("drawing-line-shape:{probe}"),
+                                                ) {
+                                                    set_state_arrow_type(state, kind);
+                                                }
+                                            }
+                                        });
+                                    }
+                                    if arrow_context {
+                                        ui.label(egui::RichText::new("Arrowheads").strong());
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = space::XXS;
+                                            for start in [true, false] {
+                                                let side = if start { "start" } else { "end" };
+                                                let tooltip = if start {
+                                                    "Arrowhead start"
+                                                } else {
+                                                    "Arrowhead end"
+                                                };
+                                                let current = if start {
+                                                    state.start_arrowhead.clone()
+                                                } else {
+                                                    state.end_arrowhead.clone()
+                                                };
+                                                let trigger = chrome::arrowhead_button(
+                                                    ui,
+                                                    tooltip,
+                                                    &current,
+                                                    start,
+                                                    false,
+                                                    &format!("drawing-arrowhead:{side}"),
+                                                );
+                                                let mut picked: Option<&'static str> = None;
+                                                egui::Popup::menu(&trigger).show(|ui| {
+                                                    let primary = [
+                                                        "none",
+                                                        "arrow",
+                                                        "triangle",
+                                                        "triangle_outline",
+                                                    ];
+                                                    let extra: [&[&str]; 3] = [
+                                                        &[
+                                                            "circle",
+                                                            "circle_outline",
+                                                            "diamond",
+                                                            "diamond_outline",
+                                                        ],
+                                                        &[
+                                                            "bar",
+                                                            "dot",
+                                                            "crowfoot_one",
+                                                            "crowfoot_many",
+                                                        ],
+                                                        &["crowfoot_one_or_many"],
+                                                    ];
+                                                    let mut option =
+                                                        |ui: &mut egui::Ui, kind: &'static str| {
+                                                            let selected = current == kind
+                                                                || (current.is_empty()
+                                                                    && kind == "none");
+                                                            if chrome::arrowhead_button(
                                                         ui,
                                                         &format!("{tooltip}: {kind}"),
                                                         kind,
@@ -4436,52 +4462,54 @@ pub fn show(
                                                     {
                                                         picked = Some(kind);
                                                     }
-                                                    };
-                                                ui.horizontal(|ui| {
-                                                    ui.spacing_mut().item_spacing.x = space::XXS;
-                                                    for kind in primary {
-                                                        option(ui, kind);
-                                                    }
-                                                });
-                                                let more_id = egui::Id::unique((
-                                                    "drawing-arrowhead-more",
-                                                    start,
-                                                ));
-                                                let more = ui
-                                                    .ctx()
-                                                    .data_mut(|d| d.get_temp::<bool>(more_id))
-                                                    .unwrap_or(false);
-                                                let disclosure = if more {
-                                                    "Fewer options"
-                                                } else {
-                                                    "More options"
-                                                };
-                                                if ui.small_button(disclosure).clicked() {
-                                                    ui.ctx().data_mut(|d| {
-                                                        d.insert_temp(more_id, !more)
+                                                        };
+                                                    ui.horizontal(|ui| {
+                                                        ui.spacing_mut().item_spacing.x =
+                                                            space::XXS;
+                                                        for kind in primary {
+                                                            option(ui, kind);
+                                                        }
                                                     });
-                                                }
-                                                if more {
-                                                    for row in extra {
-                                                        ui.horizontal(|ui| {
-                                                            ui.spacing_mut().item_spacing.x =
-                                                                space::XXS;
-                                                            for &kind in row {
-                                                                option(ui, kind);
-                                                            }
+                                                    let more_id = egui::Id::unique((
+                                                        "drawing-arrowhead-more",
+                                                        start,
+                                                    ));
+                                                    let more = ui
+                                                        .ctx()
+                                                        .data_mut(|d| d.get_temp::<bool>(more_id))
+                                                        .unwrap_or(false);
+                                                    let disclosure = if more {
+                                                        "Fewer options"
+                                                    } else {
+                                                        "More options"
+                                                    };
+                                                    if ui.small_button(disclosure).clicked() {
+                                                        ui.ctx().data_mut(|d| {
+                                                            d.insert_temp(more_id, !more)
                                                         });
                                                     }
-                                                }
-                                            });
-                                            if let Some(kind) = picked {
-                                                if start {
-                                                    state.start_arrowhead = kind.to_owned();
-                                                } else {
-                                                    state.end_arrowhead = kind.to_owned();
+                                                    if more {
+                                                        for row in extra {
+                                                            ui.horizontal(|ui| {
+                                                                ui.spacing_mut().item_spacing.x =
+                                                                    space::XXS;
+                                                                for &kind in row {
+                                                                    option(ui, kind);
+                                                                }
+                                                            });
+                                                        }
+                                                    }
+                                                });
+                                                if let Some(kind) = picked {
+                                                    if start {
+                                                        state.start_arrowhead = kind.to_owned();
+                                                    } else {
+                                                        state.end_arrowhead = kind.to_owned();
+                                                    }
                                                 }
                                             }
-                                        }
-                                    });
+                                        });
+                                    }
                                 }
                                 if text_context {
                                     ui.label(egui::RichText::new("Text").strong());
@@ -4728,14 +4756,20 @@ pub fn show(
         crate::ui_probe::record(ui.ctx(), "drawing-properties", properties.response.rect);
     }
     let style_after = StyleControls::from_state(state);
-    if style_before != style_after && !state.selected.is_empty() {
+    if style_before != style_after && (!state.selected.is_empty() || editing_text) {
         let before = elements.clone();
         let stroke = active_stroke(state, &colors);
         let fill = active_fill(state, &fills);
-        for element in elements
-            .iter_mut()
-            .filter(|element| selected(element, &state.selected))
-        {
+        for element in elements.iter_mut().filter(|element| {
+            if editing_text {
+                state
+                    .text_id
+                    .as_deref()
+                    .is_some_and(|id| element["id"].as_str() == Some(id))
+            } else {
+                selected(element, &state.selected)
+            }
+        }) {
             apply_style_changes(element, &style_before, &style_after, stroke, fill);
         }
         if style_before.font_family != style_after.font_family
@@ -5362,12 +5396,49 @@ pub fn show(
         }
     }
     let pointer = response.interact_pointer_pos();
+    if response.clicked()
+        || response.secondary_clicked()
+        || response.drag_started()
+        || ui.input(|i| i.key_pressed(Key::Escape))
+    {
+        state.menu_open = false;
+        state.extras_open = false;
+        state.help_open = false;
+        state.link_edit = None;
+    }
+    if response.secondary_clicked()
+        && let Some(p) = pointer
+    {
+        let stroke = active_stroke(state, &colors);
+        changed |= finish_text(&mut elements, &drawing, state, stroke);
+        let at = canvas_pos(p, rect, state);
+        let index = elements.iter().rposition(|element| {
+            if !visible(element) {
+                return false;
+            }
+            let mut unlocked = element.clone();
+            unlocked["locked"] = json!(false);
+            hit_in_frame(&elements, &unlocked, at, state.zoom)
+        });
+        state.context_selection = index.is_some();
+        if let Some(index) = index {
+            let members = group_member_selection(&elements, index, state.editing_group.as_deref());
+            if !members.iter().all(|id| state.selected.contains(id)) {
+                state.selected = members;
+            }
+        }
+        state.last_click = None;
+    }
+    response.context_menu(|ui| {
+        changed |= context_menu::show(ui, &mut elements, &mut drawing, state, rect);
+    });
     let copy_drag_modifiers = ui.input(|i| i.modifiers.alt);
     let shift_locked = ui.input(|i| i.modifiers.shift);
     // While the crop editor owns an image its pointer gestures adjust the
     // crop window itself; clicking outside the image confirms and leaves.
     let mut crop_intercepted = false;
     if response.drag_started()
+        && !ui.input(|i| i.pointer.secondary_down())
         && let Some(p) = pointer
         && let Some((crop_id, _, _)) = state.crop_edit.clone()
     {
@@ -5418,6 +5489,7 @@ pub fn show(
         }
     }
     if response.drag_started()
+        && !ui.input(|i| i.pointer.secondary_down())
         && !crop_intercepted
         && let Some(p) = pointer
     {
@@ -6054,6 +6126,15 @@ pub fn show(
             if finish_text(&mut elements, &drawing, state, stroke) {
                 changed = true;
             }
+            if !elements
+                .iter()
+                .any(|e| visible(e) && hit_in_frame(&elements, e, p, state.zoom))
+            {
+                state.selected.clear();
+                state.point_edit = None;
+                state.selected_point = None;
+                state.editing_group = None;
+            }
         } else {
             let index = elements
                 .iter()
@@ -6202,6 +6283,7 @@ pub fn show(
                         state.point_edit = None;
                         state.selected_point = None;
                         state.editing_group = None;
+                        state.last_click = None;
                         if response.double_clicked() && !ui.input(|i| i.modifiers.alt) {
                             state.text.clear();
                             state.text_position =
@@ -6664,11 +6746,7 @@ pub fn show(
             ui.fonts_mut(|fonts| fonts.layout_job(job))
         };
         let galley = layouter(ui, &state.text, max_width);
-        let width = if centered {
-            max_width
-        } else {
-            (galley.size().x + 2.0).max(8.0)
-        };
+        let width = (galley.size().x + 2.0).max(8.0).min(max_width);
         let height = galley.size().y.max(font_size * 1.25);
         let pos = container.map_or_else(
             || screen_pos(p, rect, state),
@@ -6677,6 +6755,7 @@ pub fn show(
                     - egui::vec2(width, height) * 0.5
             },
         );
+        let accept_text = ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Enter));
         let response = ui.put(
             Rect::from_min_size(pos, egui::vec2(width, height)),
             egui::TextEdit::multiline(&mut state.text)
@@ -6690,8 +6769,16 @@ pub fn show(
                 .layouter(&mut layouter),
         );
         crate::ui_probe::record(ui.ctx(), "drawing-text-editor", response.rect);
-        if !response.has_focus() && !response.lost_focus() {
+        if !was_editing_text {
             response.request_focus();
+            if let Some(mut edit) = egui::TextEdit::load_state(ui.ctx(), response.id) {
+                edit.cursor
+                    .set_char_range(Some(egui::text::CCursorRange::two(
+                        egui::text::CCursor::new(0),
+                        egui::text::CCursor::new(state.text.chars().count()),
+                    )));
+                edit.store(ui.ctx(), response.id);
+            }
         }
         let stroke = active_stroke(state, &colors);
         if response.lost_focus()
@@ -6700,7 +6787,7 @@ pub fn show(
         {
             changed = true;
         }
-        if ui.input(|i| i.key_pressed(Key::Escape))
+        if (accept_text || ui.input(|i| i.key_pressed(Key::Escape)))
             && finish_text(&mut elements, &drawing, state, stroke)
         {
             changed = true;
@@ -6895,7 +6982,7 @@ pub fn show(
                                 "Ctrl+A select all · Ctrl+D duplicate · Ctrl+G/Ctrl+Shift+G group",
                                 "Ctrl+Delete clear canvas · Delete remove selection",
                                 "Drag line or arrow midpoints and elbow segments to reshape them",
-                                "Double-click a line or arrow to edit every point",
+                                "Double-click a line to edit points; Ctrl+double-click an arrow",
                                 "Ctrl+Alt+C/V copy and paste styles · Shift constrains movement",
                                 "Ctrl+wheel zoom · Shift+1 zoom to fit · Ctrl+0 reset zoom",
                             ] {

@@ -1,0 +1,156 @@
+//! Canvas context actions share the editor's selection and history operations.
+use super::*;
+
+fn item(ui: &mut egui::Ui, label: &str, shortcut: &str, name: &str) -> bool {
+    let response = ui.add(egui::Button::new(label).shortcut_text(shortcut));
+    crate::ui_probe::record(ui.ctx(), format!("drawing-context:{name}"), response.rect);
+    if response.clicked() {
+        ui.close();
+        true
+    } else {
+        false
+    }
+}
+
+pub(super) fn show(
+    ui: &mut egui::Ui,
+    elements: &mut Vec<Value>,
+    drawing: &mut Drawing,
+    state: &mut ExcalidrawViewState,
+    rect: Rect,
+) -> bool {
+    ui.set_min_width(220.0);
+    let mut changed = false;
+    let selection = state.context_selection && !state.selected.is_empty();
+    let locked = selection && !xelements::should_lock(elements, &state.selected);
+    if selection && !state.view_mode {
+        let cut = !locked && item(ui, "Cut", "Ctrl+X", "cut");
+        let copy = item(ui, "Copy", "Ctrl+C", "copy");
+        if cut || copy {
+            let ids = deletion_ids(elements, &state.selected);
+            if let Some(payload) = clipboard_payload(elements, &drawing.data["files"], &ids) {
+                ui.ctx().copy_text(payload);
+                if cut {
+                    let before = snapshot(elements, drawing);
+                    elements.retain(|element| !selected(element, &ids));
+                    xbinding::drop_bindings_to(elements, &ids);
+                    remember(state, before);
+                    state.selected.clear();
+                    changed = true;
+                }
+            }
+        }
+    }
+    if !state.view_mode && item(ui, "Paste", "Ctrl+V", "paste") {
+        // The popup position is stable while the pointer moves through its rows.
+        state.paste_position = Some(canvas_pos(ui.min_rect().min, rect, state));
+        ui.ctx()
+            .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+    }
+    if selection && !state.view_mode {
+        if !locked {
+            ui.separator();
+            if item(ui, "Copy styles", "Ctrl+Alt+C", "copy-styles") {
+                state.copied_style = elements
+                    .iter()
+                    .find(|e| selected(e, &state.selected))
+                    .map(xelements::copy_style);
+            }
+            if state.copied_style.is_some()
+                && item(ui, "Paste styles", "Ctrl+Alt+V", "paste-styles")
+                && let Some(style) = state.copied_style.clone()
+            {
+                changed |= mutate_selection(elements, drawing, state, |elements, ids| {
+                    let mut applied = false;
+                    for element in elements.iter_mut().filter(|e| selected(e, ids)) {
+                        applied |= xelements::apply_style(element, &style);
+                    }
+                    applied
+                });
+            }
+            if state.selected.len() > 1 && item(ui, "Group selection", "Ctrl+G", "group") {
+                changed |= group_selection(elements, drawing, state);
+            }
+            if elements.iter().any(|e| {
+                selected(e, &state.selected)
+                    && e["groupIds"]
+                        .as_array()
+                        .is_some_and(|groups| !groups.is_empty())
+            }) && item(ui, "Ungroup selection", "Ctrl+Shift+G", "ungroup")
+            {
+                changed |= ungroup_selection(elements, drawing, state);
+            }
+            ui.menu_button("Arrange", |ui| {
+                for (label, shortcut, action) in [
+                    ("Bring to front", "Ctrl+Shift+]", "front"),
+                    ("Bring forward", "Ctrl+]", "forward"),
+                    ("Send backward", "Ctrl+[", "backward"),
+                    ("Send to back", "Ctrl+Shift+[", "back"),
+                ] {
+                    if item(ui, label, shortcut, action) {
+                        let before = snapshot(elements, drawing);
+                        if reorder_selected(elements, &state.selected, action) {
+                            remember(state, before);
+                            changed = true;
+                        }
+                    }
+                }
+            });
+            if state.selected.len() == 1
+                && item(ui, "Add link", "Ctrl+K", "link")
+                && let Some(element) = elements.iter().find(|e| selected(e, &state.selected))
+            {
+                state.link_edit = element["id"].as_str().map(str::to_owned);
+                state.link_text = element["link"].as_str().unwrap_or_default().to_owned();
+            }
+            if item(ui, "Duplicate", "Ctrl+D", "duplicate") {
+                changed |= duplicate_selection(elements, drawing, state);
+            }
+        }
+        if item(
+            ui,
+            if locked { "Unlock" } else { "Lock" },
+            "Ctrl+Shift+L",
+            "lock",
+        ) {
+            changed |= mutate_selection(elements, drawing, state, |elements, ids| {
+                xelements::set_locked(elements, ids, !locked)
+            });
+        }
+        if !locked && item(ui, "Delete", "Delete", "delete") {
+            let before = snapshot(elements, drawing);
+            let ids = deletion_ids(elements, &state.selected);
+            elements.retain(|element| !selected(element, &ids));
+            xbinding::drop_bindings_to(elements, &ids);
+            remember(state, before);
+            state.selected.clear();
+            state.point_edit = None;
+            state.selected_point = None;
+            changed = true;
+        }
+    } else {
+        ui.separator();
+        if !state.view_mode && item(ui, "Select all", "Ctrl+A", "select-all") {
+            state.selected = elements
+                .iter()
+                .filter(|e| bulk_selectable(e))
+                .filter_map(|e| e["id"].as_str().map(str::to_owned))
+                .collect();
+        }
+        if item(ui, "Toggle grid", "Ctrl+'", "grid") {
+            set_grid_mode(state, !state.grid);
+        }
+        if !state.view_mode && item(ui, "Snap to objects", "Alt+S", "snap") {
+            set_object_snap_mode(state, !state.snap_objects);
+        }
+        if item(ui, "Zen mode", "Alt+Z", "zen") {
+            state.zen_mode = !state.zen_mode;
+        }
+        if item(ui, "View mode", "Alt+R", "view") {
+            state.view_mode = !state.view_mode;
+            state.point_edit = None;
+            state.selected_point = None;
+        }
+    }
+    changed
+}

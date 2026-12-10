@@ -13492,6 +13492,79 @@ int rename(const char *source, const char *destination) {
                 wait_elements(path,0)
                 results.append("Single and nested groups drill down one level per double click without opening text; only the member moves, Escape restores group movement, Undo preserves siblings, and empty-canvas double click creates text")
                 if args.section == "drawing-gestures":
+                    # Same object-edit/context-menu journey as the reference app.
+                    click_control("drawing-tool:rectangle")
+                    drag(canvas_point(420,260), canvas_point(660,400))
+                    wait_elements(path,1)
+                    double_click_point(*canvas_point(540,330))
+                    text_box = control_bounds("drawing-text-editor")
+                    assert text_box[2]-text_box[0] < 25, ("Empty bound editor is oversized", text_box)
+                    control_bounds("drawing-font-size:M")
+                    assert control_bounds("drawing-width:Bold",required=False) is None
+                    type_text("Original label")
+                    click_point(*canvas_point(960,650))
+                    wait_for(lambda: control_bounds("drawing-properties",required=False) is None,
+                             "One blank click did not dismiss properties after text editing")
+                    original = wait_elements(path,2)["elements"]
+                    double_click_point(*canvas_point(540,330))
+                    type_text("Replaced label")
+                    key("ctrl+Return")
+                    wait_for(lambda: any(e.get("originalText")=="Replaced label" for e in payload(path)["elements"]),
+                             "Double click did not select the existing label for replacement")
+                    assert control_bounds("drawing-text-editor",required=False) is None
+                    assert len(payload(path)["elements"]) == 2
+                    capture("native-drawing-double-click-label.png")
+                    click_control("drawing-undo")
+                    wait_for(lambda: payload(path)["elements"]==original, "Undo did not restore original bound label")
+                    click_control("drawing-menu")
+                    control_bounds("drawing-clear-canvas")
+                    click_point(*canvas_point(960,650))
+                    wait_for(lambda: control_bounds("drawing-clear-canvas",required=False) is None, "Canvas click left drawing menu open")
+                    click_control("drawing-extra-tools")
+                    control_bounds("drawing-tool:frame")
+                    click_point(*canvas_point(960,650))
+                    wait_for(lambda: control_bounds("drawing-tool:frame",required=False) is None, "Canvas click left extra tools open")
+
+                    def context_at(x,y):
+                        xdo("mousemove","--sync",str(round(x)),str(round(y)),"click","3")
+                        pause()
+
+                    context_at(*canvas_point(540,330))
+                    control_bounds("drawing-context:duplicate")
+                    capture("native-drawing-object-context.png")
+                    click_control("drawing-context:duplicate")
+                    wait_elements(path,4)
+                    key("ctrl+z")
+                    wait_for(lambda: payload(path)["elements"]==original, "Context duplicate did not undo exactly")
+                    context_at(*canvas_point(540,330))
+                    click_control("drawing-context:copy")
+                    context_at(*canvas_point(900,600))
+                    assert control_bounds("drawing-context:duplicate",required=False) is None
+                    capture("native-drawing-canvas-context.png")
+                    click_control("drawing-context:paste")
+                    wait_elements(path,4)
+                    key("ctrl+z")
+                    wait_for(lambda: payload(path)["elements"]==original, "Context paste did not undo exactly")
+                    context_at(*canvas_point(540,330))
+                    click_control("drawing-context:lock")
+                    wait_for(lambda: payload(path)["elements"][0].get("locked"), "Context lock did not lock shape")
+                    click_point(*canvas_point(960,650))
+                    context_at(*canvas_point(540,330))
+                    click_control("drawing-context:lock")
+                    wait_for(lambda: not payload(path)["elements"][0].get("locked"), "Right click could not unlock locked shape")
+                    context_at(*canvas_point(540,330))
+                    click_control("drawing-context:delete")
+                    wait_elements(path,0)
+                    key("ctrl+z")
+                    wait_elements(path,2)
+                    context_at(*canvas_point(900,600))
+                    key("Escape")
+                    assert control_bounds("drawing-context:paste",required=False) is None
+                    click_point(*canvas_point(960,650))
+                    assert control_bounds("drawing-properties",required=False) is None
+                    key("ctrl+a");key("Delete");wait_elements(path,0)
+                    results.append("Double-click replaces bound labels, Ctrl+Enter commits without a newline, one blank click dismisses properties and menus; object/blank context menus copy, paste, duplicate, lock/unlock and delete with exact Undo")
+                if args.section == "drawing-gestures":
                     # Import an externally laid-out diagram, then edit it through
                     # the canvas: moving one box must not reformat the other label.
                     imported = []
