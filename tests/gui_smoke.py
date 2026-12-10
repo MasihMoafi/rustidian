@@ -2327,6 +2327,14 @@ int rename(const char *source, const char *destination) {
                         failures.append((view, "distance/direction", step, repeated, reversed_y))
                     assert path.read_text() == source, "Scrolling changed the note"
                     if view == "Live preview":
+                        key("ctrl+End")
+                        pause()
+                        end_y = position()
+                        assert end_y > start_y + 500, (view, start_y, end_y)
+                        key("ctrl+Home")
+                        pause()
+                        assert position() == 0, (view, position())
+                        results.append("Ctrl+End scrolled deep into the note and Ctrl+Home returned the document viewport to its exact top")
                         # Issue #10: a selection drag held at or past the viewport
                         # edge must keep scrolling so the selection can extend.
                         viewport = control_bounds("document-viewport")

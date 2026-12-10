@@ -4409,6 +4409,22 @@ impl NotesApp {
             area =
                 area.max_height((ui.available_height() - crate::read_aloud::PLAYER_STRIP).max(0.0));
         }
+        let home_pressed = ui.input(|input| {
+            input.events.iter().any(|event| {
+                matches!(
+                    event,
+                    egui::Event::Key {
+                        key: Key::Home,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if modifiers.command
+                )
+            })
+        });
+        if home_pressed && ui.memory(|memory| memory.has_focus(id)) {
+            area = area.vertical_scroll_offset(0.0);
+        }
         let scroll_id =
             ui.make_persistent_id(egui::IdSalt::new(("document", tab.id(), tab.editor_path())));
         let scroll = self.page_pan.scroll_area(scroll_id, area).show(ui, |ui| {
