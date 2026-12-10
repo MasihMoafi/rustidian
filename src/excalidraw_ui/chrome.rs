@@ -431,8 +431,10 @@ pub(super) fn paint_arrowhead_icon(
         Some(kind),
         stroke,
         None,
-        Some((right - left, 0.0)),
-        1.0,
+        super::ArrowheadScale {
+            zoom: 1.0,
+            segments: Some((right - left, 0.0)),
+        },
     );
 }
 
