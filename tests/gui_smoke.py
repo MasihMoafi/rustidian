@@ -3895,7 +3895,7 @@ int rename(const char *source, const char *destination) {
             def reading_code_checks():
                 set_theme(True)
                 # The compact-tab check can restore a previously open outline.
-                # This fixture measures the 920px reader with that pane closed.
+                # This fixture measures the 820px reader with that pane closed.
                 if control_bounds("panel:outline", required=False) is not None:
                     click_control("button:Toggle right sidebar")
                 assert control_bounds("panel:outline", required=False) is None
@@ -3908,7 +3908,7 @@ int rename(const char *source, const char *destination) {
                 open_note("Reading code GUI")
                 command("Reading view")
                 panel = control_bounds("code-block:0")
-                assert abs(panel[2] - panel[0] - 920) < 1, panel
+                assert abs(panel[2] - panel[0] - 820) < 1, panel
                 assert abs(panel[3] - panel[1] - 177) < 1, panel
                 assert control_bounds("code-source:0", required=False) is None
                 colored_pixels(dark_palette + [(224,222,113)])

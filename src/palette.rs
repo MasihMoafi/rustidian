@@ -71,6 +71,12 @@ impl Palette {
     }
 
     pub fn side(self, dark: bool) -> Color32 {
+        // Midnight Ice mirrors the Elpis Ice theme it is named for, whose
+        // sidebar sits closer to the page than a uniform dimming would put it.
+        if self == Self::MidnightIce {
+            let rgb = if dark { [12, 14, 17] } else { [238, 240, 244] };
+            return Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+        }
         let background = self.background(dark);
         let scale = if dark { 0.77 } else { 0.94 };
         Color32::from_rgb(
