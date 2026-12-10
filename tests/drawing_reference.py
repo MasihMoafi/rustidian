@@ -19,7 +19,7 @@ def main():
                 page.get_by_role("button", name="Arrow", exact=True).wait_for()
                 page.keyboard.press("a")
                 page.get_by_test_id("round-arrow").locator("..").click()
-                page.locator('input[name="sloppiness"][value="0"]').locator("..").click()
+                page.locator('input[name="sloppiness"]').first.locator("..").click()
                 for x,y in [(420,260),(620,405),(850,260)]:
                     page.mouse.click(x,y)
                 page.keyboard.press("Enter")
