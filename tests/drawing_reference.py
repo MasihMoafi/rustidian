@@ -12,16 +12,17 @@ def main():
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         try:
-            for route in ("sharp", "round", "elbow"):
+            for route in ("sharp", "round", "elbow", "line"):
                 context = browser.new_context(viewport={"width": 1200, "height": 800})
                 try:
                     page = context.new_page()
                     page.goto("https://excalidraw.com", wait_until="domcontentloaded")
                     page.get_by_role("button", name="Arrow", exact=True).wait_for()
-                    page.keyboard.press("a")
-                    route_input = page.get_by_test_id(route + "-arrow")
-                    route_input.locator("..").click()
-                    assert route_input.is_checked()
+                    page.keyboard.press("l" if route == "line" else "a")
+                    if route != "line":
+                        route_input = page.get_by_test_id(route + "-arrow")
+                        route_input.locator("..").click()
+                        assert route_input.is_checked()
                     page.mouse.click(440, 320)
                     page.mouse.click(650, 500)
                     page.mouse.move(900, 320)
@@ -39,6 +40,22 @@ def main():
                         "text_editor_visible_after_double_click": page.locator("textarea:visible").count(),
                         "controls": page.locator("body").inner_text(),
                     })
+                    if route != "line":
+                        page.keyboard.press("Escape")
+                        page.mouse.click(1000, 650)
+                        page.keyboard.down("Control")
+                        try:
+                            page.mouse.dblclick(650, 500)
+                        finally:
+                            page.keyboard.up("Control")
+                        page.wait_for_timeout(250)
+                        page.screenshot(path=str(reports / (route + "-ctrl-double-click.png")))
+                        observations.append({
+                            "route": route,
+                            "gesture": "Control + double click",
+                            "text_editor_visible": page.locator("textarea:visible").count(),
+                            "controls": page.locator("body").inner_text(),
+                        })
                 finally:
                     context.close()
         finally:
