@@ -12,6 +12,7 @@ use std::{
 
 #[derive(Default)]
 pub struct DrawingPlugin {
+    input_blocked: bool,
     states: HashMap<(u64, PathBuf), (Surface, bool)>,
 }
 impl Plugin for DrawingPlugin {
@@ -25,8 +26,12 @@ impl Plugin for DrawingPlugin {
         Some(self)
     }
     fn on_event(&mut self, event: &super::PluginEvent<'_>) {
-        if matches!(event, super::PluginEvent::VaultClosed) {
-            self.states.clear();
+        match event {
+            super::PluginEvent::VaultClosed => self.states.clear(),
+            super::PluginEvent::FrameBegin { input_blocked, .. } => {
+                self.input_blocked = *input_blocked
+            }
+            _ => {}
         }
     }
 }
@@ -68,6 +73,7 @@ impl DocumentRenderer for DrawingPlugin {
             input,
             style: crate::plugin_protocol::wire_style(ui.style()),
             show_drawing: true,
+            disabled: self.input_blocked || !ui.is_enabled(),
             context_only: false,
             selection: None,
             focus: false,

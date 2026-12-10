@@ -13,6 +13,7 @@ pub fn focus_id() -> egui::Id {
 }
 #[derive(Default)]
 pub struct AgentPlugin {
+    input_blocked: bool,
     surface: Surface,
     focus: bool,
     context_changed: bool,
@@ -39,7 +40,12 @@ impl Plugin for AgentPlugin {
                     self.context_changed = true;
                 }
             }
-            PluginEvent::FrameBegin { ctx, vault_root } => {
+            PluginEvent::FrameBegin {
+                ctx,
+                vault_root,
+                input_blocked,
+            } => {
+                self.input_blocked = *input_blocked;
                 if self.context_changed
                     && let Some(root) = vault_root
                 {
@@ -52,6 +58,7 @@ impl Plugin for AgentPlugin {
                         input: egui::RawInput::default(),
                         style: egui::Style::default(),
                         show_drawing: false,
+                        disabled: true,
                         context_only: true,
                         selection: self.note.2,
                         focus: false,
@@ -111,6 +118,7 @@ impl SidebarPanel for AgentPlugin {
             input,
             style: crate::plugin_protocol::wire_style(ui.style()),
             show_drawing: false,
+            disabled: self.input_blocked || !ui.is_enabled(),
             context_only: false,
             selection: self.note.2,
             focus: std::mem::take(&mut self.focus),
@@ -130,7 +138,7 @@ impl SidebarPanel for AgentPlugin {
     }
     fn raw_input(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
         self.input = Some(raw.clone());
-        if self.surface.keyboard_focused() {
+        if !self.input_blocked && self.surface.keyboard_focused() {
             raw.events.retain(|event| match event {
                 egui::Event::Key {
                     key: egui::Key::A,

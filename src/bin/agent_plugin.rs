@@ -61,12 +61,27 @@ fn serve() -> Result<(), String> {
             )?;
             continue;
         }
-        if frame.focus {
+        if frame.focus && !frame.disabled {
             panel.focus();
         }
-        panel.raw_input(&context, &mut frame.input);
+        if frame.disabled {
+            frame.input.events.retain(|event| {
+                matches!(
+                    event,
+                    egui::Event::Key { pressed: false, .. }
+                        | egui::Event::PointerButton { pressed: false, .. }
+                        | egui::Event::PointerMoved(_)
+                        | egui::Event::PointerGone
+                )
+            });
+        } else {
+            panel.raw_input(&context, &mut frame.input);
+        }
         let font = frame.font.unwrap_or_else(|| egui::FontId::monospace(14.0));
         let mut rendered = context.run_ui(frame.input, |ui| {
+            if frame.disabled {
+                ui.disable();
+            }
             panel.show(ui, &frame.vault, &font);
             notices::show(ui.ctx(), ui.max_rect(), None);
         });

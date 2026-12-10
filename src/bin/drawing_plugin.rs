@@ -50,6 +50,9 @@ fn serve() -> Result<(), String> {
         let mut document = Document::new(frame.key.1.clone());
         document.text.clone_from(&frame.text);
         let mut rendered = context.run_ui(frame.input, |ui| {
+            if frame.disabled {
+                ui.disable();
+            }
             excalidraw_ui::show(ui, &mut document, &frame.vault, state);
             notices::show(ui.ctx(), ui.max_rect(), None);
         });

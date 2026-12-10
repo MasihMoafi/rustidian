@@ -13132,6 +13132,16 @@ int rename(const char *source, const char *destination) {
                     assert max(abs(a - b) for a, b in zip(center, background)) < 12, "Installed SVG transparency was lost"
                     results.append("An installed SVG renders all four diagnostic edges and its transparent center in the real plugin toolbar")
 
+                click_control("drawing-tool:rectangle")
+                key("ctrl+p")
+                type_text("Switch appearance")
+                key("Escape")
+                drag(canvas_point(420, 260), canvas_point(620, 405))
+                data = wait_elements(path, 1)
+                assert data["elements"][0]["type"] == "rectangle", "Typing in the command palette changed the drawing tool"
+                click_control("drawing-undo")
+                wait_elements(path, 0)
+                results.append("Typing in and cancelling the host command palette preserves the drawing tool and cannot edit its canvas")
                 # The unfinished route must follow a hovering pointer, and
                 # finishing must preserve what was visible before the click.
                 for route in ("sharp", "curve", "elbow"):

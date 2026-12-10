@@ -136,6 +136,7 @@ pub enum PluginEvent<'a> {
     FrameBegin {
         ctx: &'a egui::Context,
         vault_root: Option<&'a Path>,
+        input_blocked: bool,
     },
     /// The visible note, cursor line and selection changed or were redrawn.
     NoteContext {

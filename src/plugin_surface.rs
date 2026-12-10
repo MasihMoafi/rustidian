@@ -139,6 +139,7 @@ impl Surface {
         if let Some(error) = &self.error {
             return Err(error.clone());
         }
+        let disabled = request.disabled;
         let mut edit = None;
         let pass = ui.ctx().cumulative_frame_nr();
         if self.pass != Some(pass) {
@@ -228,7 +229,8 @@ impl Surface {
         let focus = self
             .focus_id
             .unwrap_or_else(|| ui.scope_id().with("plugin-text-focus"));
-        if painted.text_focus || (self.focus_id.is_some() && painted.keyboard_focus) {
+        if !disabled && (painted.text_focus || (self.focus_id.is_some() && painted.keyboard_focus))
+        {
             egui::text_edit::TextEditState::default().store(ui.ctx(), focus);
             ui.memory_mut(|memory| memory.request_focus(focus));
         } else if ui.memory(|memory| memory.has_focus(focus)) {

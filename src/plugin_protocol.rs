@@ -21,6 +21,8 @@ pub struct Frame {
     pub style: egui::Style,
     pub show_drawing: bool,
     #[serde(default)]
+    pub disabled: bool,
+    #[serde(default)]
     pub context_only: bool,
     #[serde(default)]
     pub selection: Option<[usize; 2]>,

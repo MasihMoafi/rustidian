@@ -7330,6 +7330,7 @@ impl eframe::App for NotesApp {
             .dispatch(&crate::plugins::PluginEvent::FrameBegin {
                 ctx: &ctx,
                 vault_root: self.vault.as_ref().map(|vault| vault.root.as_path()),
+                input_blocked: self.interaction_blocked(),
             });
         if let Some(due) = self.attention_check {
             let now = Instant::now();
