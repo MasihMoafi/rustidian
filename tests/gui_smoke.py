@@ -14264,7 +14264,8 @@ int rename(const char *source, const char *destination) {
                 arrow = next(e for e in with_arrow if e["type"] == "arrow")
                 assert arrow["startBinding"]["elementId"] == child["id"]
                 click_point(*canvas_point(440, 285))
-                drag(canvas_point(540, 310), canvas_point(590, 310))
+                # Resize from the outside border, as in the live reference.
+                drag(canvas_point(544, 310), canvas_point(594, 310))
                 resized = wait_for(
                     lambda: (
                         data if next(e for e in data if e["id"] == child["id"])["width"] > child["width"] + 30
