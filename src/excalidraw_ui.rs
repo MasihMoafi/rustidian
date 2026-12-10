@@ -3681,12 +3681,47 @@ pub fn show(
                     .inner_margin(space::margin(space::XS, space::XS))
                     .show(ui, |ui| {
                         ui.set_width(180.0);
-                        for (tool, label) in [
-                            (Tool::Frame, "Frame                    F"),
-                            (Tool::Laser, "Laser pointer          K"),
+                        for (tool, label, shortcut) in [
+                            (Tool::Frame, "Frame", "F"),
+                            (Tool::Laser, "Laser pointer", "K"),
                         ] {
-                            let row =
-                                ui.selectable_label(state.tool == tool, format!("      {label}"));
+                            let (row_rect, row) = ui.allocate_exact_size(
+                                egui::vec2(180.0, space::CONTROL),
+                                Sense::click(),
+                            );
+                            let active = state.tool == tool;
+                            if active || row.hovered() {
+                                ui.painter().rect_filled(
+                                    row_rect,
+                                    theme::radius::ROW,
+                                    if active {
+                                        chrome::selected_fill(ui.visuals().dark_mode)
+                                    } else {
+                                        chrome::hover_fill(ui.visuals().dark_mode)
+                                    },
+                                );
+                            }
+                            let color = ui.visuals().text_color();
+                            for (text, x, alignment) in [
+                                (label, row_rect.left() + 32.0, egui::Align2::LEFT_CENTER),
+                                (shortcut, row_rect.right() - 8.0, egui::Align2::RIGHT_CENTER),
+                            ] {
+                                ui.painter().text(
+                                    egui::pos2(x, row_rect.center().y),
+                                    alignment,
+                                    text,
+                                    egui::TextStyle::Button.resolve(ui.style()),
+                                    color,
+                                );
+                            }
+                            row.widget_info(|| {
+                                egui::WidgetInfo::selected(
+                                    egui::Role::Button,
+                                    ui.is_enabled(),
+                                    active,
+                                    label,
+                                )
+                            });
                             let name = if tool == Tool::Frame {
                                 "frame"
                             } else {
