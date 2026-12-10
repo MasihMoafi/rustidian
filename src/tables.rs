@@ -28,11 +28,18 @@ pub struct CellDraft {
     column: usize,
     range: Range<usize>,
     encoded: String,
+    field: Range<usize>,
+    field_text: String,
 }
 
 impl CellDraft {
     pub fn is_current(&self, source: &str) -> bool {
         source.get(self.range.clone()) == Some(self.encoded.as_str())
+            && source.get(self.field.clone()) == Some(self.field_text.as_str())
+            && source
+                .as_bytes()
+                .get(self.field.end)
+                .is_none_or(|byte| matches!(byte, b'|' | b'\r' | b'\n'))
     }
 }
 
@@ -201,12 +208,18 @@ impl Table {
             source.replace_range(target.line.clone(), &replacement);
             start
         };
+        let edited_row = Row::parse(source, target.line.start + target.prefix.len())
+            .ok_or("The edited table row could not be read.")?;
+        let field = edited_row.fields[column].clone();
+        let field_text = source[field.clone()].to_owned();
         Ok(CellDraft {
             row,
             column,
             range: start..start + encoded.len(),
             text,
             encoded,
+            field,
+            field_text,
         })
     }
 

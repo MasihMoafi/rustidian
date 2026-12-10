@@ -2,6 +2,7 @@
 pub mod binding;
 pub mod elements;
 pub mod export;
+pub mod freehand;
 pub mod geometry;
 
 use serde_json::Value;

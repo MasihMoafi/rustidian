@@ -288,7 +288,20 @@ fn element_svg(element: &Value, files: &Value, index: usize) -> String {
             opacity,
             transform
         ),
-        "line" | "arrow" | "freedraw" => {
+        "freedraw" => {
+            let points: Vec<_> = super::freehand::outline(element)
+                .into_iter()
+                .map(|p| p + super::geometry::Point::new(x, y))
+                .collect();
+            format!(
+                "<path d=\"{}\" fill=\"{}\" opacity=\"{}\"{}/>",
+                super::freehand::svg_path(&points),
+                escape(&color(element, "strokeColor", "#1e1e1e")),
+                opacity,
+                transform
+            )
+        }
+        "line" | "arrow" => {
             let points = render_linear_points(element);
             if points.len() < 2 {
                 return String::new();

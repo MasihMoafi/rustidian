@@ -2708,6 +2708,107 @@ fn paint_shape_fill(
     }
 }
 
+#[derive(Clone)]
+struct FreehandTexture {
+    fingerprint: u64,
+    texture: egui::TextureHandle,
+}
+
+fn paint_freehand(painter: &egui::Painter, points: &[Pos2], color: Color32, id: &str) {
+    use resvg::tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Transform};
+    use std::hash::{Hash, Hasher};
+    if points.is_empty() {
+        return;
+    }
+    let bounds = Rect::from_points(points).expand(2.0);
+    if !bounds.is_finite() || !bounds.intersects(painter.clip_rect()) {
+        return;
+    }
+    let scale = painter
+        .ctx()
+        .pixels_per_point()
+        .min(2048.0 / bounds.width().max(bounds.height()));
+    let width = (bounds.width() * scale).ceil().max(1.0) as u32;
+    let height = (bounds.height() * scale).ceil().max(1.0) as u32;
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    color.hash(&mut hash);
+    width.hash(&mut hash);
+    height.hash(&mut hash);
+    scale.to_bits().hash(&mut hash);
+    for p in points {
+        (p.x - bounds.min.x).to_bits().hash(&mut hash);
+        (p.y - bounds.min.y).to_bits().hash(&mut hash);
+    }
+    let fingerprint = hash.finish();
+    let cache_id = egui::Id::new("drawing-freehand-textures");
+    let cached = painter.ctx().data_mut(|data| {
+        data.get_temp_mut_or_default::<std::collections::HashMap<String, FreehandTexture>>(cache_id)
+            .get(id)
+            .filter(|entry| entry.fingerprint == fingerprint)
+            .cloned()
+    });
+    let texture = if let Some(entry) = cached {
+        entry.texture
+    } else {
+        let mut path = PathBuilder::new();
+        let first = (points[0] - bounds.min) * scale;
+        path.move_to(first.x, first.y);
+        for (i, p) in points.iter().enumerate() {
+            let mid = p.lerp(points[(i + 1) % points.len()], 0.5);
+            let control = (*p - bounds.min) * scale;
+            let end = (mid - bounds.min) * scale;
+            path.quad_to(control.x, control.y, end.x, end.y);
+        }
+        path.close();
+        let Some(path) = path.finish() else {
+            return;
+        };
+        let Some(mut pixmap) = Pixmap::new(width, height) else {
+            return;
+        };
+        let mut paint = Paint::default();
+        let [r, g, b, a] = color.to_srgba_unmultiplied();
+        paint.set_color_rgba8(r, g, b, a);
+        pixmap.fill_path(
+            &path,
+            &paint,
+            FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
+        let image = egui::ColorImage::from_rgba_premultiplied(
+            [width as usize, height as usize],
+            pixmap.data(),
+        );
+        let texture = painter
+            .ctx()
+            .load_texture("freehand", image, egui::TextureOptions::LINEAR);
+        painter.ctx().data_mut(|data| {
+            let cache = data
+                .get_temp_mut_or_default::<std::collections::HashMap<String, FreehandTexture>>(
+                    cache_id,
+                );
+            if cache.len() >= 128 && !cache.contains_key(id) {
+                cache.clear();
+            }
+            cache.insert(
+                id.to_owned(),
+                FreehandTexture {
+                    fingerprint,
+                    texture: texture.clone(),
+                },
+            );
+        });
+        texture
+    };
+    painter.image(
+        texture.id(),
+        bounds,
+        Rect::from_min_max(Pos2::ZERO, egui::pos2(1.0, 1.0)),
+        Color32::WHITE,
+    );
+}
+
 fn paint(ui: &egui::Ui, rect: Rect, state: &ExcalidrawViewState, element: &Value, files: &Value) {
     if !visible(element) {
         return;
@@ -2843,7 +2944,19 @@ fn paint(ui: &egui::Ui, rect: Rect, state: &ExcalidrawViewState, element: &Value
                 );
             }
         }
-        "line" | "arrow" | "freedraw" => {
+        "freedraw" => {
+            let points: Vec<Pos2> = rustidian::excalidraw::freehand::outline(element)
+                .iter()
+                .map(|p| screen_element_point(element, origin + egui::vec2(p.x, p.y), rect, state))
+                .collect();
+            paint_freehand(
+                painter,
+                &points,
+                stroke.color,
+                element["id"].as_str().unwrap_or("draft"),
+            );
+        }
+        "line" | "arrow" => {
             let points: Vec<Pos2> = element["points"]
                 .as_array()
                 .map(|points| {
@@ -5382,6 +5495,35 @@ pub fn show(
         let style_stroke = active_stroke(state, &colors);
         let style_fill = active_fill(state, &fills);
         let style_controls = StyleControls::from_state(state);
+        let pointer_samples = ui.input(|input| {
+            let events = &input.events;
+            let first = events
+                .iter()
+                .rposition(|event| {
+                    matches!(
+                        event,
+                        egui::Event::PointerButton {
+                            button: egui::PointerButton::Primary,
+                            pressed: true,
+                            ..
+                        }
+                    )
+                })
+                .map_or(0, |i| i + 1);
+            events[first..]
+                .iter()
+                .filter_map(|event| match event {
+                    egui::Event::PointerMoved(p) => Some(canvas_pos(*p, rect, state)),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: false,
+                        ..
+                    } => Some(canvas_pos(*pos, rect, state)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        });
         if let Some(drag) = state.drag.as_mut() {
             if drag.pan {
                 state.pan += response.drag_delta();
@@ -5624,8 +5766,24 @@ pub fn show(
                         | Tool::Frame
                 ) {
                     if state.tool == Tool::Freedraw {
-                        drag.points.push(current);
+                        for sample in pointer_samples
+                            .iter()
+                            .copied()
+                            .chain(std::iter::once(current))
+                        {
+                            if drag
+                                .points
+                                .last()
+                                .is_none_or(|last| last.distance(sample) > 0.01)
+                            {
+                                drag.points.push(sample);
+                            }
+                        }
                     }
+                    let previous_draft = elements
+                        .last()
+                        .filter(|e| !drag.baseline.iter().any(|old| old["id"] == e["id"]))
+                        .map(|e| (e["id"].clone(), e["seed"].clone()));
                     elements = drag.baseline.clone();
                     let kind = match state.tool {
                         Tool::Rect => "rectangle",
@@ -5643,6 +5801,10 @@ pub fn show(
                         egui::pos2(start.x.min(current.x), start.y.min(current.y))
                     };
                     let mut e = new_element(kind, origin, style_stroke, style_width);
+                    if let Some((id, seed)) = previous_draft {
+                        e["id"] = id;
+                        e["seed"] = seed;
+                    }
                     apply_style_controls(
                         &mut e,
                         &style_controls,
@@ -5683,6 +5845,15 @@ pub fn show(
         && let Some(mut drag) = state.drag.take()
     {
         state.guides.clear();
+        if state.tool == Tool::Freedraw {
+            for e in elements.iter_mut().filter(|e| selected(e, &state.selected)) {
+                e["lastCommittedPoint"] = e["points"]
+                    .as_array()
+                    .and_then(|p| p.last())
+                    .cloned()
+                    .unwrap_or(Value::Null);
+            }
+        }
         if state.tool == Tool::Eraser && !drag.eraser_ids.is_empty() {
             let removal = deletion_ids(&elements, &drag.eraser_ids);
             elements.retain(|element| !selected(element, &removal));
@@ -5716,7 +5887,7 @@ pub fn show(
                 },
             );
             changed = true;
-            if !state.tool_locked && state.tool != Tool::Select {
+            if !state.tool_locked && !matches!(state.tool, Tool::Select | Tool::Freedraw) {
                 state.tool = Tool::Select;
             }
         }
@@ -5945,7 +6116,8 @@ pub fn show(
                         state.editing_group = None;
                         if response.double_clicked() && !ui.input(|i| i.modifiers.alt) {
                             state.text.clear();
-                            state.text_position = Some(p);
+                            state.text_position =
+                                Some(p - egui::vec2(0.0, state.font_size * 0.625));
                             state.text_id = None;
                             state.text_container = None;
                         }
@@ -5965,9 +6137,25 @@ pub fn show(
                         changed = true;
                     }
                 }
+                Tool::Freedraw => {
+                    remember(state, snapshot(&elements, &drawing));
+                    let mut element =
+                        new_element("freedraw", p, active_stroke(state, &colors), state.width);
+                    apply_style_controls(
+                        &mut element,
+                        &StyleControls::from_state(state),
+                        active_stroke(state, &colors),
+                        None,
+                    );
+                    element["points"] = json!([[0.0, 0.0]]);
+                    element["lastCommittedPoint"] = json!([0.0, 0.0]);
+                    state.selected = vec![element["id"].as_str().unwrap_or_default().to_owned()];
+                    elements.push(element);
+                    changed = true;
+                }
                 Tool::Text => {
                     state.text.clear();
-                    state.text_position = Some(p);
+                    state.text_position = Some(p - egui::vec2(0.0, state.font_size * 0.625));
                     state.text_id = None;
                     state.text_container = None;
                 }
@@ -6309,6 +6497,14 @@ pub fn show(
                     .and_then(|r| selection_resize_handle(r, p, state.zoom))
             });
             match handle {
+                _ if p.is_some_and(|p| {
+                    hit_linear_control(&elements, state, p).is_some()
+                        || hit_linear_midpoint(&elements, state, p).is_some()
+                        || hit_elbow_segment(&elements, state, p).is_some()
+                }) =>
+                {
+                    egui::CursorIcon::PointingHand
+                }
                 Some(0 | 4) => egui::CursorIcon::ResizeNwSe,
                 Some(2 | 6) => egui::CursorIcon::ResizeNeSw,
                 Some(1 | 5) => egui::CursorIcon::ResizeVertical,
@@ -6327,30 +6523,82 @@ pub fn show(
         ui.ctx().set_cursor_icon(cursor);
     }
     if let Some(p) = state.text_position {
-        let pos = screen_pos(p, rect, state);
-        let lines = state.text.lines().count().max(1) as f32;
-        let longest = state
-            .text
-            .lines()
-            .map(|line| line.chars().count())
-            .max()
-            .unwrap_or(1) as f32;
+        let existing = state.text_id.as_deref().and_then(|id| {
+            elements
+                .iter()
+                .find(|element| element["id"].as_str() == Some(id))
+        });
+        let container_id = state
+            .text_container
+            .as_deref()
+            .or_else(|| existing.and_then(|element| element["containerId"].as_str()));
+        let container = container_id.and_then(|id| {
+            elements
+                .iter()
+                .find(|element| element["id"].as_str() == Some(id))
+        });
         let font = text_font(
-            &json!({"fontFamily": state.font_family, "fontSize": state.font_size}),
+            existing
+                .unwrap_or(&json!({"fontFamily": state.font_family, "fontSize": state.font_size})),
             state.zoom,
         );
         let font_size = font.size;
-        let text_color = active_stroke(state, &colors);
-        let max_width = (rect.width() - space::XL).max(180.0);
-        let width = (longest * font_size * 0.56 + 24.0).clamp(180.0, max_width);
-        let height = (lines * font_size * 1.25 + 12.0).clamp(34.0, 180.0);
+        let text_color = existing.map_or_else(
+            || active_stroke(state, &colors),
+            |element| element_stroke(element, state.zoom, active_stroke(state, &colors)).color,
+        );
+        let max_width = container.map_or(rect.width().max(8.0), |element| {
+            let factor = match element["type"].as_str() {
+                Some("diamond") => 0.56,
+                Some("ellipse") => 0.72,
+                _ => 0.84,
+            };
+            (unrotated_bounds(element).width() * factor * state.zoom).max(8.0)
+        });
+        let centered = container.is_some();
+        let mut layouter = |ui: &egui::Ui, buffer: &dyn egui::TextBuffer, _width: f32| {
+            let mut job = egui::text::LayoutJob::simple(
+                buffer.as_str().to_owned(),
+                font.clone(),
+                text_color,
+                max_width,
+            );
+            job.halign = if centered {
+                egui::Align::Center
+            } else {
+                egui::Align::Min
+            };
+            job.first_row_min_height = font_size * 1.25;
+            for section in &mut job.sections {
+                section.format.line_height = Some(font_size * 1.25);
+            }
+            ui.fonts_mut(|fonts| fonts.layout_job(job))
+        };
+        let galley = layouter(ui, &state.text, max_width);
+        let width = if centered {
+            max_width
+        } else {
+            (galley.size().x + 2.0).max(8.0)
+        };
+        let height = galley.size().y.max(font_size * 1.25);
+        let pos = container.map_or_else(
+            || screen_pos(p, rect, state),
+            |element| {
+                screen_pos(unrotated_bounds(element).center(), rect, state)
+                    - egui::vec2(width, height) * 0.5
+            },
+        );
         let response = ui.put(
             Rect::from_min_size(pos, egui::vec2(width, height)),
             egui::TextEdit::multiline(&mut state.text)
                 .id_salt("drawing-text")
-                .font(font)
+                .desired_rows(1)
+                .frame(false)
+                .margin(0)
+                .font(font.clone())
                 .text_color(text_color)
-                .desired_width(width - 16.0),
+                .desired_width(width)
+                .layouter(&mut layouter),
         );
         crate::ui_probe::record(ui.ctx(), "drawing-text-editor", response.rect);
         if !response.has_focus() && !response.lost_focus() {
@@ -6363,10 +6611,10 @@ pub fn show(
         {
             changed = true;
         }
-        if ui.input(|i| i.key_pressed(Key::Escape)) {
-            state.text_position = None;
-            state.text_id = None;
-            state.tool = Tool::Select;
+        if ui.input(|i| i.key_pressed(Key::Escape))
+            && finish_text(&mut elements, &drawing, state, stroke)
+        {
+            changed = true;
         }
     }
     let mut close_link_editor = false;
