@@ -73,17 +73,56 @@ pub fn reading_with_find(
     }
     let mut galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
     crate::theme::set_line_height(&mut galley, crate::theme::document_size(ui, LINE_HEIGHT));
+    // Numbered gutter, the way neovim shows code: one muted number per logical
+    // line, painted beside the text so wrapped rows keep a clean left edge.
+    let lines = display.matches('\n').count() + usize::from(!display.is_empty());
+    let digits = lines.max(1).to_string().len();
+    let gutter = if display.is_empty() {
+        0.0
+    } else {
+        digits as f32 * 8.0 + 14.0
+    };
     let mut label_rect = None;
     let frame = egui::Frame::NONE
         .fill(ui.visuals().code_bg_color)
         .corner_radius(7)
-        .inner_margin(egui::Margin::symmetric(HORIZONTAL_INSET as i8, 12))
+        .inner_margin(egui::Margin {
+            left: (HORIZONTAL_INSET + gutter) as i8,
+            right: HORIZONTAL_INSET as i8,
+            top: 12,
+            bottom: 12,
+        })
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             let response = ui.add(egui::Label::new(galley.clone()).selectable(true));
             label_rect = Some(response.rect);
             response
         });
+    if gutter > 0.0 && let Some(origin) = label_rect {
+        let size = crate::theme::document_size(ui, FONT_SIZE) * 0.86;
+        let color = ui.visuals().weak_text_color().gamma_multiply(0.62);
+        let painter = ui.painter();
+        // One entry per logical line: its ordinal and starting character.
+        let mut starts = vec![0usize];
+        let mut characters = 0usize;
+        for character in display.chars() {
+            characters += 1;
+            if character == '\n' {
+                starts.push(characters);
+            }
+        }
+        for (row, start) in starts.iter().take(lines).enumerate() {
+            let pos = galley.pos_from_cursor(egui::text::CCursor::new(*start));
+            let top = origin.min.y + pos.min.y;
+            painter.text(
+                egui::pos2(origin.min.x - 8.0, top),
+                egui::Align2::RIGHT_TOP,
+                (row + 1).to_string(),
+                FontId::monospace(size),
+                color,
+            );
+        }
+    }
     let panel = frame.response.rect;
     if panel.intersects(ui.clip_rect()) {
         crate::ui_probe::record(ui.ctx(), format!("code-block:{ordinal}"), panel);
