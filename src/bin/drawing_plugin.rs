@@ -27,7 +27,7 @@ fn serve() -> Result<(), String> {
     let context = egui::Context::default();
     plugin_repaint::install(&context)?;
     theme::install_fonts(&context);
-    egui_extras::install_image_loaders(&context);
+    theme::install_icons(&context);
     let mut states: HashMap<(u64, std::path::PathBuf), excalidraw_ui::ExcalidrawViewState> =
         HashMap::new();
     let mut input = io::stdin().lock();

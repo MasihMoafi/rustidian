@@ -97,6 +97,12 @@ def main():
         # Ctrl+O also lists files outside the vault; it searches this private home, never the real one.
         (base / "home/p").mkdir(parents=True, exist_ok=True)
         (base / "home/p/AGENTS.md").write_text("# Agent rules\n\nOUTSIDE_THE_VAULT\n")
+        if args.section in ("drawing", "drawing-gestures"):
+            # Diagnostic geometry, not user artwork: verify installed SVG bytes
+            # become visible pixels in the separate canvas process.
+            icons = base / "data/rustidian/plugins/drawing/icons"
+            icons.mkdir(parents=True, exist_ok=True)
+            (icons / "rectangle.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><path fill="none" stroke="white" stroke-width="4" d="M2 2H18V18H2Z"/></svg>')
         transcription_server = None
         transcription_requests = []
         if args.section in ("dictation", "all"):
@@ -13111,6 +13117,17 @@ int rename(const char *source, const char *destination) {
                 assert payload(path)["elements"] == []
                 control_bounds("drawing-canvas")
                 control_bounds("drawing-tool:rectangle")
+                if args.section in ("drawing", "drawing-gestures"):
+                    xdo("mousemove", "--sync", "600", "800")
+                    pause()
+                    capture("native-drawing-installed-svg.png")
+                    picture = Image.open(reports / "native-drawing-installed-svg.png").convert("RGB")
+                    left, top, right, bottom = control_bounds("drawing-tool:rectangle")
+                    cx, cy = round((left + right) / 2), round((top + bottom) / 2)
+                    for dx, dy in ((-8, 0), (8, 0), (0, -8), (0, 8)):
+                        assert max(picture.getpixel((cx + dx, cy + dy))) < 150, "Installed SVG edge is missing"
+                    assert min(picture.getpixel((cx, cy))) > 200, "Installed SVG transparency was lost"
+                    results.append("An installed SVG renders all four diagnostic edges and its transparent center in the real plugin toolbar")
 
                 # The unfinished route must follow a hovering pointer, and
                 # finishing must preserve what was visible before the click.
