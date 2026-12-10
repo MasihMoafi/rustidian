@@ -75,6 +75,11 @@ fn link_completion_inside_an_existing_link_replaces_the_whole_link() {
         complete_link(&mut text, &completion, "node");
         assert_eq!(text, "[[node]]", "caret {caret}");
     }
+
+    let mut aliased = "[[no|Shown name]]".to_owned();
+    let completion = link_completion(&aliased, 4).unwrap();
+    complete_link(&mut aliased, &completion, "node");
+    assert_eq!(aliased, "[[node|Shown name]]");
 }
 
 #[test]

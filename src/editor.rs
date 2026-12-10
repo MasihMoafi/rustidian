@@ -212,20 +212,12 @@ pub fn link_completion(text: &str, caret: usize) -> Option<LinkCompletion> {
     {
         return None;
     }
-    let end = crate::vault::wiki_spans(text)
-        .into_iter()
-        .find(|(range, _)| range.start == start && range.end > caret)
-        .map_or_else(
-            || {
-                caret
-                    + if text[caret..].starts_with("]]") {
-                        2
-                    } else {
-                        0
-                    }
-            },
-            |(range, _)| range.end,
-        );
+    let line_end = text[caret..]
+        .find('\n')
+        .map_or(text.len(), |offset| caret + offset);
+    let end = text[caret..line_end]
+        .find("]]")
+        .map_or(caret, |offset| caret + offset + 2);
     Some(LinkCompletion {
         query: query.into(),
         range: start..end,
@@ -240,7 +232,26 @@ pub fn complete_link(text: &mut String, completion: &LinkCompletion, target: &st
         return text.chars().count();
     }
     let prefix = text[..completion.range.start].chars().count();
-    let replacement = format!("[[{target}]]");
+    let suffix = text
+        .get(completion.range.clone())
+        .and_then(|source| source.strip_prefix("[[")?.strip_suffix("]]"))
+        .and_then(|inner| {
+            inner
+                .char_indices()
+                .find(|(offset, character)| {
+                    *character == '|'
+                        && inner[..*offset]
+                            .chars()
+                            .rev()
+                            .take_while(|character| *character == '\\')
+                            .count()
+                            % 2
+                            == 0
+                })
+                .map(|(offset, _)| &inner[offset..])
+        })
+        .unwrap_or("");
+    let replacement = format!("[[{target}{suffix}]]");
     let caret = prefix + replacement.chars().count();
     text.replace_range(completion.range.clone(), &replacement);
     caret
