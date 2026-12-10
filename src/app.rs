@@ -1305,7 +1305,14 @@ impl NotesApp {
             self.focus_editor();
             return;
         }
-        if let Some(index) = self.tabs.iter().position(|t| t.document.path == path) {
+        let active_blank = self
+            .tabs
+            .get(self.active)
+            .is_some_and(|tab| tab.document.is_blank());
+        if !new_tab
+            && !active_blank
+            && let Some(index) = self.tabs.iter().position(|t| t.document.path == path)
+        {
             self.active = index;
             self.tabs[index].show_document();
             self.focus_editor();
