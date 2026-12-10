@@ -3976,6 +3976,18 @@ int rename(const char *source, const char *destination) {
                     assert renamed.read_text() == "Write immediately after naming. Continues after cancelling."
                     key("ctrl+z"); key("ctrl+s")
                     assert renamed.read_text() == "Write immediately after naming."
+                selection_note = fixture / "Rename selection.md"
+                selection_note.write_text("Rename selection body.\n")
+                command("Refresh vault")
+                open_note("Rename selection")
+                command("Rename or move file")
+                control_bounds("dialog-input-focused")
+                type_text("Renamed stem")
+                key("Return")
+                assert (fixture / "Renamed stem.md").read_text() == "Rename selection body.\n"
+                assert not selection_note.exists()
+                results.append("Rename preselects only the filename stem, so immediate typing replaces the name and preserves its Markdown extension")
+
                 open_note("Quick thought")
                 file_menu("Quick thought.md")
                 key("d")

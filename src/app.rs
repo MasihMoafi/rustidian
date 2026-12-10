@@ -31,6 +31,20 @@ use std::{
     time::{Duration, Instant},
 };
 
+fn rename_stem_selection(text: &str) -> (usize, usize) {
+    let start_byte = text.rfind('/').map_or(0, |index| index + 1);
+    let name = &text[start_byte..];
+    let end_byte = start_byte
+        + name
+            .rfind('.')
+            .filter(|index| *index > 0)
+            .unwrap_or(name.len());
+    (
+        text[..start_byte].chars().count(),
+        text[..end_byte].chars().count(),
+    )
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Dialog {
     QuickOpen,
@@ -161,6 +175,7 @@ pub struct NotesApp {
     dialog_input: String,
     dialog_path: Option<PathBuf>,
     dialog_focus: bool,
+    dialog_stem_selected: bool,
     dialog_selected: usize,
     settings_page: settings_ui::Page,
     /// Read aloud's voice choice and OpenRouter accounts (app-wide).
@@ -308,6 +323,7 @@ impl NotesApp {
             dialog_skip_trash: false,
             dialog_path: None,
             dialog_focus: false,
+            dialog_stem_selected: false,
             dialog_selected: 0,
             settings_page: Default::default(),
             voice: rustidian::voice_account::state_base()
@@ -1728,6 +1744,7 @@ impl NotesApp {
         self.dialog_selected = 0;
         self.dialog = Some(dialog);
         self.dialog_focus = true;
+        self.dialog_stem_selected = false;
     }
 
     fn dialog_shortcut(&mut self, ctx: &egui::Context, key: Key, dialog: Dialog) {
@@ -5617,6 +5634,17 @@ impl NotesApp {
                 // Claim before input, then retain focus until it survives a pass.
                 if !ui.memory(|memory| memory.has_focus(input_id)) {
                     input.request_focus();
+                }
+                if dialog == Dialog::RenameNote && !self.dialog_stem_selected {
+                    let (start, end) = rename_stem_selection(&self.dialog_input);
+                    let mut state = egui::widgets::text_edit::TextEditState::load(ctx, input_id)
+                        .unwrap_or_default();
+                    state.cursor.set_char_range(Some(egui::text::CCursorRange::two(
+                        egui::text::CCursor::new(end),
+                        egui::text::CCursor::new(start),
+                    )));
+                    state.store(ctx, input_id);
+                    self.dialog_stem_selected = true;
                 }
                 self.dialog_focus =
                     dialog != Dialog::TrashNote && (!focus_settled || ui.is_sizing_pass());
