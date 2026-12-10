@@ -2330,6 +2330,14 @@ fn arrowhead_angle(kind: &str, size: f32) -> f32 {
     }
 }
 
+/// How an arrowhead scales: the zoom factor and, for real arrows, the
+/// (last, previous) segment lengths in screen units that shrink it on
+/// short arrows. Picker icons pass unit zoom with no segments.
+pub(super) struct ArrowheadScale {
+    pub(super) zoom: f32,
+    pub(super) segments: Option<(f32, f32)>,
+}
+
 fn paint_arrowhead(
     painter: &egui::Painter,
     tip: Pos2,
@@ -2337,9 +2345,9 @@ fn paint_arrowhead(
     kind: Option<&str>,
     stroke: Stroke,
     rough: Option<(u64, f32)>,
-    segments: Option<(f32, f32)>,
-    zoom: f32,
+    scale: ArrowheadScale,
 ) {
+    let ArrowheadScale { zoom, segments } = scale;
     let Some(kind) = xelements::normalized_arrowhead(kind) else {
         return;
     };
@@ -2803,8 +2811,10 @@ fn paint(ui: &egui::Ui, rect: Rect, state: &ExcalidrawViewState, element: &Value
                         end_kind,
                         stroke,
                         Some((pass_seed(seed, 101), head_amplitude)),
-                        end_segments,
-                        state.zoom,
+                        ArrowheadScale {
+                            zoom: state.zoom,
+                            segments: end_segments,
+                        },
                     );
                     paint_arrowhead(
                         painter,
@@ -2813,8 +2823,10 @@ fn paint(ui: &egui::Ui, rect: Rect, state: &ExcalidrawViewState, element: &Value
                         element["startArrowhead"].as_str(),
                         stroke,
                         Some((pass_seed(seed, 202), head_amplitude)),
-                        start_segments,
-                        state.zoom,
+                        ArrowheadScale {
+                            zoom: state.zoom,
+                            segments: start_segments,
+                        },
                     );
                 }
             }
@@ -5720,8 +5732,10 @@ pub fn show(
                     Some("arrow"),
                     stroke,
                     None,
-                    Some((last, prev)),
-                    state.zoom,
+                    ArrowheadScale {
+                        zoom: state.zoom,
+                        segments: Some((last, prev)),
+                    },
                 );
             }
         }
