@@ -95,7 +95,7 @@ mod textures {
     }
 
     pub fn serialize<S: Serializer>(updates: &Updates, serializer: S) -> Result<S::Ok, S::Error> {
-        let packed = (|| -> Result<Vec<(egui::TextureId, Vec<Packed>)>, String> {
+        let packed: Result<Vec<(egui::TextureId, Vec<Packed>)>, String> = {
             let mut used = 0;
             updates
                 .iter()
@@ -125,14 +125,15 @@ mod textures {
                     Ok((*id, changes))
                 })
                 .collect()
-        })()
-        .map_err(serde::ser::Error::custom)?;
-        packed.serialize(serializer)
+        };
+        packed
+            .map_err(serde::ser::Error::custom)?
+            .serialize(serializer)
     }
 
     pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Updates, D::Error> {
         let packed = Vec::<(egui::TextureId, Vec<Packed>)>::deserialize(deserializer)?;
-        (|| -> Result<Updates, String> {
+        let updates: Result<Updates, String> = {
             let mut used = 0;
             packed
                 .into_iter()
@@ -170,8 +171,8 @@ mod textures {
                     Ok((id, changes))
                 })
                 .collect()
-        })()
-        .map_err(serde::de::Error::custom)
+        };
+        updates.map_err(serde::de::Error::custom)
     }
 }
 
