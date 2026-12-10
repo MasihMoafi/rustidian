@@ -25,23 +25,37 @@ jobs:
       - name: Check separate host and plugin targets
         run: cargo clippy --locked --bins -- -D warnings
       - name: Build separate host and plugin executables
+        id: build
         run: cargo build --locked --release --bins
       - name: Stage independently installable package
+        id: packages
         run: |
-          python3 scripts/package-plugin.py --binary target/release/rustidian-drawing-plugin --output target/release/plugins/drawing --id drawing --version 0.1.0
-          python3 scripts/package-plugin.py --binary target/release/rustidian-agent-plugin --output target/release/plugins/agent --id agent --version 0.1.0
-          python3 scripts/package-plugin.py --binary target/release/rustidian-dictation-plugin --output target/release/plugins/dictation --id dictation --version 0.1.0
-          python3 scripts/package-plugin.py --binary target/release/rustidian-read-aloud-plugin --output target/release/plugins/read-aloud --id read-aloud --version 0.1.0
+          python3 scripts/package-plugin.py --binary target/release/rustidian-drawing-plugin --output target/release/plugins/drawing --id drawing --version "0.1.0-${GITHUB_SHA:0:12}"
+          python3 scripts/package-plugin.py --binary target/release/rustidian-agent-plugin --output target/release/plugins/agent --id agent --version "0.1.0-${GITHUB_SHA:0:12}"
+          python3 scripts/package-plugin.py --binary target/release/rustidian-dictation-plugin --output target/release/plugins/dictation --id dictation --version "0.1.0-${GITHUB_SHA:0:12}"
+          python3 scripts/package-plugin.py --binary target/release/rustidian-read-aloud-plugin --output target/release/plugins/read-aloud --id read-aloud --version "0.1.0-${GITHUB_SHA:0:12}"
       - name: Exercise actual package installation and failed updates
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
         run: python3 tests/plugin_package_behavior.py target/release/rustidian target/release/plugins/drawing
       - name: Exercise real canvas across the process boundary
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
         run: python3 tests/gui_smoke.py --binary target/release/rustidian --section drawing-gestures
       - name: Exercise terminal input and lifecycle through its installed package
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
         run: python3 tests/gui_smoke.py --binary target/release/rustidian --section agent-terminal
       - name: Exercise online transcription insertion and cancellation
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
         run: python3 tests/gui_smoke.py --binary target/release/rustidian --section dictation
       - name: Exercise speech playback and cancellation
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
         run: python3 tests/gui_smoke.py --binary target/release/rustidian --section read-aloud
+      - name: Package host and independent plugins
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        run: |
+          python3 scripts/package-linux.py --binary target/release/rustidian --output reports/rustidian-linux-x86_64.tar.gz
+          for plugin in target/release/plugins/*; do
+            tar -czf "reports/rustidian-$(basename "$plugin")-linux-x86_64.tar.gz" -C "$plugin" .
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:

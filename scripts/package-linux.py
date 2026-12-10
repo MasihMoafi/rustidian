@@ -24,6 +24,9 @@ def main():
     with tempfile.TemporaryDirectory(prefix='rustidian-package-') as temporary:
         bundle = Path(temporary)
         shutil.copy2(args.binary, bundle / 'rustidian')
+        plugins = args.binary.resolve().parent / 'plugins'
+        if plugins.is_dir():
+            shutil.copytree(plugins, bundle / 'plugins')
         shutil.copy2(root / 'scripts/install-linux.py', bundle / 'install.py')
         shutil.copy2(root / 'docs/brand/store-icon.png', bundle / 'rustidian.png')
         shutil.copy2(root / 'LICENSE', bundle / 'LICENSE')

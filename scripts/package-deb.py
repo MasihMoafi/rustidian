@@ -65,6 +65,8 @@ def main():
         for directory in ('DEBIAN', 'usr/bin', 'usr/lib/rustidian', 'usr/share/rustidian', 'usr/share/applications', 'usr/share/icons/hicolor/256x256/apps', 'usr/share/doc/rustidian'):
             (package / directory).mkdir(parents=True, exist_ok=True)
         shutil.copy2(binary, package / 'usr/lib/rustidian/rustidian')
+        if (binary.parent / 'plugins').is_dir():
+            shutil.copytree(binary.parent / 'plugins', package / 'usr/lib/rustidian/plugins')
         (package / 'usr/lib/rustidian/rustidian').chmod(0o755)
         launcher = package / 'usr/bin/rustidian'
         launcher.write_text(LAUNCHER)

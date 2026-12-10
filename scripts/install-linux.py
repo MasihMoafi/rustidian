@@ -78,6 +78,13 @@ def main():
         for source in licenses.rglob('*'):
             if source.is_file():
                 atomic_copy(source, target / 'licenses' / source.relative_to(licenses), 0o644)
+    # Packages remain independently installable from Settings; preserve user choices.
+    plugins = bundle / 'plugins'
+    if plugins.is_dir():
+        for source in plugins.rglob('*'):
+            if source.is_file():
+                atomic_copy(source, target / 'plugins' / source.relative_to(plugins),
+                            0o755 if os.access(source, os.X_OK) else 0o644)
     # Existing demo edits belong to the user after the first installation.
     if not (target / 'demo-vault').exists():
         shutil.copytree(bundle / 'demo-vault', target / 'demo-vault')
