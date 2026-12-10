@@ -13110,6 +13110,13 @@ int rename(const char *source, const char *destination) {
                         assert next(e for e in labeled if e["type"] == "arrow")["points"] == original["points"]
                     else:
                         assert control_bounds("drawing-text-editor", required=False) is None, "Point editing unexpectedly opened a text editor"
+                        edit_image = Image.open(reports / ("native-drawing-edit-" + tool + ("-ctrl" if modifier else "") + ".png")).convert("RGB")
+                        strip = edit_image.crop((*canvas_point(450, 255), *canvas_point(820, 265)))
+                        assert sum(b > r + 40 and b > g + 40 for r,g,b in strip.getdata()) < 12, "Point editing still shows the shape resize box"
+                        if tool == "arrow":
+                            mx,my=canvas_point(520,332.5)
+                            mid=edit_image.crop((mx-6,my-6,mx+7,my+7))
+                            assert sum(b > r + 40 and b > g + 40 for r,g,b in mid.getdata()) > 8, "Point editing hid the insertable midpoint"
                         drag(canvas_point(620, 405), canvas_point(650, 445))
                         moved = wait_for(
                             lambda: next((e for e in payload(path)["elements"] if e["id"] == original["id"] and e["points"] != original["points"]), None),
@@ -13125,6 +13132,13 @@ int rename(const char *source, const char *destination) {
                         assert abs(new_absolute[1][1] - old_absolute[1][1] - 40) < 3
                         click_control("drawing-undo")
                         wait_for(lambda: payload(path)["elements"] == [original], "Undo did not restore the original connector after editing its point")
+                        click_point(*canvas_point(620,405))
+                        key("Delete")
+                        reduced=wait_for(lambda: next((e for e in payload(path)["elements"] if e["id"]==original["id"] and len(e["points"])==2),None), "Delete removed the connector instead of its selected bend point")
+                        assert len(payload(path)["elements"])==1
+                        assert reduced["points"] == [original["points"][0], original["points"][-1]]
+                        click_control("drawing-undo")
+                        wait_for(lambda: payload(path)["elements"] == [original], "Undo did not restore the deleted point")
                     key("Escape")
                     key("Escape")
                     key("ctrl+a")

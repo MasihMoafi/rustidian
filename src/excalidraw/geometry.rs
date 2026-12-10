@@ -113,6 +113,99 @@ pub fn catmull_rom(points: &[Point], subdivisions: usize) -> Vec<Point> {
     curved
 }
 
+/// Flatten a cubic only as far as needed to keep its visible error below a
+/// quarter pixel. Applying this in screen coordinates also covers high zoom.
+fn flatten_cubic(curve: [Point; 4], out: &mut Vec<Point>, depth: u8) {
+    let [a, b, c, d] = curve;
+    let chord = d - a;
+    let distance_sq = |p: Point| {
+        let t = if chord.length_sq() > f32::EPSILON {
+            (((p.x - a.x) * chord.x + (p.y - a.y) * chord.y) / chord.length_sq()).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        (p - (a + chord * t)).length_sq()
+    };
+    if depth >= 12 || distance_sq(b).max(distance_sq(c)) <= 0.25 * 0.25 {
+        out.push(d);
+        return;
+    }
+    let ab = a.midpoint(b);
+    let bc = b.midpoint(c);
+    let cd = c.midpoint(d);
+    let abc = ab.midpoint(bc);
+    let bcd = bc.midpoint(cd);
+    let middle = abc.midpoint(bcd);
+    flatten_cubic([a, ab, abc, middle], out, depth + 1);
+    flatten_cubic([middle, bcd, cd, d], out, depth + 1);
+}
+
+fn flatten_catmull_rom(padded: &[Point]) -> Vec<Point> {
+    let mut result = vec![padded[1]];
+    for p in padded.windows(4) {
+        flatten_cubic(
+            [
+                p[1],
+                p[1] + (p[2] - p[0]) / 6.0,
+                p[2] + (p[1] - p[3]) / 6.0,
+                p[2],
+            ],
+            &mut result,
+            0,
+        );
+    }
+    result
+}
+
+pub fn smooth_curve(points: &[Point]) -> Vec<Point> {
+    if points.len() < 3 {
+        return points.to_vec();
+    }
+    let mut padded = Vec::with_capacity(points.len() + 2);
+    padded.push(points[0]);
+    padded.extend_from_slice(points);
+    padded.push(points[points.len() - 1]);
+    flatten_catmull_rom(&padded)
+}
+
+/// RoughJS's seeded curve construction: offset the control points, then draw
+/// continuous cubic spans, rather than adding noise to tessellated vertices.
+/// Algorithm adapted from rough-stuff/rough (MIT, Preet Shihn); see
+/// docs/licenses/roughjs.txt. Each overlay uses the next seed, as upstream does.
+pub fn rough_curve(
+    points: &[Point],
+    roughness: f32,
+    seed: u32,
+    scale: f32,
+    overlay: bool,
+) -> Vec<Point> {
+    if points.len() < 2 {
+        return points.to_vec();
+    }
+    let mut random = seed.wrapping_add(u32::from(overlay)).max(1);
+    let offset = if overlay {
+        1.5 * (1.0 + roughness * 0.22)
+    } else {
+        1.0 + roughness * 0.2
+    } * roughness
+        * scale;
+    let mut jitter = |point: Point| {
+        let mut next = || {
+            random = random.wrapping_mul(48271);
+            ((random & 0x7fff_ffff) as f64 / 2147483648.0 * 2.0 - 1.0) as f32 * offset
+        };
+        Point::new(point.x + next(), point.y + next())
+    };
+    let mut padded = Vec::with_capacity(points.len() + 2);
+    padded.push(jitter(points[0]));
+    padded.push(jitter(points[0]));
+    for point in &points[1..] {
+        padded.push(jitter(*point));
+    }
+    padded.push(jitter(points[points.len() - 1]));
+    flatten_catmull_rom(&padded)
+}
+
 pub fn segment_midpoint(points: &[Point], segment: usize, curved: bool) -> Option<Point> {
     let p1 = *points.get(segment)?;
     let p2 = *points.get(segment + 1)?;

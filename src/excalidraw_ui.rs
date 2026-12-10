@@ -296,7 +296,7 @@ fn egui_points(points: &[xgeometry::Point]) -> Vec<Pos2> {
 }
 
 fn curved_points(points: &[Pos2]) -> Vec<Pos2> {
-    egui_points(&xgeometry::catmull_rom(&model_points(points), 8))
+    egui_points(&xgeometry::smooth_curve(&model_points(points)))
 }
 
 fn linear_render_points(points: &[Pos2], element: &Value) -> Vec<Pos2> {
@@ -2093,6 +2093,8 @@ fn screen_element_point(element: &Value, p: Pos2, rect: Rect, state: &Excalidraw
 }
 
 fn dash_polyline(painter: &egui::Painter, points: &[Pos2], stroke: Stroke, dash: f32, gap: f32) {
+    let cycle = dash + gap;
+    let mut phase = 0.0_f32;
     for pair in points.windows(2) {
         let delta = pair[1] - pair[0];
         let length = delta.length();
@@ -2102,12 +2104,25 @@ fn dash_polyline(painter: &egui::Painter, points: &[Pos2], stroke: Stroke, dash:
         let direction = delta / length;
         let mut at = 0.0;
         while at < length {
-            let end = (at + dash).min(length);
-            painter.line_segment(
-                [pair[0] + direction * at, pair[0] + direction * end],
-                stroke,
-            );
-            at = end + gap;
+            let drawing = phase < dash;
+            let remaining = if drawing { dash - phase } else { cycle - phase };
+            let advance = remaining.min(length - at);
+            if drawing {
+                painter.line_segment(
+                    [
+                        pair[0] + direction * at,
+                        pair[0] + direction * (at + advance),
+                    ],
+                    stroke,
+                );
+            }
+            at += advance;
+            phase += advance;
+            if phase >= cycle - 0.0001 {
+                phase = 0.0;
+            } else if (phase - dash).abs() < 0.0001 {
+                phase = dash;
+            }
         }
     }
 }
@@ -2239,18 +2254,34 @@ fn third_pass(stroke: Stroke) -> Stroke {
     )
 }
 
-fn paint_styled_path(painter: &egui::Painter, points: Vec<Pos2>, stroke: Stroke, element: &Value) {
+fn paint_styled_path(
+    painter: &egui::Painter,
+    points: Vec<Pos2>,
+    stroke: Stroke,
+    element: &Value,
+    zoom: f32,
+) {
     if points.len() < 2 {
         return;
     }
     match element["strokeStyle"].as_str().unwrap_or("solid") {
         "dashed" => {
-            let unit = stroke.width.max(1.0);
-            dash_polyline(painter, &points, stroke, unit * 5.0, unit * 3.0);
+            dash_polyline(
+                painter,
+                &points,
+                stroke,
+                8.0 * zoom,
+                8.0 * zoom + stroke.width,
+            );
         }
         "dotted" => {
-            let unit = stroke.width.max(1.0);
-            dash_polyline(painter, &points, stroke, unit * 0.8, unit * 3.0);
+            dash_polyline(
+                painter,
+                &points,
+                stroke,
+                1.5 * zoom,
+                6.0 * zoom + stroke.width,
+            );
         }
         _ => {
             painter.line(points, stroke);
@@ -2283,11 +2314,11 @@ fn paint_polyline(
             if solid {
                 painter.line(rough, pass_stroke);
             } else {
-                paint_styled_path(painter, rough, pass_stroke, element);
+                paint_styled_path(painter, rough, pass_stroke, element, zoom);
             }
         }
     } else {
-        paint_styled_path(painter, points, stroke, element);
+        paint_styled_path(painter, points, stroke, element, zoom);
     }
 }
 
@@ -2313,7 +2344,7 @@ fn paint_rough_outline(
         if solid {
             painter.line(rough, pass_stroke);
         } else {
-            paint_styled_path(painter, rough, pass_stroke, element);
+            paint_styled_path(painter, rough, pass_stroke, element, zoom);
         }
     }
 }
@@ -2725,6 +2756,10 @@ fn paint(ui: &egui::Ui, rect: Rect, state: &ExcalidrawViewState, element: &Value
                         screen_element_point(element, origin + size, rect, state),
                     ]
                 });
+            let control_points = points.clone();
+            let curved = matches!(element["type"].as_str(), Some("line" | "arrow"))
+                && !element["roundness"].is_null()
+                && !element["elbowed"].as_bool().unwrap_or(false);
             let mut points = linear_render_points(&points, element);
             if element["elbowed"].as_bool().unwrap_or(false) {
                 points = egui_points(&xgeometry::rounded_orthogonal(
@@ -2733,7 +2768,28 @@ fn paint(ui: &egui::Ui, rect: Rect, state: &ExcalidrawViewState, element: &Value
                 ));
             }
             if points.len() >= 2 {
-                paint_polyline(painter, points.clone(), stroke, element, state.zoom);
+                if curved {
+                    let size = number(element, "width").max(number(element, "height"));
+                    let roughness = number(element, "roughness");
+                    let roughness = if size >= 50.0 {
+                        roughness
+                    } else {
+                        (roughness / if size < 10.0 { 3.0 } else { 2.0 }).min(2.5)
+                    };
+                    let solid = element["strokeStyle"].as_str().unwrap_or("solid") == "solid";
+                    for overlay in [false, true].into_iter().take(if solid { 2 } else { 1 }) {
+                        let path = xgeometry::rough_curve(
+                            &model_points(&control_points),
+                            roughness,
+                            element_seed(element) as u32,
+                            state.zoom,
+                            overlay,
+                        );
+                        paint_styled_path(painter, egui_points(&path), stroke, element, state.zoom);
+                    }
+                } else {
+                    paint_polyline(painter, points.clone(), stroke, element, state.zoom);
+                }
                 if element["type"] == "arrow" {
                     let end_kind = element["endArrowhead"].as_str().or(Some("arrow"));
                     let head_amplitude =
@@ -4837,10 +4893,39 @@ pub fn show(
             }) && !state.selected.is_empty()
             {
                 let before = elements.clone();
-                let removal = deletion_ids(&elements, &state.selected);
-                elements.retain(|e| !selected(e, &removal));
-                xbinding::drop_bindings_to(&mut elements, &removal);
-                state.selected.clear();
+                let edited_point = state
+                    .point_edit
+                    .as_deref()
+                    .zip(state.selected_point)
+                    .and_then(|(id, point_index)| {
+                        elements
+                            .iter()
+                            .position(|e| e["id"].as_str() == Some(id))
+                            .map(|index| (index, point_index))
+                    });
+                if let Some((index, point_index)) = edited_point
+                    && let Some(points) = elements[index]["points"].as_array()
+                    && points.len() > 2
+                    && point_index < points.len()
+                {
+                    let mut points = linear_absolute_points(&elements[index]);
+                    points.remove(point_index);
+                    write_linear_points(&mut elements[index], points);
+                    let id = elements[index]["id"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned();
+                    xbinding::bind_arrow_endpoints(&mut elements, &id, 8.0 / state.zoom.max(0.1));
+                    state.selected_point = None;
+                    sync_container_texts(&mut elements);
+                } else if state.point_edit.is_none() || edited_point.is_some() {
+                    let removal = deletion_ids(&elements, &state.selected);
+                    elements.retain(|e| !selected(e, &removal));
+                    xbinding::drop_bindings_to(&mut elements, &removal);
+                    state.selected.clear();
+                    state.point_edit = None;
+                    state.selected_point = None;
+                }
                 if elements != before {
                     remember(state, snapshot(&before, &drawing));
                     changed = true;
@@ -5003,8 +5088,17 @@ pub fn show(
         let index = elements
             .iter()
             .rposition(|e| visible(e) && hit_in_frame(&elements, e, start, state.zoom));
-        let mut selection = selection_bounds(&elements, &state.selected);
-        let rotate = if !pan && state.tool == Tool::Select {
+        if let Some((id, index)) = &linear_point
+            && state.point_edit.as_ref() == Some(id)
+        {
+            state.selected_point = Some(*index);
+        }
+        let mut selection = state
+            .point_edit
+            .is_none()
+            .then(|| selection_bounds(&elements, &state.selected))
+            .flatten();
+        let rotate = if !pan && state.tool == Tool::Select && state.point_edit.is_none() {
             selection.and_then(|r| {
                 (rotation_handle(r, state.zoom).distance(start) <= 8.0 / state.zoom).then(|| {
                     RotateDrag {
@@ -5016,15 +5110,17 @@ pub fn show(
         } else {
             None
         };
-        let resize = if !pan && state.tool == Tool::Select && rotate.is_none() {
-            selection.and_then(|r| {
-                handles(r)
-                    .iter()
-                    .position(|h| h.distance(start) <= 7.0 / state.zoom)
-            })
-        } else {
-            None
-        };
+        let resize =
+            if !pan && state.tool == Tool::Select && rotate.is_none() && state.point_edit.is_none()
+            {
+                selection.and_then(|r| {
+                    handles(r)
+                        .iter()
+                        .position(|h| h.distance(start) <= 7.0 / state.zoom)
+                })
+            } else {
+                None
+            };
         if !pan && state.tool == Tool::Select && resize.is_none() && rotate.is_none() {
             if selection.is_some_and(|r| r.contains(start)) && !ui.input(|i| i.modifiers.shift) {
                 // Excalidraw gives the existing selection precedence inside its
@@ -5048,7 +5144,11 @@ pub fn show(
             } else if !selection.is_some_and(|r| r.contains(start)) {
                 state.selected.clear();
             }
-            selection = selection_bounds(&elements, &state.selected);
+            selection = state
+                .point_edit
+                .is_none()
+                .then(|| selection_bounds(&elements, &state.selected))
+                .flatten();
         }
         let original = linear_insert_original.unwrap_or_else(|| elements.clone());
         let mut baseline = elements.clone();
@@ -5401,6 +5501,21 @@ pub fn show(
     if editing_action_available(state)
         && response.clicked()
         && state.tool == Tool::Select
+        && state.point_edit.is_some()
+        && let Some(p) = pointer
+    {
+        if let Some((id, index)) = hit_linear_control(&elements, state, canvas_pos(p, rect, state))
+            && state.point_edit.as_ref() == Some(&id)
+        {
+            state.selected_point = Some(index);
+            linear_click_consumed = true;
+        } else {
+            state.selected_point = None;
+        }
+    }
+    if editing_action_available(state)
+        && response.clicked()
+        && state.tool == Tool::Select
         && ui.input(|i| i.modifiers.alt)
         && let Some(p) = pointer
     {
@@ -5498,6 +5613,8 @@ pub fn show(
                                             != xelements::ArrowType::Elbow))
                             {
                                 state.point_edit = Some(id.clone());
+                                state.selected_point =
+                                    hit_linear_control(&elements, state, p).map(|(_, index)| index);
                             } else if element_type == "text" {
                                 state.text = elements[index]["originalText"]
                                     .as_str()
@@ -5562,6 +5679,8 @@ pub fn show(
                         }
                     } else {
                         state.selected.clear();
+                        state.point_edit = None;
+                        state.selected_point = None;
                     }
                 }
                 Tool::Eraser => {
@@ -5696,16 +5815,16 @@ pub fn show(
             let chosen = editing && state.selected_point == Some(index);
             painter.circle_filled(
                 screen,
-                if endpoint { 5.0 } else { 4.0 },
+                if editing { 10.0 } else { 5.0 },
                 if chosen { accent } else { Color32::WHITE },
             );
             painter.circle_stroke(
                 screen,
-                if endpoint { 5.0 } else { 4.0 },
+                if editing { 10.0 } else { 5.0 },
                 Stroke::new(1.4, accent),
             );
         }
-        if !editing {
+        {
             let midpoint_source = if arrow_type == xelements::ArrowType::Elbow {
                 linear_render_points(&points, element)
             } else {
@@ -5723,6 +5842,7 @@ pub fn show(
         }
     }
     if state.crop_edit.is_none()
+        && state.point_edit.is_none()
         && let Some(r) = selection_bounds(&elements, &state.selected)
     {
         let screen = Rect::from_two_pos(
@@ -5864,7 +5984,7 @@ pub fn show(
             let p = ui
                 .input(|i| i.pointer.hover_pos())
                 .map(|p| canvas_pos(p, rect, state));
-            let handle = p.and_then(|p| {
+            let handle = p.filter(|_| state.point_edit.is_none()).and_then(|p| {
                 selection_bounds(&elements, &state.selected).and_then(|r| {
                     handles(r)
                         .iter()
