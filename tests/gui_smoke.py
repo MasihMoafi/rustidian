@@ -3443,6 +3443,28 @@ int rename(const char *source, const char *destination) {
                 assert plan.read_text() == plan_source
                 results.append("A held click follows the original rendered Live link across separate input frames; dragging that link selects text without opening its file")
 
+                hit_note = fixture / "Notes/Link hit area.md"
+                hit_source = "# Link hit area\n\n[[Notes/Linked target]]\n\n"
+                hit_note.write_text(hit_source)
+                time.sleep(.6)
+                open_note("Link hit area")
+                command("Live preview")
+                key("ctrl+End")
+                link = control_bounds("editor-link:Notes/Linked target")
+                editor = control_bounds("editor")
+                y = round((link[1] + link[3]) / 2)
+                xdo("mousemove", "--sync", str(round(editor[2] - 40)), str(y), "click", "1")
+                pause()
+                title_contains("Link hit area")
+                capture("native-link-hit-area.png")
+                key("ctrl+End")
+                click_control("editor-link:Notes/Linked target")
+                title_contains("Linked target")
+                key("alt+Left")
+                title_contains("Link hit area")
+                assert hit_note.read_text() == hit_source
+                results.append("A rendered wiki link was clickable on its visible text but not in the empty width to its right")
+
                 origin = fixture / "Notes/Queued origin.md"
                 destination = fixture / "Notes/Queued target.md"
                 origin_source = "# Queued origin\n\n[[Notes/Queued target]]"

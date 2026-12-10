@@ -3110,7 +3110,21 @@ impl Editor {
                 && !active_line
                     .as_ref()
                     .is_some_and(|line| line.contains(&byte));
-            if link && (rendered || ui.input(|input| input.modifiers.command)) {
+            let visible_hit = !rendered
+                || self.parsed.spans.get(index).is_some_and(|span| {
+                    let start =
+                        character - tab.document.text[span.range.start..byte].chars().count();
+                    let end = start + tab.document.text[span.range.clone()].chars().count();
+                    selection_rects(
+                        &output,
+                        CCursorRange::two(CCursor::new(start), CCursor::new(end)),
+                        &images,
+                        &tab.document.text,
+                    )
+                    .iter()
+                    .any(|rect| rect.contains(pointer))
+                });
+            if link && (rendered || ui.input(|input| input.modifiers.command)) && visible_hit {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 if ui.input(|input| input.modifiers.command)
                     && let Some(target) = link_at(&tab.document.text, character)
