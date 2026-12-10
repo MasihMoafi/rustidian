@@ -2304,6 +2304,32 @@ fn paint_rough_outline(
     }
 }
 
+/// Upstream `getArrowheadSize` in element units: the head's reach along the line.
+fn arrowhead_base_size(kind: &str) -> f32 {
+    match kind {
+        "arrow" => 25.0,
+        "diamond" | "diamond_outline" => 12.0,
+        "crowfoot_one" | "crowfoot_many" | "crowfoot_one_or_many" => 15.0,
+        _ => 15.0,
+    }
+}
+
+/// Upstream `getArrowheadAngle` in radians: bar spans perpendicular, the plain
+/// arrow narrows to 20 degrees at full size and widens toward 30 as it shrinks,
+/// and everything else opens at 25 degrees.
+fn arrowhead_angle(kind: &str, size: f32) -> f32 {
+    match kind {
+        "bar" => 90.0_f32.to_radians(),
+        "arrow" => {
+            let full = 25.0_f32;
+            let widest = 10.0_f32;
+            let shrinkage = ((full - size) / (full - widest)).clamp(0.0, 1.0);
+            (20.0 + 10.0 * shrinkage).to_radians()
+        }
+        _ => 25.0_f32.to_radians(),
+    }
+}
+
 fn paint_arrowhead(
     painter: &egui::Painter,
     tip: Pos2,
@@ -2311,6 +2337,8 @@ fn paint_arrowhead(
     kind: Option<&str>,
     stroke: Stroke,
     rough: Option<(u64, f32)>,
+    segments: Option<(f32, f32)>,
+    zoom: f32,
 ) {
     let Some(kind) = xelements::normalized_arrowhead(kind) else {
         return;
@@ -2321,8 +2349,26 @@ fn paint_arrowhead(
     }
     let direction = direction.normalized();
     let side = egui::vec2(-direction.y, direction.x);
-    let size = (10.0 + stroke.width * 2.0).max(12.0);
-    let half = size * 0.48;
+    // The head scales down on short arrows: at most half the last segment (a
+    // quarter for diamonds), growing back toward full size when the previous
+    // segment can share it, exactly the upstream two-segment allowance.
+    let base = arrowhead_base_size(kind) * zoom;
+    let size = match segments {
+        Some((last, prev)) => {
+            let multiplier = if kind == "diamond" || kind == "diamond_outline" {
+                0.25
+            } else {
+                0.5
+            };
+            let allowance = ((last + prev) / 2.0).max(last * multiplier);
+            base.min(allowance).max(1.0)
+        }
+        None => base,
+    };
+    let angle = arrowhead_angle(kind, size / zoom.max(f32::EPSILON));
+    // The perpendicular half-span is the rotation's sine component, so a bar's
+    // 90 degrees spans exactly its size instead of blowing up the tangent.
+    let half = size * angle.sin();
     // Hand-drawn arrowheads are irregular mostly at their vertices: displace
     // the control points once so every segment of the head stays connected.
     let nudge = |p: Pos2, sample: usize| -> Pos2 {
@@ -2333,8 +2379,10 @@ fn paint_arrowhead(
     };
     let tip = nudge(tip, 0);
     let back = nudge(tip - direction * size, 1);
-    let left = nudge(back + side * half, 2);
-    let right = nudge(back - side * half, 3);
+    // Wings are the back point rotated around the tip, the upstream geometry;
+    // rotating pulls them slightly toward the tip instead of sliding sideways.
+    let left = nudge(rotate_point(back, tip, -angle), 2);
+    let right = nudge(rotate_point(back, tip, angle), 3);
     let triangle = |fill: Option<Color32>| {
         if let Some(fill) = fill {
             painter.add(egui::Shape::convex_polygon(
@@ -2359,12 +2407,8 @@ fn paint_arrowhead(
         "triangle" => triangle(Some(stroke.color)),
         "triangle_outline" => triangle(None),
         "diamond" | "diamond_outline" => {
-            let points = vec![
-                tip,
-                tip - direction * size * 0.55 + side * size * 0.32,
-                tip - direction * size * 1.1,
-                tip - direction * size * 0.55 - side * size * 0.32,
-            ];
+            let opposite = tip - direction * size * 2.0;
+            let points = vec![tip, left, opposite, right];
             if kind == "diamond" {
                 painter.add(egui::Shape::convex_polygon(
                     points,
@@ -2721,6 +2765,33 @@ fn paint(ui: &egui::Ui, rect: Rect, state: &ExcalidrawViewState, element: &Value
             if points.len() >= 2 {
                 paint_polyline(painter, points.clone(), stroke, element, state.zoom);
                 if element["type"] == "arrow" {
+                    // Segment lengths in screen units, per end: the head scales
+                    // down on short arrows exactly like upstream.
+                    let raw_points = element["points"].as_array();
+                    let segment_length = |a: &Value, b: &Value| -> f32 {
+                        let dx = b[0].as_f64().unwrap_or(0.0) - a[0].as_f64().unwrap_or(0.0);
+                        let dy = b[1].as_f64().unwrap_or(0.0) - a[1].as_f64().unwrap_or(0.0);
+                        ((dx * dx + dy * dy).sqrt() as f32) * state.zoom
+                    };
+                    let (end_segments, start_segments) = match raw_points {
+                        Some(pts) if pts.len() >= 2 => {
+                            let n = pts.len();
+                            let end_last = segment_length(&pts[n - 2], &pts[n - 1]);
+                            let end_prev = if n > 2 {
+                                segment_length(&pts[n - 3], &pts[n - 2])
+                            } else {
+                                0.0
+                            };
+                            let start_last = segment_length(&pts[0], &pts[1]);
+                            let start_prev = if n > 2 {
+                                segment_length(&pts[1], &pts[2])
+                            } else {
+                                0.0
+                            };
+                            (Some((end_last, end_prev)), Some((start_last, start_prev)))
+                        }
+                        _ => (None, None),
+                    };
                     let end_kind = element["endArrowhead"].as_str().or(Some("arrow"));
                     let head_amplitude =
                         rough_amplitude(state.zoom, roughness_scale(element)) * 0.5;
@@ -2732,6 +2803,8 @@ fn paint(ui: &egui::Ui, rect: Rect, state: &ExcalidrawViewState, element: &Value
                         end_kind,
                         stroke,
                         Some((pass_seed(seed, 101), head_amplitude)),
+                        end_segments,
+                        state.zoom,
                     );
                     paint_arrowhead(
                         painter,
@@ -2740,6 +2813,8 @@ fn paint(ui: &egui::Ui, rect: Rect, state: &ExcalidrawViewState, element: &Value
                         element["startArrowhead"].as_str(),
                         stroke,
                         Some((pass_seed(seed, 202), head_amplitude)),
+                        start_segments,
+                        state.zoom,
                     );
                 }
             }
@@ -4847,15 +4922,22 @@ pub fn show(
             rect,
             state,
         );
-        let crop_bounds = elements
+        let crop_element = elements
             .iter()
-            .find(|element| element["id"].as_str() == Some(crop_id.as_str()))
-            .map(unrotated_bounds);
+            .find(|element| element["id"].as_str() == Some(crop_id.as_str()));
+        let crop_bounds = crop_element.map(unrotated_bounds);
+        // Rotated images crop along their own axes: test the pointer in the
+        // element's unrotated frame, exactly as upstream inverse-rotates it.
+        // The drag baseline keeps the canvas-space start; the drag math
+        // inverse-rotates the delta itself, which is the same transform.
+        let angle = crop_element.map(element_angle).unwrap_or(0.0);
+        let test_start =
+            crop_bounds.map_or(start, |bounds| rotate_point(start, bounds.center(), -angle));
         if let Some(bounds) = crop_bounds {
             let handle = handles(bounds)
                 .iter()
-                .position(|h| h.distance(start) <= 7.0 / state.zoom);
-            if let Some(handle) = handle.or(bounds.contains(start).then_some(8)) {
+                .position(|h| h.distance(test_start) <= 7.0 / state.zoom);
+            if let Some(handle) = handle.or(bounds.contains(test_start).then_some(8)) {
                 state.drag = Some(Drag {
                     start,
                     move_origin: start,
@@ -5063,7 +5145,10 @@ pub fn show(
                         // already smaller than that crops no smaller.
                         let minimum_w = 10.0_f32.min(cw);
                         let minimum_h = 10.0_f32.min(ch);
-                        let delta = current - start;
+                        // Inverse-rotating the delta puts the drag in the
+                        // element's own frame, so a rotated crop follows the
+                        // pointer along the image axes like upstream.
+                        let delta = rotate_delta(current - start, -element_angle(element));
                         let (mut x, mut y, mut w, mut h) = (cx, cy, cw, ch);
                         if handle == 8 {
                             // Dragging inside the crop pulls the image with the
@@ -5095,11 +5180,31 @@ pub fn show(
                                 h = ch - shift;
                             }
                             // The crop always fills the element: resize the element
-                            // in lockstep so the crop scale never changes.
-                            element["x"] = json!(element_x + (x - cx) * scale);
-                            element["y"] = json!(element_y + (y - cy) * scale);
-                            element["width"] = json!(w * scale);
-                            element["height"] = json!(h * scale);
+                            // in lockstep so the crop scale never changes. Rotated
+                            // elements pin the crop in world space by revolving the
+                            // new center around the old one, the upstream transform.
+                            let element_h = number(element, "height").max(1.0);
+                            let next_x = element_x + (x - cx) * scale;
+                            let next_y = element_y + (y - cy) * scale;
+                            let next_w = w * scale;
+                            let next_h = h * scale;
+                            let angle = element_angle(element);
+                            let (next_x, next_y) = if angle.abs() > f32::EPSILON {
+                                let old_center = egui::pos2(
+                                    element_x + element_w / 2.0,
+                                    element_y + element_h / 2.0,
+                                );
+                                let new_center =
+                                    egui::pos2(next_x + next_w / 2.0, next_y + next_h / 2.0);
+                                let revolved = rotate_point(new_center, old_center, angle);
+                                (revolved.x - next_w / 2.0, revolved.y - next_h / 2.0)
+                            } else {
+                                (next_x, next_y)
+                            };
+                            element["x"] = json!(next_x);
+                            element["y"] = json!(next_y);
+                            element["width"] = json!(next_w);
+                            element["height"] = json!(next_h);
                         }
                         element["crop"] = json!({
                             "x": x,
@@ -5601,6 +5706,13 @@ pub fn show(
             let rough = rough_open_path(&points, 0xd4af7, 0, state.zoom, &preview_element);
             painter.line(rough, stroke);
             if draft.arrow {
+                let n = points.len();
+                let last = (points[n - 1] - points[n - 2]).length();
+                let prev = if n > 2 {
+                    (points[n - 2] - points[n - 3]).length()
+                } else {
+                    0.0
+                };
                 paint_arrowhead(
                     &painter,
                     *points.last().unwrap(),
@@ -5608,6 +5720,8 @@ pub fn show(
                     Some("arrow"),
                     stroke,
                     None,
+                    Some((last, prev)),
+                    state.zoom,
                 );
             }
         }
@@ -5741,11 +5855,20 @@ pub fn show(
             screen_pos(unrotated_bounds(element).max, rect, state),
         );
         let full_uv = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+        let angle = element_angle(element);
+        let center_screen = screen_pos(unrotated_bounds(element).center(), rect, state);
         // The parts of the image outside the crop sit dimmed underneath; the
-        // crop window itself is repainted opaque so it stays crisp.
+        // crop window itself is repainted opaque so it stays crisp. Both layers
+        // rotate around the element center, exactly how upstream crops rotated
+        // images in place instead of straightening them.
+        let full_pivot = egui::vec2(
+            (center_screen.x - full_screen.min.x) / full_screen.width().max(1.0),
+            (center_screen.y - full_screen.min.y) / full_screen.height().max(1.0),
+        );
         egui::Image::new(data_url.as_str())
             .uv(full_uv)
             .tint(Color32::WHITE.gamma_multiply(0.3))
+            .rotate(angle, full_pivot)
             .paint_at(ui, full_screen);
         let crop_uv = Rect::from_min_max(
             egui::pos2(
@@ -5759,27 +5882,38 @@ pub fn show(
         );
         egui::Image::new(data_url.as_str())
             .uv(crop_uv)
+            .rotate(angle, Vec2::splat(0.5))
             .paint_at(ui, element_screen);
         let accent = Color32::from_rgb(105, 101, 219);
-        painter.rect_stroke(
-            element_screen,
-            0,
+        // The crop frame and its handles follow the rotation: corner brackets
+        // of fixed screen size, the upstream crop chrome.
+        let bounds = unrotated_bounds(element);
+        let corners = [
+            bounds.min,
+            egui::pos2(bounds.max.x, bounds.min.y),
+            bounds.max,
+            egui::pos2(bounds.min.x, bounds.max.y),
+        ];
+        let rotated: Vec<Pos2> = corners
+            .iter()
+            .map(|c| screen_pos(rotate_point(*c, bounds.center(), angle), rect, state))
+            .collect();
+        painter.line(
+            vec![rotated[0], rotated[1], rotated[2], rotated[3], rotated[0]],
             Stroke::new(1.5, accent),
-            egui::StrokeKind::Middle,
         );
-        for hp in handles(unrotated_bounds(element)) {
-            let p = screen_pos(hp, rect, state);
-            painter.rect_filled(
-                Rect::from_center_size(p, egui::vec2(9.0, 9.0)),
-                0,
-                Color32::WHITE,
-            );
-            painter.rect_stroke(
-                Rect::from_center_size(p, egui::vec2(9.0, 9.0)),
-                0,
-                Stroke::new(1.2, accent),
-                egui::StrokeKind::Middle,
-            );
+        let bracket = 20.0_f32;
+        let width = 3.0_f32;
+        for (i, corner) in rotated.iter().enumerate() {
+            // Each bracket reaches along the frame edges toward its neighbors.
+            let next = rotated[(i + 1) % 4];
+            let prev = rotated[(i + 3) % 4];
+            let along_next =
+                (next - *corner).normalized() * bracket.min((next - *corner).length() / 2.0);
+            let along_prev =
+                (prev - *corner).normalized() * bracket.min((prev - *corner).length() / 2.0);
+            painter.line_segment([*corner, *corner + along_next], Stroke::new(width, accent));
+            painter.line_segment([*corner, *corner + along_prev], Stroke::new(width, accent));
         }
     }
     if let Some(drag) = &state.drag
