@@ -4932,6 +4932,20 @@ int rename(const char *source, const char *destination) {
                 assert header[3] - header[1] < 90, ("Header did not collapse after editing", header)
                 assert formatted.read_text() == formatted_source
                 capture("native-table-formatted-header-restored.png")
+                # Imported pale mark colors must retain readable ink in dark themes.
+                for dark in (True, False):
+                    set_theme(dark); xdo("mousemove", "1300", "800"); pause()
+                    bounds = control_bounds("edit-table-cell:0:0:1")
+                    cell = ImageGrab.grab(xdisplay=display).convert("RGB").crop(tuple(map(round, bounds)))
+                    pink = [(x,y) for y in range(cell.height) for x in range(cell.width)
+                            if all(abs(a-b)<=1 for a,b in zip(cell.getpixel((x,y)), (254,202,202)))]
+                    assert pink, "The imported highlight must stay visible"
+                    ink_box = (min(x for x,y in pink)+1, min(y for x,y in pink)+1,
+                               max(x for x,y in pink), max(y for x,y in pink))
+                    ink = sum(max(pixel)<100 for pixel in cell.crop(ink_box).getdata())
+                    assert ink > 40, ("Pale imported highlights need contrasting text", dark, ink)
+                    capture("native-table-highlight-"+("dark" if dark else "light")+".png")
+                assert formatted.read_text() == formatted_source
                 results.append("Formatted table headings size to visible text, expand for source editing, collapse on blur, and exact Markdown survives edit/Undo")
 
                 linked = fixture / "Notes/Table unlink focus.md"

@@ -109,6 +109,37 @@ fn blend(surface: Color32, foreground: Color32, amount: f32) -> Color32 {
     )
 }
 
+/// Keep inherited text readable on imported highlights in either appearance.
+/// Explicit document foreground colors are handled by the caller.
+pub fn highlight_text(ui: &egui::Ui, foreground: Color32, highlight: [u8; 4]) -> Color32 {
+    let [red, green, blue, alpha] = highlight;
+    let background = blend(
+        ui.visuals().panel_fill,
+        Color32::from_rgb(red, green, blue),
+        f32::from(alpha) / 255.0,
+    );
+    let luminance = |color: Color32| {
+        let channel = |value: u8| {
+            let value = f32::from(value) / 255.0;
+            if value <= 0.04045 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        channel(color.r()) * 0.2126 + channel(color.g()) * 0.7152 + channel(color.b()) * 0.0722
+    };
+    let background = luminance(background);
+    let text = luminance(foreground);
+    if (background.max(text) + 0.05) / (background.min(text) + 0.05) >= 4.5 {
+        foreground
+    } else if background > 0.179 {
+        Color32::from_rgb(30, 30, 30)
+    } else {
+        Color32::WHITE
+    }
+}
+
 /// A horizontal bar of controls: shared height, inset and gap, everything centred on one line.
 pub fn control_row<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     egui::Frame::NONE

@@ -2468,6 +2468,16 @@ fn inline_format(
     } else {
         ui.visuals().text_color()
     };
+    let color = if part.html.color.is_none() {
+        part.native_highlight
+            .map(|color| color.rgba(ui.visuals().dark_mode))
+            .or(part.highlight)
+            .map_or(color, |highlight| {
+                crate::theme::highlight_text(ui, color, highlight)
+            })
+    } else {
+        color
+    };
     egui::TextFormat {
         font_id: egui::FontId::new(size, family),
         color,

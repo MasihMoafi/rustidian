@@ -4591,6 +4591,17 @@ fn layout(
             } else {
                 ui.visuals().text_color()
             };
+            let color = if live && !hidden && !style.marker && style.html.color.is_none() {
+                style
+                    .native_highlight
+                    .map(|color| color.rgba(ui.visuals().dark_mode))
+                    .or(style.highlight)
+                    .map_or(color, |highlight| {
+                        crate::theme::highlight_text(ui, color, highlight)
+                    })
+            } else {
+                color
+            };
             let count = if matched.is_some() {
                 section.chars().count()
             } else {
