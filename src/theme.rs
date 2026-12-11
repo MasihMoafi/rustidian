@@ -1300,14 +1300,24 @@ pub fn button(ui: &mut egui::Ui, label: &str, kind: Kind) -> egui::Response {
             Stroke::NONE,
         ),
     };
-    ui.add(
+    let response = ui.add(
         egui::Button::new(egui::RichText::new(label).size(14.0).color(text))
             .fill(fill)
             .stroke(stroke)
             .frame_when_inactive(kind != Kind::Ghost)
             .corner_radius(radius::CONTROL)
             .min_size(egui::vec2(space::XXL * 2.0, space::CONTROL)),
-    )
+    );
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            response.rect.expand(2.0),
+            radius::CONTROL + 2,
+            Stroke::new(1.5, accent(ui)),
+            egui::StrokeKind::Middle,
+        );
+        crate::ui_probe::record(ui.ctx(), format!("button-focused:{label}"), response.rect);
+    }
+    response
 }
 
 pub fn dialog_actions(

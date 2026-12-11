@@ -636,7 +636,18 @@ def run(scope):
             assert strength >= 10 if enabled else strength <= 3, ("Plugin Rename did not follow button outlines", scheme, enabled, strength)
             h.control_bounds("agent-rename-input")
             h.capture(f"native-agent-{scheme.lower()}-outlines-{enabled}.png")
-            h.key("Escape")
+            if not enabled:
+                h.key("Tab");h.key("Tab")
+                left, top, right, bottom = h.control_bounds("button-focused:Cancel")
+                picture = ImageGrab.grab(xdisplay=h.display).convert("RGB")
+                x, y = round((left+right)/2), round(top)
+                ring, background = picture.getpixel((x,y-2)), picture.getpixel((x,y-5))
+                assert max(abs(a-b) for a,b in zip(ring,background)) > 15, ("Keyboard focus disappeared with button outlines off", ring, background)
+                h.capture(f"native-agent-{scheme.lower()}-outline-free-keyboard-cancel.png")
+                h.key("Return")
+                wait(lambda: "agent-rename-input" not in controls(), "Keyboard Cancel did not close Rename")
+            else:
+                h.key("Escape")
             assert chats() == [["0", "Claude"], ["1", "Fix the build"]]
             assert (fixture / "Home.md").read_bytes() == home_before
     outlines(old_outlines)
