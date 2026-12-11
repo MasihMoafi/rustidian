@@ -633,12 +633,17 @@ def run(scope):
 
     for scheme in ("Light", "Dark"):
         choose_appearance("Midnight Ice", scheme)
+        cancel_size = None
         for enabled in (True, False, True):
             outlines(enabled);click("agent-rename")
             wait(lambda: "agent-rename-input" in controls(), "Rename did not open for outline review")
             h.xdo("mousemove", "--sync", "0", "0");time.sleep(.2)
             picture = ImageGrab.grab(xdisplay=h.display).convert("RGB")
             left, top, right, bottom = h.control_bounds("dialog-cancel")
+            size = (right-left, bottom-top)
+            if cancel_size is None:
+                cancel_size = size
+            assert size == cancel_size, ("Hiding button outlines shifted the dialog layout", size, cancel_size)
             x, y = round((left+right)/2), round(top)
             inside = picture.getpixel((x, y+3))
             strength = max(max(abs(a-b) for a,b in zip(picture.getpixel((x,y+d)),inside)) for d in (-1,0,1))

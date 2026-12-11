@@ -1303,7 +1303,10 @@ pub fn button(ui: &mut egui::Ui, label: &str, kind: Kind) -> egui::Response {
             if button_outlines(ui.ctx()) {
                 ui.visuals().widgets.noninteractive.bg_stroke
             } else {
-                Stroke::NONE
+                Stroke {
+                    color: Color32::TRANSPARENT,
+                    ..ui.visuals().widgets.noninteractive.bg_stroke
+                }
             },
         ),
         Kind::Ghost => (
