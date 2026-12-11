@@ -1,6 +1,6 @@
 {
   "name": "rustidian",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "description": "Rustidian \u2014 a native Markdown notebook for local vaults",
   "license": "MIT",
   "bin": {
