@@ -624,9 +624,9 @@ impl Panel {
                 self.begin_rename(active, value);
             }
             let (icon, tip) = if self.fullscreen {
-                (theme::Icon::Restore, "Exit full screen")
+                (theme::Icon::FullscreenExit, "Exit full screen")
             } else {
-                (theme::Icon::Maximize, "Full screen")
+                (theme::Icon::Fullscreen, "Full screen")
             };
             let expand = theme::icon_button(ui, icon, tip);
             ui_probe::record(ui.ctx(), "agent-fullscreen", expand.rect);
