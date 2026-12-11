@@ -17,7 +17,7 @@ fn read<T>(ctx: &egui::Context, name: &str, default: T) -> T
 where
     T: Clone + Send + Sync + DeserializeOwned + 'static,
 {
-    let id = egui::Id::new(("appearance-preference", name));
+    let id = egui::Id::unique(("appearance-preference", name));
     if let Some(value) = ctx.data(|data| data.get_temp::<T>(id)) {
         return value;
     }
@@ -48,7 +48,7 @@ where
     let mut file = tempfile::NamedTempFile::new_in(parent)?;
     file.write_all(&serde_json::to_vec(&value)?)?;
     file.persist(path)?;
-    ctx.data_mut(|data| data.insert_temp(egui::Id::new(("appearance-preference", name)), value));
+    ctx.data_mut(|data| data.insert_temp(egui::Id::unique(("appearance-preference", name)), value));
     ctx.request_repaint();
     Ok(())
 }
