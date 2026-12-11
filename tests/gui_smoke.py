@@ -15843,8 +15843,18 @@ int rename(const char *source, const char *destination) {
                 key("Escape")
                 results.append("The existing quick switcher and real editor opened, saved and undid a file before testing system Open")
 
-                def roots():
-                    return json.loads((base / "data/rustidian/vaults.json").read_text())["roots"]
+                def assert_active_root(expected):
+                    # Catalog order stays unchanged for Open file; the remembered
+                    # workspace and actual linked/editable note identify the active root.
+                    remembered = base / "data/rustidian/last-vault"
+                    deadline = time.monotonic() + 5
+                    while time.monotonic() < deadline:
+                        if remembered.exists() and remembered.read_text().splitlines()[0] == str(expected):
+                            break
+                        pause()
+                    assert remembered.read_text().splitlines()[0] == str(expected), remembered.read_text()
+                    roots = json.loads((base / "data/rustidian/vaults.json").read_text())["roots"]
+                    assert str(expected) in roots, (expected, roots)
 
                 def picker_window(title, required=True):
                     deadline = time.monotonic() + (8 if required else .1)
@@ -15930,7 +15940,7 @@ int rename(const char *source, const char *destination) {
                 nested.write_text(nested_source)
                 choose("file", nested, "shortcut")
                 title_contains("Existing text")
-                assert roots()[0] == str(fixture)
+                assert_active_root(fixture)
                 command("Source editing");editor_end();type_text(" LOCAL");key("ctrl+s")
                 assert nested.read_text() == nested_source + " LOCAL"
                 key("ctrl+z");key("ctrl+s")
@@ -15945,7 +15955,7 @@ int rename(const char *source, const char *destination) {
                 control_bounds("error-notice")
                 capture("native-system-open-invalid-document.png")
                 title_contains("Existing text")
-                assert roots()[0] == str(fixture)
+                assert_active_root(fixture)
                 assert nested.read_text() == nested_source and broken.read_bytes() == b"# Unreadable\n\xff\xfe"
                 assert note.read_text() == original
                 results.append("An existing but invalid UTF-8 Markdown file reported a real opening error and retained the previous vault, tab and all bytes")
@@ -15965,7 +15975,7 @@ int rename(const char *source, const char *destination) {
                 (child / "Home.md").write_text("# Child home\n")
                 choose("folder", other, "palette")
                 title_contains(other.name)
-                assert roots()[0] == str(other)
+                assert_active_root(other)
                 open_note("Outside")
                 command("Source editing");editor_end();type_text(" OTHER");key("ctrl+s")
                 assert outside.read_text().endswith(" OTHER")
@@ -15980,17 +15990,17 @@ int rename(const char *source, const char *destination) {
                 choose("folder", fixture)
                 choose("file", child_note)
                 title_contains("Registered child")
-                assert roots()[0] == str(child)
+                assert_active_root(child)
                 command("Source editing")
                 editor_end();key("ctrl+Home");key("Down");key("Down");key("Right");key("Right");key("ctrl+Return")
                 title_contains("Home")
-                assert roots()[0] == str(child)
+                assert_active_root(child)
                 assert child_note.read_text() == child_source
                 results.append("Opening outside the active vault selected the deepest registered root and followed its own root-level wiki link")
 
                 choose("file", note, "palette")
                 title_contains("Open existing control")
-                assert roots()[0] == str(fixture)
+                assert_active_root(fixture)
                 session_path = next(path for path in (base / "state/rustidian").glob("*.json") if "Notes/Open existing control.md" in path.read_text())
                 autosave_before = json.loads(session_path.read_text())["autosave_enabled"]
                 def autosave(enabled):
@@ -16007,7 +16017,7 @@ int rename(const char *source, const char *destination) {
                 capture("native-system-open-unsaved.png")
                 click_control("pending-cancel", hold=.15)
                 title_contains("Open existing control")
-                assert roots()[0] == str(fixture)
+                assert_active_root(fixture)
                 assert note.read_text() == original and selected.read_text() == selected_source
                 key("ctrl+s");assert note.read_text() == original + " UNSAVED"
                 key("ctrl+z");key("ctrl+s");assert note.read_text() == original
@@ -16022,7 +16032,7 @@ int rename(const char *source, const char *destination) {
                 choose("file", selected, "shortcut")
                 click_control("pending-save", hold=.15)
                 title_contains("Selected after guard")
-                assert roots()[0] == str(other)
+                assert_active_root(other)
                 assert note.read_text() == original + " SAVED"
                 assert selected.read_text() == selected_source
                 command("Source editing");editor_end();type_text(" EXTERNAL");key("ctrl+s")
