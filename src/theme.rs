@@ -8,6 +8,8 @@ pub mod palette;
 
 #[path = "fonts.rs"]
 pub mod fonts;
+#[path = "theme/preferences.rs"]
+pub mod preferences;
 #[path = "system_theme.rs"]
 mod system_theme;
 pub use system_theme::SystemTheme;

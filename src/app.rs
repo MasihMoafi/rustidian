@@ -2197,63 +2197,84 @@ impl NotesApp {
                     .inner_margin(theme::space::margin(theme::space::S, theme::space::XS)),
             )
             .show(ui, |ui| {
-                if icon_button(ui, Icon::SidebarLeft, "Toggle left sidebar").clicked() {
-                    self.show_left = !self.show_left;
+                if theme::preferences::shortcut_visible(ui.ctx(), "sidebar") {
+                    let sidebar = icon_button(ui, Icon::SidebarLeft, "Toggle left sidebar");
+                    crate::ui_probe::record(ui.ctx(), "ribbon-sidebar", sidebar.rect);
+                    if sidebar.clicked() {
+                        self.show_left = !self.show_left;
+                    }
                 }
 
-                let new_note = theme::icon_toggle(ui, Icon::NewNote, "New note · Ctrl+N", false);
-                crate::ui_probe::record(ui.ctx(), "ribbon-new-note", new_note.rect);
-                if new_note.clicked() {
-                    self.create_note();
+                if theme::preferences::shortcut_visible(ui.ctx(), "new-note") {
+                    let new_note =
+                        theme::icon_toggle(ui, Icon::NewNote, "New note · Ctrl+N", false);
+                    crate::ui_probe::record(ui.ctx(), "ribbon-new-note", new_note.rect);
+                    if new_note.clicked() {
+                        self.create_note();
+                    }
                 }
-                let graph = ui.add_enabled_ui(self.vault.is_some(), |ui| {
-                    theme::icon_toggle(
-                        ui,
-                        Icon::Graph,
-                        "Open graph view",
-                        self.tabs
-                            .get(self.active)
-                            .is_some_and(|tab| tab.view == View::Graph),
-                    )
-                    .on_disabled_hover_text("Open a vault first.")
-                });
-                if graph.inner.clicked() {
-                    self.open_global_graph();
+                if theme::preferences::shortcut_visible(ui.ctx(), "graph") {
+                    let graph = ui.add_enabled_ui(self.vault.is_some(), |ui| {
+                        theme::icon_toggle(
+                            ui,
+                            Icon::Graph,
+                            "Open graph view",
+                            self.tabs
+                                .get(self.active)
+                                .is_some_and(|tab| tab.view == View::Graph),
+                        )
+                        .on_disabled_hover_text("Open a vault first.")
+                    });
+                    crate::ui_probe::record(ui.ctx(), "ribbon-graph", graph.inner.rect);
+                    if graph.inner.clicked() {
+                        self.open_global_graph();
+                    }
                 }
-                if icon_button(ui, Icon::DailyNote, "Open today's daily note").clicked() {
-                    self.open_daily();
+                if theme::preferences::shortcut_visible(ui.ctx(), "daily-note") {
+                    let daily = icon_button(ui, Icon::DailyNote, "Open today's daily note");
+                    crate::ui_probe::record(ui.ctx(), "ribbon-daily-note", daily.rect);
+                    if daily.clicked() {
+                        self.open_daily();
+                    }
                 }
                 let home = icon_button(ui, Icon::Home, "Open home note · Ctrl+Alt+H");
                 crate::ui_probe::record(ui.ctx(), "ribbon-home-note", home.rect);
                 if home.clicked() {
                     self.open_home();
                 }
-                if theme::icon_toggle(
-                    ui,
-                    Icon::Recovery,
-                    "Open local history",
-                    self.recovery_manager.active(),
-                )
-                .clicked()
-                {
-                    self.open_recovery(true);
-                }
-                if theme::icon_toggle(
-                    ui,
-                    Icon::Templates,
-                    "Insert template",
-                    self.dialog == Some(Dialog::InsertTemplate),
-                )
-                .clicked()
-                {
-                    if self.editable_note() {
-                        self.ask(Dialog::InsertTemplate);
-                    } else {
-                        self.error = Some("Open a note to insert a template.".into());
+                if theme::preferences::shortcut_visible(ui.ctx(), "history") {
+                    let history = theme::icon_toggle(
+                        ui,
+                        Icon::Recovery,
+                        "Open local history",
+                        self.recovery_manager.active(),
+                    );
+                    crate::ui_probe::record(ui.ctx(), "ribbon-history", history.rect);
+                    if history.clicked() {
+                        self.open_recovery(true);
                     }
                 }
-                if self.plugins.is_loaded("drawing") {
+                if theme::preferences::shortcut_visible(ui.ctx(), "templates") {
+                    let templates = theme::icon_toggle(
+                        ui,
+                        Icon::Templates,
+                        "Insert template",
+                        self.dialog == Some(Dialog::InsertTemplate),
+                    );
+                    crate::ui_probe::record(ui.ctx(), "ribbon-templates", templates.rect);
+                    if templates.clicked() {
+                        if self.editable_note() {
+                            self.ask(Dialog::InsertTemplate);
+                        } else {
+                            self.error = Some("Open a note to insert a template.".into());
+                        }
+                    }
+                }
+                if self.plugins.is_loaded("drawing")
+                    && theme::preferences::shortcut_visible(ui.ctx(), "drawing")
+                {
                     let drawing = icon_button(ui, Icon::Edit, "New Excalidraw drawing");
+                    crate::ui_probe::record(ui.ctx(), "ribbon-drawing", drawing.rect);
                     if drawing.clicked() {
                         self.create_drawing();
                     }
@@ -2263,14 +2284,14 @@ impl NotesApp {
                     ui.available_size(),
                     Layout::bottom_up(Align::Center),
                     |ui| {
-                        if theme::icon_toggle(
+                        let commands = theme::icon_toggle(
                             ui,
                             Icon::Commands,
                             "Command palette · Ctrl+P",
                             self.dialog == Some(Dialog::Commands),
-                        )
-                        .clicked()
-                        {
+                        );
+                        crate::ui_probe::record(ui.ctx(), "ribbon-commands", commands.rect);
+                        if commands.clicked() {
                             self.ask(Dialog::Commands);
                         }
                     },

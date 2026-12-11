@@ -232,6 +232,8 @@ pub fn image(
     if !font_size.is_finite() || font_size <= 0.0 {
         return Err("The formula font size is invalid.".into());
     }
+    let font_size =
+        font_size * f32::from(crate::theme::preferences::math_percent(ui.ctx())) / 100.0;
     let renderer = ui.ctx().data_mut(|data| {
         Arc::clone(
             data.get_temp_mut_or_insert_with(egui::Id::unique("math-renderer"), || {

@@ -511,6 +511,15 @@ impl NotesApp {
                                         response.changed()
                                     },
                                 );
+                                ui.separator();
+                                let mut math_percent = theme::preferences::math_percent(ctx);
+                                if row(ui, "Math size", "Size of formulas relative to the surrounding text. Applies to editing and reading views.", |ui| {
+                                    let response = theme::slider(ui, egui::Slider::new(&mut math_percent, 80..=200).step_by(10.0).suffix("%"));
+                                    crate::ui_probe::record(ctx, "settings-math-size", response.rect);
+                                    response.changed()
+                                }) && let Err(error) = theme::preferences::set_math_percent(ctx, math_percent) {
+                                    self.error = Some(format!("Math size wasn’t saved: {error}"));
+                                }
                                 for (title, description, id, value, mono) in [
                                     (
                                         "Interface font",
@@ -563,6 +572,17 @@ impl NotesApp {
                                         response.changed()
                                     },
                                 );
+                                ui.separator();
+                                ui.label("Sidebar shortcuts");
+                                ui.weak("Home and the command palette always stay available. Choose the other shortcuts below.");
+                                for (id, title) in theme::preferences::OPTIONAL_SHORTCUTS {
+                                    let mut visible = theme::preferences::shortcut_visible(ctx, id);
+                                    let response = ui.checkbox(&mut visible, title);
+                                    crate::ui_probe::record(ctx, format!("settings-shortcut:{id}"), response.rect);
+                                    if response.changed() && let Err(error) = theme::preferences::set_shortcut_visible(ctx, id, visible) {
+                                        self.error = Some(format!("Sidebar shortcut wasn’t saved: {error}"));
+                                    }
+                                }
                             }
                             Page::Editor => unreachable!(),
                             Page::Files => {

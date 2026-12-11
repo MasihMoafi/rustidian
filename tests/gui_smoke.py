@@ -2958,6 +2958,36 @@ int rename(const char *source, const char *destination) {
                         command("Increase font size" if size > actual else "Decrease font size")
                     assert control_bounds("document-font-size")[0] == size
 
+                def math_size(percent):
+                    command("Open settings");click_control("settings-page:Appearance")
+                    bounds = control_bounds("settings-math-size", required=False)
+                    for _ in range(8):
+                        if bounds and bounds[3] <= control_bounds("settings-viewport")[3]: break
+                        viewport=control_bounds("settings-viewport")
+                        xdo("mousemove", str(round(viewport[2]-20)), str(round(viewport[3]-20)), "click", "5")
+                        pause();bounds=control_bounds("settings-math-size",required=False)
+                    click_control("settings-math-size",hold=.15)
+                    for _ in range(13): key("Left")
+                    for _ in range((percent-80)//10): key("Right")
+                    key("Escape")
+                    assert json.loads((base/"state/rustidian/appearance/math-percent").read_text()) == percent
+
+                command("Reading view");font(18)
+                default_name, default_box = sample("reading", "default", "120-percent")
+                math_size(100)
+                _, normal_box = sample("reading", "default", "100-percent")
+                assert default_box[2]-default_box[0] > (normal_box[2]-normal_box[0])*1.1
+                for command_name, mode in (("Reading view", "reading"), ("Live preview", "live")):
+                    command(command_name)
+                    _, smaller = sample(mode, "default", "100-percent")
+                    math_size(140)
+                    _, larger = sample(mode, "default", "140-percent")
+                    assert larger[2]-larger[0] > (smaller[2]-smaller[0])*1.2
+                    assert control_bounds("document-font-size")[0] == 18
+                    math_size(100)
+                math_size(120)
+                results.append("Math starts visibly larger and its independent size control changes real inline/display glyph bounds in Reading and Live without changing prose size or Markdown")
+
                 for dark in (True, False):
                     set_theme(dark)
                     appearance = "dark" if dark else "light"
@@ -11685,6 +11715,38 @@ int rename(const char *source, const char *destination) {
                 click_control("settings-palette:Original teal");key("Escape")
                 assert note.read_text()==original
                 results.append("Burnt Brown rendered a deep brown canvas; the outline switch and palette survived restart; a failed preference write showed an error and retry worked without changing Markdown")
+
+                optional = ("sidebar", "new-note", "graph", "daily-note", "history", "templates", "drawing")
+                command("Open settings");click_control("settings-page:Interface")
+                click_control("settings-shortcut:templates");key("Escape")
+                assert control_bounds("ribbon-templates", required=False) is None
+                assert control_bounds("ribbon-new-note") and control_bounds("ribbon-home-note")
+                command("Open settings");click_control("settings-page:Interface")
+                for shortcut in optional:
+                    if shortcut != "templates": click_control("settings-shortcut:" + shortcut)
+                key("Escape")
+                assert all(control_bounds("ribbon-"+shortcut, required=False) is None for shortcut in optional)
+                assert control_bounds("ribbon-home-note") and control_bounds("ribbon-commands")
+                capture("native-sidebar-essential-shortcuts.png")
+                confirm_quit();app.wait(timeout=5)
+                app=launch_app(launch_command);window=ready_window()
+                assert all(control_bounds("ribbon-"+shortcut, required=False) is None for shortcut in optional)
+                # With everything optional hidden, the mandatory palette must still reach Settings.
+                click_control("ribbon-commands");type_text("Open settings");key("Return")
+                click_control("settings-page:Interface")
+                hidden_path=base/"state/rustidian/appearance/shortcut-templates"
+                held=base/"held-shortcut";hidden_path.rename(held);hidden_path.mkdir()
+                try:
+                    click_control("settings-shortcut:templates")
+                    assert control_bounds("error-notice")
+                finally: hidden_path.rmdir();held.rename(hidden_path)
+                key("Escape");assert control_bounds("ribbon-templates",required=False) is None
+                command("Open settings");click_control("settings-page:Interface")
+                for shortcut in optional: click_control("settings-shortcut:" + shortcut)
+                key("Escape")
+                assert all(control_bounds("ribbon-"+shortcut) for shortcut in optional)
+                assert note.read_text() == original
+                results.append("Sidebar shortcuts hide individually or all together, survive restart and can be restored through the mandatory command palette; failed writes retain the previous choice without editing the note")
 
                 assert control_bounds("toggle-agent", required=False)
                 command("Open settings");click_control("settings-page:Plugins")
