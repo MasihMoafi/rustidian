@@ -70,6 +70,24 @@ text = text[:start] + """        if options.fill.is_some() && points.len() >= 3 
             }
         }
 """ + text[end:]
+# Path generation consumes the outline random stream before generating fills.
+start = text.index("    pub fn path<F>")
+end = text.index("    pub fn path_from_segments<F>", start)
+part = text[start:end]
+part = part.replace("            if options.fill.is_some() {", "            let outline = svg_path(d.clone(), &mut options);\n            if options.fill.is_some() {", 1)
+part = part.replace("                    paths.push(solid_fill_polygon(&sets, &mut options));", """                    if sets.len() == 1 {
+                        let mut fill_options = options.clone();
+                        fill_options.disable_multi_stroke = Some(true);
+                        fill_options.roughness = options.roughness.map(|value| if value == 0.0 { 0.0 } else { value + 0.8 });
+                        let mut fill = svg_path(d.clone(), &mut fill_options);
+                        fill.op_set_type = OpSetType::FillPath;
+                        fill.ops = fill.ops.into_iter().enumerate()
+                            .filter(|(index, op)| *index == 0 || op.op != OpType::Move)
+                            .map(|(_, op)| op).collect();
+                        paths.push(fill);
+                    } else { paths.push(solid_fill_polygon(&sets, &mut options)); }""")
+part = part.replace("paths.push(svg_path(d, &mut options));", "paths.push(outline);")
+text = text[:start] + part + text[end:]
 path.write_text(text)
 with manifest.open("a") as output:
     output.write('\n[patch.crates-io]\nroughr-merman = { path = ' + json.dumps(str(copy)) + ' }\n')

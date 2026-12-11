@@ -11,7 +11,7 @@ fn main() {
     let generator = Generator::default();
     let mut result = Vec::new();
     for seed in [7, 1729, 41234] {
-        for kind in ["line", "rectangle", "ellipse", "curve", "polygon"] {
+        for kind in ["line", "rectangle", "ellipse", "curve", "polygon", "path"] {
             for roughness in [0.0, 1.0, 2.0] {
                 for fill in ["none", "solid", "hachure", "cross-hatch"] {
                     let mut builder = OptionsBuilder::default();
@@ -25,7 +25,7 @@ fn main() {
                         .stroke_width(2.0)
                         .fill_weight(1.0)
                         .hachure_gap(8.0)
-                        .preserve_vertices(kind == "curve" || roughness < 2.0);
+                        .preserve_vertices((kind == "curve" || kind == "path") || roughness < 2.0);
                     if kind == "ellipse" {
                         builder.curve_fitting(1.0);
                     }
@@ -52,6 +52,7 @@ fn main() {
                         }
                         "ellipse" => generator.ellipse::<f64>(125.0, 90.0, 230.0, 140.0, &options),
                         "curve" => generator.curve::<f64>(&points, &options),
+                        "path" => generator.path::<f64>("M 32 0 L 198 0 Q 230 0, 230 32 L 230 108 Q 230 140, 198 140 L 32 140 Q 0 140, 0 108 L 0 32 Q 0 0, 32 0".into(), &options),
                         _ => generator.polygon::<f64>(&points, &options),
                     };
                     let sets: Vec<_> = drawing.sets.iter().map(|set| json!({"type":match set.op_set_type {
