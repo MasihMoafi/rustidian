@@ -61,6 +61,13 @@ impl Selection {
     }
 }
 
+/// Whether a chat starts a fresh conversation or the agent's own history picker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Launch {
+    New,
+    Resume,
+}
+
 /// One conversation: an agent on its own terminal. A chat keeps running while
 /// another is shown, so switching back finds it where it was.
 struct Chat {
@@ -70,8 +77,11 @@ struct Chat {
     /// The agent picked for this chat; `None` follows the vault's choice.
     backend: Option<Backend>,
     session: Option<Session>,
-    /// Start at its next show: a new chat, Restart or another agent.
+    launch: Launch,
+    /// Start at its next show: a new chat, a history picker or another agent.
     start: bool,
+    /// Input has reached this agent, so replacing it would discard a conversation.
+    used: bool,
     /// A launch failure kept visible in the terminal area after its notice expires.
     start_error: Option<String>,
     wheel: f32,
@@ -81,12 +91,18 @@ struct Chat {
 
 impl Chat {
     fn new(number: usize, backend: Option<Backend>) -> Self {
+        Self::launch(number, backend, Launch::New)
+    }
+
+    fn launch(number: usize, backend: Option<Backend>, launch: Launch) -> Self {
         Self {
             number,
             name: None,
             backend,
             session: None,
+            launch,
             start: true,
+            used: false,
             start_error: None,
             wheel: 0.0,
             mouse_pressed: false,
@@ -235,11 +251,46 @@ impl Panel {
     }
 
     /// Open a chat with the vault's agent and show it.
-    fn new_chat(&mut self) {
+    fn open_chat(&mut self, launch: Launch) {
         self.opened += 1;
-        self.chats.push(Chat::new(self.opened, self.chosen));
+        let chat = match launch {
+            Launch::New => Chat::new(self.opened, self.chosen),
+            Launch::Resume => Chat::launch(self.opened, self.chosen, launch),
+        };
+        self.chats.push(chat);
         self.active = self.chats.len() - 1;
         self.focus = true;
+    }
+
+    fn new_chat(&mut self) {
+        self.open_chat(Launch::New);
+    }
+
+    /// Open the agent's own previous-conversation picker. An untouched fresh
+    /// chat is reused; a conversation in progress is never replaced.
+    fn history_chat(&mut self) {
+        let index = self.active;
+        let (launch, used) = self
+            .chats
+            .get(index)
+            .map(|chat| (chat.launch, chat.used))
+            .unwrap_or((Launch::New, false));
+        if launch == Launch::Resume && !used {
+            self.focus = true;
+            return;
+        }
+        if self.chats.len() == 1 && !used {
+            let active = &mut self.chats[index];
+            active.session = None;
+            active.mouse_pressed = false;
+            active.selection = None;
+            active.start_error = None;
+            active.launch = Launch::Resume;
+            active.start = true;
+            self.focus = true;
+        } else {
+            self.open_chat(Launch::Resume);
+        }
     }
 
     /// Close a chat, ending its agent; closing the last one opens a fresh chat.
@@ -319,6 +370,7 @@ impl Panel {
         let Some(Chat {
             session: Some(session),
             selection,
+            used,
             ..
         }) = chats.get_mut(*active)
         else {
@@ -356,6 +408,7 @@ impl Panel {
             // Typing brings the view back to the bottom and ends a selection.
             session.lock().screen_mut().set_scrollback(0);
             *selection = None;
+            *used = true;
             session.write(bytes);
         }
     }
@@ -542,7 +595,7 @@ impl Panel {
             "Stopped".to_owned()
         };
         let mut picked = current;
-        let mut restart = false;
+        let mut replace = false;
         let header = ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = theme::space::XS;
             ui.set_min_height(28.0);
@@ -573,9 +626,9 @@ impl Panel {
                 self.begin_rename(active, value);
             }
             let (icon, tip) = if self.fullscreen {
-                (theme::Icon::Restore, "Exit full screen")
+                (theme::Icon::FullscreenExit, "Exit full screen")
             } else {
-                (theme::Icon::Maximize, "Full screen")
+                (theme::Icon::Fullscreen, "Full screen")
             };
             let expand = theme::icon_button(ui, icon, tip);
             ui_probe::record(ui.ctx(), "agent-fullscreen", expand.rect);
@@ -583,10 +636,13 @@ impl Panel {
                 self.fullscreen = !self.fullscreen;
                 self.focus = true;
             }
-            let button = theme::icon_button(ui, theme::Icon::Recovery, "Restart");
-            ui_probe::record(ui.ctx(), "agent-restart", button.rect);
-            restart = button.clicked();
-            ui_probe::record(ui.ctx(), format!("agent-status:{status}"), button.rect);
+            let history = theme::icon_button(ui, theme::Icon::Recovery, "Chat history");
+            ui_probe::record(ui.ctx(), "agent-history", history.rect);
+            if history.clicked() {
+                self.history_chat();
+                ui.ctx().request_repaint();
+            }
+            ui_probe::record(ui.ctx(), format!("agent-status:{status}"), history.rect);
         });
         ui_probe::record(ui.ctx(), "agent-header", header.response.rect);
         if picked != current
@@ -598,14 +654,15 @@ impl Panel {
             if let Err(error) = save(root, backend) {
                 eprintln!("Cannot save the agent choice: {error}");
             }
-            restart = true;
+            replace = true;
         }
-        if restart {
+        if replace {
             // The old agent ends off this thread; the new one starts with the next frame.
             let chat = &mut self.chats[active];
             chat.session = None;
             chat.mouse_pressed = false;
             chat.selection = None;
+            chat.used = false;
             chat.start_error = None;
             chat.start = true;
             self.focus = true;
@@ -629,7 +686,7 @@ impl Panel {
         if starting && current.is_none() {
             crate::notices::report(
                 ui.ctx(),
-                "No agent CLI found. Notes and editing still work; install Elpis, Codex or Claude, then Restart.",
+                "No agent CLI found. Notes and editing still work; install Elpis, Codex or Claude, then open a new chat.",
             );
         }
         if starting && let Some((backend, program)) = self.backend(current).cloned() {
@@ -639,7 +696,10 @@ impl Panel {
                     ctx.request_repaint();
                 }
             };
-            let args = backend.context_args(root);
+            let args = match self.chats[active].launch {
+                Launch::New => backend.context_args(root),
+                Launch::Resume => backend.resume_args(root),
+            };
             match Session::start(&program, &args, root, size, repaint) {
                 Ok(session) => self.chats[active].session = Some(session),
                 Err(error) => {
@@ -661,6 +721,7 @@ impl Panel {
             wheel,
             mouse_pressed,
             selection,
+            used,
             ..
         } = &mut chats[active];
         if let Some(session) = session
@@ -707,6 +768,7 @@ impl Panel {
                     );
                     if routed {
                         *selection = None;
+                        *used = true;
                     }
                     !routed && !*mouse_pressed
                 } else {
@@ -733,6 +795,7 @@ impl Panel {
                 }
                 if response.hovered() && scroll(ui, wheel, &mut parser, area, cell, session) {
                     *selection = None;
+                    *used = true;
                 }
                 let screen = parser.screen();
                 paint(
@@ -789,7 +852,7 @@ impl Panel {
                 let message = if let Some(error) = &self.chats[active].start_error {
                     error.clone()
                 } else if self.installed.is_empty() {
-                    "No agent CLI found. Notes, editing, drawing, read aloud and dictation still work. Install Elpis, Codex or Claude, then Restart.".to_owned()
+                    "No agent CLI found. Notes, editing, drawing, read aloud and dictation still work. Install Elpis, Codex or Claude, then open a new chat.".to_owned()
                 } else if current.is_none() {
                     "Choose an installed agent to begin.".to_owned()
                 } else {
@@ -1729,6 +1792,35 @@ mod tests {
         panel.apply(ChatKey::Close);
         assert_eq!((numbers(&panel), panel.active), (vec![4], 0));
         assert!(panel.chats[0].start);
+    }
+
+    #[test]
+    fn history_reuses_only_an_untouched_chat_and_never_replaces_a_conversation() {
+        let mut panel = Panel::default();
+        panel.new_chat();
+        panel.history_chat();
+        assert_eq!(panel.chats.len(), 1);
+        assert_eq!(panel.chats[0].number, 1);
+        assert_eq!(panel.chats[0].launch, Launch::Resume);
+        assert!(panel.chats[0].start);
+
+        // Opening history again while the picker is still unused does not pile up chats.
+        panel.chats[0].start = false;
+        panel.history_chat();
+        assert_eq!(panel.chats.len(), 1);
+        assert!(!panel.chats[0].start);
+
+        // Once input has reached a fresh agent, history opens beside it instead
+        // of replacing its conversation.
+        let mut panel = Panel::default();
+        panel.new_chat();
+        panel.chats[0].used = true;
+        panel.history_chat();
+        assert_eq!(panel.chats.len(), 2);
+        assert_eq!(panel.active, 1);
+        assert_eq!(panel.chats[0].launch, Launch::New);
+        assert_eq!(panel.chats[1].launch, Launch::Resume);
+        assert!(panel.chats[1].start);
     }
 
     #[test]

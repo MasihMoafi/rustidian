@@ -25,6 +25,7 @@ AGENT = r'''#!/bin/bash
 name=${0##*/}
 launch_args="$*"
 printf 'FAKE %s ready pid %s\n' "$name" "$$"
+if [[ $launch_args == *resume* ]]; then printf 'RESUME PICKER\n'; fi
 trap 'printf "interrupted\n"' INT
 trap '' HUP
 reports=0
@@ -463,16 +464,24 @@ def run(scope):
     assert len(saved) == 1 and json.loads(saved[0].read_text()) == {"backend": "claude"}, saved
     h.results.append("Choosing Claude ended the Elpis stand-in, started Claude and saved the choice for the vault")
 
-    # 14. Restart starts a fresh process on a fresh screen.
-    before_restart = pid()
+    # 14. Chat history opens the agent's own resume picker beside the active
+    # conversation; it never restarts or replaces that conversation.
+    before_history = pid()
     focus_terminal()
-    enter("before restart")
-    shows("you said: before restart")
-    click("agent-restart")
-    wait(lambda: banner() and banner()[1] != before_restart, "Restart did not start a fresh agent")
-    assert not any("before restart" in row for row in rows()), rows()
-    wait(lambda: before_restart not in stand_ins(), "The restarted agent's old process remained")
-    h.results.append("Restart ended the old process and showed a fresh banner on a fresh screen")
+    enter("before history")
+    shows("you said: before history")
+    click("agent-history")
+    wait(lambda: metric("agent-chat-count") == 2 and pid() != before_history, "History did not open a separate resume chat")
+    shows("RESUME PICKER")
+    assert before_history in stand_ins(), "History replaced the active conversation"
+    assert "agent-restart" not in controls(), "The unwanted Restart control is still present"
+    enter("chosen earlier chat")
+    shows("you said: chosen earlier chat")
+    click("agent-chat-close:1")
+    wait(lambda: metric("agent-chat-count") == 1 and pid() == before_history,
+         "Closing the history picker did not return to the original conversation")
+    shows("you said: before history")
+    h.results.append("Chat history opened a resume picker in its own chat while the active conversation and process stayed intact; there is no Restart control")
 
     # 14a. Several chats, as Elpis's chat tabs (Masih, 13 Nov: "switch between the two
     #      chats ... seamless"): + opens one beside the first, each keeps its agent and
@@ -697,12 +706,19 @@ def run(scope):
     wait(lambda: metric("terminal-cols") > narrow_cols, "Full screen did not expand the chat")
     assert pid() == one, "Full screen restarted the agent"
     shows("you said: in chat one")
+    # The agent toggle shortcut must not throw a focused full-screen terminal
+    # back into the sidebar; only the explicit full-screen control exits.
+    focus_terminal()
+    h.key("ctrl+shift+a")
+    time.sleep(.5)
+    assert "agent-terminal" in controls() and metric("terminal-cols") > narrow_cols, "Ctrl+Shift+A exited full screen"
+    assert pid() == one, "Ctrl+Shift+A restarted the full-screen agent"
     click("agent-fullscreen")
     wait(lambda: metric("terminal-cols") == narrow_cols, "Chat did not return to its original width")
     assert pid() == one and chats() == [["0", "Research notes"]]
-    h.results.append("Rename, cancel and full screen preserve the running chat")
+    h.results.append("Rename, cancel and full screen preserve the running chat; Ctrl+Shift+A does not exit full screen")
 
-    # 15. An agent that exits leaves its last screen and "Exited (code 0)"; Restart works again.
+    # 15. An agent that exits leaves its last screen and "Exited (code 0)".
     focus_terminal()
     enter("exit")
     wait(lambda: status() == "Exited (code 0)", "Exit did not show Exited (code 0)")
@@ -716,18 +732,18 @@ def run(scope):
     shutil.copytree(folder, backup)
     for program in folder.iterdir():
         program.unlink()
-    click("agent-restart")
+    h.key("ctrl+shift+w")
     wait(lambda: any(name.startswith("agent-empty:No agent CLI found") and "still work" in name and "Install Elpis, Codex or Claude" in name
                      for name in controls()), "The no-agent empty state did not explain the optional dependency")
     h.capture("native-agent-terminal-no-agent.png")
     for program in backup.iterdir():
         shutil.move(str(program), folder / program.name)
     shutil.rmtree(backup)
-    click("agent-restart")
-    wait(lambda: banner() and banner()[1] != exited, "Restart after exit did not start a fresh agent")
+    h.key("ctrl+shift+w")
+    wait(lambda: banner() and banner()[1] != exited, "A fresh chat after exit did not start a fresh agent")
     wait(lambda: status() == "Running", "The status did not return to Running")
-    h.results.append("Without Elpis, Codex or Claude the Agent tab explains that notes and editing still work and how to enable it; restoring an agent starts it again")
-    h.results.append("After exit the last screen stayed with Exited (code 0); Restart started a fresh agent")
+    h.results.append("Without Elpis, Codex or Claude the Agent tab explains that notes and editing still work and how to enable it; restoring an agent and opening a fresh chat starts it again")
+    h.results.append("After exit the last screen stayed with Exited (code 0); opening a fresh chat started a fresh agent")
 
     # 16. Ctrl+Shift+A hides the tab from the terminal; the top-right button shows and hides it.
     running = pid()
@@ -765,7 +781,7 @@ def run(scope):
             wait(lambda: metric("terminal-cols"), "The terminal did not draw after resizing")
             layout(h, controls, width, height)
             h.capture(f"native-agent-terminal-{'dark' if dark else 'light'}-{width}x{height}.png", (width, height))
-    h.results.append("Light and dark at 900×640 and 1440×960: Agent header controls fit without overlap, and status shares Restart's bounds instead of a separate dot")
+    h.results.append("Light and dark at 900×640 and 1440×960: Agent header controls fit without overlap, and status shares the history control's bounds instead of a separate dot")
 
     # 18. Ctrl+Q in the terminal goes to the agent; from the editor it asks, and Quit ends the agent.
     focus_terminal()
@@ -809,14 +825,14 @@ def layout(h, controls, width, height):
     status = [rect for name, rect in current.items() if name.startswith("agent-status:")]
     assert len(status) == 1, status
     backend, rename = bounds("agent-backend"), bounds("agent-rename")
-    fullscreen, restart = bounds("agent-fullscreen"), bounds("agent-restart")
+    fullscreen, history = bounds("agent-fullscreen"), bounds("agent-history")
     for name, rect in (("agent-backend", backend), ("agent-rename", rename),
-                       ("agent-fullscreen", fullscreen), ("agent-restart", restart), ("agent-status", status[0])):
+                       ("agent-fullscreen", fullscreen), ("agent-history", history), ("agent-status", status[0])):
         inside(rect, header, name)
-    for left, right in ((backend, rename), (rename, fullscreen), (fullscreen, restart)):
+    for left, right in ((backend, rename), (rename, fullscreen), (fullscreen, history)):
         assert left[2] <= right[0] + 1, (left, right)
-    assert status[0] == restart, ("Status must use Restart's bounds", status[0], restart)
-    assert abs(header[2] - restart[2]) <= 1, ("Header should end at Restart", header, restart)
+    assert status[0] == history, ("Status must use the history control's bounds", status[0], history)
+    assert abs(header[2] - history[2]) <= 1, ("Header should end at Chat history", header, history)
     assert header[3] <= terminal[1] + 1, (header, terminal)
     strip, plus = bounds("agent-chats"), bounds("agent-new-chat")
     inside(strip, pane, "agent-chats")

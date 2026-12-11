@@ -91,6 +91,16 @@ impl Backend {
             Self::Claude => vec!["--append-system-prompt".into(), text.into()],
         }
     }
+
+    /// Launch arguments that open the agent's own previous-conversation picker.
+    pub fn resume_args(self, root: &Path) -> Vec<std::ffi::OsString> {
+        let mut args = self.context_args(root);
+        match self {
+            Self::Elpis | Self::Codex => args.push("resume".into()),
+            Self::Claude => args.push("--resume".into()),
+        }
+        args
+    }
 }
 
 /// The first executable file called `name` in `path` (a `PATH` value);
@@ -533,6 +543,22 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn history_uses_each_agents_own_resume_picker_after_its_context_argument() {
+        let root = Path::new("/vault");
+        for (backend, flag) in [
+            (Backend::Elpis, "resume"),
+            (Backend::Codex, "resume"),
+            (Backend::Claude, "--resume"),
+        ] {
+            let context = backend.context_args(root);
+            let resume = backend.resume_args(root);
+            assert_eq!(resume.len(), context.len() + 1);
+            assert_eq!(&resume[..context.len()], context.as_slice());
+            assert_eq!(resume.last().unwrap(), &OsString::from(flag));
+        }
+    }
 
     #[test]
     fn agents_start_without_the_calling_sessions_variables_as_a_colour_terminal() {

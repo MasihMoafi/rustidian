@@ -2073,12 +2073,18 @@ impl NotesApp {
             if ctx.input_mut(|input| {
                 input.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::A)
             }) {
+                let agent_tab = self.plugins.panel_tab("agent").unwrap_or(u8::MAX);
+                let agent_fullscreen = self.agent_fullscreen();
                 if self.show_right
-                    && self.right_tab == self.plugins.panel_tab("agent").unwrap_or(u8::MAX)
+                    && self.right_tab == agent_tab
                     && ctx.memory(|memory| memory.has_focus(crate::plugins::agent_focus_id()))
                 {
-                    self.show_right = false;
-                    self.focus_editor();
+                    if agent_fullscreen {
+                        self.plugins.focus_panel("agent");
+                    } else {
+                        self.show_right = false;
+                        self.focus_editor();
+                    }
                 } else {
                     self.open_agent();
                 }
@@ -6902,7 +6908,11 @@ impl NotesApp {
             "Source editing" => self.set_view(View::Source),
             "Split source and preview" => self.set_view(View::Split),
             "Toggle left sidebar" => self.show_left = !self.show_left,
-            "Toggle right sidebar" => self.show_right = !self.show_right,
+            "Toggle right sidebar" => {
+                if !self.agent_fullscreen() {
+                    self.show_right = !self.show_right;
+                }
+            }
             "Switch appearance" => {
                 self.dark = !self.dark;
                 self.appearance = theme::Appearance::from_dark(self.dark);
@@ -7721,6 +7731,12 @@ impl NotesApp {
         self.page_preview.close();
         self.ctx.request_repaint();
         true
+    }
+
+    /// Whether the Agent panel currently owns the whole central area.
+    fn agent_fullscreen(&mut self) -> bool {
+        let agent_tab = self.plugins.panel_tab("agent");
+        agent_tab.is_some() && self.plugins.fullscreen_panel_tab() == agent_tab
     }
 
     /// The Agent terminal lives in the right sidebar beside the open note.
