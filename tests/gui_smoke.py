@@ -3575,6 +3575,20 @@ int rename(const char *source, const char *destination) {
                 title_contains("Linked target")
                 key("alt+Left")
                 title_contains("Navigation UI")
+                key("XF86Forward")
+                title_contains("Linked target")
+                key("XF86Back")
+                title_contains("Navigation UI")
+
+                def press_navigates(button, expected):
+                    xdo("mousemove", "800", "450", "mousedown", str(button))
+                    try:
+                        title_contains(expected)
+                    finally:
+                        xdo("mouseup", str(button))
+
+                press_navigates(9, "Linked target")
+                press_navigates(8, "Navigation UI")
                 before = tab_count()
                 click_link(2, modified=True)
                 title_contains("Linked target")
@@ -6355,6 +6369,12 @@ int rename(const char *source, const char *destination) {
                         time.sleep(.05)
                     assert clipboard() == expected, (expected, clipboard())
 
+                def wait_note(expected_text, path=note):
+                    deadline = time.monotonic() + 3
+                    while path.read_text() != expected_text and time.monotonic() < deadline:
+                        time.sleep(.05)
+                    assert path.read_text() == expected_text, (path.name, repr(path.read_text()))
+
                 def menu_item(name):
                     bounds = control_bounds(name)
                     xdo("mousemove", "--sync", str(round((bounds[0] + bounds[2]) / 2)), str(round((bounds[1] + bounds[3]) / 2)))
@@ -6453,6 +6473,62 @@ int rename(const char *source, const char *destination) {
                     owner.wait(timeout=5)
                 results.append("Paste from the editor menu inserted the clipboard at the right-clicked position")
 
+                word = caret_at(6, 9)
+                y = round((word[1] + word[3]) / 2)
+                xdo("mousemove", "--sync", str(round(word[0])), str(y), "click", "--repeat", "2", "--delay", "80", "1")
+                pause()
+                key("ctrl+c")
+                wait_clipboard("line")
+                key("ctrl+x")
+                key("ctrl+s")
+                cut = expected.replace("second line of prose", "second  of prose", 1)
+                wait_note(cut)
+                key("ctrl+v")
+                key("ctrl+s")
+                wait_note(expected)
+                results.append("Ctrl+C, Ctrl+X and Ctrl+V copied, removed and restored an exact word in Live preview")
+
+                formatted = fixture / "Notes/Formatted clipboard.md"
+                formatted.write_text("# Formatted clipboard\n\nBefore [Home](Home.md) after **bold** and *italic* tail.\n\nEnd.\n")
+                command("Refresh vault")
+                open_note("Formatted clipboard")
+                command("Live preview")
+                link = control_bounds("editor-link:Home.md")
+                xdo("mousemove", "--sync", str(round((link[0] + link[2]) / 2)), str(round((link[1] + link[3]) / 2)), "click", "--repeat", "2", "--delay", "80", "1")
+                pause()
+                key("ctrl+c")
+                wait_clipboard("Home")
+                open_note("Context menu")
+                command("Live preview")
+                prose_start = caret_at(6, 15)
+                prose_end = caret_at(6, 20)
+                xdo("mousemove", "--sync", str(round((prose_start[0] + prose_end[0]) / 2)), str(round((prose_start[1] + prose_start[3]) / 2)), "click", "--repeat", "2", "--delay", "80", "1")
+                pause()
+                key("ctrl+c")
+                wait_clipboard("prose")
+                results.append("Double-clicking a rendered link copied its visible label, and a line-end word copied without its newline")
+
+                command("Source editing")
+                control_bounds("editor-focused")
+                key("ctrl+Home")
+                xdo("key", "--clearmodifiers", "shift+End")
+                pause()
+                key("ctrl+c")
+                wait_clipboard("# Context menu")
+                caret = control_bounds("editor-caret")
+                y = round((caret[1] + caret[3]) / 2)
+                x = max(round(control_bounds("editor")[0] + 8), round(caret[0] - 30))
+                xdo("mousemove", "--sync", str(x), str(y), "click", "3")
+                pause()
+                menu_item("editor-menu:Cut")
+                key("ctrl+s")
+                wait_note(expected.replace("# Context menu", "", 1))
+                key("ctrl+v")
+                key("ctrl+s")
+                wait_note(expected)
+                command("Live preview")
+                results.append("Source editing copied the keyboard-selected heading, menu Cut removed it, and Ctrl+V restored the exact note")
+
                 # Select all, then Copy: the whole note.
                 editor = control_bounds("editor")
                 xdo("mousemove", "--sync", str(round(editor[0] + 40)), str(round(editor[1] + 12)), "click", "3")
@@ -6530,6 +6606,23 @@ int rename(const char *source, const char *destination) {
                 set_theme(False)
                 assert note.read_text() == bold
                 results.append("Reading view: Select all highlighted the note and Ctrl+C copied all of its text")
+
+                empty = fixture / "Notes/Clipboard empty note.md"
+                empty.write_text("")
+                command("Refresh vault")
+                open_note("Clipboard empty note")
+                command("Live preview")
+                viewport = control_bounds("document-viewport")
+                editor = control_bounds("editor")
+                xdo("mousemove", "--sync", str(round((editor[0] + editor[2]) / 2)), str(round(viewport[3] - 35)), "click", "1")
+                pause()
+                paste_text("EMPTY_PASTE")
+                key("ctrl+s")
+                wait_note("EMPTY_PASTE", empty)
+                key("ctrl+z")
+                key("ctrl+s")
+                wait_note("", empty)
+                results.append("Clicking low in an empty note focused the editor and Ctrl+V pasted exact text; Undo restored the empty note")
 
             def keyboard_focus_checks():
                 key("ctrl+t")

@@ -150,7 +150,7 @@ The first launch opens a writable demo vault. To use your own notes, try a copy 
 <details>
 <summary><b>Coming from Obsidian?</b> Why plugins don't run, and how saving works</summary>
 
-Rustidian reads ordinary Markdown files and selected Obsidian settings. Its interface is native Rust (egui/eframe); Obsidian plugins need Obsidian's JavaScript API and often its browser DOM, so they do not run. Excalidraw-format drawings can be edited natively. Obsidian Canvas, Bases and other plugin workflows are still missing; keep Obsidian for those.
+Rustidian reads ordinary Markdown files and selected Obsidian settings. Its interface is native Rust (egui/eframe); Obsidian plugins need Obsidian's JavaScript API and often its browser DOM, so they do not run. Excalidraw-format drawings can be edited natively as a best-effort feature, but exact Excalidraw compatibility is not a goal. Obsidian Canvas, Bases and other plugin workflows are still missing; keep Obsidian for those.
 
 Edits autosave after 600 ms of inactivity; **Ctrl+S** saves at once. If another program changes a note, Rustidian keeps your buffer and refuses to overwrite the outside change; **Save a copy** keeps your version.
 
@@ -176,7 +176,7 @@ A work in progress toward full support for Obsidian-format vaults.
 | Markdown editing, links, tasks, tables, Mermaid, LaTeX math | ✅ Works; parity work continues |
 | Vaults, daily notes, templates, workspaces, recovery | ✅ Works, with gaps |
 | Global and local graph | ✅ Works; parity work continues |
-| Excalidraw-format drawings | ✅ Native editing; compatibility work continues |
+| Excalidraw-format drawings | ✅ Best-effort native editing; exact compatibility is not a goal |
 | Canvas, Bases, full settings and hotkeys | 🚧 Missing or incomplete |
 | Obsidian community plugins | ❌ Unsupported |
 

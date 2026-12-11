@@ -97,3 +97,10 @@ Native scrollbar colors (7 Nov 2026)
 text, button fills and focus states. Unset colors retain upstream behavior;
 existing state opacities still apply. Rustidian's `src/theme.rs` owns the colors
 and gutter. The native palette and visual-control checks inspect painted pixels.
+
+Word selection line breaks (11 Dec 2026)
+
+`select_word_at` excludes a trailing LF/CRLF from the line it searches, so a
+double-clicked line-end word copies and cuts exactly the word. Triple-click
+line selection still owns the line break. This is a local correction, not an
+upstream release claim.

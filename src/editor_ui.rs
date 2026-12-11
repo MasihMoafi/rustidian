@@ -296,6 +296,18 @@ fn selection_drag_id(id: egui::Id) -> egui::Id {
     id.with("selection-drag")
 }
 
+#[derive(Clone)]
+struct ActiveLineFreeze {
+    line: Option<Range<usize>>,
+    released_at: Option<f64>,
+}
+
+fn active_line_freeze_id(id: egui::Id) -> egui::Id {
+    id.with("active-line-freeze")
+}
+
+const ACTIVE_LINE_CLICK_FREEZE: f64 = 0.3;
+
 /// True while a primary drag that started inside the note editor is held, the
 /// gesture that extends a text selection. Read by the document scroller.
 pub fn selection_dragging(ctx: &egui::Context, id: egui::Id) -> bool {
@@ -2210,7 +2222,31 @@ impl Editor {
             (first_byte, last_byte)
         });
         cp.at(1849);
-        let active_line = if live && ui.memory(|m| m.has_focus(id)) {
+        let mut active_line_freeze = if live {
+            ui.ctx()
+                .data(|data| data.get_temp::<ActiveLineFreeze>(active_line_freeze_id(id)))
+        } else {
+            ui.ctx().data_mut(|data| {
+                data.remove::<ActiveLineFreeze>(active_line_freeze_id(id));
+            });
+            None
+        };
+        if let Some(freeze) = &active_line_freeze {
+            let expired = !ui
+                .input(|input| input.pointer.button_down(egui::PointerButton::Primary))
+                && freeze.released_at.is_some_and(|released| {
+                    ui.input(|input| input.time) - released >= ACTIVE_LINE_CLICK_FREEZE
+                });
+            if expired {
+                ui.ctx().data_mut(|data| {
+                    data.remove::<ActiveLineFreeze>(active_line_freeze_id(id));
+                });
+                active_line_freeze = None;
+            }
+        }
+        let active_line = if let Some(freeze) = &active_line_freeze {
+            freeze.line.clone()
+        } else if live && ui.memory(|m| m.has_focus(id)) {
             cursor_bytes.map(|(first_byte, byte)| {
                 let start = tab.document.text[..first_byte]
                     .rfind('\n')
@@ -2579,6 +2615,50 @@ impl Editor {
             .inner
         });
         cp.at(2162);
+        if live {
+            let now = ui.input(|input| input.time);
+            let primary_down =
+                ui.input(|input| input.pointer.button_down(egui::PointerButton::Primary));
+            if (primary_down && output.response.is_pointer_button_down_on())
+                || output.response.clicked()
+            {
+                ui.ctx().data_mut(|data| {
+                    data.insert_temp(
+                        active_line_freeze_id(id),
+                        ActiveLineFreeze {
+                            line: active_line.clone(),
+                            released_at: None,
+                        },
+                    );
+                });
+            } else if let Some(mut freeze) = ui
+                .ctx()
+                .data(|data| data.get_temp::<ActiveLineFreeze>(active_line_freeze_id(id)))
+            {
+                if primary_down {
+                    ui.ctx().data_mut(|data| {
+                        data.remove::<ActiveLineFreeze>(active_line_freeze_id(id));
+                    });
+                } else {
+                    let released_at = freeze.released_at.unwrap_or(now);
+                    freeze.released_at = Some(released_at);
+                    let elapsed = now - released_at;
+                    if elapsed >= ACTIVE_LINE_CLICK_FREEZE {
+                        ui.ctx().data_mut(|data| {
+                            data.remove::<ActiveLineFreeze>(active_line_freeze_id(id));
+                        });
+                    } else {
+                        ui.ctx().data_mut(|data| {
+                            data.insert_temp(active_line_freeze_id(id), freeze);
+                        });
+                        ui.ctx()
+                            .request_repaint_after(std::time::Duration::from_secs_f64(
+                                ACTIVE_LINE_CLICK_FREEZE - elapsed,
+                            ));
+                    }
+                }
+            }
+        }
         // The document scroller reads this to run edge auto-scroll while a
         // selection drag leaves the viewport (egui itself never scrolls for it).
         // Written only when the state flips: a same-value write every frame

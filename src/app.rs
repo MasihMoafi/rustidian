@@ -2110,13 +2110,22 @@ impl NotesApp {
                 self.ask_file(Dialog::RenameNote, path);
             }
 
+            let mouse_back = ctx.input(|i| i.pointer.button_pressed(egui::PointerButton::Extra1));
+            let browser_back =
+                ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::BrowserBack));
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, Key::ArrowLeft))
-                || ctx.input(|i| i.pointer.button_clicked(egui::PointerButton::Extra1))
+                || mouse_back
+                || browser_back
             {
                 self.navigate(true);
             }
+            let mouse_forward =
+                ctx.input(|i| i.pointer.button_pressed(egui::PointerButton::Extra2));
+            let browser_forward =
+                ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::BrowserForward));
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, Key::ArrowRight))
-                || ctx.input(|i| i.pointer.button_clicked(egui::PointerButton::Extra2))
+                || mouse_forward
+                || browser_forward
             {
                 self.navigate(false);
             }

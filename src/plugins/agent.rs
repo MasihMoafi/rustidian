@@ -147,6 +147,10 @@ impl SidebarPanel for AgentPlugin {
                     modifiers,
                     ..
                 } if modifiers.command && modifiers.shift => true,
+                egui::Event::Key {
+                    key: egui::Key::BrowserBack | egui::Key::BrowserForward,
+                    ..
+                } => true,
                 egui::Event::Key { .. }
                 | egui::Event::Text(_)
                 | egui::Event::Paste(_)

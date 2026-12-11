@@ -300,7 +300,11 @@ fn select_word_at(text: &str, ccursor: CCursor) -> CCursorRange {
     let line_start = find_line_start(text, ccursor);
     let line_end = ccursor_next_line(text, line_start);
 
-    let line_range = line_start.index..line_end.index;
+    let full_line = slice_char_range(text, line_start.index..line_end.index);
+    let content_len = full_line.trim_end_matches(['\r', '\n']).chars().count();
+    let content_end = line_start.index + content_len;
+
+    let line_range = line_start.index..content_end;
     let current_line_text = slice_char_range(text, line_range.clone());
 
     let relative_idx = ccursor.index - line_start.index;
@@ -616,6 +620,14 @@ mod test {
         );
         assert_eq!(lo.0, 6);
         assert_eq!(hi.0, 11);
+    }
+
+    #[test]
+    fn test_select_word_at_excludes_the_line_break() {
+        for text in ["hello world\nnext", "hello world\r\nnext", "hello world\n"] {
+            let range = select_word_at(text, CCursor::new(8));
+            assert_eq!(range.slice_str(text), "world");
+        }
     }
 
     #[test]
