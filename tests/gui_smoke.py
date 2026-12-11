@@ -4948,6 +4948,9 @@ int rename(const char *source, const char *destination) {
                 key("BackSpace")
                 key("ctrl+s")
                 empty = expected.replace("Alpha<br>Beta! ADDED_AFTER_DRAFTEND", "")
+                deadline = time.monotonic() + 5
+                while refreshed.read_text() != empty and time.monotonic() < deadline:
+                    pause()
                 assert refreshed.read_text() == empty, repr(refreshed.read_text())
                 key("ctrl+z")
                 key("ctrl+s")
