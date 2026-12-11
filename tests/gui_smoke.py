@@ -14616,7 +14616,9 @@ int rename(const char *source, const char *destination) {
                 def drag_local_graph(hit, target, steps):
                     xdo("mousemove", "--sync", str(hit + 24), "500")
                     time.sleep(.05)
-                    xdo("mousemove", "--sync", str(hit), "500", "mousedown", "1")
+                    xdo("mousemove", "--sync", str(hit), "500")
+                    time.sleep(.1)
+                    xdo("mousedown", "1")
                     try:
                         for step in range(1, steps + 1):
                             xdo("mousemove", "--sync", str(round(hit + (target - hit) * step / steps)), "500")
@@ -14626,11 +14628,11 @@ int rename(const char *source, const char *destination) {
                     pause()
 
                 pane = control_bounds("local-graph-pane")
-                hit = round(pane[0] - 12)
+                hit = round(control_bounds("local-graph-panel-outer")[0])
                 drag_local_graph(hit, hit - 380, 7)
                 narrow_pane = control_bounds("local-graph-pane")
                 assert narrow_pane[0] <= pane[0] - 250, ("The local graph delimiter did not narrow the document", pane, narrow_pane)
-                narrow_hit = round(narrow_pane[0] - 12)
+                narrow_hit = round(control_bounds("local-graph-panel-outer")[0])
                 viewport = control_bounds("document-viewport")
                 assert viewport[2] <= narrow_hit + 1, ("The document viewport must stop before the graph delimiter", viewport, narrow_hit)
                 assert control_bounds("document-content-width")[0] < 330

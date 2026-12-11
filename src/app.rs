@@ -3888,20 +3888,37 @@ impl NotesApp {
                     });
                     return;
                 }
+                let mut local_graph_resize = None;
                 if self.graph.local_open && self.local_graph_available() {
                     let maximum = (ui.available_width() - 180.0).max(160.0);
-                    egui::Panel::right("local-graph-pane")
+                    let panel = egui::Panel::right("local-graph-pane")
                         .default_size(440.0)
                         .size_range(160.0..=maximum)
                         .resizable(true)
                         .frame(
                             egui::Frame::side_top_panel(ui.style())
                                 .inner_margin(theme::space::margin(theme::space::INSET, 0.0)),
-                        )
-                        .show(ui, |ui| {
-                            crate::ui_probe::record(ui.ctx(), "local-graph-pane", ui.max_rect());
-                            self.graph_view(ui, true);
-                        });
+                        );
+                    let resize_id = panel.resize_id(ui);
+                    let panel = panel.show(ui, |ui| {
+                        crate::ui_probe::record(ui.ctx(), "local-graph-pane", ui.max_rect());
+                        self.graph_view(ui, true);
+                    });
+                    crate::ui_probe::record(
+                        ui.ctx(),
+                        "local-graph-panel-outer",
+                        panel.response.rect,
+                    );
+                    let resize_rect = egui::Rect::from_x_y_ranges(
+                        egui::Rangef::point(panel.response.rect.left()),
+                        panel.response.rect.y_range(),
+                    )
+                    .expand2(egui::vec2(
+                        ui.style().interaction.resize_grab_radius_side,
+                        0.0,
+                    ));
+                    crate::ui_probe::record(ui.ctx(), "local-graph-resize-handle", resize_rect);
+                    local_graph_resize = Some((resize_id, resize_rect));
                 }
                 egui::Frame::NONE
                     .inner_margin(theme::space::margin(theme::space::M, 0.0))
@@ -4194,6 +4211,14 @@ impl NotesApp {
                         );
                     });
                 self.document_view(ui);
+                if let Some((resize_id, resize_rect)) = local_graph_resize {
+                    ui.interact_opt(
+                        resize_rect,
+                        resize_id,
+                        egui::Sense::click_and_drag(),
+                        egui::InteractOptions { move_to_top: true },
+                    );
+                }
             });
     }
 
