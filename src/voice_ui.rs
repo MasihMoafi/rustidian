@@ -177,8 +177,8 @@ impl NotesApp {
         let mut text_visible = !self.voice.text_buttons_hidden;
         if settings_ui::voice_toggle(
             ui,
-            "Text read aloud buttons",
-            "Show hover speakers beside headings and paragraphs.",
+            "Hover read aloud buttons",
+            "Show small speakers beside headings and paragraphs while hovering.",
             "settings-voice-text-buttons-visible",
             &mut text_visible,
         ) {
