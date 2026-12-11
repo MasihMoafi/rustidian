@@ -17,7 +17,6 @@ jobs:
           mkdir -p reports/drawing-renderer
           npm install --prefix /tmp/rustidian-rough-reference --ignore-scripts --no-audit --no-fund roughjs@4.6.4
           NODE_PATH=/tmp/rustidian-rough-reference/node_modules node tests/rough_reference/reference.cjs > reports/drawing-renderer/javascript.json
-          python3 tests/rough_reference/prepare.py
           cargo +1.95.0 run --release --manifest-path tests/rough_reference/Cargo.toml > reports/drawing-renderer/rust.json
           cp tests/rough_reference/Cargo.lock reports/drawing-renderer/Cargo.lock
           python3 tests/rough_reference/compare.py reports/drawing-renderer
