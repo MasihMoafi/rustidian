@@ -11244,7 +11244,7 @@ int rename(const char *source, const char *destination) {
                 key("Escape")
                 assert not control_bounds("note-title",required=False)
                 wide=control_bounds("document-content-width")[0]
-                key("ctrl+t");open_note("Settings controls")
+                key("ctrl+t");open_note("Connected thinking")
                 assert control_bounds("view-mode:Reading")
                 key("ctrl+e")
                 assert control_bounds("view-mode:Source mode")
