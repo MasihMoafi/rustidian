@@ -13393,6 +13393,9 @@ int rename(const char *source, const char *destination) {
                     exported = wait_for(lambda: list(set(fixture.rglob("*.excalidrawlib"))-before_exports), "Library export did not create a portable file")[0]
                     exported_items = json.loads(exported.read_text())["libraryItems"]
                     assert exported_items == library_items()
+                    remove_bounds = control_bounds("drawing-library:remove:0")
+                    panel_bounds = control_bounds("drawing-library-panel")
+                    assert panel_bounds[1] <= remove_bounds[1] < remove_bounds[3] <= panel_bounds[3], (remove_bounds, panel_bounds)
                     click_control("drawing-library:remove:0")
                     assert library_items() == []
                     click_control("drawing-library:undo-remove")

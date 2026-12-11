@@ -1163,7 +1163,10 @@ fn render(
         {
             select_all = false;
         }
-        if !embedded && !ui.ctx().egui_wants_keyboard_input() && take_select_all_key(ui) {
+        // Buttons can retain keyboard focus after a pointer press. They must not
+        // disable the note's Select all shortcut; an actual text editor owns it.
+        if !embedded && ui.is_enabled() && !ui.ctx().text_edit_focused() && take_select_all_key(ui)
+        {
             select_all = true;
             clear_label_selection(ui.ctx());
         }

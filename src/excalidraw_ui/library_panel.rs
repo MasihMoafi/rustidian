@@ -72,7 +72,11 @@ pub(super) fn add(state: &mut ExcalidrawViewState, elements: &[Value], files: &V
 
 fn button(ui: &mut egui::Ui, text: &str, name: &str) -> bool {
     let response = ui.button(text);
-    crate::ui_probe::record(ui.ctx(), format!("drawing-library:{name}"), response.rect);
+    crate::ui_probe::record(
+        ui.ctx(),
+        format!("drawing-library:{name}"),
+        response.rect.intersect(ui.clip_rect()),
+    );
     response.clicked()
 }
 
@@ -106,6 +110,9 @@ pub(super) fn show(
         .fixed_pos(rect.right_top() + egui::vec2(-12.0, 62.0))
         .show(ui.ctx(), |ui| {
             chrome::compact(ui);
+            // Areas remember their previous content size. A short/empty library
+            // must not permanently constrain the list when it grows or reopens.
+            ui.set_max_height((rect.bottom() - ui.max_rect().top() - 64.0).max(120.0));
             egui::Frame::popup(ui.style()).inner_margin(12).show(ui, |ui| {
                 ui.set_width(260.0);
                 ui.horizontal(|ui| {
@@ -158,7 +165,7 @@ pub(super) fn show(
                                     for element in parts { paint(ui, tile, &preview, element, &entry["files"]); }
                                 });
                             }
-                            crate::ui_probe::record(ui.ctx(), format!("drawing-library:item:{index}"), tile);
+                            crate::ui_probe::record(ui.ctx(), format!("drawing-library:item:{index}"), tile.intersect(ui.clip_rect()));
                             if response.clicked() { insert = Some(entry.clone()); }
                             ui.horizontal(|ui| {
                                 ui.label(entry["name"].as_str().map(str::to_owned).unwrap_or_else(|| format!("Item {}", index+1)));
