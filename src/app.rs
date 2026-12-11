@@ -6864,10 +6864,8 @@ impl NotesApp {
             "Source editing" => self.set_view(View::Source),
             "Split source and preview" => self.set_view(View::Split),
             "Toggle left sidebar" => self.show_left = !self.show_left,
-            "Toggle right sidebar" => {
-                if !self.agent_fullscreen() {
-                    self.show_right = !self.show_right;
-                }
+            "Toggle right sidebar" if !self.agent_fullscreen() => {
+                self.show_right = !self.show_right;
             }
             "Switch appearance" => {
                 self.dark = !self.dark;
