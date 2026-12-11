@@ -74,6 +74,39 @@ pub(super) fn show(
         ui.ctx()
             .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
     }
+    if elements.iter().any(visible) {
+        for (label, shortcut, name, format) in [
+            (
+                "Copy to clipboard as PNG",
+                "Shift+Alt+C",
+                "copy-png",
+                clipboard_export::Format::Png,
+            ),
+            (
+                "Copy to clipboard as SVG",
+                "",
+                "copy-svg",
+                clipboard_export::Format::Svg,
+            ),
+            (
+                "Copy to clipboard as text",
+                "",
+                "copy-text",
+                clipboard_export::Format::Text,
+            ),
+        ] {
+            if item(ui, label, shortcut, name) {
+                clipboard_export::copy(
+                    ui,
+                    elements,
+                    drawing,
+                    state,
+                    if selection { &state.selected } else { &[] },
+                    format,
+                );
+            }
+        }
+    }
     if selection && !state.view_mode {
         if !locked {
             ui.separator();

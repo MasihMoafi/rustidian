@@ -13364,6 +13364,32 @@ int rename(const char *source, const char *destination) {
                     type_text("Vault API")
                     key("Escape")
                     original = wait_elements(path,2)["elements"]
+                    def selected_context():
+                        xdo("mousemove","--sync",*map(str,canvas_point(530,320)),"click","3")
+                        pause()
+                    def clipboard():
+                        return subprocess.check_output(["xclip", "-selection", "clipboard", "-out", "-target", "UTF8_STRING"],env=environment,timeout=5).decode()
+                    selected_context();click_control("drawing-context:copy-text")
+                    assert clipboard() == "Vault API"
+                    selected_context();click_control("drawing-context:copy-svg")
+                    import xml.etree.ElementTree as ET
+                    svg = ET.fromstring(clipboard())
+                    assert svg.tag.endswith("svg") and "Vault API" in "".join(svg.itertext())
+                    selected_context();click_control("drawing-context:copy-png")
+                    png = subprocess.check_output(["xclip", "-selection", "clipboard", "-out", "-target", "image/png"],env=environment,timeout=5)
+                    from PIL import Image
+                    import io
+                    raster = Image.open(io.BytesIO(png)).convert("RGB")
+                    assert raster.width >= 220 and raster.height >= 120
+                    assert raster.getextrema()[0][0] < 100, "PNG clipboard must contain the actual diagram"
+                    assert payload(path)["elements"] == original, "Copy exports must not edit the drawing"
+                    key("ctrl+v");pasted=wait_elements(path,3)
+                    assert pasted["elements"][-1]["type"] == "image" and pasted["files"]
+                    click_control("drawing-undo");assert wait_elements(path,2)["elements"] == original
+                    selected_context()
+                    key("Escape")
+                    key("alt+shift+c")
+                    assert subprocess.check_output(["xclip", "-selection", "clipboard", "-out", "-target", "image/png"],env=environment,timeout=5).startswith(b"\x89PNG")
                     xdo("mousemove","--sync",*map(str,canvas_point(530,320)),"click","3")
                     pause();click_control("drawing-context:add-to-library")
                     control_bounds("drawing-library:item:0")

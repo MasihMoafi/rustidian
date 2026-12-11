@@ -587,13 +587,19 @@ pub fn png(
         &mut pixmap.as_mut(),
     );
     let mut out = Vec::new();
+    // tiny-skia stores premultiplied color; PNG stores straight RGBA. Leaving
+    // antialiased/translucent pixels premultiplied darkens pasted silhouettes.
+    let mut rgba = pixmap.take();
+    for pixel in rgba.chunks_exact_mut(4) {
+        let alpha = u32::from(pixel[3]);
+        if alpha > 0 && alpha < 255 {
+            for channel in &mut pixel[..3] {
+                *channel = ((u32::from(*channel) * 255 + alpha / 2) / alpha).min(255) as u8;
+            }
+        }
+    }
     image::codecs::png::PngEncoder::new(&mut out)
-        .write_image(
-            pixmap.data(),
-            width,
-            height,
-            image::ExtendedColorType::Rgba8,
-        )
+        .write_image(&rgba, width, height, image::ExtendedColorType::Rgba8)
         .map_err(|error| format!("Cannot encode exported PNG: {error}"))?;
     Ok(out)
 }
@@ -606,6 +612,23 @@ pub fn tangent_angles_for_test(element: &Value) -> Option<(f32, f32)> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn translucent_png_keeps_its_color_on_a_transparent_background() {
+        let elements = [
+            json!({"id":"red","type":"rectangle","x":0,"y":0,"width":80,"height":60,
+            "backgroundColor":"#ff0000","fillStyle":"solid","strokeColor":"#ff0000","strokeWidth":1,"opacity":50}),
+        ];
+        let bytes = png(&elements, &json!({}), "transparent", 1.0).unwrap();
+        let image = image::load_from_memory(&bytes).unwrap().to_rgba8();
+        let center = image.get_pixel(image.width() / 2, image.height() / 2).0;
+        assert!(
+            center[0] > 250 && center[1] < 2 && center[2] < 2,
+            "{center:?}"
+        );
+        assert!((126..=129).contains(&center[3]), "{center:?}");
+        assert_eq!(image.get_pixel(0, 0).0[3], 0);
+    }
 
     #[test]
     fn svg_export_contains_shapes_fill_patterns_arrows_text_frames_and_images() {

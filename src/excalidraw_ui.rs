@@ -1,6 +1,8 @@
 //! An editable vector canvas for Excalidraw documents.
 #[path = "excalidraw_ui/chrome.rs"]
 mod chrome;
+#[path = "excalidraw_ui/clipboard_export.rs"]
+mod clipboard_export;
 #[path = "excalidraw_ui/context_menu.rs"]
 mod context_menu;
 #[path = "excalidraw_ui/icons.rs"]
@@ -5058,6 +5060,16 @@ pub fn show(
             || state.link_edit.is_some()
             || response.context_menu_opened());
     if ui.is_enabled() && !ui.ctx().text_edit_focused() && !dismissing_popup {
+        if ui.input_mut(|i| i.consume_key(egui::Modifiers::ALT | egui::Modifiers::SHIFT, Key::C)) {
+            clipboard_export::copy(
+                ui,
+                &elements,
+                &drawing,
+                state,
+                &state.selected,
+                clipboard_export::Format::Png,
+            );
+        }
         let copy_styles = editing_action_available(state)
             && ui.input_mut(|i| {
                 i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::ALT, Key::C)
