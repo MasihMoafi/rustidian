@@ -17,7 +17,7 @@ from fontTools.varLib.instancer import instantiateVariableFont
 
 REVISION = "4372494df0805507ec302026cdc69ae76b9304dc"
 FAMILIES = {"Excalifont": 400, "Nunito": 500, "ComicShanns": 400,
-            "Lilita": 400, "Cascadia": 400, "Liberation": 400, "Assistant": 400}
+            "Lilita": 400, "Cascadia": 400, "Assistant": 400}
 
 
 def main():
@@ -31,7 +31,8 @@ def main():
         root = Path(temporary)
         for family, weight in FAMILIES.items():
             members = sorted((member for member in archive.getmembers()
-                              if f"/fonts/{family}/" in member.name and member.name.endswith(".woff2")),
+                              if f"/fonts/{family}/" in member.name and member.name.endswith(".woff2")
+                              and (family != "Assistant" or member.name.endswith("Assistant-Regular.woff2"))),
                              key=lambda member: member.name)
             assert members, family
             paths, notices, sources = [], set(), []
@@ -52,6 +53,15 @@ def main():
                 sources.append({"path": member.name.split("/", 1)[1],
                                 "sha256": hashlib.sha256(data).hexdigest()})
             merged = Merger().merge(paths) if len(paths) > 1 else TTFont(paths[0])
+            # Native font derivatives have their own names, preserving reserved
+            # upstream names only in attribution and source metadata.
+            native_name = {"Excalifont":"Rustidian Sketch", "Nunito":"Rustidian Rounded",
+                "ComicShanns":"Rustidian Sketch Mono", "Lilita":"Rustidian Display",
+                "Cascadia":"Rustidian Legacy Mono", "Assistant":"Rustidian Interface"}[family]
+            for name_id, value in [(1,native_name),(2,"Regular"),(4,native_name),
+                                   (6,native_name.replace(" ","-")),(16,native_name),(17,"Regular")]:
+                merged["name"].setName(value, name_id, 3, 1, 0x409)
+                merged["name"].setName(value, name_id, 1, 0, 0)
             target = output / (family + ".ttf")
             merged.save(target)
             (output / ("LICENSE-" + family + ".txt")).write_text(
