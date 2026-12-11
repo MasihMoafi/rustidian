@@ -4906,6 +4906,34 @@ int rename(const char *source, const char *destination) {
                     set_theme(True)
 
             def table_input_checks():
+                formatted = fixture / "Notes/Formatted header.md"
+                formatted_source = ('# Plan\n\n| Day | <mark style="background: #fecaca;">fixed</mark> | '
+                                    '<mark style="background: #e9d5ff;">self-eval exercise</mark> | '
+                                    '<mark style="background: #bfdbfe;">deep subject</mark> | '
+                                    '<mark style="background: #bbf7d0;">system teaching</mark> | '
+                                    '<mark style="background: #fef08a;">low energy</mark> | Visible proof |\n'
+                                    '| --- | --- | --- | --- | --- | --- | --- |\n'
+                                    '| Monday | Work | Practice | Study | Diagram | Read | Notes |\n\nAfter table.\n')
+                formatted.write_text(formatted_source); time.sleep(.6)
+                open_note(formatted.stem); command("Live preview")
+                header = control_bounds("edit-table-cell:0:0:1")
+                assert header[3] - header[1] < 90, ("Hidden markup inflated header", header)
+                capture("native-table-formatted-header-compact.png")
+                click_control("edit-table-cell:0:0:1")
+                key("ctrl+End"); type_text("EDITED"); key("ctrl+s")
+                changed = formatted_source.replace('fixed</mark>', 'fixed</mark>EDITED')
+                deadline = time.monotonic() + 5
+                while formatted.read_text() != changed and time.monotonic() < deadline:
+                    pause()
+                assert formatted.read_text() == changed
+                key("ctrl+z"); key("ctrl+s")
+                click_control("edit-table-cell:0:1:1")
+                header = control_bounds("edit-table-cell:0:0:1")
+                assert header[3] - header[1] < 90, ("Header did not collapse after editing", header)
+                assert formatted.read_text() == formatted_source
+                capture("native-table-formatted-header-restored.png")
+                results.append("Formatted table headings size to visible text, expand for source editing, collapse on blur, and exact Markdown survives edit/Undo")
+
                 linked = fixture / "Notes/Table unlink focus.md"
                 linked_source = "# Table unlink focus\n\nA link to [[Home]] here.\n\n| Day | Plan |\n| --- | --- |\n| Monday | Keep this cell |\n"
                 linked.write_text(linked_source);time.sleep(.6)

@@ -590,11 +590,21 @@ impl Tables {
                             .iter()
                             .enumerate()
                             .map(|(column, cell)| {
-                                cell.presentation
+                                let rendered = cell
+                                    .presentation
                                     .layout(ui, row == 0, widths[column] - 17.0)
                                     .size()
-                                    .y
-                                    .max(
+                                    .y;
+                                let key = (ordinal, row, column);
+                                let editing = self.focus == Some(key)
+                                    || self.focus_restore == Some(key)
+                                    || self.owner.is_some_and(|id| {
+                                        ui.memory(|memory| memory.has_focus(cell_id(id, key)))
+                                    });
+                                // Hidden Markdown/HTML must not inflate an idle row.
+                                // Only its active editor needs room for the source text.
+                                let height = if editing {
+                                    rendered.max(
                                         cell_edit_galley(
                                             ui,
                                             &cell.text,
@@ -604,7 +614,10 @@ impl Tables {
                                         .size()
                                         .y,
                                     )
-                                    + 9.0
+                                } else {
+                                    rendered
+                                };
+                                height + 9.0
                             })
                             .fold(32.4_f32, f32::max)
                     })
