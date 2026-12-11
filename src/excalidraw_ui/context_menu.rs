@@ -87,7 +87,7 @@ pub(super) fn show(
                 && item(ui, "Paste styles", "Ctrl+Alt+V", "paste-styles")
                 && let Some(style) = state.copied_style.clone()
             {
-                changed |= mutate_selection(elements, drawing, state, |elements, ids| {
+                changed |= mutate_selection(ui.ctx(), elements, drawing, state, |elements, ids| {
                     let mut applied = false;
                     for element in elements.iter_mut().filter(|e| selected(e, ids)) {
                         applied |= xelements::apply_style(element, &style);
@@ -140,7 +140,7 @@ pub(super) fn show(
             "Ctrl+Shift+L",
             "lock",
         ) {
-            changed |= mutate_selection(elements, drawing, state, |elements, ids| {
+            changed |= mutate_selection(ui.ctx(), elements, drawing, state, |elements, ids| {
                 xelements::set_locked(elements, ids, !locked)
             });
         }

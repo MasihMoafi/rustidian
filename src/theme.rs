@@ -664,20 +664,21 @@ pub fn set_fonts(ctx: &egui::Context, chosen: &fonts::Fonts) -> Vec<String> {
             .families
             .insert(FontFamily::Name(name.into()), vec![name.into()]);
     }
-    fonts.font_data.insert(
-        "excalidraw-hand".into(),
-        egui::FontData::from_static(include_bytes!("../assets/fonts/Virgil-Regular.ttf")).into(),
-    );
-    fonts.families.insert(
-        FontFamily::Name("excalidraw-hand".into()),
-        vec!["excalidraw-hand".into()],
-    );
+    for face in rustidian::excalidraw::fonts::FACES {
+        fonts.font_data.insert(
+            face.name.into(),
+            egui::FontData::from_static(face.bytes).into(),
+        );
+        fonts.families.insert(
+            FontFamily::Name(face.name.into()),
+            vec![face.name.into(), "arabic".into()],
+        );
+    }
     for (name, fallback) in [
         ("inter", "arabic"),
         ("italic", "arabic"),
         ("semibold", "arabic-bold"),
         ("bold", "arabic-bold"),
-        ("excalidraw-hand", "arabic"),
     ] {
         fonts
             .families

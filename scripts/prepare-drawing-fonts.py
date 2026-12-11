@@ -64,8 +64,10 @@ def main():
                 merged["name"].setName(value, name_id, 1, 0, 0)
             target = output / (family + ".ttf")
             merged.save(target)
-            (output / ("LICENSE-" + family + ".txt")).write_text(
-                "\n\n".join(sorted(notices)) + "\n", encoding="utf-8")
+            # Full notices are maintained alongside the shipped assets; font
+            # name tables alone often contain only a license URL.
+            notice = Path("assets/fonts/drawing") / ("LICENSE-" + family + ".txt")
+            (output / notice.name).write_text(notice.read_text(), encoding="utf-8")
             manifest["fonts"][family] = {"weight": weight, "sources": sources,
                 "sha256": hashlib.sha256(target.read_bytes()).hexdigest(),
                 "glyphs": len(merged.getBestCmap()), "family": merged["name"].getDebugName(1)}

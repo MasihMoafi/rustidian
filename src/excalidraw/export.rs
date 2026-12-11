@@ -201,11 +201,7 @@ fn text_svg(element: &Value) -> String {
         "right" => ("end", x + width),
         _ => ("start", x),
     };
-    let family = match element["fontFamily"].as_i64() {
-        Some(3 | 8) => "DejaVu Sans Mono, monospace",
-        Some(2 | 6) => "Inter, sans-serif",
-        _ => "Virgil, cursive",
-    };
+    let family = super::fonts::face(element).name;
     let mut lines = String::new();
     for (index, line) in element["text"].as_str().unwrap_or("").lines().enumerate() {
         let dy = if index == 0 { size } else { size * line_height };
@@ -499,6 +495,19 @@ pub fn svg(elements: &[Value], files: &Value, background: &str) -> String {
         .filter_map(|(index, element)| Some((element["id"].as_str()?, index)))
         .collect();
     let mut defs = hatch_defs(elements);
+    // Embed only faces used by this document, so the SVG remains portable.
+    use base64::Engine;
+    let mut embedded = std::collections::BTreeSet::new();
+    for element in elements
+        .iter()
+        .filter(|e| visible(e) && e["type"] == "text")
+    {
+        let face = super::fonts::face(element);
+        if embedded.insert(face.id) {
+            let data = base64::engine::general_purpose::STANDARD.encode(face.bytes);
+            defs.push_str(&format!("<style>@font-face{{font-family:'{}';src:url(data:font/ttf;base64,{data}) format('truetype');}}</style>", face.name));
+        }
+    }
     for (index, frame) in elements.iter().enumerate() {
         if !visible(frame) || !matches!(frame["type"].as_str(), Some("frame" | "magicframe")) {
             continue;
@@ -551,14 +560,12 @@ pub fn png(
     use image::ImageEncoder;
     let svg = svg(elements, files, background);
     let mut options = resvg::usvg::Options::default();
-    for font in [
-        &include_bytes!("../../assets/fonts/Virgil-Regular.ttf")[..],
-        &include_bytes!("../../assets/fonts/Inter-Regular.otf")[..],
-        &include_bytes!("../../assets/fonts/DejaVuSansMono.ttf")[..],
-        &include_bytes!("../../assets/fonts/NotoSansArabic-Regular.ttf")[..],
-    ] {
-        options.fontdb_mut().load_font_data(font.to_vec());
+    for face in super::fonts::FACES {
+        options.fontdb_mut().load_font_data(face.bytes.to_vec());
     }
+    options
+        .fontdb_mut()
+        .load_font_data(include_bytes!("../../assets/fonts/NotoSansArabic-Regular.ttf").to_vec());
     let tree = resvg::usvg::Tree::from_str(&svg, &options)
         .map_err(|error| format!("Cannot parse exported SVG: {error}"))?;
     let size = tree.size();
@@ -683,15 +690,18 @@ mod tests {
     fn text_fonts_and_missing_opacity_match_the_canvas_and_render_in_png() {
         let mut text = json!({"type":"text","x":0,"y":0,"width":80,"height":30,"fontSize":20,"text":"Hello","strokeColor":"#000000"});
         for (family, expected) in [
-            (2, "Inter"),
-            (6, "Inter"),
-            (3, "DejaVu Sans Mono"),
-            (8, "DejaVu Sans Mono"),
-            (5, "Virgil"),
+            (2, "Liberation Sans"),
+            (6, "Rustidian Rounded"),
+            (3, "Rustidian Legacy Mono"),
+            (8, "Rustidian Sketch Mono"),
+            (5, "Rustidian Sketch"),
         ] {
             text["fontFamily"] = json!(family);
             let doc = svg(&[text.clone()], &Value::Null, "#ffffff");
-            assert!(doc.contains(&format!("font-family=\"{expected},")), "{doc}");
+            assert!(
+                doc.contains(&format!("font-family=\"{expected}\"")),
+                "{doc}"
+            );
             assert!(doc.contains("opacity=\"1\""), "{doc}");
             let bytes = png(&[text.clone()], &Value::Null, "#ffffff", 1.0).unwrap();
             let pixels = image::load_from_memory(&bytes).unwrap().to_rgba8();

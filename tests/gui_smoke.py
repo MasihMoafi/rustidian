@@ -166,7 +166,7 @@ def main():
             # A stand-in Kokoro (same line protocol) and player: each voiced sentence and each
             # played file is logged, and nothing reaches the speakers.
             voice = base / "fake-kokoro"
-            voice.write_text("#!/usr/bin/env python3\nimport base64, json, sys, os, time\nfrom pathlib import Path\nprint(json.dumps({'ready': True, 'device': 'cpu'}), flush=True)\nfor line in sys.stdin:\n    r = json.loads(line)\n    open(os.environ['READ_ALOUD_LOG'] + '.voiced', 'a').write(r['text'] + '\\n')\n    open(os.environ['READ_ALOUD_LOG'] + '.requests', 'a').write(json.dumps(r) + '\\n')\n    hold = Path(os.environ['READ_ALOUD_LOG'] + '.hold')\n    while hold.exists() and hold.read_text() == r['text']:\n        hold.with_suffix('.blocked').write_text(r['text'])\n        time.sleep(.02)\n    time.sleep(.3)\n    raw = r['text'].encode()\n    raw += b' ' * ((len(raw) + 1) % 2) + b'\\n'\n    pcm = base64.b64encode(raw).decode()\n    print(json.dumps({'id': r['id'], 'ok': True, 'rate': 24000, 'pcm': pcm}), flush=True)\n")
+            voice.write_text("#!/usr/bin/env python3\nimport base64, json, sys, os, time\nfrom pathlib import Path\nprint(json.dumps({'ready': True, 'device': 'cpu'}), flush=True)\nfor line in sys.stdin:\n    r = json.loads(line)\n    open(os.environ['READ_ALOUD_LOG'] + '.voiced', 'a').write(r['text'] + '\\n')\n    open(os.environ['READ_ALOUD_LOG'] + '.requests', 'a').write(json.dumps(r) + '\\n')\n    hold = Path(os.environ['READ_ALOUD_LOG'] + '.hold')\n    if hold.exists() and hold.read_text() == r['text']:\n        marker = hold.with_suffix('.blocked')\n        temporary = marker.with_suffix('.tmp')\n        temporary.write_text(r['text'])\n        temporary.replace(marker)\n    while hold.exists() and hold.read_text() == r['text']:\n        time.sleep(.02)\n    time.sleep(.3)\n    raw = r['text'].encode()\n    raw += b' ' * ((len(raw) + 1) % 2) + b'\\n'\n    pcm = base64.b64encode(raw).decode()\n    print(json.dumps({'id': r['id'], 'ok': True, 'rate': 24000, 'pcm': pcm}), flush=True)\n")
             player = base / "fake-player"
             player.write_text("#!/usr/bin/env python3\nimport os, sys, time\nf = open(os.environ['READ_ALOUD_LOG'] + '.played', 'ab', buffering=0)\nwhile True:\n    line = sys.stdin.buffer.readline()\n    if not line: break\n    f.write(line.rstrip() + b'\\n')\n    time.sleep(.4)\n")
             for stub in (voice, player):
@@ -15858,15 +15858,9 @@ int rename(const char *source, const char *destination) {
                 results.append("The existing quick switcher and real editor opened, saved and undid a file before testing system Open")
 
                 def assert_active_root(expected):
-                    # Catalog order stays unchanged for Open file; the remembered
-                    # workspace and actual linked/editable note identify the active root.
-                    remembered = base / "data/rustidian/last-vault"
-                    deadline = time.monotonic() + 5
-                    while time.monotonic() < deadline:
-                        if remembered.exists() and remembered.read_text().splitlines()[0] == str(expected):
-                            break
-                        pause()
-                    assert remembered.read_text().splitlines()[0] == str(expected), remembered.read_text()
+                    # Open-file deliberately preserves catalog ordering. Assert the
+                    # active workspace shown in the real window, then its file behavior.
+                    title_contains(" — " + expected.name + " — Rustidian")
                     roots = json.loads((base / "data/rustidian/vaults.json").read_text())["roots"]
                     assert str(expected) in roots, (expected, roots)
 

@@ -1198,49 +1198,39 @@ fn parse_clipboard(text: &str) -> Option<(Vec<Value>, Value)> {
     Some((elements, value["files"].clone()))
 }
 
-fn update_text_metrics(element: &mut Value) {
-    let font_size = element["fontSize"].as_f64().unwrap_or(20.0) as f32;
-    let line_height = element["lineHeight"].as_f64().unwrap_or(1.25) as f32;
-    let text = element["text"].as_str().unwrap_or("");
-    let lines: Vec<&str> = text.lines().collect();
-    let width = lines
-        .iter()
-        .map(|line| line.chars().count())
-        .max()
-        .unwrap_or(0) as f32
-        * font_size
-        * 0.62;
-    let height = lines.len().max(1) as f32 * font_size * line_height;
-    element["width"] = json!(width.max(4.0));
-    element["height"] = json!(height.max(font_size * line_height));
-}
-
-fn wrap_text_for_width(text: &str, font_size: f32, width: f32) -> String {
-    let max_chars = (width / (font_size * 0.62)).floor().max(4.0) as usize;
-    let mut lines = Vec::new();
-    for source_line in text.split('\n') {
-        if source_line.trim().is_empty() {
-            lines.push(String::new());
-            continue;
-        }
-        let mut current = String::new();
-        for word in source_line.split_whitespace() {
-            let next_len =
-                current.chars().count() + usize::from(!current.is_empty()) + word.chars().count();
-            if !current.is_empty() && next_len > max_chars {
-                lines.push(std::mem::take(&mut current));
-            }
-            if !current.is_empty() {
-                current.push(' ');
-            }
-            current.push_str(word);
-        }
-        lines.push(current);
+fn text_layout(
+    ctx: &egui::Context,
+    element: &Value,
+    text: &str,
+    width: f32,
+) -> std::sync::Arc<egui::Galley> {
+    let font = text_font(element, 1.0);
+    let line_height = element["lineHeight"].as_f64().unwrap_or(1.25) as f32 * font.size;
+    let mut job = egui::text::LayoutJob::simple(text.to_owned(), font, Color32::BLACK, width);
+    job.first_row_min_height = line_height;
+    for section in &mut job.sections {
+        section.format.line_height = Some(line_height);
     }
-    lines.join("\n")
+    ctx.fonts_mut(|fonts| fonts.layout_job(job))
 }
 
-fn sync_container_texts(elements: &mut [Value], before: &[Value]) -> bool {
+fn update_text_metrics(ctx: &egui::Context, element: &mut Value) {
+    let text = element["text"].as_str().unwrap_or("");
+    let galley = text_layout(ctx, element, text, f32::INFINITY);
+    element["width"] = json!(galley.size().x.max(4.0));
+    element["height"] = json!(galley.size().y);
+}
+
+fn wrap_text_for_width(ctx: &egui::Context, element: &Value, text: &str, width: f32) -> String {
+    text_layout(ctx, element, text, width)
+        .rows
+        .iter()
+        .map(|row| row.text().trim_end().to_owned())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn sync_container_texts(ctx: &egui::Context, elements: &mut [Value], before: &[Value]) -> bool {
     let containers: Vec<(String, String, Rect, f32)> = elements
         .iter()
         .filter(|element| visible(element))
@@ -1320,7 +1310,6 @@ fn sync_container_texts(elements: &mut [Value], before: &[Value]) -> bool {
             continue;
         }
         if text_changed || resized {
-            let font_size = element["fontSize"].as_f64().unwrap_or(20.0) as f32;
             let factor = match container_type.as_str() {
                 "diamond" => 0.56,
                 "ellipse" => 0.72,
@@ -1331,14 +1320,14 @@ fn sync_container_texts(elements: &mut [Value], before: &[Value]) -> bool {
                 .as_str()
                 .unwrap_or_else(|| element["text"].as_str().unwrap_or(""))
                 .to_owned();
-            let wrapped = wrap_text_for_width(&original, font_size, wrap_width);
+            let wrapped = wrap_text_for_width(ctx, element, &original, wrap_width);
             if element["text"].as_str() != Some(wrapped.as_str()) {
                 element["text"] = json!(wrapped);
                 changed = true;
             }
             let before_width = number(element, "width");
             let before_height = number(element, "height");
-            update_text_metrics(element);
+            update_text_metrics(ctx, element);
             if (number(element, "width") - before_width).abs() > 0.01
                 || (number(element, "height") - before_height).abs() > 0.01
             {
@@ -1961,6 +1950,7 @@ fn insert_clipboard_elements(
 }
 
 fn insert_pasted_text(
+    ctx: &egui::Context,
     elements: &mut Vec<Value>,
     drawing: &Drawing,
     state: &mut ExcalidrawViewState,
@@ -1978,7 +1968,7 @@ fn insert_pasted_text(
     element["originalText"] = json!(text);
     element["fontSize"] = json!(state.font_size);
     element["fontFamily"] = json!(state.font_family);
-    update_text_metrics(&mut element);
+    update_text_metrics(ctx, &mut element);
     element["x"] = json!(center.x - number(&element, "width") / 2.0);
     element["y"] = json!(center.y - number(&element, "height") / 2.0);
     let id = element["id"].as_str().unwrap_or_default().to_owned();
@@ -2014,6 +2004,7 @@ fn remember(state: &mut ExcalidrawViewState, before: Snapshot) {
     state.redo.clear();
 }
 fn finish_text(
+    ctx: &egui::Context,
     elements: &mut Vec<Value>,
     drawing: &Drawing,
     state: &mut ExcalidrawViewState,
@@ -2068,7 +2059,7 @@ fn finish_text(
             e["containerId"] = json!(container_id);
         }
     }
-    update_text_metrics(&mut e);
+    update_text_metrics(ctx, &mut e);
     let id = e["id"].as_str().unwrap_or_default().to_owned();
     if let Some(index) = existing {
         elements[index] = e;
@@ -2079,7 +2070,7 @@ fn finish_text(
             add_bound_text(elements, &container_id, &id);
         }
     }
-    sync_container_texts(elements, &before.elements);
+    sync_container_texts(ctx, elements, &before.elements);
     state.selected = elements
         .iter()
         .position(|element| element["id"].as_str() == Some(id.as_str()))
@@ -2657,26 +2648,10 @@ fn paint_arrowhead(
 
 fn text_font(element: &Value, zoom: f32) -> egui::FontId {
     let size = element["fontSize"].as_f64().unwrap_or(20.0) as f32 * zoom;
-    let family = element["fontFamily"].as_i64();
-    let family_name = element["fontFamily"]
-        .as_str()
-        .map(str::to_ascii_lowercase)
-        .unwrap_or_default();
-    let monospace = matches!(family, Some(3 | 8))
-        || family_name.contains("cascadia")
-        || family_name.contains("mono")
-        || family_name.contains("code");
-    let plain = matches!(family, Some(2 | 6))
-        || family_name.contains("nunito")
-        || family_name.contains("helvetica")
-        || family_name.contains("normal");
-    if monospace {
-        egui::FontId::monospace(size)
-    } else if plain {
-        egui::FontId::proportional(size)
-    } else {
-        egui::FontId::new(size, egui::FontFamily::Name("excalidraw-hand".into()))
-    }
+    egui::FontId::new(
+        size,
+        egui::FontFamily::Name(rustidian::excalidraw::fonts::face(element).name.into()),
+    )
 }
 
 fn rounded_rectangle_points(origin: Pos2, size: Vec2, radius: f32) -> Vec<Pos2> {
@@ -3634,6 +3609,7 @@ fn ungroup_selection(
 }
 
 fn mutate_selection(
+    ctx: &egui::Context,
     elements: &mut [Value],
     drawing: &Drawing,
     state: &mut ExcalidrawViewState,
@@ -3664,7 +3640,7 @@ fn mutate_selection(
     if !moved.is_empty() {
         xbinding::refresh_bound_arrows(elements, &moved);
         xbinding::bind_selected_arrows(elements, &moved, 8.0 / state.zoom.max(0.1));
-        sync_container_texts(elements, &before);
+        sync_container_texts(ctx, elements, &before);
     }
     remember(state, snapshot(&before, drawing));
     true
@@ -4029,17 +4005,24 @@ pub fn show(
         && let Some(text) = pasted_text
     {
         let stroke = active_stroke(state, &colors);
-        let inserted =
-            parse_clipboard(&text).is_some_and(|(copies, files)| {
-                insert_clipboard_elements(
-                    &mut elements,
-                    &mut drawing,
-                    state,
-                    copies,
-                    files,
-                    paste_center,
-                )
-            }) || insert_pasted_text(&mut elements, &drawing, state, &text, paste_center, stroke);
+        let inserted = parse_clipboard(&text).is_some_and(|(copies, files)| {
+            insert_clipboard_elements(
+                &mut elements,
+                &mut drawing,
+                state,
+                copies,
+                files,
+                paste_center,
+            )
+        }) || insert_pasted_text(
+            ui.ctx(),
+            &mut elements,
+            &drawing,
+            state,
+            &text,
+            paste_center,
+            stroke,
+        );
         changed |= inserted;
     }
     let mut toolbar_bounds = Rect::from_min_size(
@@ -4594,6 +4577,28 @@ pub fn show(
                                             }
                                         }
                                     });
+                                    egui::ComboBox::from_id_salt("drawing-more-fonts")
+                                        .selected_text("More fonts")
+                                        .show_ui(ui, |ui| {
+                                            for (label, family) in [
+                                                ("Display", 7),
+                                                ("Sans", 9),
+                                                ("Interface", 10),
+                                                ("Legacy handwritten", 1),
+                                                ("Legacy code", 3),
+                                            ] {
+                                                let response = ui.selectable_value(
+                                                    &mut state.font_family,
+                                                    family,
+                                                    label,
+                                                );
+                                                crate::ui_probe::record(
+                                                    ui.ctx(),
+                                                    &format!("drawing-font:{family}"),
+                                                    response.rect,
+                                                );
+                                            }
+                                        });
                                     ui.horizontal(|ui| {
                                         for (label, size) in
                                             [("S", 16.0), ("M", 20.0), ("L", 28.0), ("XL", 36.0)]
@@ -4678,6 +4683,7 @@ pub fn show(
                                         ] {
                                             if icons::button(ui, artwork, label, label).clicked() {
                                                 changed |= mutate_selection(
+                                                    ui.ctx(),
                                                     &mut elements,
                                                     &drawing,
                                                     state,
@@ -4701,6 +4707,7 @@ pub fn show(
                                             .clicked()
                                             {
                                                 changed |= mutate_selection(
+                                                    ui.ctx(),
                                                     &mut elements,
                                                     &drawing,
                                                     state,
@@ -4722,6 +4729,7 @@ pub fn show(
                                             .clicked()
                                             {
                                                 changed |= mutate_selection(
+                                                    ui.ctx(),
                                                     &mut elements,
                                                     &drawing,
                                                     state,
@@ -4843,7 +4851,7 @@ pub fn show(
             || style_before.font_size != style_after.font_size
             || style_before.text_align != style_after.text_align
         {
-            sync_container_texts(&mut elements, &before);
+            sync_container_texts(ui.ctx(), &mut elements, &before);
         }
         if elements != before {
             remember(state, snapshot(&before, &drawing));
@@ -5112,9 +5120,10 @@ pub fn show(
         let flip_vertical = element_flip_action_available(state)
             && ui.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, Key::V));
         if (flip_horizontal || flip_vertical) && !state.selected.is_empty() {
-            changed |= mutate_selection(&mut elements, &drawing, state, |elements, ids| {
-                xelements::flip_elements(elements, ids, flip_horizontal)
-            });
+            changed |=
+                mutate_selection(ui.ctx(), &mut elements, &drawing, state, |elements, ids| {
+                    xelements::flip_elements(elements, ids, flip_horizontal)
+                });
         }
         if element_lock_action_available(state)
             && ui.input_mut(|i| {
@@ -5122,9 +5131,10 @@ pub fn show(
             })
         {
             let lock = xelements::should_lock(&elements, &state.selected);
-            changed |= mutate_selection(&mut elements, &drawing, state, |elements, ids| {
-                xelements::set_locked(elements, ids, lock)
-            });
+            changed |=
+                mutate_selection(ui.ctx(), &mut elements, &drawing, state, |elements, ids| {
+                    xelements::set_locked(elements, ids, lock)
+                });
         }
         if hyperlink_action_available(state)
             && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::K))
@@ -5354,7 +5364,7 @@ pub fn show(
                 );
                 xbinding::refresh_bound_arrows(&mut elements, &moved);
                 xbinding::bind_selected_arrows(&mut elements, &moved, 8.0 / state.zoom.max(0.1));
-                sync_container_texts(&mut elements, &before);
+                sync_container_texts(ui.ctx(), &mut elements, &before);
                 if elements != before {
                     remember(state, snapshot(&before, &drawing));
                     changed = true;
@@ -5397,7 +5407,7 @@ pub fn show(
                         .to_owned();
                     xbinding::bind_arrow_endpoints(&mut elements, &id, 8.0 / state.zoom.max(0.1));
                     state.selected_point = None;
-                    sync_container_texts(&mut elements, &before);
+                    sync_container_texts(ui.ctx(), &mut elements, &before);
                 } else if state.point_edit.is_none() || edited_point.is_some() {
                     let removal = deletion_ids(&elements, &state.selected);
                     elements.retain(|e| !selected(e, &removal));
@@ -5483,7 +5493,7 @@ pub fn show(
         && let Some(p) = pointer
     {
         let stroke = active_stroke(state, &colors);
-        changed |= finish_text(&mut elements, &drawing, state, stroke);
+        changed |= finish_text(ui.ctx(), &mut elements, &drawing, state, stroke);
         let at = canvas_pos(p, rect, state);
         let index = elements.iter().rposition(|element| {
             if !visible(element) {
@@ -5931,7 +5941,7 @@ pub fn show(
                         e["y"] = json!(number(e, "y") + shift.y);
                     }
                     xbinding::refresh_bound_arrows(&mut elements, &state.selected);
-                    sync_container_texts(&mut elements, &drag.baseline);
+                    sync_container_texts(ui.ctx(), &mut elements, &drag.baseline);
                 } else if state.tool == Tool::Select
                     && let Some(handle) = drag.resize
                     && let Some(from) = drag.selection_bounds
@@ -5948,7 +5958,7 @@ pub fn show(
                         resize_element(e, from, to);
                     }
                     xbinding::refresh_bound_arrows(&mut elements, &state.selected);
-                    sync_container_texts(&mut elements, &drag.baseline);
+                    sync_container_texts(ui.ctx(), &mut elements, &drag.baseline);
                 } else if state.tool == Tool::Select
                     && (index.is_some() || drag.selection_bounds.is_some_and(|r| r.contains(start)))
                 {
@@ -5979,7 +5989,7 @@ pub fn show(
                         &moved,
                     );
                     xbinding::refresh_bound_arrows(&mut elements, &moved);
-                    sync_container_texts(&mut elements, &drag.baseline);
+                    sync_container_texts(ui.ctx(), &mut elements, &drag.baseline);
                 } else if state.tool == Tool::Select {
                     let hits = marquee_select(&elements, Rect::from_two_pos(start, current));
                     let mut ids = Vec::new();
@@ -6204,7 +6214,7 @@ pub fn show(
         }
         if state.text_position.is_some() {
             let stroke = active_stroke(state, &colors);
-            if finish_text(&mut elements, &drawing, state, stroke) {
+            if finish_text(ui.ctx(), &mut elements, &drawing, state, stroke) {
                 changed = true;
             }
             if !elements
@@ -6809,7 +6819,14 @@ pub fn show(
             };
             (unrotated_bounds(element).width() * factor * state.zoom).max(8.0)
         });
-        let centered = container.is_some();
+        let alignment = existing.map_or(
+            if container.is_some() {
+                "center"
+            } else {
+                "left"
+            },
+            |e| e["textAlign"].as_str().unwrap_or("left"),
+        );
         let mut layouter = |ui: &egui::Ui, buffer: &dyn egui::TextBuffer, _width: f32| {
             let mut job = egui::text::LayoutJob::simple(
                 buffer.as_str().to_owned(),
@@ -6817,10 +6834,10 @@ pub fn show(
                 text_color,
                 max_width,
             );
-            job.halign = if centered {
-                egui::Align::Center
-            } else {
-                egui::Align::Min
+            job.halign = match alignment {
+                "center" => egui::Align::Center,
+                "right" => egui::Align::Max,
+                _ => egui::Align::Min,
             };
             job.first_row_min_height = font_size * 1.25;
             for section in &mut job.sections {
@@ -6831,7 +6848,7 @@ pub fn show(
         let galley = layouter(ui, &state.text, max_width);
         let width = (galley.size().x + 2.0).max(8.0).min(max_width);
         let height = galley.size().y.max(font_size * 1.25);
-        let pos = container.map_or_else(
+        let pos = container.filter(|_| existing.is_none()).map_or_else(
             || screen_pos(p, rect, state),
             |element| {
                 screen_pos(unrotated_bounds(element).center(), rect, state)
@@ -6866,12 +6883,12 @@ pub fn show(
         let stroke = active_stroke(state, &colors);
         if response.lost_focus()
             && !ui.input(|i| i.key_pressed(Key::Escape))
-            && finish_text(&mut elements, &drawing, state, stroke)
+            && finish_text(ui.ctx(), &mut elements, &drawing, state, stroke)
         {
             changed = true;
         }
         if (accept_text || ui.input(|i| i.key_pressed(Key::Escape)))
-            && finish_text(&mut elements, &drawing, state, stroke)
+            && finish_text(ui.ctx(), &mut elements, &drawing, state, stroke)
         {
             changed = true;
         }
@@ -7152,7 +7169,11 @@ mod tests {
             text: "bound label".into(),
             ..Default::default()
         };
+        let ctx = egui::Context::default();
+        theme::set_fonts(&ctx, &Default::default());
+        let _ = ctx.run_ui(egui::RawInput::default(), |_| {});
         assert!(finish_text(
+            &ctx,
             &mut elements,
             &drawing,
             &mut state,
@@ -7176,7 +7197,7 @@ mod tests {
             element["x"] = json!(number(element, "x") + 70.0);
             element["y"] = json!(number(element, "y") + 50.0);
         }
-        sync_container_texts(&mut copied, &elements);
+        sync_container_texts(&ctx, &mut copied, &elements);
         let original = copied
             .iter()
             .find(|element| element["id"] == "shape")
@@ -7835,19 +7856,48 @@ mod tests {
     }
 
     #[test]
+    fn text_measurement_uses_visible_glyphs_and_wraps_at_real_width() {
+        let ctx = egui::Context::default();
+        let _ = theme::set_fonts(&ctx, &Default::default());
+        let _ = ctx.run_ui(egui::RawInput::default(), |_| {});
+        for family in [1, 2, 3, 5, 6, 7, 8, 9, 10] {
+            let mut narrow = json!({"text":"iiiiii", "fontFamily":family, "fontSize":20});
+            let mut wide = json!({"text":"WWWWWW", "fontFamily":family, "fontSize":20});
+            update_text_metrics(&ctx, &mut narrow);
+            update_text_metrics(&ctx, &mut wide);
+            if !matches!(family, 3 | 8) {
+                assert!(
+                    number(&wide, "width") > number(&narrow, "width") * 1.4,
+                    "family {family}"
+                );
+            }
+            let label = "Wide words wrap without losing the label";
+            let wrapped = wrap_text_for_width(&ctx, &wide, label, 120.0);
+            assert_eq!(
+                wrapped.split_whitespace().collect::<Vec<_>>(),
+                label.split_whitespace().collect::<Vec<_>>()
+            );
+            assert!(wrapped.contains('\n'));
+            for line in wrapped.lines() {
+                assert!(text_layout(&ctx, &wide, line, f32::INFINITY).size().x <= 121.0);
+            }
+        }
+    }
+
+    #[test]
     fn excalidraw_default_text_uses_the_handwritten_font() {
         let hand = text_font(&json!({"fontSize":20, "fontFamily":5}), 1.0);
         assert_eq!(
             hand.family,
-            egui::FontFamily::Name("excalidraw-hand".into())
+            egui::FontFamily::Name("Rustidian Sketch".into())
         );
         assert_eq!(
             text_font(&json!({"fontSize":20, "fontFamily":6}), 1.0).family,
-            egui::FontFamily::Proportional
+            egui::FontFamily::Name("Rustidian Rounded".into())
         );
         assert_eq!(
             text_font(&json!({"fontSize":20, "fontFamily":8}), 1.0).family,
-            egui::FontFamily::Monospace
+            egui::FontFamily::Name("Rustidian Sketch Mono".into())
         );
     }
 

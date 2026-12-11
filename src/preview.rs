@@ -2681,6 +2681,7 @@ fn show_table(
     use egui::text::CCursor;
     let columns = table.alignments.len();
     let mut widths = vec![0.0_f32; columns];
+    let mut minimums = vec![56.0_f32; columns];
     let mut heights = Vec::new();
     let mut cells = Vec::new();
     for (row_index, row) in table.rows.iter().enumerate() {
@@ -2710,6 +2711,8 @@ fn show_table(
             let mut galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
             let line_height = table_line_height(&galley, !code_ranges.is_empty(), !math.is_empty());
             crate::theme::set_line_height(&mut galley, line_height);
+            minimums[column] =
+                minimums[column].max(crate::table_layout::minimum_word_width(&galley));
             let content_width = galley.size().x + if previous_code { INLINE_PADDING } else { 0.0 };
             if let Some(width) = widths.get_mut(column) {
                 *width = width.max(content_width + 17.0);
@@ -2728,7 +2731,8 @@ fn show_table(
         cells.push(shaped_row);
     }
     let available = ui.available_width();
-    let resized = crate::table_layout::widths(ui.ctx(), from, ordinal, &widths, available);
+    let resized =
+        crate::table_layout::widths(ui.ctx(), from, ordinal, &widths, &minimums, available);
     if resized != widths {
         widths = resized;
         for (row, cells) in cells.iter_mut().enumerate() {

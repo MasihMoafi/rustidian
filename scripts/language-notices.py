@@ -222,6 +222,8 @@ def main():
         text = text.rstrip("\n") + "\n\n\nCrates added since the baseline notices\n\n" + "\n".join(sections)
     text += "\n\n" + SEPARATOR + "\nExcalidraw laser-pointer — MIT; native constant stroke algorithm adapted from 4372494df0805507ec302026cdc69ae76b9304dc\n\n" + (ROOT / "vendor/LICENSE-excalidraw").read_text()
     text += "\n\n" + SEPARATOR + "\nperfect-freehand — MIT; native stroke algorithm adapted from 176e00f2399f4969e1b0965c5921d96a3e50ce9f\n\n" + (ROOT / "vendor/LICENSE-perfect-freehand").read_text()
+    for notice in sorted((ROOT / "assets/fonts/drawing").glob("LICENSE-*.txt")):
+        text += "\n\n" + SEPARATOR + "\nDrawing font: " + notice.stem + "\n\n" + notice.read_text()
     output = text.encode("utf-8")
     missing = sorted(f"{name} {version}" for name, version in crates - set(COVERED.findall(text)))
     args.output.parent.mkdir(parents=True, exist_ok=True)

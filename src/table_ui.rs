@@ -561,17 +561,13 @@ impl Tables {
                     return None;
                 }
                 let mut widths = vec![80.0_f32; view.model.alignments.len()];
+                let mut minimums = vec![56.0_f32; widths.len()];
                 for (row, cells) in view.cells.iter().enumerate() {
                     for (column, cell) in cells.iter().enumerate() {
-                        widths[column] = widths[column].max(
-                            (cell
-                                .presentation
-                                .layout(ui, row == 0, f32::INFINITY)
-                                .size()
-                                .x
-                                + 17.0)
-                                .min(320.0),
-                        );
+                        let galley = cell.presentation.layout(ui, row == 0, f32::INFINITY);
+                        widths[column] = widths[column].max((galley.size().x + 17.0).min(320.0));
+                        minimums[column] =
+                            minimums[column].max(crate::table_layout::minimum_word_width(&galley));
                     }
                 }
                 let widths = crate::table_layout::widths(
@@ -579,6 +575,7 @@ impl Tables {
                     from,
                     ordinal,
                     &widths,
+                    &minimums,
                     (ui.available_width() - EDGE_SIZE).max(1.0),
                 );
                 let heights = view
