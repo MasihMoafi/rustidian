@@ -95,6 +95,9 @@ pub(super) fn show(
                     applied
                 });
             }
+            if item(ui, "Add to library", "", "add-to-library") {
+                library_panel::add(state, elements, &drawing.data["files"]);
+            }
             if state.selected.len() > 1 && item(ui, "Group selection", "Ctrl+G", "group") {
                 changed |= group_selection(elements, drawing, state);
             }

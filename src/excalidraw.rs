@@ -5,6 +5,7 @@ pub mod export;
 pub mod fonts;
 pub mod freehand;
 pub mod geometry;
+pub mod library;
 
 use serde_json::Value;
 use std::{ops::Range, path::Path};

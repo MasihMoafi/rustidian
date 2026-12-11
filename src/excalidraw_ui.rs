@@ -5,6 +5,8 @@ mod chrome;
 mod context_menu;
 #[path = "excalidraw_ui/icons.rs"]
 mod icons;
+#[path = "excalidraw_ui/library_panel.rs"]
+mod library_panel;
 
 use crate::theme::{self, space};
 use chrome::{action_button, choice_button, color_swatch};
@@ -162,6 +164,7 @@ pub struct ExcalidrawViewState {
     guides: Vec<(Pos2, Pos2)>,
     laser_trail: Vec<(Pos2, Instant)>,
     image_picker: rustidian::native_picker::Picker,
+    library: library_panel::State,
     link_edit: Option<String>,
     link_text: String,
     pan: Vec2,
@@ -227,6 +230,7 @@ impl Default for ExcalidrawViewState {
             guides: Vec::new(),
             laser_trail: Vec::new(),
             image_picker: Default::default(),
+            library: Default::default(),
             link_edit: None,
             link_text: String::new(),
             pan: Vec2::ZERO,
@@ -1939,7 +1943,23 @@ fn insert_clipboard_elements(
         }
         if let Some(target) = drawing.data["files"].as_object_mut() {
             for (id, file) in files {
-                target.insert(id.clone(), file.clone());
+                let new_id = if target.get(id).is_some_and(|existing| existing != file) {
+                    format!("{:016x}{:016x}", fastrand::u64(..), fastrand::u64(..))
+                } else {
+                    id.clone()
+                };
+                let mut file = file.clone();
+                if new_id != *id {
+                    for element in &mut copies {
+                        if element["fileId"].as_str() == Some(id) {
+                            element["fileId"] = json!(new_id);
+                        }
+                    }
+                    if file.is_object() {
+                        file["id"] = json!(new_id);
+                    }
+                }
+                target.insert(new_id, file);
             }
         }
     }
@@ -3982,7 +4002,7 @@ pub fn show(
             Err(error) => crate::notices::once(ui.ctx(), "drawing-paste-image", error),
         }
     }
-    if state.image_picker.active() {
+    if state.image_picker.active() || state.library.picker_active() {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(100));
     }
@@ -4957,6 +4977,12 @@ pub fn show(
                                 state.canvas_dark = !state.canvas_dark;
                             }
                             ui.separator();
+                            let library = ui.button("Library");
+                            crate::ui_probe::record(ui.ctx(), "drawing-library-open", library.rect);
+                            if library.clicked() {
+                                library_panel::open(state);
+                                state.menu_open = false;
+                            }
                             if ui.button("Export PNG").clicked() {
                                 match export_scene(&elements, &drawing, state, document, root, true)
                                 {
@@ -5479,6 +5505,29 @@ pub fn show(
         }
     }
     let pointer = response.interact_pointer_pos();
+    let placing_library = state.library.pending.is_some();
+    if ui.input(|i| i.key_pressed(Key::Escape)) {
+        state.library.pending = None;
+    }
+    let mut library_click_consumed = false;
+    if !state.view_mode
+        && response.clicked()
+        && let Some(p) = pointer
+        && let Some(entry) = state.library.pending.take()
+        && let Some(copies) = entry["elements"].as_array()
+    {
+        let at = canvas_pos(p, rect, state);
+        changed |= insert_clipboard_elements(
+            &mut elements,
+            &mut drawing,
+            state,
+            copies.clone(),
+            entry["files"].clone(),
+            at,
+        );
+        library_click_consumed = true;
+    }
+
     if response.clicked()
         || response.secondary_clicked()
         || response.drag_started()
@@ -5487,6 +5536,7 @@ pub fn show(
         state.menu_open = false;
         state.extras_open = false;
         state.help_open = false;
+        state.library.open = false;
         state.link_edit = None;
     }
     if response.secondary_clicked()
@@ -5529,6 +5579,7 @@ pub fn show(
     // crop window itself; clicking outside the image confirms and leaves.
     let mut crop_intercepted = false;
     if response.drag_started()
+        && !placing_library
         && !ui.input(|i| i.pointer.secondary_down())
         && let Some(p) = pointer
         && let Some((crop_id, _, _)) = state.crop_edit.clone()
@@ -5580,6 +5631,7 @@ pub fn show(
         }
     }
     if response.drag_started()
+        && !placing_library
         && !ui.input(|i| i.pointer.secondary_down())
         && !crop_intercepted
         && let Some(p) = pointer
@@ -6190,6 +6242,7 @@ pub fn show(
     }
     if !state.view_mode
         && !linear_click_consumed
+        && !library_click_consumed
         && (response.clicked() || response.double_clicked())
         && let Some(p) = pointer
     {
@@ -7143,6 +7196,24 @@ pub fn show(
             state.menu_open = false;
         }
     }
+    if let Some(entry) = &state.library.pending
+        && response.hovered()
+        && let Some(pointer) = ui.input(|i| i.pointer.hover_pos())
+        && let Some(parts) = entry["elements"].as_array()
+    {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+        if let Some(source) = parts.iter().map(bounds).reduce(|a, b| a.union(b)) {
+            let offset = canvas_pos(pointer, rect, state) - source.center();
+            for element in parts {
+                let mut preview = element.clone();
+                preview["x"] = json!(number(element, "x") + offset.x);
+                preview["y"] = json!(number(element, "y") + offset.y);
+                preview["opacity"] = json!(element["opacity"].as_f64().unwrap_or(100.0) * 0.6);
+                paint(ui, rect, state, &preview, &entry["files"]);
+            }
+        }
+    }
+    library_panel::show(ui, rect, state, &elements, &drawing, document, root);
     if changed && !history_restored {
         xelements::refresh_frame_membership(&mut elements, &scene_before);
     }
@@ -7882,6 +7953,45 @@ mod tests {
                 assert!(text_layout(&ctx, &wide, line, f32::INFINITY).size().x <= 121.0);
             }
         }
+    }
+
+    #[test]
+    fn inserting_reusable_items_remaps_bindings_and_preserves_conflicting_images() {
+        let mut drawing =
+            Drawing::parse(r#"{"elements":[],"files":{"image":{"id":"image","dataURL":"old"}}}"#)
+                .unwrap();
+        let mut elements = vec![
+            json!({"id":"existing-image","type":"image","fileId":"image","x":0,"y":0,"width":20,"height":20}),
+        ];
+        let mut state = ExcalidrawViewState::default();
+        let fragment = vec![
+            json!({"id":"box","type":"rectangle","x":0,"y":0,"width":100,"height":50,"boundElements":[{"id":"label","type":"text"}],"groupIds":["g"]}),
+            json!({"id":"label","type":"text","text":"API","containerId":"box","x":10,"y":10,"width":40,"height":20,"groupIds":["g"]}),
+            json!({"id":"pic","type":"image","fileId":"image","x":120,"y":0,"width":20,"height":20}),
+        ];
+        let files = json!({"image":{"id":"image","dataURL":"new"}});
+        for center in [egui::pos2(300.0, 200.0), egui::pos2(500.0, 400.0)] {
+            assert!(insert_clipboard_elements(
+                &mut elements,
+                &mut drawing,
+                &mut state,
+                fragment.clone(),
+                files.clone(),
+                center
+            ));
+        }
+        assert_eq!(elements.len(), 7);
+        assert_eq!(drawing.data["files"]["image"]["dataURL"], "old");
+        assert_ne!(elements[3]["fileId"], "image");
+        assert_eq!(
+            drawing.data["files"][elements[3]["fileId"].as_str().unwrap()]["dataURL"],
+            "new"
+        );
+        assert_eq!(elements[2]["containerId"], elements[1]["id"]);
+        assert_eq!(elements[5]["containerId"], elements[4]["id"]);
+        assert_ne!(elements[1]["id"], elements[4]["id"]);
+        assert_ne!(elements[1]["groupIds"], elements[4]["groupIds"]);
+        assert_eq!(state.undo.len(), 2);
     }
 
     #[test]
