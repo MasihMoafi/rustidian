@@ -416,7 +416,7 @@ impl Panel {
                 if index == self.active {
                     ui.painter().line_segment(
                         [tab.rect.left_bottom(), tab.rect.right_bottom()],
-                        egui::Stroke::new(theme::space::HAIRLINE, theme::interactive(ui)),
+                        egui::Stroke::new(theme::space::HAIRLINE, theme::accent(ui)),
                     );
                 }
                 ui_probe::record(ui.ctx(), format!("agent-chat:{index}:{name}"), tab.rect);

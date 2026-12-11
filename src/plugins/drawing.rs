@@ -72,6 +72,7 @@ impl DocumentRenderer for DrawingPlugin {
             vault: vault_root.to_owned(),
             input,
             style: crate::plugin_protocol::wire_style(ui.style()),
+            button_outlines: Some(crate::theme::button_outlines(ui.ctx())),
             show_drawing: true,
             disabled: self.input_blocked || !ui.is_enabled(),
             context_only: false,

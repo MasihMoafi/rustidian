@@ -19,6 +19,9 @@ pub struct Frame {
     pub vault: PathBuf,
     pub input: egui::RawInput,
     pub style: egui::Style,
+    /// Widget theme providers are not part of the serialized egui Style.
+    #[serde(default)]
+    pub button_outlines: Option<bool>,
     pub show_drawing: bool,
     #[serde(default)]
     pub disabled: bool,

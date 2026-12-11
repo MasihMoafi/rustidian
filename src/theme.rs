@@ -428,10 +428,20 @@ impl egui::theme::StyleProvider<egui::widget_style::ButtonStyle> for ButtonOutli
     }
 }
 
+/// Apply the host's choice without writing settings from an independent plugin.
+pub fn apply_button_outlines(ctx: &egui::Context, enabled: bool) {
+    let applied = egui::Id::unique("applied-button-outlines");
+    if ctx.data(|data| data.get_temp::<bool>(applied)) != Some(enabled) {
+        ctx.replace_widget_theme::<egui::widget_style::ButtonStyle>(ButtonOutlineStyle { enabled });
+        ctx.data_mut(|data| {
+            data.insert_temp(applied, enabled);
+            data.insert_temp(egui::Id::unique("button-outlines"), enabled);
+        });
+    }
+}
+
 pub fn apply_appearance(ctx: &egui::Context, appearance: Appearance) {
-    ctx.replace_widget_theme::<egui::widget_style::ButtonStyle>(ButtonOutlineStyle {
-        enabled: button_outlines(ctx),
-    });
+    apply_button_outlines(ctx, button_outlines(ctx));
     ctx.set_theme(appearance.preference());
     palette::select(ctx, palette::current(ctx));
     configure_input(ctx);
@@ -1278,7 +1288,11 @@ pub fn button(ui: &mut egui::Ui, label: &str, kind: Kind) -> egui::Response {
         Kind::Outline => (
             ui.visuals().window_fill,
             ui.visuals().text_color(),
-            ui.visuals().widgets.noninteractive.bg_stroke,
+            if button_outlines(ui.ctx()) {
+                ui.visuals().widgets.noninteractive.bg_stroke
+            } else {
+                Stroke::NONE
+            },
         ),
         Kind::Ghost => (
             Color32::TRANSPARENT,

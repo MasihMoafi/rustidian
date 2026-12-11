@@ -11648,7 +11648,8 @@ int rename(const char *source, const char *destination) {
                     paths=[p for p in (base/"state/rustidian").glob("*.json") if any(path=="Notes/Settings controls.md" for path,_ in json.loads(p.read_text()).get("tabs",[]))]
                     assert len(paths)==1;return paths[0]
                 def editor_settings():
-                    command("Open settings");click_control("settings-page:Editor")
+                    command("Open settings");click_control("settings-page:Editor", hold=.15)
+                    control_bounds("settings-default-view")
                 def choose(control, label):
                     click_control(control)
                     option=control_bounds(control+":"+label)

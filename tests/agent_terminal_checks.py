@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import time
 from types import SimpleNamespace
+from PIL import ImageGrab
 
 
 AGENT = r'''#!/bin/bash
@@ -570,14 +571,32 @@ def run(scope):
         h.xdo("mousemove", "--sync", str(round((rect[0] + rect[2]) / 2)), str(round((rect[1] + rect[3]) / 2)))
         time.sleep(.2)
 
+    def matching_chat_accent():
+        picture = ImageGrab.grab(xdisplay=h.display).convert("RGB")
+        active = next(name for name in controls() if name.startswith("agent-chat:1:"))
+        directions = []
+        for name in ("button:Agent · Ctrl+Shift+A", active):
+            left, top, right, bottom = h.control_bounds(name)
+            x, y = round((left + right) / 2), round(bottom)
+            background = picture.getpixel((x, y - 3))
+            samples = [picture.getpixel((x, y + offset)) for offset in (-1, 0)]
+            ink = max(samples, key=lambda p: sum((a-b)**2 for a,b in zip(p,background)))
+            direction = [a-b for a,b in zip(ink, background)]
+            length = sum(v*v for v in direction)**.5
+            assert length > 15, ("Selected chat must have a visible accent", name, ink, background)
+            directions.append([v/length for v in direction])
+        similarity = sum(a*b for a,b in zip(*directions))
+        assert similarity > .98, ("Agent chat accent differs from the host's selected Agent tab", similarity, directions)
+
     for scheme in ("Light", "Dark"):
-        for palette, value in (("Signature", "signature"), ("Elpis Gold", "elpis-gold"), ("Love Space", "love-space")):
+        for palette, value in (("Signature", "signature"), ("Elpis Gold", "elpis-gold"), ("Love Space", "love-space"), ("Midnight Ice", "midnight-ice")):
             choose_appearance(palette, scheme)
             wait(lambda: json.loads(palette_file.read_text()) == value and
                  json.loads(appearance_file.read_text()) == scheme.lower(), "Appearance did not persist")
             prefix = "native-agent-" + scheme.lower() + "-" + value
             h.xdo("mousemove", "--sync", "0", "0");time.sleep(.2)
             h.capture(prefix + "-idle.png")
+            matching_chat_accent()
             inactive = next(name for name in controls() if name.startswith("agent-chat:0:"))
             active = next(name for name in controls() if name.startswith("agent-chat:1:"))
             point_at(inactive);h.capture(prefix + "-hover.png")
@@ -590,8 +609,39 @@ def run(scope):
             assert chats() == [["0", "Claude"], ["1", "Fix the build"]], chats()
             assert set(stand_ins()) == {one, two} and pid() == two
             assert (fixture / "Home.md").read_bytes() == home_before
+
+    outline_file = base / "state/rustidian/button-outlines"
+    old_outlines = json.loads(outline_file.read_text()) if outline_file.exists() else True
+
+    def outlines(enabled):
+        h.click_control("editor");h.command("Open settings");click("settings-page:Appearance")
+        current = json.loads(outline_file.read_text()) if outline_file.exists() else True
+        if current != enabled:
+            click("settings-button-outlines")
+        h.key("Escape")
+        wait(lambda: set(stand_ins()) == {one, two} and pid() == two,
+             "Changing button outlines restarted a chat")
+
+    for scheme in ("Light", "Dark"):
+        choose_appearance("Midnight Ice", scheme)
+        for enabled in (True, False, True):
+            outlines(enabled);click("agent-rename")
+            wait(lambda: "agent-rename-input" in controls(), "Rename did not open for outline review")
+            h.xdo("mousemove", "--sync", "0", "0");time.sleep(.2)
+            picture = ImageGrab.grab(xdisplay=h.display).convert("RGB")
+            left, top, right, bottom = h.control_bounds("dialog-cancel")
+            x, y = round((left+right)/2), round(top)
+            inside = picture.getpixel((x, y+3))
+            strength = max(max(abs(a-b) for a,b in zip(picture.getpixel((x,y+d)),inside)) for d in (-1,0,1))
+            assert strength >= 10 if enabled else strength <= 3, ("Plugin Rename did not follow button outlines", scheme, enabled, strength)
+            h.control_bounds("agent-rename-input")
+            h.capture(f"native-agent-{scheme.lower()}-outlines-{enabled}.png")
+            h.key("Escape")
+            assert chats() == [["0", "Claude"], ["1", "Fix the build"]]
+            assert (fixture / "Home.md").read_bytes() == home_before
+    outlines(old_outlines)
     choose_appearance(palette_names.get(old_palette, "Original teal"), old_appearance.capitalize())
-    h.results.append("Captured idle, hovered, selected-hover and rename states in Signature, Elpis Gold and Love Space, in light and dark, without restarting either fake agent or changing Home")
+    h.results.append("Selected chat accent matches the host in four palettes; light/dark Rename outlines toggle off and back on without restarting chats or changing Home; idle, hover and Rename captures retained")
     show_chat(0)
     shows("you said: in chat one")
     assert pid() == one and not any("in chat two" in row for row in rows()), rows()

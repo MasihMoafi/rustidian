@@ -45,6 +45,7 @@ fn serve() -> Result<(), String> {
         };
         context.set_theme(theme);
         context.set_style_of(theme, frame.style);
+        theme::apply_button_outlines(&context, frame.button_outlines.unwrap_or(true));
         let state = states.entry(frame.key.clone()).or_default();
         state.show_markdown = !frame.show_drawing;
         let mut document = Document::new(frame.key.1.clone());

@@ -43,6 +43,7 @@ fn serve() -> Result<(), String> {
         };
         context.set_theme(theme);
         context.set_style_of(theme, frame.style);
+        theme::apply_button_outlines(&context, frame.button_outlines.unwrap_or(true));
         let selection = frame.selection.map(|[a, b]| {
             egui::text::CCursorRange::two(egui::text::CCursor::new(a), egui::text::CCursor::new(b))
         });
