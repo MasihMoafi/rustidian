@@ -926,6 +926,48 @@ def main():
                     capture("native-deletion-undo-immediate.png")
                     results.append("Explorer delete then immediate Ctrl+Z restores exact CRLF/Unicode bytes and reopens the deleted tab")
 
+                def keyboard_selection():
+                    def wait_until(predicate, message):
+                        deadline = time.monotonic() + 5
+                        while not predicate():
+                            assert app.poll() is None, "App exited: " + message
+                            assert time.monotonic() < deadline, message
+                            time.sleep(.05)
+
+                    first = prepare("keyboard first")
+                    second = prepare("keyboard second")
+                    click_control("file:" + first.name)
+                    key("Delete")
+                    control_bounds("explorer-trash-confirm")
+                    click_control("explorer-trash-cancel")
+                    assert first.read_bytes() == original and second.read_bytes() == original
+
+                    # File activation transfers focus to the shared navigation control.
+                    # Arrow navigation must delete the newly selected file, not the old one.
+                    click_control("file:" + first.name)
+                    key("Down")
+                    title_contains(second.stem)
+                    key("Delete")
+                    click_control("explorer-trash-confirm")
+                    wait_until(lambda: not second.exists(), "Keyboard deletion did not happen")
+                    assert first.read_bytes() == original
+                    assert any(p.is_file() and p.read_bytes() == original
+                               for p in (base / "data/Trash/files").iterdir())
+                    key("ctrl+z")
+                    wait_until(second.exists, "Keyboard deletion was not restored")
+                    restored(second)
+                    capture("native-deletion-undo-keyboard.png")
+
+                    # Delete belongs to the editor once Enter transfers focus into it.
+                    command("Source editing")
+                    click_control("file:" + first.name)
+                    key("Return")
+                    key("ctrl+Home"); key("Delete"); key("ctrl+s")
+                    assert first.read_bytes() == original[1:], "Editor Delete must edit text only"
+                    key("ctrl+z"); key("ctrl+s")
+                    assert first.read_bytes() == original
+                    results.append("Clicked and arrow-selected files support Delete, Cancel, Trash and exact Undo; editor Delete only edits text")
+
                 def navigation():
                     open_note(survivor.stem)
                     command("Source editing")
@@ -1161,7 +1203,7 @@ def main():
                     capture("native-deletion-undo-" + name + "-failure.png")
                     print("DELETION_UNDO_FAILED: " + name + ": " + str(error), flush=True)
 
-                run_checks([immediate, navigation, folder, text_priority, collision, repeated,
+                run_checks([immediate, keyboard_selection, navigation, folder, text_priority, collision, repeated,
                             blocked_restore, unreadable, multi_selection],
                            lambda name, error: failed(name, error))
 

@@ -83,7 +83,7 @@ jobs:
       fail-fast: false
       max-parallel: 8
       matrix:
-        section: [table-input, properties, settings, quick-ranking, navigation, table-resize, drawing-gestures, drawing, agent-terminal, dictation, read-aloud, tables, reading-code]
+        section: [table-input, properties, settings, quick-ranking, navigation, table-resize, drawing-gestures, drawing, agent-terminal, dictation, read-aloud, tables, reading-code, deletion-undo, sidebar-keys]
     env:
       LIBGL_ALWAYS_SOFTWARE: '1'
       SECTION: ${{ matrix.section }}
