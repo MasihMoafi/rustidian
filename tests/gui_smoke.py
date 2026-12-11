@@ -13379,7 +13379,10 @@ int rename(const char *source, const char *destination) {
                 click_control("drawing-undo")
                 wait_elements(path, 0)
                 click_control("drawing-tool:draw")
-                for row in (380, 490):
+                assert control_bounds("drawing-stroke-style:solid", required=False) is None
+                assert control_bounds("drawing-roughness:1", required=False) is None
+                for row, mode in ((380, "constant"), (490, "variable")):
+                    click_control("drawing-stroke-mode:"+mode)
                     import math
                     points = [canvas_point(420 + step * 4, row + math.sin(step / 10) * 35) for step in range(81)]
                     xdo("mousemove", "--sync", *map(str, points[0]), "mousedown", "1")
@@ -13393,10 +13396,21 @@ int rename(const char *source, const char *destination) {
                 strokes = wait_elements(path, 2)["elements"]
                 assert all(e["type"] == "freedraw" and len(e["points"]) >= 60 for e in strokes), strokes
                 assert all(e["lastCommittedPoint"] == e["points"][-1] for e in strokes), strokes
+                assert [e["strokeOptions"]["variability"] for e in strokes] == ["constant", "variable"], strokes
+                assert all(e["strokeWidth"] == 1 for e in strokes), strokes
                 click_point(*canvas_point(800, 550))
                 dot = wait_elements(path, 3)["elements"][-1]
                 assert dot["type"] == "freedraw" and len(dot["points"]) == 2 and math.dist(*dot["points"]) < .001, dot
                 capture("native-drawing-continuous-pen.png")
+                click_control("drawing-tool:select")
+                click_point(*canvas_point(420, 380))
+                click_control("drawing-stroke-mode:variable")
+                wait_for(lambda: payload(path)["elements"][0]["strokeOptions"]["variability"] == "variable", "Selected pen stroke did not change mode")
+                changed_strokes = payload(path)["elements"]
+                assert changed_strokes[0]["points"] == strokes[0]["points"], "Changing width mode must preserve the gesture"
+                capture("native-drawing-pen-mode-changed.png")
+                click_control("drawing-undo")
+                wait_for(lambda: payload(path)["elements"][0]["strokeOptions"]["variability"] == "constant", "Undo did not restore constant stroke")
                 for remaining in (2, 1, 0):
                     click_control("drawing-undo")
                     wait_elements(path, remaining)

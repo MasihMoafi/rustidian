@@ -77,6 +77,7 @@ struct StyleControls {
     custom_stroke: Option<Color32>,
     custom_fill: Option<Color32>,
     width: f32,
+    constant_stroke: bool,
     stroke_style: usize,
     fill_style: usize,
     roughness: i64,
@@ -98,6 +99,7 @@ impl StyleControls {
             custom_stroke: state.custom_stroke,
             custom_fill: state.custom_fill,
             width: state.width,
+            constant_stroke: state.constant_stroke,
             stroke_style: state.stroke_style,
             fill_style: state.fill_style,
             roughness: state.roughness,
@@ -127,6 +129,7 @@ pub struct ExcalidrawViewState {
     custom_stroke: Option<Color32>,
     custom_fill: Option<Color32>,
     width: f32,
+    constant_stroke: bool,
     stroke_style: usize,
     fill_style: usize,
     roughness: i64,
@@ -191,6 +194,7 @@ impl Default for ExcalidrawViewState {
             custom_stroke: None,
             custom_fill: None,
             width: 2.0,
+            constant_stroke: true,
             stroke_style: 0,
             fill_style: 2,
             roughness: 1,
@@ -771,7 +775,15 @@ fn apply_style_controls(
     stroke: Color32,
     fill: Option<Color32>,
 ) {
-    style_new_element(element, controls.width, controls.stroke_style, stroke, fill);
+    let width = if element["type"] == "freedraw" {
+        controls.width * 0.5
+    } else {
+        controls.width
+    };
+    style_new_element(element, width, controls.stroke_style, stroke, fill);
+    if element["type"] == "freedraw" {
+        element["strokeOptions"] = json!({"variability": if controls.constant_stroke { "constant" } else { "variable" }, "streamline": 0.5});
+    }
     element["fillStyle"] = json!(["hachure", "cross-hatch", "solid"][controls.fill_style.min(2)]);
     xelements::set_roughness(element, controls.roughness);
     element["opacity"] = json!(controls.opacity.clamp(0.0, 100.0));
@@ -811,7 +823,21 @@ fn apply_style_changes(
         element["strokeColor"] = json!(color_hex(stroke));
     }
     if before.width != after.width {
-        element["strokeWidth"] = json!(after.width);
+        element["strokeWidth"] = json!(if element["type"] == "freedraw" {
+            after.width * 0.5
+        } else {
+            after.width
+        });
+    }
+    if before.constant_stroke != after.constant_stroke && element["type"] == "freedraw" {
+        if !element["strokeOptions"].is_object() {
+            element["strokeOptions"] = json!({});
+        }
+        element["strokeOptions"]["variability"] = json!(if after.constant_stroke {
+            "constant"
+        } else {
+            "variable"
+        });
     }
     if before.stroke_style != after.stroke_style {
         element["strokeStyle"] = json!(stroke_style_name(after.stroke_style));
@@ -892,7 +918,15 @@ fn load_style_from_element(
         state.fill = 0;
         state.custom_fill = None;
     }
-    state.width = number(element, "strokeWidth").max(1.0);
+    state.width = number(element, "strokeWidth").max(0.01)
+        * if element["type"] == "freedraw" {
+            2.0
+        } else {
+            1.0
+        };
+    if element["type"] == "freedraw" {
+        state.constant_stroke = element["strokeOptions"]["variability"] == "constant";
+    }
     state.stroke_style = match element["strokeStyle"].as_str().unwrap_or("solid") {
         "dashed" => 1,
         "dotted" => 2,
@@ -1753,6 +1787,7 @@ fn clear_canvas(
     state.custom_stroke = None;
     state.custom_fill = None;
     state.width = 2.0;
+    state.constant_stroke = true;
     state.stroke_style = 0;
     state.fill_style = 2;
     state.roughness = 1;
@@ -4184,6 +4219,10 @@ pub fn show(
         || selected_elements
             .iter()
             .any(|element| element["type"].as_str() == Some("line"));
+    let freehand_context =
+        state.tool == Tool::Freedraw || selected_elements.iter().any(|e| e["type"] == "freedraw");
+    let freehand_only_context =
+        freehand_context && selected_elements.iter().all(|e| e["type"] == "freedraw");
     let shape_context = matches!(state.tool, Tool::Rect | Tool::Diamond | Tool::Ellipse)
         || selected_elements
             .iter()
@@ -4332,39 +4371,58 @@ pub fn show(
                                             }
                                         }
                                     });
-                                    ui.label(egui::RichText::new("Stroke style").strong());
-                                    ui.horizontal(|ui| {
-                                        for (index, label) in
-                                            ["Solid", "Dashed", "Dotted"].iter().enumerate()
-                                        {
-                                            if choice_button(
-                                                ui,
-                                                label,
-                                                state.stroke_style == index,
-                                                &format!(
-                                                    "drawing-stroke-style:{}",
-                                                    label.to_ascii_lowercase()
-                                                ),
-                                            ) {
-                                                state.stroke_style = index;
+                                    if freehand_context {
+                                        ui.label(egui::RichText::new("Stroke shape").strong());
+                                        ui.horizontal(|ui| {
+                                            for (label, constant) in
+                                                [("Constant", true), ("Variable", false)]
+                                            {
+                                                if chrome::stroke_mode_button(
+                                                    ui,
+                                                    label,
+                                                    constant,
+                                                    state.constant_stroke == constant,
+                                                ) {
+                                                    state.constant_stroke = constant;
+                                                }
                                             }
-                                        }
-                                    });
-                                    ui.label(egui::RichText::new("Sloppiness").strong());
-                                    ui.horizontal(|ui| {
-                                        for (label, value) in
-                                            [("Architect", 0), ("Artist", 1), ("Cartoonist", 2)]
-                                        {
-                                            if choice_button(
-                                                ui,
-                                                label,
-                                                state.roughness == value,
-                                                &format!("drawing-roughness:{value}"),
-                                            ) {
-                                                state.roughness = value;
+                                        });
+                                    }
+                                    if !freehand_only_context {
+                                        ui.label(egui::RichText::new("Stroke style").strong());
+                                        ui.horizontal(|ui| {
+                                            for (index, label) in
+                                                ["Solid", "Dashed", "Dotted"].iter().enumerate()
+                                            {
+                                                if choice_button(
+                                                    ui,
+                                                    label,
+                                                    state.stroke_style == index,
+                                                    &format!(
+                                                        "drawing-stroke-style:{}",
+                                                        label.to_ascii_lowercase()
+                                                    ),
+                                                ) {
+                                                    state.stroke_style = index;
+                                                }
                                             }
-                                        }
-                                    });
+                                        });
+                                        ui.label(egui::RichText::new("Sloppiness").strong());
+                                        ui.horizontal(|ui| {
+                                            for (label, value) in
+                                                [("Architect", 0), ("Artist", 1), ("Cartoonist", 2)]
+                                            {
+                                                if choice_button(
+                                                    ui,
+                                                    label,
+                                                    state.roughness == value,
+                                                    &format!("drawing-roughness:{value}"),
+                                                ) {
+                                                    state.roughness = value;
+                                                }
+                                            }
+                                        });
+                                    }
                                     if shape_context || (line_context && !arrow_context) {
                                         ui.label(egui::RichText::new("Edges").strong());
                                         ui.horizontal(|ui| {
@@ -6342,7 +6400,7 @@ pub fn show(
                     );
                     element["points"] = json!([[0.0, 0.0], [0.0001, 0.0001]]);
                     element["lastCommittedPoint"] = json!([0.0001, 0.0001]);
-                    state.selected = vec![element["id"].as_str().unwrap_or_default().to_owned()];
+                    state.selected.clear();
                     elements.push(element);
                     changed = true;
                 }

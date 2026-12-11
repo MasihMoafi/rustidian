@@ -318,12 +318,13 @@ pub fn arrow_type(element: &Value) -> ArrowType {
     }
 }
 
-pub const STYLE_KEYS: [&str; 15] = [
+pub const STYLE_KEYS: [&str; 16] = [
     "strokeColor",
     "backgroundColor",
     "fillStyle",
     "strokeWidth",
     "strokeStyle",
+    "strokeOptions",
     "roughness",
     "roundness",
     "opacity",

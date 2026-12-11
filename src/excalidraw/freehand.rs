@@ -42,6 +42,9 @@ fn radius(size: f32, pressure: f32) -> f32 {
 
 /// Stroke outline in local element coordinates; imported tablet pressures survive.
 pub fn outline(element: &Value) -> Vec<Point> {
+    if element["strokeOptions"]["variability"].as_str() == Some("constant") {
+        return constant::outline(element);
+    }
     let size = element["strokeWidth"].as_f64().unwrap_or(1.0).max(0.01) as f32 * 4.25;
     let simulate = element["simulatePressure"].as_bool().unwrap_or(true);
     let streamline = element["strokeOptions"]["streamline"]
@@ -201,6 +204,9 @@ pub fn outline(element: &Value) -> Vec<Point> {
     left.extend((1..=13).map(|i| rotate(start_right, first, pi * i as f32 / 13.0)));
     left
 }
+
+#[path = "freehand_constant.rs"]
+mod constant;
 
 /// The same closed quadratic outline used by the native renderer and SVG export.
 pub fn svg_path(points: &[Point]) -> String {

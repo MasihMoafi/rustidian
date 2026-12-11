@@ -637,6 +637,49 @@ mod tests {
     }
 
     #[test]
+    fn constant_pen_exports_visible_dots_segments_and_curves_without_pressure_variation() {
+        for points in [
+            json!([[0, 0]]),
+            json!([[0, 0], [100, 0]]),
+            json!([
+                [0, 0],
+                [30, -20],
+                [65, -10],
+                [100, 30],
+                [140, 45],
+                [180, 20],
+                [220, -20],
+                [270, -10],
+                [305, 30]
+            ]),
+        ] {
+            let mut element = json!({"type":"freedraw","x":0,"y":0,"width":305,"height":65,
+                "points":points,"strokeColor":"#000000","strokeWidth":1,"opacity":100,
+                "simulatePressure":false,"pressures":[0.1,0.9,0.2,0.8],
+                "strokeOptions":{"variability":"constant","streamline":0.5}});
+            let first = png(&[element.clone()], &Value::Null, "#ffffff", 2.0).unwrap();
+            let pixels = image::load_from_memory(&first).unwrap().to_rgb8();
+            assert!(
+                pixels.pixels().filter(|p| p[0] < 100).count() > 8,
+                "Constant stroke disappeared"
+            );
+            element["simulatePressure"] = json!(true);
+            element["pressures"] = json!([]);
+            assert_eq!(
+                first,
+                png(&[element.clone()], &Value::Null, "#ffffff", 2.0).unwrap(),
+                "Constant strokes must ignore tablet pressure"
+            );
+            element["strokeOptions"]["variability"] = json!("variable");
+            assert_ne!(
+                first,
+                png(&[element], &Value::Null, "#ffffff", 2.0).unwrap(),
+                "Changing the mode must change the exported ink"
+            );
+        }
+    }
+
+    #[test]
     fn text_fonts_and_missing_opacity_match_the_canvas_and_render_in_png() {
         let mut text = json!({"type":"text","x":0,"y":0,"width":80,"height":30,"fontSize":20,"text":"Hello","strokeColor":"#000000"});
         for (family, expected) in [

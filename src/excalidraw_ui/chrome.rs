@@ -105,6 +105,41 @@ pub(super) fn choice_button(ui: &mut egui::Ui, label: &str, selected: bool, prob
     response.clicked()
 }
 
+/// Show real rendered stroke samples so the choice previews its canvas result.
+pub(super) fn stroke_mode_button(
+    ui: &mut egui::Ui,
+    label: &str,
+    constant: bool,
+    selected: bool,
+) -> bool {
+    let mode = if constant { "constant" } else { "variable" };
+    let response = theme::toolbar_button_with_selected_fill(
+        ui,
+        label,
+        selected,
+        selected_fill(ui.visuals().dark_mode),
+        |ui, rect, color| {
+            let element = serde_json::json!({
+                "type": "freedraw", "strokeWidth": 0.75, "simulatePressure": true,
+                "points": [[0,8],[3,4],[6,2],[9,4],[12,7],[15,8],[18,5],[20,2]],
+                "strokeOptions": {"variability": mode, "streamline": 0.2}
+            });
+            let origin = rect.center() - egui::vec2(10.0, 5.0);
+            let points: Vec<Pos2> = rustidian::excalidraw::freehand::outline(&element)
+                .iter()
+                .map(|p| origin + egui::vec2(p.x, p.y))
+                .collect();
+            super::paint_freehand(ui.painter(), &points, color, mode);
+        },
+    );
+    crate::ui_probe::record(
+        ui.ctx(),
+        format!("drawing-stroke-mode:{mode}"),
+        response.rect,
+    );
+    response.clicked()
+}
+
 pub(super) fn action_button(
     ui: &mut egui::Ui,
     tooltip: &str,
