@@ -926,14 +926,31 @@ impl Vault {
 // the same delimiters, and inline code can contain brackets inside the label.
 #[cfg(target_os = "linux")]
 pub(crate) fn rename_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
-    rustix::fs::renameat_with(
-        rustix::fs::CWD,
-        from,
-        rustix::fs::CWD,
-        to,
-        rustix::fs::RenameFlags::NOREPLACE,
-    )
-    .map_err(std::io::Error::from)
+    use rustix::fs::{CWD, RenameFlags, renameat, renameat_with};
+    match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
+        Ok(()) => Ok(()),
+        // ntfs-3g, fuse exFAT, NFSv3, 9p and similar mounts reject renameat2
+        // flags even though plain renaming works; keep the no-clobber intent
+        // as closely as those filesystems allow.
+        Err(error)
+            if matches!(
+                error,
+                rustix::io::Errno::INVAL | rustix::io::Errno::NOSYS | rustix::io::Errno::OPNOTSUPP
+            ) =>
+        {
+            match std::fs::symlink_metadata(to) {
+                Ok(_) => Err(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    "destination exists",
+                )),
+                Err(absent) if absent.kind() == std::io::ErrorKind::NotFound => {
+                    renameat(CWD, from, CWD, to).map_err(std::io::Error::from)
+                }
+                Err(absent) => Err(absent),
+            }
+        }
+        Err(error) => Err(std::io::Error::from(error)),
+    }
 }
 
 fn same_move_source(expected: &std::fs::Metadata, current: &std::fs::Metadata) -> bool {

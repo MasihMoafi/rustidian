@@ -62,7 +62,7 @@ def main():
     parser.add_argument("--default-vault", action="store_true", help="Test an extracted executable beside its sample vault, without a vault argument")
     parser.add_argument("--open-file", choices=["md", "txt", "rs", "py", "html", "json", "toml"], help="Check opening and saving an individual document")
     parser.add_argument("--scroll-document", type=Path, help="Read-only source copied into the private scrolling fixture")
-    parser.add_argument("--section", choices=["all", "html-media", "view-modes", "narrow-html", "html-import", "system-open", "system-theme", "graph", "graph-relationships", "graph-state", "graph-animation", "sidebar-boundary", "toolbar-fill", "middle-pan", "agent-terminal", "lifecycle", "quit", "idle-cpu", "emoji", "properties", "images", "tasks", "large-search", "folders", "folder-create", "watch-limit", "instance", "speed", "explorer", "explorer-multi", "reveal", "vault-switch", "vaults", "desktop-vault", "tab-state", "file-toolbar", "folding", "typography", "font-controls", "font-families", "visual-controls", "settings", "code", "tab-overflow", "tab-drag", "list-indent", "list-enter", "external-rename", "delimiter-pairs", "image-import", "note-dialogs", "syntax", "sidebar-keys", "tree-scroll", "context-menu", "keyboard-focus", "reading-code", "tables", "inline-styles", "table-edit", "table-links", "table-input", "table-resize", "table-edges", "table-select", "chrome-spacing", "find-navigation", "trash-options", "palettes", "callouts", "persian", "attachments", "bookmarks", "essential", "colors", "native-highlights", "page-preview", "quick-ranking", "quick-create", "navigation", "hover", "title", "scrolling", "diagrams", "math", "chrome", "note-aids", "note-creators", "tab-actions", "tab-restore", "tab-close-menu", "link-fragments", "block-completion", "note-embeds", "backlink-context", "file-copy", "folder-copy", "file-move", "drag-move", "explorer-order", "read-aloud", "dictation", "voice-account", "workspaces", "recovery", "palette-queued", "unicode-queued", "undo", "drawing"], default="all")
+    parser.add_argument("--section", choices=["all", "html-media", "view-modes", "narrow-html", "html-import", "system-open", "system-theme", "graph", "graph-relationships", "graph-state", "graph-animation", "sidebar-boundary", "toolbar-fill", "middle-pan", "agent-terminal", "lifecycle", "quit", "idle-cpu", "emoji", "properties", "images", "tasks", "large-search", "folders", "folder-create", "watch-limit", "instance", "speed", "explorer", "explorer-multi", "reveal", "vault-switch", "vaults", "desktop-vault", "tab-state", "file-toolbar", "folding", "typography", "font-controls", "font-families", "visual-controls", "settings", "code", "tab-overflow", "tab-drag", "list-indent", "list-enter", "external-rename", "rename-unsupported", "delimiter-pairs", "image-import", "note-dialogs", "syntax", "sidebar-keys", "tree-scroll", "context-menu", "keyboard-focus", "reading-code", "tables", "inline-styles", "table-edit", "table-links", "table-input", "table-resize", "table-edges", "table-select", "chrome-spacing", "find-navigation", "trash-options", "palettes", "callouts", "persian", "attachments", "bookmarks", "essential", "colors", "native-highlights", "page-preview", "quick-ranking", "quick-create", "navigation", "hover", "title", "scrolling", "diagrams", "math", "chrome", "note-aids", "note-creators", "tab-actions", "tab-restore", "tab-close-menu", "link-fragments", "block-completion", "note-embeds", "backlink-context", "file-copy", "folder-copy", "file-move", "drag-move", "explorer-order", "read-aloud", "dictation", "voice-account", "workspaces", "recovery", "palette-queued", "unicode-queued", "undo", "drawing"], default="all")
     parser.add_argument("--report-dir", type=Path, help="Retain this run in a separate evidence directory")
     parser._option_string_actions["--section"].choices += ["background-io", "quiet-warning", "html-standalone", "deletion-undo", "deletion-storage", "quiet-errors"]
     args = parser.parse_args()
@@ -299,6 +299,12 @@ def main():
             launch_command = ["unshare", "--user", "--map-root-user", "sh", "-c",
                               f'echo {2 * watch_folders - 1} > /proc/sys/user/max_inotify_watches && exec "$@"',
                               "sh", *launch_command]
+        if args.section == "rename-unsupported":
+            # ntfs-3g, fuse exFAT, sshfs and NFSv3 mounts reject renameat2 flags
+            # with EINVAL while plain renaming works; inject exactly that failure
+            # so every guarded rename in this section takes the fallback.
+            launch_command = ["strace", "-qq", "-f", "-e", "trace=renameat2",
+                              "-e", "inject=renameat2:error=EINVAL", "-o", "/dev/null", *launch_command]
         def launch_app(command):
             (base / "ui-probe.json").unlink(missing_ok=True)
             return subprocess.Popen(command, cwd=base, env=environment, stdout=log, stderr=log)
@@ -11736,6 +11742,48 @@ int rename(const char *source, const char *destination) {
                 key("Escape")
                 results.append("The same native pairing works inside an editable Markdown table cell")
 
+            def rename_unsupported_checks():
+                source = fixture / "Unsupported rename.md"
+                original = b"# Unsupported rename\n\nRENAME_UNSUPPORTED_BYTES\n"
+                source.write_bytes(original)
+                links = fixture / "Unsupported links.md"
+                links.write_text("# Unsupported links\n\n[[Unsupported rename]]\n")
+                command("Refresh vault")
+                open_note("Unsupported rename", title="Unsupported rename")
+                command("Rename or move file")
+                control_bounds("dialog-input-focused")
+                key("ctrl+a")
+                type_text("Unsupported moved")
+                key("Return")
+                moved = fixture / "Unsupported moved.md"
+                title_contains("Unsupported moved")
+                assert moved.read_bytes() == original and not source.exists()
+                assert "[[Unsupported moved]]" in links.read_text(), links.read_text()
+                assert control_bounds("error-notice", required=False) is None
+                capture("native-rename-unsupported-success.png")
+                results.append("With renameat2 flags rejected the in-app rename still moved the note byte-for-byte, retargeted its tab and rewrote its incoming links")
+
+                collision_source = fixture / "Collision source.md"
+                collision_target = fixture / "Collision target.md"
+                source_bytes = b"# Collision source\n\nCOLLISION_SOURCE_BYTES\n"
+                target_bytes = b"# Collision target\n\nCOLLISION_TARGET_BYTES\n"
+                collision_source.write_bytes(source_bytes)
+                collision_target.write_bytes(target_bytes)
+                command("Refresh vault")
+                open_note("Collision source", title="Collision source")
+                command("Rename or move file")
+                control_bounds("dialog-input-focused")
+                key("ctrl+a")
+                type_text("Collision target")
+                key("Return")
+                control_bounds("error-notice")
+                capture("native-rename-unsupported-collision.png")
+                assert collision_source.read_bytes() == source_bytes
+                assert collision_target.read_bytes() == target_bytes
+                key("Escape")
+                open_note("Unsupported moved", title="Unsupported moved")
+                results.append("A colliding rename under the same failure stayed visible without overwriting either file, and the window kept accepting input afterwards")
+
             def external_rename_checks():
                 nonlocal app, window
                 folder = fixture / "Outside moves/Inner"
@@ -15408,6 +15456,11 @@ int rename(const char *source, const char *destination) {
                 return
             if args.section == "external-rename":
                 external_rename_checks()
+                (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2) + "\n")
+                print(json.dumps({"status": "passed", "checks": len(results), "section": args.section}))
+                return
+            if args.section == "rename-unsupported":
+                rename_unsupported_checks()
                 (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2) + "\n")
                 print(json.dumps({"status": "passed", "checks": len(results), "section": args.section}))
                 return
