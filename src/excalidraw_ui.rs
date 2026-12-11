@@ -4594,7 +4594,7 @@ pub fn show(
                                                 );
                                                 crate::ui_probe::record(
                                                     ui.ctx(),
-                                                    &format!("drawing-font:{family}"),
+                                                    format!("drawing-font:{family}"),
                                                     response.rect,
                                                 );
                                             }

@@ -13378,6 +13378,28 @@ int rename(const char *source, const char *destination) {
                 assert text["type"] == "text" and text["text"] == "Plan", text
                 click_control("drawing-undo")
                 wait_elements(path, 0)
+                # Use equal character counts with very different glyph widths.
+                # Saved selection geometry must track the visible editor, not a
+                # fixed characters-times-size estimate, across the font choices.
+                for family in (5, 6, 8):
+                    measured = []
+                    for label in ("iiiiii", "WWWWWW"):
+                        click_control("drawing-tool:text")
+                        click_control("drawing-font:"+str(family))
+                        click_point(*canvas_point(700, 220))
+                        type_text(label)
+                        box = control_bounds("drawing-text-editor")
+                        key("Escape")
+                        text = wait_elements(path, 1)["elements"][0]
+                        assert text["fontFamily"] == family and text["text"] == label, text
+                        assert abs((box[2]-box[0])-text["width"]*drawing_metric("zoom")) < 6, (box, text)
+                        measured.append(text["width"])
+                        capture(f"native-drawing-font-{family}-{label[0]}.png")
+                        click_control("drawing-undo")
+                        wait_elements(path, 0)
+                    if family != 8:
+                        assert measured[1] > measured[0]*1.4, (family, measured)
+                results.append("Handwritten, normal and code text use visible font metrics for editor and saved selection geometry, preserve their family, and undo each new label")
                 click_control("drawing-tool:draw")
                 assert control_bounds("drawing-stroke-style:solid", required=False) is None
                 assert control_bounds("drawing-roughness:1", required=False) is None
