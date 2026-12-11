@@ -7310,6 +7310,11 @@ pub fn show(
         }
     }
     library_panel::show(ui, rect, state, &elements, &drawing, document, root);
+    if history_restored {
+        // The selected IDs can stay unchanged while Undo restores other styles.
+        // Reload the controls from that restored selection on the next frame.
+        state.style_selection.clear();
+    }
     if changed && !history_restored {
         xelements::refresh_frame_membership(&mut elements, &scene_before);
     }

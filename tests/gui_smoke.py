@@ -13382,6 +13382,9 @@ int rename(const char *source, const char *destination) {
                     assert abs(label["x"] - box["x"] - 5) < .1 and abs(label["y"] - box["y"] - 5) < .1
                     for _ in range(3): click_control("drawing-undo")
                     assert payload(path)["elements"] == original
+                    click_control("drawing-font:6")
+                    wait_for(lambda: payload(path)["elements"][1]["fontFamily"] == 6, "Undo left typography controls stale")
+                    click_control("drawing-undo");assert payload(path)["elements"] == original
                     def selected_context():
                         xdo("mousemove","--sync",*map(str,canvas_point(530,320)),"click","3")
                         pause()
