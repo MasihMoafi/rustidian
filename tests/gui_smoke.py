@@ -13357,6 +13357,11 @@ int rename(const char *source, const char *destination) {
                     def library_items():
                         return json.loads((base / "data/rustidian/drawing-library.excalidrawlib").read_text())["libraryItems"]
 
+                    def wait_scene(expected):
+                        # Autosave starts after 600 ms; a click's 250 ms pause is
+                        # not evidence that its resulting scene is already on disk.
+                        return wait_for(lambda: payload(path)["elements"] == expected, "The edited scene did not persist exactly")
+
                     click_control("drawing-tool:rectangle")
                     drag(canvas_point(420,260), canvas_point(640,380))
                     wait_elements(path,1)
@@ -13381,10 +13386,10 @@ int rename(const char *source, const char *destination) {
                     assert box == original[0]
                     assert abs(label["x"] - box["x"] - 5) < .1 and abs(label["y"] - box["y"] - 5) < .1
                     for _ in range(3): click_control("drawing-undo")
-                    assert payload(path)["elements"] == original
+                    wait_scene(original)
                     click_control("drawing-font:6")
                     wait_for(lambda: payload(path)["elements"][1]["fontFamily"] == 6, "Undo left typography controls stale")
-                    click_control("drawing-undo");assert payload(path)["elements"] == original
+                    click_control("drawing-undo");wait_scene(original)
                     def selected_context():
                         xdo("mousemove","--sync",*map(str,canvas_point(530,320)),"click","3")
                         pause()
@@ -13398,15 +13403,15 @@ int rename(const char *source, const char *destination) {
                     assert children[1]["containerId"] == children[0]["id"]
                     assert abs(frame["x"] - original[0]["x"] + 16) < .1 and abs(frame["width"] - original[0]["width"] - 32) < .1
                     xdo("mousemove","--sync",*map(str,canvas_point(406,246)),"click","3");pause();click_control("drawing-context:wrap-frame")
-                    assert wait_elements(path,2)["elements"] == original, "Removing the frame must preserve its contents"
-                    click_control("drawing-undo");assert wait_elements(path,3)["elements"] == framed
-                    click_control("drawing-undo");assert wait_elements(path,2)["elements"] == original
+                    wait_scene(original)
+                    click_control("drawing-undo");wait_scene(framed)
+                    click_control("drawing-undo");wait_scene(original)
                     selected_context();click_control("drawing-context:unbind-text")
                     freed = wait_for(lambda: (scene if (scene := payload(path))["elements"][1]["containerId"] is None else None), "Unbind did not free the label")["elements"]
                     assert freed[1]["text"] == original[1]["text"] and freed[1]["autoResize"] is False
                     assert all(freed[1][key] == original[1][key] for key in ("x","y","width","height","fontFamily"))
                     assert not any(item["id"] == freed[1]["id"] for item in freed[0]["boundElements"])
-                    click_control("drawing-undo");assert payload(path)["elements"] == original
+                    click_control("drawing-undo");wait_scene(original)
                     selected_context();click_control("drawing-context:copy-text")
                     assert clipboard() == "Vault API"
                     selected_context();click_control("drawing-context:copy-svg")
@@ -13415,15 +13420,14 @@ int rename(const char *source, const char *destination) {
                     assert svg.tag.endswith("svg") and "Vault API" in "".join(svg.itertext())
                     selected_context();click_control("drawing-context:copy-png")
                     png = subprocess.check_output(["xclip", "-selection", "clipboard", "-out", "-target", "image/png"],env=environment,timeout=5)
-                    from PIL import Image
-                    import io
-                    raster = Image.open(io.BytesIO(png)).convert("RGB")
+                    import io as clipboard_io
+                    raster = Image.open(clipboard_io.BytesIO(png)).convert("RGB")
                     assert raster.width >= 220 and raster.height >= 120
                     assert raster.getextrema()[0][0] < 100, "PNG clipboard must contain the actual diagram"
                     assert payload(path)["elements"] == original, "Copy exports must not edit the drawing"
                     key("ctrl+v");pasted=wait_elements(path,3)
                     assert pasted["elements"][-1]["type"] == "image" and pasted["files"]
-                    click_control("drawing-undo");assert wait_elements(path,2)["elements"] == original
+                    click_control("drawing-undo");wait_scene(original)
                     selected_context()
                     key("Escape")
                     key("alt+shift+c")
@@ -13437,7 +13441,7 @@ int rename(const char *source, const char *destination) {
                     assert control_bounds("drawing-library-panel",required=False) is None
                     library_open();click_control("drawing-library:item:0")
                     key("Escape")
-                    assert payload(path)["elements"] == original
+                    wait_scene(original)
                     for count,position in [(4,(650,540)),(6,(800,670))]:
                         library_open();click_control("drawing-library:item:0")
                         click_point(*canvas_point(*position))
