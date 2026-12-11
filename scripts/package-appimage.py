@@ -2,7 +2,9 @@
 """Package the exact verified executable as an AppImage (x86_64).
 
 Needs `appimagetool` on PATH or in APPIMAGETOOL. The executable is dynamically linked, so
-build it on the oldest glibc you support; graphics libraries come from the host.
+build it on the oldest glibc you support. The xkbcommon libraries are dlopen'ed for X11
+keyboard input and are not part of every base system, so they ride inside the AppImage;
+the remaining graphics libraries come from the host.
 """
 import argparse
 import hashlib
@@ -24,8 +26,21 @@ for folder in /usr/local/node/bin "$HOME/.local/bin"; do
     esac
 done
 export PATH
+LD_LIBRARY_PATH="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export LD_LIBRARY_PATH
 exec "$HERE/usr/bin/rustidian" "$@"
 '''
+
+# winit dlopen's these for X11 keyboard input; they are absent from the oldest supported
+# Ubuntu systems, and libxcb-xkb only exists where something already pulled xkbcommon-x11 in.
+# Each entry is the soname followed by the package whose copyright file ships with it.
+LIBRARIES = (
+    ('libxkbcommon.so.0', 'libxkbcommon0'),
+    ('libxkbcommon-x11.so.0', 'libxkbcommon-x11-0'),
+    ('libxcb-xkb.so.1', 'libxcb-xkb1'),
+)
+
+LIBRARY_DIRS = ('/usr/lib/x86_64-linux-gnu', '/lib/x86_64-linux-gnu', '/usr/lib64', '/usr/lib')
 
 DESKTOP = ('[Desktop Entry]\nType=Application\nName=Rustidian\nComment=Local Markdown notes and source code\n'
            'Exec=rustidian %f\nIcon=rustidian\nTerminal=false\nCategories=Office;TextEditor;\n'
@@ -52,6 +67,15 @@ def main():
         for directory in ('usr/bin', 'usr/share/rustidian', 'usr/share/doc/rustidian', 'usr/share/metainfo', 'usr/share/applications'):
             (appdir / directory).mkdir(parents=True)
         shutil.copy2(binary, appdir / 'usr/bin/rustidian')
+        (appdir / 'usr/lib').mkdir()
+        for soname, package in LIBRARIES:
+            source = next((Path(directory) / soname for directory in LIBRARY_DIRS if (Path(directory) / soname).exists()), None)
+            if source is None:
+                parser.error(f'{soname} not found in {LIBRARY_DIRS}; install its package before packaging')
+            shutil.copy2(source, appdir / 'usr/lib' / soname)
+            copyright = Path('/usr/share/doc') / package / 'copyright'
+            if copyright.exists():
+                shutil.copy2(copyright, appdir / 'usr/share/doc/rustidian' / f'copyright-{package}')
         shutil.copytree(root / 'demo-vault', appdir / 'usr/share/rustidian/demo-vault')
         documents = appdir / 'usr/share/doc/rustidian'
         shutil.copy2(root / 'LICENSE', documents / 'copyright')

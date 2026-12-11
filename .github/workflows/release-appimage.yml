@@ -2,6 +2,8 @@ name: Release AppImage
 
 # Builds the AppImage from the exact executable inside the published release's tarball
 # (after checking its SHA256SUMS) and attaches it to that release. The version is Cargo.toml's.
+# The catalog-compat job runs the exact AppImage on the oldest supported Ubuntu with the
+# AppImage catalog's library situation: libxkbcommon-x11 must come from inside the AppImage.
 on:
   workflow_dispatch:
   push:
@@ -31,7 +33,7 @@ jobs:
       - name: Install packaging and native X11 test dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends desktop-file-utils appstream fontconfig fonts-dejavu-core fonts-liberation libxkbcommon-x11-0 libgl1-mesa-dri openbox python3-pil python3-xlib x11-utils x11-xserver-utils xclip xdotool xvfb
+          sudo apt-get install -y --no-install-recommends desktop-file-utils appstream fontconfig fonts-dejavu-core fonts-liberation libxkbcommon0 libxkbcommon-x11-0 libxcb-xkb1 libgl1-mesa-dri openbox python3-pil python3-xlib x11-utils x11-xserver-utils xclip xdotool xvfb
       - name: Build the AppImage
         run: |
           curl -fsSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
@@ -43,10 +45,55 @@ jobs:
           grep -q "^Rustidian $VERSION" v.txt
           APPIMAGE_EXTRACT_AND_RUN=1 "./Rustidian-$VERSION-x86_64.AppImage" --appimage-extract >/dev/null
           test "$(sha256sum squashfs-root/usr/bin/rustidian | cut -d' ' -f1)" = "$(sha256sum bundle/rustidian | cut -d' ' -f1)"
+          for library in libxkbcommon.so.0 libxkbcommon-x11.so.0 libxcb-xkb.so.1; do
+            test -s "squashfs-root/usr/lib/$library" || { echo "missing bundled $library"; exit 1; }
+          done
       - name: Verify font changes in the AppImage to be published
         env:
           APPIMAGE_EXTRACT_AND_RUN: '1'
           LIBGL_ALWAYS_SOFTWARE: '1'
         run: python3 tests/gui_smoke.py --binary "$PWD/Rustidian-$VERSION-x86_64.AppImage" --section font-families
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.1
+        with:
+          name: release-appimage
+          path: |
+            Rustidian-*-x86_64.AppImage
+            Rustidian-*-x86_64.AppImage.sha256
+          retention-days: 1
+
+  catalog-compat:
+    needs: appimage
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: release-appimage
+      - name: Install the catalog's X11 test dependencies, without libxkbcommon-x11
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends fontconfig fonts-dejavu-core fonts-liberation libgl1-mesa-dri openbox python3-pil python3-xlib x11-utils x11-xserver-utils xclip xdotool xvfb
+      - name: Open the AppImage's window and check the fonts
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: |
+          chmod +x Rustidian-*-x86_64.AppImage
+          python3 tests/gui_smoke.py --binary "$PWD"/Rustidian-*-x86_64.AppImage --section font-families
+
+  attach:
+    needs: [appimage, catalog-compat]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: release-appimage
       - name: Attach it to the release
-        run: gh release upload "v$VERSION" "Rustidian-$VERSION-x86_64.AppImage" "Rustidian-$VERSION-x86_64.AppImage.sha256"
+        run: |
+          APPIMAGE=$(echo Rustidian-*-x86_64.AppImage)
+          VERSION=$(echo "$APPIMAGE" | sed -n 's/^Rustidian-\(.*\)-x86_64\.AppImage$/\1/p')
+          gh release upload --clobber "v$VERSION" "$APPIMAGE" "$APPIMAGE.sha256"
