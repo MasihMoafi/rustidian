@@ -13390,6 +13390,23 @@ int rename(const char *source, const char *destination) {
                         pause()
                     def clipboard():
                         return subprocess.check_output(["xclip", "-selection", "clipboard", "-out", "-target", "UTF8_STRING"],env=environment,timeout=5).decode()
+                    selected_context();click_control("drawing-context:wrap-frame")
+                    framed = wait_elements(path,3)["elements"]
+                    frame = next(e for e in framed if e["type"] == "frame")
+                    children = [e for e in framed if e["type"] != "frame"]
+                    assert all(e["frameId"] == frame["id"] for e in children)
+                    assert children[1]["containerId"] == children[0]["id"]
+                    assert abs(frame["x"] - original[0]["x"] + 16) < .1 and abs(frame["width"] - original[0]["width"] - 32) < .1
+                    xdo("mousemove","--sync",*map(str,canvas_point(406,246)),"click","3");pause();click_control("drawing-context:wrap-frame")
+                    assert wait_elements(path,2)["elements"] == original, "Removing the frame must preserve its contents"
+                    click_control("drawing-undo");assert wait_elements(path,3)["elements"] == framed
+                    click_control("drawing-undo");assert wait_elements(path,2)["elements"] == original
+                    selected_context();click_control("drawing-context:unbind-text")
+                    freed = wait_for(lambda: (scene if (scene := payload(path))["elements"][1]["containerId"] is None else None), "Unbind did not free the label")["elements"]
+                    assert freed[1]["text"] == original[1]["text"] and freed[1]["autoResize"] is False
+                    assert all(freed[1][key] == original[1][key] for key in ("x","y","width","height","fontFamily"))
+                    assert not any(item["id"] == freed[1]["id"] for item in freed[0]["boundElements"])
+                    click_control("drawing-undo");assert payload(path)["elements"] == original
                     selected_context();click_control("drawing-context:copy-text")
                     assert clipboard() == "Vault API"
                     selected_context();click_control("drawing-context:copy-svg")

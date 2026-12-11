@@ -11,6 +11,7 @@ fn item(ui: &mut egui::Ui, label: &str, shortcut: &str, name: &str) -> bool {
         "copy" | "duplicate" => Some("duplicate"),
         "delete" => Some("delete"),
         "link" => Some("link"),
+        "wrap-frame" => Some("frame"),
         "lock" => Some(if label == "Unlock" { "unlock" } else { "lock" }),
         "front" => Some("bring-to-front"),
         "forward" => Some("bring-forward"),
@@ -75,6 +76,20 @@ pub(super) fn show(
             .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
     }
     if elements.iter().any(visible) {
+        if selection
+            && !locked
+            && !state.view_mode
+            && frame_actions::available(elements, &state.selected)
+        {
+            let label = if frame_actions::unwrap_target(elements, &state.selected).is_some() {
+                "Remove frame"
+            } else {
+                "Wrap selection in frame"
+            };
+            if item(ui, label, "", "wrap-frame") {
+                changed |= frame_actions::apply(elements, drawing, state);
+            }
+        }
         for (label, shortcut, name, format) in [
             (
                 "Copy to clipboard as PNG",
@@ -130,6 +145,35 @@ pub(super) fn show(
             }
             if item(ui, "Add to library", "", "add-to-library") {
                 library_panel::add(state, elements, &drawing.data["files"]);
+            }
+            let bound_labels: Vec<String> = elements
+                .iter()
+                .filter(|element| {
+                    visible(element)
+                        && element["type"] == "text"
+                        && element["containerId"]
+                            .as_str()
+                            .is_some_and(|id| state.selected.iter().any(|selected| selected == id))
+                })
+                .filter_map(|element| element["id"].as_str().map(str::to_owned))
+                .collect();
+            if !bound_labels.is_empty() && item(ui, "Unbind text", "", "unbind-text") {
+                let before = snapshot(elements, drawing);
+                for label in elements
+                    .iter_mut()
+                    .filter(|element| selected(element, &bound_labels))
+                {
+                    label["containerId"] = Value::Null;
+                    label["autoResize"] = json!(false);
+                    label["baseFontSize"] = Value::Null;
+                    label["labelPosition"] = Value::Null;
+                }
+                for id in &bound_labels {
+                    remove_bound_text(elements, id);
+                }
+                state.selected.extend(bound_labels);
+                remember(state, before);
+                changed = true;
             }
             if state.selected.len() > 1 && item(ui, "Group selection", "Ctrl+G", "group") {
                 changed |= group_selection(elements, drawing, state);

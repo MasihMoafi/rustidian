@@ -5,6 +5,8 @@ mod chrome;
 mod clipboard_export;
 #[path = "excalidraw_ui/context_menu.rs"]
 mod context_menu;
+#[path = "excalidraw_ui/frame_actions.rs"]
+mod frame_actions;
 #[path = "excalidraw_ui/icons.rs"]
 mod icons;
 #[path = "excalidraw_ui/library_panel.rs"]
@@ -153,6 +155,7 @@ pub struct ExcalidrawViewState {
     point_edit: Option<String>,
     selected_point: Option<usize>,
     editing_group: Option<String>,
+    frame_membership_explicit: bool,
     crop_edit: Option<(String, f32, f32)>,
     copied_style: Option<Value>,
     grid: bool,
@@ -220,6 +223,7 @@ impl Default for ExcalidrawViewState {
             point_edit: None,
             selected_point: None,
             editing_group: None,
+            frame_membership_explicit: false,
             crop_edit: None,
             copied_style: None,
             grid: false,
@@ -3961,6 +3965,7 @@ pub fn show(
     }
     let was_editing_text = state.text_position.is_some();
     let scene_before = elements.clone();
+    state.frame_membership_explicit = false;
     let colors = [
         Color32::from_rgb(30, 30, 30),
         Color32::from_rgb(224, 49, 49),
@@ -7315,7 +7320,7 @@ pub fn show(
         // Reload the controls from that restored selection on the next frame.
         state.style_selection.clear();
     }
-    if changed && !history_restored {
+    if changed && !history_restored && !state.frame_membership_explicit {
         xelements::refresh_frame_membership(&mut elements, &scene_before);
     }
     let saved = changed && save(document, &mut drawing, &elements);
