@@ -760,6 +760,8 @@ pub enum Icon {
     Minimize,
     Maximize,
     Restore,
+    Fullscreen,
+    FullscreenExit,
     Trash,
     Copy,
     PropertyText,
@@ -786,7 +788,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Self; 58] = [
+    pub const ALL: [Self; 60] = [
         Self::Files,
         Self::Search,
         Self::Graph,
@@ -822,6 +824,8 @@ impl Icon {
         Self::Minimize,
         Self::Maximize,
         Self::Restore,
+        Self::Fullscreen,
+        Self::FullscreenExit,
         Self::Trash,
         Self::Copy,
         Self::PropertyText,
@@ -868,6 +872,14 @@ impl Icon {
             Self::Restore => (
                 "bytes://icons/restore.svg",
                 include_bytes!("../assets/icons/restore.svg"),
+            ),
+            Self::Fullscreen => (
+                "bytes://icons/fullscreen.svg",
+                include_bytes!("../assets/icons/fullscreen.svg"),
+            ),
+            Self::FullscreenExit => (
+                "bytes://icons/fullscreen-exit.svg",
+                include_bytes!("../assets/icons/fullscreen-exit.svg"),
             ),
             Self::Bookmark => (
                 "bytes://icons/bookmark.svg",
