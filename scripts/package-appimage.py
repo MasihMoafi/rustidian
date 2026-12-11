@@ -92,8 +92,11 @@ def main():
         subprocess.run(['desktop-file-validate', str(appdir / f'{APP_ID}.desktop')], check=True)
         subprocess.run([tool, str(appdir), str(args.output.resolve())],
                        check=True, env=dict(os.environ, ARCH='x86_64', APPIMAGE_EXTRACT_AND_RUN='1'))
-    digest = hashlib.file_digest(args.output.open('rb'), 'sha256').hexdigest()
-    args.output.with_suffix(args.output.suffix + '.sha256').write_text(digest + '  ' + args.output.name + '\n')
+    digest = hashlib.sha256()
+    with args.output.open('rb') as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(chunk)
+    args.output.with_suffix(args.output.suffix + '.sha256').write_text(digest.hexdigest() + '  ' + args.output.name + '\n')
     print(args.output)
 
 
