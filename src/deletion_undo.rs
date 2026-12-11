@@ -76,10 +76,11 @@ impl History {
         let replacement = self.records.iter().any(|record| {
             record.root == root
                 && !record.replacements.contains(path)
-                && record
-                    .tabs
-                    .iter()
-                    .any(|(_, deleted)| deleted.id() != tab.id() && deleted.document.path == *path)
+                && record.entries.iter().any(|entry| {
+                    entry.trash.is_some()
+                        && entry.restored.is_none()
+                        && path.starts_with(&entry.original)
+                })
         });
         if replacement {
             // A new file at a deleted path must not inherit the deleted text's

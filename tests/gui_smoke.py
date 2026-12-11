@@ -1093,6 +1093,24 @@ def main():
                     assert path.read_bytes() == replacement and copies[0].read_bytes() == original, "Replacement inherited the deleted note's text history"
                     results.append("An occupied original and numbered candidate both survive; exact deleted bytes and the tab restore to a distinct name announced in the status line")
 
+                def closed_collision():
+                    path = prepare("closed collision")
+                    open_note(survivor.stem)
+                    delete_note(path)
+                    replacement = b"# Closed replacement\r\nKeep this new file.\r\n"
+                    path.write_bytes(replacement)
+                    time.sleep(.7)
+                    open_note(path.stem)
+                    command("Source editing")
+                    key("ctrl+z"); key("ctrl+s")
+                    assert path.read_bytes() == replacement
+                    restored_path = path.with_stem(path.stem + " (restored 1)")
+                    assert restored_path.read_bytes() == original
+                    key("ctrl+z"); key("ctrl+s")
+                    assert path.read_bytes() == replacement and restored_path.read_bytes() == original
+                    capture("native-deletion-undo-closed-collision.png")
+                    results.append("A replacement for a deleted closed note gets independent text history; repeated Undo preserves it and the distinct restored original")
+
                 def repeated():
                     close_tabs()
                     first = prepare("stack first")
@@ -1203,7 +1221,7 @@ def main():
                     capture("native-deletion-undo-" + name + "-failure.png")
                     print("DELETION_UNDO_FAILED: " + name + ": " + str(error), flush=True)
 
-                run_checks([immediate, keyboard_selection, navigation, folder, text_priority, collision, repeated,
+                run_checks([immediate, keyboard_selection, navigation, folder, text_priority, collision, closed_collision, repeated,
                             blocked_restore, unreadable, multi_selection],
                            lambda name, error: failed(name, error))
 
