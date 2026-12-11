@@ -4874,6 +4874,8 @@ int rename(const char *source, const char *destination) {
             def table_link_checks():
                 source = "# Table links\n\n| Destination | Literal |\n| --- | --- |\n| [[Home]] | `[[Never open]]` |\n"
                 note = fixture / "Notes/Table links.md"
+                home = fixture / "Home.md"
+                home_source = home.read_text()
                 note.write_text(source)
                 time.sleep(.6)
                 open_note("Table links")
@@ -4889,6 +4891,8 @@ int rename(const char *source, const char *destination) {
                 queued_text("[[Home]]", "ctrl+Return")
                 title_contains("Home")
                 assert note.read_text() == source
+                assert home.read_text() == home_source
+                assert control_bounds("tab-full:Notes/Table links.md")
                 open_note("Table links")
                 command("Live preview")
                 left, top, right, bottom = control_bounds("edit-table-cell:0:1:0")
@@ -4999,6 +5003,7 @@ int rename(const char *source, const char *destination) {
                 key("ctrl+y")
                 key("ctrl+s")
                 assert note.read_text() == expected
+                click_control("edit-table-cell:0:1:1")
                 key("Return")
                 type_text("7")
                 key("shift+Tab")
