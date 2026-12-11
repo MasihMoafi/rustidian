@@ -430,15 +430,8 @@ impl NotesApp {
                     return;
                 }
                 ctx.data_mut(|data| data.insert_temp(egui::Id::unique("settings-query"), query.clone()));
-                let content = ScrollArea::vertical()
-                    .id_salt(("settings-content", self.settings_page as u8))
-                    .max_height(height - 100.0)
-                    .show(ui, |ui| {
-                        if self.settings_page == Page::Editor {
-                            changed |= self.editor_settings(ui);
-                            return;
-                        }
-                        if self.settings_page == Page::Appearance {
+                let controls_top = ui.cursor().top();
+                if self.settings_page == Page::Appearance {
                             group(ui, |ui| {
                                 let mut outlines = theme::button_outlines(ctx);
                                 if toggle(ui, "Button outlines", "Draw borders around buttons. Keyboard focus remains visible with outlines off.", "settings-button-outlines", &mut outlines) {
@@ -448,6 +441,17 @@ impl NotesApp {
                                     }
                                 }
                             });
+                }
+                let fixed_controls_height = ui.cursor().top() - controls_top;
+                let content = ScrollArea::vertical()
+                    .id_salt(("settings-content", self.settings_page as u8))
+                    .max_height((height - 100.0 - fixed_controls_height).max(80.0))
+                    .show(ui, |ui| {
+                        if self.settings_page == Page::Editor {
+                            changed |= self.editor_settings(ui);
+                            return;
+                        }
+                        if self.settings_page == Page::Appearance {
                             changed |= theme::palette::picker(ui, &mut self.palette, self.dark);
                         }
                         group(ui, |ui| match self.settings_page {

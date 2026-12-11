@@ -1792,6 +1792,25 @@ int rename(const char *source, const char *destination) {
                 key("ctrl+y");key("ctrl+s")
                 assert internal.read_text()==internal_source.replace("[Home](Home.md)","Home")
                 results.append("An internal note preview leaves link controls accessible; unlink, immediate Undo and Redo preserve exact Markdown in Reading view")
+                underline_note = fixture / "Notes/Link underline spacing.md"
+                underline_source = "[MMMMMMMM](Home.md)\n\n" + "A wrapped [link with several words repeated to check the underline across lines " + "words "*22 + "](First%20steps.md).\n\nTail.\n"
+                underline_note.write_text(underline_source);command("Refresh vault")
+                open_note("Link underline spacing");command("Live preview");key("ctrl+End");key("Escape")
+                xdo("mousemove","0","0");pause()
+                left,top,right,bottom=map(round,control_bounds("editor-link:Home.md"))
+                # Locate continuous underline pixels separately from the letter strokes.
+                picture=ImageGrab.grab(xdisplay=display).convert("RGB")
+                counts=[]
+                for y in range(top,bottom):
+                    counts.append(sum(max(pixel)-min(pixel)>40 and (pixel[1]>pixel[0]+20 or pixel[2]>pixel[0]+20)
+                        for pixel in (picture.getpixel((x,y)) for x in range(left+1,right-1))))
+                lines=[top+y for y,count in enumerate(counts) if count > (right-left-2)*.8]
+                assert lines, ("Link underline not visible",counts)
+                first_line=min(lines)
+                ink=[top+y for y,count in enumerate(counts) if count>0 and top+y < first_line-1]
+                assert ink and 1 <= first_line-max(ink) <= 4, ("Link underline is too far below the text",first_line,ink,counts)
+                assert underline_note.read_text()==underline_source
+                capture("native-link-underline-baseline-spacing.png")
                 before_search = property_file.read_text()
                 key("ctrl+o")
                 type_text("Home")
@@ -11776,7 +11795,7 @@ int rename(const char *source, const char *destination) {
                 command("Open settings");click_control("settings-page:Appearance")
                 assert control_bounds("settings-palette:Burnt Brown", required=False) is None
                 outlines = control_bounds("settings-button-outlines")
-                assert outlines[3] < control_bounds("settings-palette:Original teal")[1], "Outline preference must appear before palette cards"
+                assert outlines[3] <= control_bounds("settings-viewport")[1], "Outline preference must stay above the scrolling palette cards"
                 click_control("settings-palette:Forest");key("Escape")
                 assert json.loads((base/"state/rustidian/palette").read_text()) == "forest"
                 assert json.loads(path.read_text())["dark"] is True

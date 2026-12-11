@@ -964,6 +964,12 @@ impl Glyph {
         Rect::from_min_size(self.pos - vec2(0.0, self.font_ascent), self.size())
     }
 
+    /// Underlines follow the baseline, independent of extra line spacing.
+    #[inline]
+    pub fn underline_y(&self) -> f32 {
+        self.pos.y + self.font_height * 0.08
+    }
+
     /// Is this glyph part of a right-to-left run?
     #[inline]
     pub fn is_rtl(&self) -> bool {

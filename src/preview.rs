@@ -2355,8 +2355,8 @@ fn show_blocks(
                 if crate::theme::link_clicked(&response) {
                     clicked = follow_destination(destination, native_links);
                 }
-                // The same unlink strip live preview offers: Open and an x that
-                // strips the markup while keeping the visible text.
+                // Shared link and delete icons open the target or remove only
+                // its markup, keeping the visible text.
                 if let Some(ordinal) = ordinal {
                     let target = follow_destination(destination, native_links)
                         .unwrap_or_else(|| destination.to_string());
