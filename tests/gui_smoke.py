@@ -6489,15 +6489,15 @@ int rename(const char *source, const char *destination) {
                 results.append("Ctrl+C, Ctrl+X and Ctrl+V copied, removed and restored an exact word in Live preview")
 
                 formatted = fixture / "Notes/Formatted clipboard.md"
-                formatted.write_text("# Formatted clipboard\n\nBefore [Home](Home.md) after **bold** and *italic* tail.\n\nEnd.\n")
+                formatted.write_text("# Formatted clipboard\n\n**boldword** after tail.\n\nEnd.\n")
                 command("Refresh vault")
                 open_note("Formatted clipboard")
                 command("Live preview")
-                link = control_bounds("editor-link:Home.md")
-                xdo("mousemove", "--sync", str(round((link[0] + link[2]) / 2)), str(round((link[1] + link[3]) / 2)), "click", "--repeat", "2", "--delay", "80", "1")
+                block = control_bounds("editor-speech-block:1")
+                xdo("mousemove", "--sync", str(round(block[0] + 7)), str(round((block[1] + block[3]) / 2)), "click", "--repeat", "2", "--delay", "80", "1")
                 pause()
                 key("ctrl+c")
-                wait_clipboard("Home")
+                wait_clipboard("boldword")
                 open_note("Context menu")
                 command("Live preview")
                 prose_start = caret_at(6, 15)
@@ -6506,7 +6506,7 @@ int rename(const char *source, const char *destination) {
                 pause()
                 key("ctrl+c")
                 wait_clipboard("prose")
-                results.append("Double-clicking a rendered link copied its visible label, and a line-end word copied without its newline")
+                results.append("Double-clicking a rendered bold word copied it rather than its hidden Markdown, and a line-end word copied without its newline")
 
                 command("Source editing")
                 control_bounds("editor-focused")
