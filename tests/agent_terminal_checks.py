@@ -645,6 +645,7 @@ def run(scope):
     wait(lambda: metric("terminal-cols") > narrow_cols, "Full screen did not expand the chat")
     assert pid() == one, "Full screen restarted the agent"
     shows("you said: in chat one")
+    h.capture("native-agent-terminal-fullscreen.png")
     # The agent toggle shortcut must not throw a focused full-screen terminal
     # back into the sidebar; only the explicit full-screen control exits.
     focus_terminal()
