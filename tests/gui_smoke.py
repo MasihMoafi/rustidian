@@ -13368,6 +13368,12 @@ int rename(const char *source, const char *destination) {
                     click_control("drawing-font:6")
                     changed = wait_for(lambda: (scene if (scene := payload(path))["elements"][1]["fontFamily"] == 6 else None), "Shape font control did not change its label")
                     assert changed["elements"][0] == original[0]
+                    double_click_point(*canvas_point(530,320));type_text("Vault files and plugins");key("Escape")
+                    wrapped = wait_for(lambda: (scene if (scene := payload(path))["elements"][1]["originalText"] == "Vault files and plugins" else None), "Bound text edit did not save")
+                    assert wrapped["elements"][1]["text"] == "Vault files and plugins", "Reference fits this label on one line in a 220px rectangle"
+                    assert abs(wrapped["elements"][1]["width"] - 201.51979) < .2
+                    assert wrapped["elements"][1]["height"] == 25 and wrapped["elements"][0] == original[0]
+                    click_control("drawing-undo")
                     click_control("drawing-text-align:left")
                     click_control("drawing-text-vertical:top")
                     aligned = wait_for(lambda: (scene if (scene := payload(path))["elements"][1]["verticalAlign"] == "top" else None), "Vertical label control did not move the label")

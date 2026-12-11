@@ -4709,7 +4709,7 @@ pub fn show(
                                                         artwork,
                                                         rect.shrink(6.0),
                                                         color,
-                                                    )
+                                                    );
                                                 },
                                             );
                                             crate::ui_probe::record(
