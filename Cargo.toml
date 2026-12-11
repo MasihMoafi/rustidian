@@ -40,6 +40,7 @@ path = "src/bin/read_aloud_plugin.rs"
 required-features = ["desktop"]
 
 [dependencies]
+roughr = { package = "roughr-merman", path = "vendor/roughr", default-features = false }
 egui = { version = "0.37", default-features = false, features = ["serde", "experimental"] }
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 eframe = { version = "0.37", default-features = false, features = ["glow", "x11", "wayland", "clipboard", "links"] }

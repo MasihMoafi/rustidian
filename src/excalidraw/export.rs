@@ -243,6 +243,15 @@ fn element_svg(element: &Value, files: &Value, index: usize) -> String {
     let center_x = x + width * 0.5;
     let center_y = y + height * 0.5;
     let transform = transform(element, center_x, center_y);
+    if let Some(shape) = super::rough_shapes::svg(element) {
+        return format!(
+            "<g opacity=\"{}\" transform=\"translate({x} {y}) rotate({} {} {})\">{shape}</g>",
+            opacity(element),
+            number(element, "angle").to_degrees(),
+            width / 2.0,
+            height / 2.0
+        );
+    }
     let stroke = stroke_attributes(element);
     let opacity = opacity(element);
     let pattern_id = format!("fill-pattern-{index}");

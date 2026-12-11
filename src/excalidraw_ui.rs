@@ -12,6 +12,8 @@ mod icons;
 #[path = "excalidraw_ui/library_panel.rs"]
 mod library_panel;
 
+#[path = "excalidraw_ui/rough_shapes.rs"]
+mod rough_shapes;
 use crate::theme::{self, space};
 use chrome::{action_button, choice_button, color_swatch};
 use eframe::egui::{self, Color32, Key, Pos2, Rect, Sense, Stroke, Vec2};
@@ -2951,6 +2953,9 @@ fn paint_freehand(painter: &egui::Painter, points: &[Pos2], color: Color32, id: 
 
 fn paint(ui: &egui::Ui, rect: Rect, state: &ExcalidrawViewState, element: &Value, files: &Value) {
     if !visible(element) {
+        return;
+    }
+    if rough_shapes::paint(ui, rect, state, element) {
         return;
     }
     let painter = ui.painter();
