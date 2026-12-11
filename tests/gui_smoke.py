@@ -1735,6 +1735,11 @@ int rename(const char *source, const char *destination) {
                 pause()
                 control_bounds("editor-link-popup")
                 capture("native-link-popup.png")
+                assert control_bounds("editor-link-open")[2] < control_bounds("editor-link-unlink")[0]
+                click_control("editor-link-open");title_contains("Home")
+                open_note("Unlink GUI");command("Live preview")
+                left, top, right, bottom = control_bounds("editor-link:Home")
+                xdo("mousemove", str(round((left+right)/2)), str(round((top+bottom)/2)));pause()
                 click_control("editor-link-unlink")
                 time.sleep(.2)
                 key("ctrl+s")
@@ -1745,7 +1750,7 @@ int rename(const char *source, const char *destination) {
                 key("ctrl+s")
                 time.sleep(.3)
                 assert link_note.read_text() == link_source, repr(link_note.read_text())
-                results.append("Hovering a link opened the unlink strip; x stripped the markup, kept the text and undo restored the link")
+                results.append("Hovering a link opened the unlink strip; the delete icon stripped the markup, kept the text and undo restored the link")
                 read_link_note = fixture / "Notes/Reading unlink GUI.md"
                 read_link_source = "[[Home]] trailing text.\n"
                 read_link_note.write_text(read_link_source)
@@ -1758,12 +1763,17 @@ int rename(const char *source, const char *destination) {
                 pause()
                 control_bounds("reading-link-popup")
                 capture("native-reading-link-popup.png")
+                assert control_bounds("reading-link-open")[2] < control_bounds("reading-link-unlink")[0]
+                click_control("reading-link-open");title_contains("Home")
+                open_note("Reading unlink GUI");command("Reading view")
+                block = control_bounds("reading-block:0")
+                xdo("mousemove", str(round(block[0]+14)), str(round((block[1]+block[3])/2)));pause()
                 click_control("reading-link-unlink")
                 time.sleep(.2)
                 key("ctrl+s")
                 time.sleep(.3)
                 assert read_link_note.read_text() == "Home trailing text.\n", repr(read_link_note.read_text())
-                results.append("Reading view offered the same unlink strip; x stripped the markup in the saved note and kept the text")
+                results.append("Reading view offered the same unlink strip; the delete icon stripped the markup in the saved note and kept the text")
 
                 internal=fixture/"Notes/Reading internal link controls.md"
                 internal_source="# Internal link controls\n\n[Home](Home.md) trailing text.\n"
@@ -5980,6 +5990,11 @@ int rename(const char *source, const char *destination) {
                 assert folded.read_text() == source + "\nAFTER_FOLDED_ASSETS"
                 capture("native-editing-folded-image-refresh.png")
                 results.append("The final section folded safely from an EOF caret and Ctrl+End revealed it; folded code/images stayed hidden through edits and returned on expansion")
+            def assert_note_toolbar_alignment():
+                top = control_bounds("toggle-right-sidebar")
+                more = control_bounds("button:More options")
+                assert abs(top[2]-more[2]) <= 1, ("Note menu is not aligned with the sidebar toggle", top, more)
+
             def file_toolbar_checks():
                 nonlocal app, window
                 click_control("button:File explorer")
@@ -6038,6 +6053,52 @@ int rename(const char *source, const char *destination) {
                 assert child.read_text() == original
                 capture("native-file-toolbar.png")
                 results.append("The same explorer icon collapsed and expanded nested and sibling folders, then manual disclosure opened only the requested folder without changing the note")
+                for width in (1440, 850):
+                    xdo("windowsize", window, str(width), "960");pause()
+                    assert_note_toolbar_alignment()
+                    click_control("button:More options");control_bounds("note-menu:Rename or move…");key("Escape")
+                    capture(f"native-note-toolbar-{width}.png")
+                open_note("Attachment", title="Attachment.png")
+                assert_note_toolbar_alignment()
+                click_control("image-scale:100%");assert_note_toolbar_alignment()
+                capture("native-image-toolbar-aligned.png")
+                xdo("windowsize", window, "1440", "960");pause()
+                rename = fixture / "Design.md";rename.write_bytes(b"")
+                command("Refresh vault");open_note("Design")
+                for mode in ("Live preview", "Reading view", "Source editing"):
+                    command(mode);key("Escape")
+                    left,top,right,bottom=control_bounds("note-title")
+                    xdo("mousemove",str(round(right-35)),str(round((top+bottom)/2)),"click","1");pause()
+                    control_bounds("note-title-input");key("ctrl+a");type_text("Design renamed");key("Return")
+                    moved=fixture/"Design renamed.md"
+                    assert moved.exists() and moved.read_bytes()==b"" and not rename.exists(), mode
+                    click_control("note-title");key("ctrl+a");type_text("Design");key("Return")
+                    assert rename.exists() and not moved.exists(),mode
+                capture("native-title-whole-line-rename.png")
+                # Empty and populated editors must accept typing at the bottom of the page.
+                blank = fixture / "Toolbar blank note.md"
+                for mode, source in (("Live preview", ""), ("Source editing", ""), ("Live preview", "Existing text.")):
+                    blank.write_text(source);command("Refresh vault");open_note("Toolbar blank note")
+                    command(mode);key("Escape")
+                    bounds=control_bounds("document-viewport");editor=control_bounds("editor")
+                    xdo("mousemove", str(round((editor[0]+editor[2])/2)), str(round(bounds[3]-35)), "click", "1")
+                    type_text("PAGE_CLICK");key("ctrl+s")
+                    assert blank.read_text()==source+"PAGE_CLICK", (mode,blank.read_text())
+                    key("ctrl+z");key("ctrl+s");assert blank.read_text()==source
+                capture("native-blank-page-click.png")
+                # Duplicate Index notes used to paint both parent and badge at the same position.
+                for directory in ("AA Learning", "AB Books"):
+                    (fixture/directory).mkdir(exist_ok=True)
+                    (fixture/directory/"Index.md").write_text("# Index content\n")
+                command("Refresh vault");collapse_folders()
+                for directory in ("AA Learning", "AB Books"):
+                    click_control("folder:"+directory);pause()
+                    prefix="explorer-label:"+directory+"/Index.md:"
+                    title=control_bounds(prefix+"title");detail=control_bounds(prefix+"detail")
+                    assert title[2]+4 <= detail[0], ("Index name and badge overlap", title,detail)
+                    assert detail[2] <= control_bounds("file:"+directory+"/Index.md")[2]
+                capture("native-index-labels-separated.png")
+                results.append("The note menu stays aligned at two widths and in image view; clicks at the bottom of empty Live/Source and populated notes edit with exact Undo; duplicate Index names and badges do not overlap")
             # Dedicated section: list-order fixtures must not leak into the accumulated all-suite vault.
             def sidebar_keys_checks():
                 sources = {}
@@ -9097,6 +9158,7 @@ int rename(const char *source, const char *destination) {
 
                 command("Refresh vault")
                 open_note("Read aloud test")
+                assert_note_toolbar_alignment()
                 command("Reading view")
                 pause()
                 control_bounds("read-aloud-toolbar")
@@ -10333,6 +10395,7 @@ int rename(const char *source, const char *destination) {
                 note.write_text("First line.\n")
                 command("Refresh vault")
                 open_note("Dictation test")
+                assert_note_toolbar_alignment()
                 command("Live preview")
                 click_control("editor")
                 key("ctrl+End")
@@ -11710,13 +11773,16 @@ int rename(const char *source, const char *destination) {
                 results.append("Actual Appearance dropdown clicks applied and saved both themes; the Editor page stayed readable and original Markdown stayed unchanged")
 
                 command("Open settings");click_control("settings-page:Appearance")
-                click_control("settings-palette:Burnt Brown");key("Escape")
-                assert json.loads((base/"state/rustidian/palette").read_text()) == "burnt-brown"
+                assert control_bounds("settings-palette:Burnt Brown", required=False) is None
+                outlines = control_bounds("settings-button-outlines")
+                assert outlines[3] < control_bounds("settings-palette:Original teal")[1], "Outline preference must appear before palette cards"
+                click_control("settings-palette:Forest");key("Escape")
+                assert json.loads((base/"state/rustidian/palette").read_text()) == "forest"
                 assert json.loads(path.read_text())["dark"] is True
                 pause()
-                brown_pixels = sum(pixel[:3] == (23,17,14) for pixel in ImageGrab.grab(xdisplay=display).getdata())
-                assert brown_pixels > 10000, ("Burnt Brown must visibly render its deep brown canvas", brown_pixels)
-                capture("native-burnt-brown.png")
+                forest_pixels = sum(pixel[:3] == (22,29,25) for pixel in ImageGrab.grab(xdisplay=display).getdata())
+                assert forest_pixels > 10000, ("Existing Forest dark colors must remain unchanged", forest_pixels)
+                capture("native-forest-unchanged.png")
                 command("Open settings");click_control("settings-page:Appearance")
                 click_control("settings-button-outlines");key("Escape")
                 outline_path=base/"state/rustidian/button-outlines"
@@ -11724,7 +11790,7 @@ int rename(const char *source, const char *destination) {
                 confirm_quit();app.wait(timeout=5)
                 app=launch_app(launch_command);window=ready_window()
                 assert json.loads(outline_path.read_text()) is False
-                assert json.loads((base/"state/rustidian/palette").read_text()) == "burnt-brown"
+                assert json.loads((base/"state/rustidian/palette").read_text()) == "forest"
                 command("Open settings");click_control("settings-page:Appearance")
                 capture("native-button-outlines-off-reopened.png")
                 held_outline=base/"held-button-outlines";outline_path.rename(held_outline);outline_path.mkdir()
@@ -11737,7 +11803,7 @@ int rename(const char *source, const char *destination) {
                 assert json.loads(outline_path.read_text()) is True
                 click_control("settings-palette:Original teal");key("Escape")
                 assert note.read_text()==original
-                results.append("Burnt Brown rendered a deep brown canvas; the outline switch and palette survived restart; a failed preference write showed an error and retry worked without changing Markdown")
+                results.append("Burnt Brown is absent and Forest retains its original colors; the prominent outline switch and palette survived restart; a failed preference write showed an error and retry worked without changing Markdown")
 
                 optional = ("sidebar", "new-note", "graph", "daily-note", "history", "templates", "drawing")
                 command("Open settings");click_control("settings-page:Interface")

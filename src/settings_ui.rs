@@ -90,7 +90,7 @@ impl Page {
     fn matches(self, query: &str) -> bool {
         let terms = match self {
             Self::Appearance => {
-                "appearance base color scheme theme palette brown system dark light button outlines borders font text size interface monospace family"
+                "appearance base color scheme theme palette system dark light button outlines borders font text size interface monospace family"
             }
             Self::Interface => "interface zoom",
             Self::Editor => {
@@ -439,12 +439,6 @@ impl NotesApp {
                             return;
                         }
                         if self.settings_page == Page::Appearance {
-                            if theme::palette::picker(ui, &mut self.palette, self.dark) {
-                                changed = true;
-                                if self.palette == theme::palette::Palette::BurntBrown {
-                                    self.appearance = theme::Appearance::Dark;
-                                }
-                            }
                             group(ui, |ui| {
                                 let mut outlines = theme::button_outlines(ctx);
                                 if toggle(ui, "Button outlines", "Draw borders around buttons. Keyboard focus remains visible with outlines off.", "settings-button-outlines", &mut outlines) {
@@ -454,6 +448,7 @@ impl NotesApp {
                                     }
                                 }
                             });
+                            changed |= theme::palette::picker(ui, &mut self.palette, self.dark);
                         }
                         group(ui, |ui| match self.settings_page {
                             Page::Appearance => {

@@ -1203,7 +1203,7 @@ fn render(
                 scroll_to_selected: find.scroll_to_selected,
             })
         });
-        let follow = show_blocks(
+        let mut follow = show_blocks(
             ui,
             &parsed.blocks,
             &links,
@@ -1251,15 +1251,11 @@ fn render(
                                 label = label.chars().take(29).collect::<String>() + "…";
                             }
                             ui.label(egui::RichText::new(label).size(12.5).weak());
-                            let unlink = ui
-                                .add(
-                                    egui::Button::new(egui::RichText::new("×").size(12.5))
-                                        .min_size(egui::vec2(
-                                            crate::theme::space::CONTROL_SM,
-                                            crate::theme::space::CONTROL_SM,
-                                        )),
-                                )
-                                .on_hover_text("Remove link, keep text");
+                            let (open, unlink) = crate::theme::link_actions(ui);
+                            crate::ui_probe::record(ui.ctx(), "reading-link-open", open.rect);
+                            if open.clicked() {
+                                follow = Some(target.clone());
+                            }
                             crate::ui_probe::record(ui.ctx(), "reading-link-unlink", unlink.rect);
                             crate::ui_probe::record(ui.ctx(), "reading-link-popup", ui.min_rect());
                             if unlink.clicked() {

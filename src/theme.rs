@@ -1429,6 +1429,28 @@ pub fn compact_text_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
     response
 }
 
+/// Compact actions in chips and chat tabs reuse approved artwork and feedback.
+pub fn compact_icon_button(ui: &mut egui::Ui, icon: Icon, tooltip: &str) -> egui::Response {
+    let (rect, response) =
+        ui.allocate_exact_size(egui::Vec2::splat(space::CONTROL_SM), egui::Sense::click());
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), tooltip));
+    control_feedback(ui, &response);
+    icon_image(icon, ui.visuals().weak_text_color()).paint_at(
+        ui,
+        egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(space::ICON_SM)),
+    );
+    response.on_hover_text(tooltip)
+}
+
+/// The same actions and labels in reading and editing link popovers.
+pub fn link_actions(ui: &mut egui::Ui) -> (egui::Response, egui::Response) {
+    (
+        icon_button(ui, Icon::OpenLink, "Open link"),
+        icon_button(ui, Icon::Trash, "Remove link, keep text"),
+    )
+}
+
 pub fn icon_button(ui: &mut egui::Ui, icon: Icon, tooltip: &str) -> egui::Response {
     icon_toggle(ui, icon, tooltip, false)
 }

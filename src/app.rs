@@ -3950,7 +3950,7 @@ impl NotesApp {
                         });
                 }
                 egui::Frame::NONE
-                    .inner_margin(theme::space::margin(theme::space::M, 0.0))
+                    .inner_margin(theme::space::margin(theme::space::S, 0.0))
                     .show(ui, |ui| {
                         ui.allocate_ui_with_layout(
                             egui::vec2(
@@ -3991,281 +3991,289 @@ impl NotesApp {
                                     &self.tabs[self.active].document.path,
                                 )
                                 .replace('/', " / ");
-                                let available = ui.available_width();
-                                let icons = 4.0;
-                                let actions_width = icons * theme::space::CONTROL
-                                    + (icons - 1.0) * theme::space::S
-                                    + theme::space::S;
-                                ui.allocate_ui_with_layout(
-                                    egui::vec2(
-                                        (available - actions_width).max(20.0),
-                                        theme::space::CONTROL,
-                                    ),
-                                    Layout::left_to_right(Align::Center)
-                                        .with_main_align(Align::Center),
-                                    |ui| {
-                                        let (rect, _) = ui.allocate_exact_size(
-                                            egui::vec2(
-                                                (available - actions_width).max(20.0),
-                                                theme::space::CONTROL,
-                                            ),
-                                            egui::Sense::hover(),
-                                        );
-                                        let galley = egui::WidgetText::from(
-                                            RichText::new(path).size(13.0).weak(),
-                                        )
-                                        .into_galley(
-                                            ui,
-                                            Some(egui::TextWrapMode::Truncate),
-                                            rect.width(),
-                                            FontId::proportional(13.0),
-                                        );
-                                        let position = rect.center() - galley.size() / 2.0;
-                                        ui.painter().galley(
-                                            position,
-                                            galley,
-                                            ui.visuals().weak_text_color(),
-                                        );
-                                    },
-                                );
-                                if self.tabs[self.active].document.is_image() {
-                                    use rustidian::tab::ImageScale;
-                                    for (label, scale) in
-                                        [("Fit", ImageScale::Fit), ("100%", ImageScale::Actual)]
-                                    {
-                                        let response = ui.selectable_label(
-                                            self.tabs[self.active].image_scale == scale,
-                                            label,
-                                        );
-                                        crate::ui_probe::record(
-                                            ui.ctx(),
-                                            format!("image-scale:{label}"),
-                                            response.rect,
-                                        );
-                                        if response.clicked() {
-                                            self.tabs[self.active].image_scale = scale;
-                                        }
-                                    }
-                                    let more = icon_button(ui, Icon::More, "More options");
-                                    egui::Popup::menu(&more).show(|ui| {
-                                        theme::menu_style(ui);
-                                        for (label, dialog) in [
-                                            ("Rename or move…", Dialog::RenameNote),
-                                            ("Delete file", Dialog::TrashNote),
-                                        ] {
-                                            let activated = if dialog == Dialog::TrashNote {
-                                                theme::delete_menu_item(ui, label).1
-                                            } else {
-                                                ui.button(label).clicked()
-                                            };
-                                            if activated {
-                                                self.ask_file(
-                                                    dialog,
-                                                    self.tabs[self.active].document.path.clone(),
-                                                );
-                                                ui.close();
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if self.tabs[self.active].document.is_image() {
+                                        let more = icon_button(ui, Icon::More, "More options");
+                                        egui::Popup::menu(&more).show(|ui| {
+                                            theme::menu_style(ui);
+                                            for (label, dialog) in [
+                                                ("Rename or move…", Dialog::RenameNote),
+                                                ("Delete file", Dialog::TrashNote),
+                                            ] {
+                                                let activated = if dialog == Dialog::TrashNote {
+                                                    theme::delete_menu_item(ui, label).1
+                                                } else {
+                                                    ui.button(label).clicked()
+                                                };
+                                                if activated {
+                                                    self.ask_file(
+                                                        dialog,
+                                                        self.tabs[self.active]
+                                                            .document
+                                                            .path
+                                                            .clone(),
+                                                    );
+                                                    ui.close();
+                                                }
+                                            }
+                                        });
+                                        use rustidian::tab::ImageScale;
+                                        for (label, scale) in
+                                            [("100%", ImageScale::Actual), ("Fit", ImageScale::Fit)]
+                                        {
+                                            let response = ui.selectable_label(
+                                                self.tabs[self.active].image_scale == scale,
+                                                label,
+                                            );
+                                            crate::ui_probe::record(
+                                                ui.ctx(),
+                                                format!("image-scale:{label}"),
+                                                response.rect,
+                                            );
+                                            if response.clicked() {
+                                                self.tabs[self.active].image_scale = scale;
                                             }
                                         }
-                                    });
-                                    return;
-                                }
-                                let read_aloud_enabled = self.plugins.is_loaded("read-aloud");
-                                let dictation_enabled = self.plugins.is_loaded("dictation");
-                                let (speaker_rect, speaker) = if read_aloud_enabled {
-                                    ui.allocate_exact_size(
-                                        egui::Vec2::splat(theme::space::CONTROL),
-                                        egui::Sense::click(),
-                                    )
-                                } else {
-                                    ui.allocate_exact_size(egui::Vec2::ZERO, egui::Sense::hover())
-                                };
-                                if speaker.hovered() {
-                                    crate::read_aloud_service::warm_up();
-                                }
-                                theme::control_feedback(ui, &speaker);
-                                let speaker_color = if speaker.hovered() {
-                                    ui.visuals().text_color()
-                                } else {
-                                    ui.visuals().weak_text_color()
-                                };
-                                crate::read_aloud_service::paint_speaker(
-                                    ui.painter(),
-                                    egui::Rect::from_center_size(
-                                        speaker_rect.center(),
-                                        egui::Vec2::splat(theme::space::ICON),
-                                    ),
-                                    speaker_color,
-                                );
-                                if read_aloud_enabled {
-                                    crate::ui_probe::record(
-                                        ui.ctx(),
-                                        "read-aloud-toolbar",
-                                        speaker_rect,
-                                    );
-                                }
-                                let speaker = speaker
-                                    .on_hover_text("Read selection or note aloud · Ctrl+Shift+R");
-                                if read_aloud_enabled && speaker.clicked() {
-                                    self.read_aloud(ui.ctx(), true);
-                                }
-                                if read_aloud_enabled {
-                                    self.plugin_menu_action(&speaker, "read-aloud");
-                                }
-                                let (mic_rect, mic) = if dictation_enabled {
-                                    ui.allocate_exact_size(
-                                        egui::Vec2::splat(theme::space::CONTROL),
-                                        egui::Sense::click(),
-                                    )
-                                } else {
-                                    ui.allocate_exact_size(egui::Vec2::ZERO, egui::Sense::hover())
-                                };
-                                if dictation_enabled {
-                                    theme::control_feedback(ui, &mic);
-                                    let color = if crate::dictation_service::recording() {
-                                        theme::accent(ui)
-                                    } else if mic.hovered() {
-                                        ui.visuals().text_color()
                                     } else {
-                                        ui.visuals().weak_text_color()
-                                    };
-                                    let center = mic_rect.center();
-                                    let painter = ui.painter();
-                                    painter.rect_stroke(
-                                        egui::Rect::from_center_size(
-                                            center + egui::vec2(0.0, -3.0),
-                                            egui::vec2(7.0, 10.0),
-                                        ),
-                                        3.0,
-                                        Stroke::new(1.5, color),
-                                        egui::StrokeKind::Middle,
-                                    );
-                                    painter.line_segment(
-                                        [
-                                            center + egui::vec2(-5.5, 0.0),
-                                            center + egui::vec2(-5.5, 2.0),
-                                        ],
-                                        Stroke::new(1.5, color),
-                                    );
-                                    painter.line_segment(
-                                        [
-                                            center + egui::vec2(5.5, 0.0),
-                                            center + egui::vec2(5.5, 2.0),
-                                        ],
-                                        Stroke::new(1.5, color),
-                                    );
-                                    painter.line_segment(
-                                        [
-                                            center + egui::vec2(-5.5, 2.0),
-                                            center + egui::vec2(0.0, 5.5),
-                                        ],
-                                        Stroke::new(1.5, color),
-                                    );
-                                    painter.line_segment(
-                                        [
-                                            center + egui::vec2(0.0, 5.5),
-                                            center + egui::vec2(5.5, 2.0),
-                                        ],
-                                        Stroke::new(1.5, color),
-                                    );
-                                    painter.line_segment(
-                                        [
-                                            center + egui::vec2(0.0, 5.5),
-                                            center + egui::vec2(0.0, 8.0),
-                                        ],
-                                        Stroke::new(1.5, color),
-                                    );
-                                    crate::ui_probe::record(
-                                        ui.ctx(),
-                                        "dictation-toolbar",
-                                        mic_rect,
-                                    );
-                                    let tip = if crate::dictation_service::recording() {
-                                        "Stop recording and transcribe"
-                                    } else {
-                                        "Start dictation"
-                                    };
-                                    let mic = mic.on_hover_text(tip);
-                                    if mic.clicked() {
-                                        self.toggle_dictation();
-                                    }
-                                    self.plugin_menu_action(&mic, "dictation");
-                                }
-                                let reading = self.view() == View::Read;
-                                if icon_button(
-                                    ui,
-                                    if reading { Icon::Edit } else { Icon::Reading },
-                                    if reading {
-                                        "Current view: reading\nClick to edit · Ctrl+E"
-                                    } else {
-                                        "Current view: editing\nClick to read · Ctrl+E"
-                                    },
-                                )
-                                .clicked()
-                                {
-                                    self.toggle_reading();
-                                }
-                                let more = icon_button(ui, Icon::More, "More options");
-                                egui::Popup::menu(&more).show(|ui| {
-                                    theme::menu_style(ui);
-                                    if ui.button("Save · Ctrl+S").clicked() {
-                                        self.save(self.active);
-                                        ui.close();
-                                    }
-                                    if ui.button("Save a copy…").clicked() {
-                                        self.ask(Dialog::SaveCopy);
-                                        ui.close();
-                                    }
-                                    ui.separator();
-                                    for (label, dialog) in [
-                                        ("Rename or move…", Dialog::RenameNote),
-                                        ("Delete file", Dialog::TrashNote),
-                                    ] {
-                                        let (response, activated) = if dialog == Dialog::TrashNote {
-                                            theme::delete_menu_item(ui, label)
-                                        } else {
-                                            let response = ui.button(label);
-                                            let activated = response.clicked();
-                                            (response, activated)
-                                        };
-                                        crate::ui_probe::record(
-                                            ui.ctx(),
-                                            format!("note-menu:{label}"),
-                                            response.rect,
-                                        );
-                                        if activated {
-                                            self.ask_file(
-                                                dialog,
-                                                self.tabs[self.active].document.path.clone(),
-                                            );
-                                            ui.close();
-                                        }
-                                    }
-                                    ui.separator();
-                                    for (label, view) in [
-                                        ("Reading view", View::Read),
-                                        ("Live preview", View::Live),
-                                        ("Source editing", View::Source),
-                                        ("Split source and preview", View::Split),
-                                    ] {
-                                        if ui.selectable_label(self.view() == view, label).clicked()
+                                        let more = icon_button(ui, Icon::More, "More options");
+                                        egui::Popup::menu(&more).show(|ui| {
+                                            theme::menu_style(ui);
+                                            if ui.button("Save · Ctrl+S").clicked() {
+                                                self.save(self.active);
+                                                ui.close();
+                                            }
+                                            if ui.button("Save a copy…").clicked() {
+                                                self.ask(Dialog::SaveCopy);
+                                                ui.close();
+                                            }
+                                            ui.separator();
+                                            for (label, dialog) in [
+                                                ("Rename or move…", Dialog::RenameNote),
+                                                ("Delete file", Dialog::TrashNote),
+                                            ] {
+                                                let (response, activated) =
+                                                    if dialog == Dialog::TrashNote {
+                                                        theme::delete_menu_item(ui, label)
+                                                    } else {
+                                                        let response = ui.button(label);
+                                                        let activated = response.clicked();
+                                                        (response, activated)
+                                                    };
+                                                crate::ui_probe::record(
+                                                    ui.ctx(),
+                                                    format!("note-menu:{label}"),
+                                                    response.rect,
+                                                );
+                                                if activated {
+                                                    self.ask_file(
+                                                        dialog,
+                                                        self.tabs[self.active]
+                                                            .document
+                                                            .path
+                                                            .clone(),
+                                                    );
+                                                    ui.close();
+                                                }
+                                            }
+                                            ui.separator();
+                                            for (label, view) in [
+                                                ("Reading view", View::Read),
+                                                ("Live preview", View::Live),
+                                                ("Source editing", View::Source),
+                                                ("Split source and preview", View::Split),
+                                            ] {
+                                                if ui
+                                                    .selectable_label(self.view() == view, label)
+                                                    .clicked()
+                                                {
+                                                    self.set_view(view);
+                                                    ui.close();
+                                                }
+                                            }
+                                            ui.separator();
+                                            if ui.button(rustidian::commands::OPEN_GRAPH).clicked()
+                                            {
+                                                self.open_global_graph();
+                                                ui.close();
+                                            }
+                                            if self.local_graph_available()
+                                                && ui
+                                                    .button(rustidian::commands::OPEN_LOCAL_GRAPH)
+                                                    .clicked()
+                                            {
+                                                self.graph.local_open = true;
+                                                ui.close();
+                                            }
+                                        });
+                                        let reading = self.view() == View::Read;
+                                        if icon_button(
+                                            ui,
+                                            if reading { Icon::Edit } else { Icon::Reading },
+                                            if reading {
+                                                "Current view: reading\nClick to edit · Ctrl+E"
+                                            } else {
+                                                "Current view: editing\nClick to read · Ctrl+E"
+                                            },
+                                        )
+                                        .clicked()
                                         {
-                                            self.set_view(view);
-                                            ui.close();
+                                            self.toggle_reading();
+                                        }
+                                        let dictation_enabled = self.plugins.is_loaded("dictation");
+                                        if dictation_enabled {
+                                            let (mic_rect, mic) = {
+                                                ui.allocate_exact_size(
+                                                    egui::Vec2::splat(theme::space::CONTROL),
+                                                    egui::Sense::click(),
+                                                )
+                                            };
+                                            if dictation_enabled {
+                                                theme::control_feedback(ui, &mic);
+                                                let color = if crate::dictation_service::recording()
+                                                {
+                                                    theme::accent(ui)
+                                                } else if mic.hovered() {
+                                                    ui.visuals().text_color()
+                                                } else {
+                                                    ui.visuals().weak_text_color()
+                                                };
+                                                let center = mic_rect.center();
+                                                let painter = ui.painter();
+                                                painter.rect_stroke(
+                                                    egui::Rect::from_center_size(
+                                                        center + egui::vec2(0.0, -3.0),
+                                                        egui::vec2(7.0, 10.0),
+                                                    ),
+                                                    3.0,
+                                                    Stroke::new(1.5, color),
+                                                    egui::StrokeKind::Middle,
+                                                );
+                                                painter.line_segment(
+                                                    [
+                                                        center + egui::vec2(-5.5, 0.0),
+                                                        center + egui::vec2(-5.5, 2.0),
+                                                    ],
+                                                    Stroke::new(1.5, color),
+                                                );
+                                                painter.line_segment(
+                                                    [
+                                                        center + egui::vec2(5.5, 0.0),
+                                                        center + egui::vec2(5.5, 2.0),
+                                                    ],
+                                                    Stroke::new(1.5, color),
+                                                );
+                                                painter.line_segment(
+                                                    [
+                                                        center + egui::vec2(-5.5, 2.0),
+                                                        center + egui::vec2(0.0, 5.5),
+                                                    ],
+                                                    Stroke::new(1.5, color),
+                                                );
+                                                painter.line_segment(
+                                                    [
+                                                        center + egui::vec2(0.0, 5.5),
+                                                        center + egui::vec2(5.5, 2.0),
+                                                    ],
+                                                    Stroke::new(1.5, color),
+                                                );
+                                                painter.line_segment(
+                                                    [
+                                                        center + egui::vec2(0.0, 5.5),
+                                                        center + egui::vec2(0.0, 8.0),
+                                                    ],
+                                                    Stroke::new(1.5, color),
+                                                );
+                                                crate::ui_probe::record(
+                                                    ui.ctx(),
+                                                    "dictation-toolbar",
+                                                    mic_rect,
+                                                );
+                                                let tip = if crate::dictation_service::recording() {
+                                                    "Stop recording and transcribe"
+                                                } else {
+                                                    "Start dictation"
+                                                };
+                                                let mic = mic.on_hover_text(tip);
+                                                if mic.clicked() {
+                                                    self.toggle_dictation();
+                                                }
+                                                self.plugin_menu_action(&mic, "dictation");
+                                            }
+                                        }
+                                        let read_aloud_enabled =
+                                            self.plugins.is_loaded("read-aloud");
+                                        if read_aloud_enabled {
+                                            let (speaker_rect, speaker) = {
+                                                ui.allocate_exact_size(
+                                                    egui::Vec2::splat(theme::space::CONTROL),
+                                                    egui::Sense::click(),
+                                                )
+                                            };
+                                            if speaker.hovered() {
+                                                crate::read_aloud_service::warm_up();
+                                            }
+                                            theme::control_feedback(ui, &speaker);
+                                            let speaker_color = if speaker.hovered() {
+                                                ui.visuals().text_color()
+                                            } else {
+                                                ui.visuals().weak_text_color()
+                                            };
+                                            crate::read_aloud_service::paint_speaker(
+                                                ui.painter(),
+                                                egui::Rect::from_center_size(
+                                                    speaker_rect.center(),
+                                                    egui::Vec2::splat(theme::space::ICON),
+                                                ),
+                                                speaker_color,
+                                            );
+                                            if read_aloud_enabled {
+                                                crate::ui_probe::record(
+                                                    ui.ctx(),
+                                                    "read-aloud-toolbar",
+                                                    speaker_rect,
+                                                );
+                                            }
+                                            let speaker = speaker.on_hover_text(
+                                                "Read selection or note aloud · Ctrl+Shift+R",
+                                            );
+                                            if read_aloud_enabled && speaker.clicked() {
+                                                self.read_aloud(ui.ctx(), true);
+                                            }
+                                            if read_aloud_enabled {
+                                                self.plugin_menu_action(&speaker, "read-aloud");
+                                            }
                                         }
                                     }
-                                    ui.separator();
-                                    if ui.button(rustidian::commands::OPEN_GRAPH).clicked() {
-                                        self.open_global_graph();
-                                        ui.close();
-                                    }
-                                    if self.local_graph_available()
-                                        && ui
-                                            .button(rustidian::commands::OPEN_LOCAL_GRAPH)
-                                            .clicked()
-                                    {
-                                        self.graph.local_open = true;
-                                        ui.close();
-                                    }
+                                    let available = ui.available_width();
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(available.max(0.0), theme::space::CONTROL),
+                                        Layout::left_to_right(Align::Center)
+                                            .with_main_align(Align::Center),
+                                        |ui| {
+                                            let (rect, _) = ui.allocate_exact_size(
+                                                egui::vec2(
+                                                    available.max(0.0),
+                                                    theme::space::CONTROL,
+                                                ),
+                                                egui::Sense::hover(),
+                                            );
+                                            let galley = egui::WidgetText::from(
+                                                RichText::new(path).size(13.0).weak(),
+                                            )
+                                            .into_galley(
+                                                ui,
+                                                Some(egui::TextWrapMode::Truncate),
+                                                rect.width(),
+                                                FontId::proportional(13.0),
+                                            );
+                                            let position = rect.center() - galley.size() / 2.0;
+                                            ui.painter().galley(
+                                                position,
+                                                galley,
+                                                ui.visuals().weak_text_color(),
+                                            );
+                                        },
+                                    );
                                 });
                             },
                         );

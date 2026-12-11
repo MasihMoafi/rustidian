@@ -490,13 +490,11 @@ impl Panel {
                     close = Some(index);
                 }
                 if several {
-                    let cross = ui
-                        .add(
-                            egui::Button::new(RichText::new("×").size(12.0).weak())
-                                .frame(false)
-                                .small(),
-                        )
-                        .on_hover_text("Close chat (Ctrl+Shift+W)");
+                    let cross = theme::compact_icon_button(
+                        ui,
+                        theme::Icon::Close,
+                        "Close chat (Ctrl+Shift+W)",
+                    );
                     ui_probe::record(ui.ctx(), format!("agent-chat-close:{index}"), cross.rect);
                     if cross.clicked() {
                         close = Some(index);

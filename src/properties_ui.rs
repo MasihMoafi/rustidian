@@ -394,13 +394,10 @@ impl Properties {
                                                     edited |= text.changed();
                                                     ui.spacing_mut().button_padding =
                                                         egui::vec2(2.0, 0.0);
-                                                    let cross = ui.add(
-                                                        egui::Button::new(
-                                                            RichText::new("×")
-                                                                .size(crate::theme::space::ICON_SM)
-                                                                .weak(),
-                                                        )
-                                                        .frame_when_inactive(false),
+                                                    let cross = crate::theme::compact_icon_button(
+                                                        ui,
+                                                        crate::theme::Icon::Trash,
+                                                        "Remove value",
                                                     );
                                                     crate::ui_probe::record(
                                                         ui.ctx(),

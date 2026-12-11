@@ -960,13 +960,13 @@ pub fn find_bar(ui: &mut egui::Ui, find: &mut Find, tab: &mut Tab, id: egui::Id)
             .size(14.0)
             .weak(),
         );
-        let previous = ui.button("Previous");
+        let previous = crate::theme::icon_button(ui, crate::theme::Icon::Back, "Previous match");
         crate::ui_probe::record(ui.ctx(), "find-previous", previous.rect);
         if previous.clicked() && !matches.is_empty() {
             find.selected = (find.selected + matches.len() - 1) % matches.len();
             select = true;
         }
-        let next = ui.button("Next");
+        let next = crate::theme::icon_button(ui, crate::theme::Icon::Forward, "Next match");
         crate::ui_probe::record(ui.ctx(), "find-next", next.rect);
         if (next.clicked()
             || response.has_focus()
@@ -977,7 +977,7 @@ pub fn find_bar(ui: &mut egui::Ui, find: &mut Find, tab: &mut Tab, id: egui::Id)
             select = true;
         }
         ui.toggle_value(&mut find.replacing, "Replace");
-        if ui.button("×").clicked()
+        if crate::theme::icon_button(ui, crate::theme::Icon::Close, "Close find").clicked()
             || ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape))
         {
             find.open = false;
@@ -2497,7 +2497,8 @@ impl Editor {
             .size()
             .y;
         cp.at(2094);
-        let minimum_height = text_height + ui.clip_rect().height() / 2.0;
+        let minimum_height = (text_height + ui.clip_rect().height() / 2.0)
+            .max(ui.clip_rect().bottom() - ui.cursor().top());
         cp.at(2095);
         let selection = ui.visuals().selection.bg_fill;
         cp.at(2096);
@@ -3295,22 +3296,9 @@ impl Editor {
                                 label = label.chars().take(33).collect::<String>() + "…";
                             }
                             ui.label(RichText::new(label).size(12.5).weak());
-                            let open = ui.add(
-                                egui::Button::new(RichText::new("Open").size(12.5))
-                                    .min_size(egui::vec2(0.0, crate::theme::space::CONTROL_SM)),
-                            );
+                            let (open, unlink) = crate::theme::link_actions(ui);
                             crate::ui_probe::record(ui.ctx(), "editor-link-open", open.rect);
-                            if open.clicked() {
-                                open_clicked = true;
-                            }
-                            let unlink = ui
-                                .add(egui::Button::new(RichText::new("×").size(12.5)).min_size(
-                                    egui::vec2(
-                                        crate::theme::space::CONTROL_SM,
-                                        crate::theme::space::CONTROL_SM,
-                                    ),
-                                ))
-                                .on_hover_text("Remove link, keep text");
+                            open_clicked = open.clicked();
                             crate::ui_probe::record(ui.ctx(), "editor-link-unlink", unlink.rect);
                             crate::ui_probe::record(ui.ctx(), "editor-link-popup", ui.min_rect());
                             if unlink.clicked() {

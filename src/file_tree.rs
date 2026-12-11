@@ -414,14 +414,20 @@ fn file_row_detail(
     let mut rect = outer.shrink2(egui::vec2(0.0, 1.0));
     rect.max.x -= 6.0;
     let response = ui.interact(rect, ui.make_persistent_id(path), egui::Sense::click());
-    paint_row(
-        ui,
-        ui.painter(),
-        rect,
-        title,
-        selected,
-        response.hovered(),
-        detail,
+    crate::ui_probe::scope(
+        ui.ctx(),
+        &format!("explorer-label:{}:", path.display()),
+        || {
+            paint_row(
+                ui,
+                ui.painter(),
+                rect,
+                title,
+                selected,
+                response.hovered(),
+                detail,
+            );
+        },
     );
     if detail.is_some() {
         crate::ui_probe::record(ui.ctx(), format!("explorer-dup:{}", path.display()), rect);
@@ -529,11 +535,21 @@ fn paint_row(
         font,
     );
     let position = egui::pos2(rect.left() + 9.0, rect.center().y - galley.size().y * 0.5);
+    crate::ui_probe::record(
+        ui.ctx(),
+        "title",
+        egui::Rect::from_min_size(position, galley.size()),
+    );
     painter.galley(position, galley, color);
     if let Some(galley) = detail_galley {
         let position = egui::pos2(
             rect.right() - 8.0 - galley.size().x,
             rect.center().y - galley.size().y * 0.5,
+        );
+        crate::ui_probe::record(
+            ui.ctx(),
+            "detail",
+            egui::Rect::from_min_size(position, galley.size()),
         );
         painter.galley(position, galley, ui.visuals().weak_text_color());
     }
@@ -678,13 +694,10 @@ impl Tree {
             if let Some(paths) = visible_files.as_mut() {
                 paths.push(index.clone());
             }
-            let response = file_entry(
-                ui,
-                index,
-                &mut open,
-                self.duplicate_detail(index).as_deref(),
-            );
-            paint_badge(ui, response.rect, "index");
+            // The parent folder is already visible. Use the row's one reserved
+            // detail slot for its index role instead of painting two labels there.
+            let response = file_entry(ui, index, &mut open, Some("index"));
+            crate::ui_probe::record(ui.ctx(), "badge:index", response.rect);
             if pending_reveal(ui.ctx()).as_deref() == Some(index.as_path()) {
                 reveal_note_row(ui, index, response.rect);
             }
@@ -1020,22 +1033,6 @@ fn file_entry(
         *open = Some(FileAction::Open(path.to_path_buf()));
     }
     response
-}
-
-/// A small weak label at a row's right end, such as "index".
-fn paint_badge(ui: &egui::Ui, rect: egui::Rect, text: &str) {
-    let galley = ui.painter().layout_no_wrap(
-        text.to_owned(),
-        FontId::proportional(11.0),
-        ui.visuals().weak_text_color(),
-    );
-    let position = egui::pos2(
-        rect.right() - 12.0 - galley.size().x,
-        rect.center().y - galley.size().y * 0.5,
-    );
-    ui.painter()
-        .galley(position, galley, ui.visuals().weak_text_color());
-    crate::ui_probe::record(ui.ctx(), format!("badge:{text}"), rect);
 }
 
 /// The place between siblings that a drag over `rect` (the row of `name` in `folder`)

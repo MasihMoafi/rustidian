@@ -182,7 +182,8 @@ pub fn show(ctx: &egui::Context, rect: egui::Rect, fallback: Option<(&str, &str)
                     ui_probe::record(ctx, "voice-fallback-setup", setup.rect.intersect(rect));
                     action.setup = setup.clicked();
                 }
-                let close = ui.small_button("×");
+                let close =
+                    crate::theme::icon_button(ui, crate::theme::Icon::Close, "Dismiss notice");
                 ui_probe::record(ctx, "error-dismiss", close.rect.intersect(rect));
                 dismiss = close.clicked();
             });
