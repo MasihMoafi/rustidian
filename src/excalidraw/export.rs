@@ -91,14 +91,16 @@ fn arrowhead_shape(
     stroke: &str,
     width: f32,
     opacity: f32,
+    size: f32,
 ) -> String {
     let direction = tip - incoming;
     if direction.length_sq() <= f32::EPSILON {
         return String::new();
     }
     let angle = direction.y.atan2(direction.x).to_degrees();
-    let size = (10.0 + width * 2.0).max(12.0);
-    let half = size * 0.42;
+    let head_angle = super::arrowheads::angle(kind, size);
+    let half = size * head_angle.sin();
+    let back = size * head_angle.cos();
     let transform = format!(
         "transform=\"translate({} {}) rotate({})\" opacity=\"{}\"",
         tip.x, tip.y, angle, opacity
@@ -113,38 +115,38 @@ fn arrowhead_shape(
         ),
         "dot" | "circle" => format!(
             "<circle cx=\"{}\" cy=\"0\" r=\"{}\" fill=\"{stroke}\" stroke=\"none\" {transform}/>",
-            -size * 0.45,
-            size * 0.24
+            0.0,
+            (size + width - 2.0).max(0.0) * 0.5
         ),
         "circle_outline" => format!(
             "<circle cx=\"{}\" cy=\"0\" r=\"{}\" fill=\"none\" {} {transform}/>",
-            -size * 0.45,
-            size * 0.24,
+            0.0,
+            (size + width - 2.0).max(0.0) * 0.5,
             style
         ),
         "triangle" => format!(
             "<polygon points=\"0,0 {},{} {},{}\" fill=\"{stroke}\" stroke=\"none\" {transform}/>",
-            -size, -half, -size, half
+            -back, -half, -back, half
         ),
         "triangle_outline" => format!(
             "<polygon points=\"0,0 {},{} {},{}\" fill=\"none\" {} {transform}/>",
-            -size, -half, -size, half, style
+            -back, -half, -back, half, style
         ),
         "diamond" => format!(
             "<polygon points=\"0,0 {},{} {},0 {},{}\" fill=\"{stroke}\" stroke=\"none\" {transform}/>",
-            -size * 0.55,
-            -size * 0.32,
-            -size * 1.1,
-            -size * 0.55,
-            size * 0.32
+            -back,
+            -half,
+            -size * 2.0,
+            -back,
+            half
         ),
         "diamond_outline" => format!(
             "<polygon points=\"0,0 {},{} {},0 {},{}\" fill=\"none\" {} {transform}/>",
-            -size * 0.55,
-            -size * 0.32,
-            -size * 1.1,
-            -size * 0.55,
-            size * 0.32,
+            -back,
+            -half,
+            -size * 2.0,
+            -back,
+            half,
             style
         ),
         "crowfoot_one" => format!(
@@ -184,7 +186,7 @@ fn arrowhead_shape(
         ),
         _ => format!(
             "<path d=\"M {} {} L 0 0 L {} {}\" fill=\"none\" {} {transform}/>",
-            -size, -half, -size, half, style
+            -back, -half, -back, half, style
         ),
     }
 }
@@ -322,6 +324,7 @@ fn element_svg(element: &Value, files: &Value, index: usize) -> String {
                         &stroke_color,
                         stroke_width,
                         opacity,
+                        super::arrowheads::size(element, kind, true),
                     ));
                 }
                 if let Some(kind) = start_kind {
@@ -332,6 +335,7 @@ fn element_svg(element: &Value, files: &Value, index: usize) -> String {
                         &stroke_color,
                         stroke_width,
                         opacity,
+                        super::arrowheads::size(element, kind, false),
                     ));
                 }
             }
@@ -684,6 +688,20 @@ mod tests {
                 "Changing the mode must change the exported ink"
             );
         }
+    }
+
+    #[test]
+    fn short_corner_arrowhead_export_stays_inside_the_final_segment() {
+        let arrow = json!({"type":"arrow","x":0,"y":0,"width":200,"height":8,
+            "points":[[0,0],[200,0],[200,8]],"roundness":null,"strokeWidth":1.5,
+            "strokeColor":"#000000","startArrowhead":null,"endArrowhead":"arrow"});
+        let pixels = image::load_from_memory(&png(&[arrow], &Value::Null, "#ffffff", 1.0).unwrap())
+            .unwrap()
+            .to_rgba8();
+        // The horizontal shaft is at y=24 (the export margin). An oversized
+        // head extends above it; the correctly sized head occupies the turn.
+        assert!((216..233).all(|x| (0..23).all(|y| pixels.get_pixel(x, y)[0] > 200)));
+        assert!((216..233).any(|x| (25..32).any(|y| pixels.get_pixel(x, y)[0] < 150)));
     }
 
     #[test]

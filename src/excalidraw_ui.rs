@@ -2321,7 +2321,7 @@ fn noise_unit(seed: u64, index: u64) -> f32 {
 
 fn roughness_scale(element: &Value) -> f32 {
     match number(element, "roughness").round() as i64 {
-        0 => 0.18,
+        0 => 0.0,
         2 => 1.75,
         _ => 1.0,
     }
@@ -2336,7 +2336,7 @@ fn rough_pass_count(element: &Value) -> usize {
 }
 
 fn rough_amplitude(zoom: f32, scale: f32) -> f32 {
-    (2.0 * zoom * scale).clamp(0.15, 5.0)
+    (2.0 * zoom * scale).clamp(0.0, 5.0)
 }
 
 fn smooth_noise(seed: u64, sample: usize, salt: u64) -> f32 {
@@ -2523,37 +2523,9 @@ fn paint_rough_outline(
 }
 
 /// Upstream `getArrowheadSize` in element units: the head's reach along the line.
-fn arrowhead_base_size(kind: &str) -> f32 {
-    match kind {
-        "arrow" => 25.0,
-        "diamond" | "diamond_outline" => 12.0,
-        "crowfoot_one" | "crowfoot_many" | "crowfoot_one_or_many" => 15.0,
-        _ => 15.0,
-    }
-}
-
-/// Upstream `getArrowheadAngle` in radians: bar spans perpendicular, the plain
-/// arrow narrows to 20 degrees at full size and widens toward 30 as it shrinks,
-/// and everything else opens at 25 degrees.
-fn arrowhead_angle(kind: &str, size: f32) -> f32 {
-    match kind {
-        "bar" => 90.0_f32.to_radians(),
-        "arrow" => {
-            let full = 25.0_f32;
-            let widest = 10.0_f32;
-            let shrinkage = ((full - size) / (full - widest)).clamp(0.0, 1.0);
-            (20.0 + 10.0 * shrinkage).to_radians()
-        }
-        _ => 25.0_f32.to_radians(),
-    }
-}
-
-/// How an arrowhead scales: the zoom factor and, for real arrows, the
-/// (last, previous) segment lengths in screen units that shrink it on
-/// short arrows. Picker icons pass unit zoom with no segments.
 pub(super) struct ArrowheadScale {
     pub(super) zoom: f32,
-    pub(super) segments: Option<(f32, f32)>,
+    pub(super) size: Option<f32>,
 }
 
 fn paint_arrowhead(
@@ -2565,7 +2537,7 @@ fn paint_arrowhead(
     rough: Option<(u64, f32)>,
     scale: ArrowheadScale,
 ) {
-    let ArrowheadScale { zoom, segments } = scale;
+    let ArrowheadScale { zoom, size } = scale;
     let Some(kind) = xelements::normalized_arrowhead(kind) else {
         return;
     };
@@ -2575,23 +2547,8 @@ fn paint_arrowhead(
     }
     let direction = direction.normalized();
     let side = egui::vec2(-direction.y, direction.x);
-    // The head scales down on short arrows: at most half the last segment (a
-    // quarter for diamonds), growing back toward full size when the previous
-    // segment can share it, exactly the upstream two-segment allowance.
-    let base = arrowhead_base_size(kind) * zoom;
-    let size = match segments {
-        Some((last, prev)) => {
-            let multiplier = if kind == "diamond" || kind == "diamond_outline" {
-                0.25
-            } else {
-                0.5
-            };
-            let allowance = ((last + prev) / 2.0).max(last * multiplier);
-            base.min(allowance).max(1.0)
-        }
-        None => base,
-    };
-    let angle = arrowhead_angle(kind, size / zoom.max(f32::EPSILON));
+    let size = size.unwrap_or_else(|| rustidian::excalidraw::arrowheads::base_size(kind)) * zoom;
+    let angle = rustidian::excalidraw::arrowheads::angle(kind, size / zoom.max(f32::EPSILON));
     // The perpendicular half-span is the rotation's sine component, so a bar's
     // 90 degrees spans exactly its size instead of blowing up the tangent.
     let half = size * angle.sin();
@@ -2625,10 +2582,18 @@ fn paint_arrowhead(
             painter.line_segment([tip + side * half, tip - side * half], stroke);
         }
         "dot" | "circle" => {
-            painter.circle_filled(tip - direction * size * 0.45, size * 0.25, stroke.color);
+            painter.circle_filled(
+                tip,
+                (size + stroke.width - 2.0 * zoom).max(0.0) * 0.5,
+                stroke.color,
+            );
         }
         "circle_outline" => {
-            painter.circle_stroke(tip - direction * size * 0.45, size * 0.25, stroke);
+            painter.circle_stroke(
+                tip,
+                (size + stroke.width - 2.0 * zoom).max(0.0) * 0.5,
+                stroke,
+            );
         }
         "triangle" => triangle(Some(stroke.color)),
         "triangle_outline" => triangle(None),
@@ -3113,33 +3078,6 @@ fn paint(ui: &egui::Ui, rect: Rect, state: &ExcalidrawViewState, element: &Value
                     paint_polyline(painter, points.clone(), stroke, element, state.zoom);
                 }
                 if element["type"] == "arrow" {
-                    // Segment lengths in screen units, per end: the head scales
-                    // down on short arrows exactly like upstream.
-                    let raw_points = element["points"].as_array();
-                    let segment_length = |a: &Value, b: &Value| -> f32 {
-                        let dx = b[0].as_f64().unwrap_or(0.0) - a[0].as_f64().unwrap_or(0.0);
-                        let dy = b[1].as_f64().unwrap_or(0.0) - a[1].as_f64().unwrap_or(0.0);
-                        ((dx * dx + dy * dy).sqrt() as f32) * state.zoom
-                    };
-                    let (end_segments, start_segments) = match raw_points {
-                        Some(pts) if pts.len() >= 2 => {
-                            let n = pts.len();
-                            let end_last = segment_length(&pts[n - 2], &pts[n - 1]);
-                            let end_prev = if n > 2 {
-                                segment_length(&pts[n - 3], &pts[n - 2])
-                            } else {
-                                0.0
-                            };
-                            let start_last = segment_length(&pts[0], &pts[1]);
-                            let start_prev = if n > 2 {
-                                segment_length(&pts[1], &pts[2])
-                            } else {
-                                0.0
-                            };
-                            (Some((end_last, end_prev)), Some((start_last, start_prev)))
-                        }
-                        _ => (None, None),
-                    };
                     let end_kind = element["endArrowhead"].as_str().or(Some("arrow"));
                     let head_amplitude =
                         rough_amplitude(state.zoom, roughness_scale(element)) * 0.5;
@@ -3153,7 +3091,11 @@ fn paint(ui: &egui::Ui, rect: Rect, state: &ExcalidrawViewState, element: &Value
                         Some((pass_seed(seed, 101), head_amplitude)),
                         ArrowheadScale {
                             zoom: state.zoom,
-                            segments: end_segments,
+                            size: Some(rustidian::excalidraw::arrowheads::size(
+                                element,
+                                end_kind.unwrap_or("arrow"),
+                                true,
+                            )),
                         },
                     );
                     paint_arrowhead(
@@ -3165,7 +3107,11 @@ fn paint(ui: &egui::Ui, rect: Rect, state: &ExcalidrawViewState, element: &Value
                         Some((pass_seed(seed, 202), head_amplitude)),
                         ArrowheadScale {
                             zoom: state.zoom,
-                            segments: start_segments,
+                            size: Some(rustidian::excalidraw::arrowheads::size(
+                                element,
+                                element["startArrowhead"].as_str().unwrap_or("none"),
+                                false,
+                            )),
                         },
                     );
                 }

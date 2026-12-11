@@ -468,7 +468,9 @@ pub(super) fn paint_arrowhead_icon(
         None,
         super::ArrowheadScale {
             zoom: 1.0,
-            segments: Some((right - left, 0.0)),
+            size: Some(
+                rustidian::excalidraw::arrowheads::base_size(kind).min((right - left) / 2.0),
+            ),
         },
     );
 }

@@ -1,4 +1,5 @@
 //! Reading and updating Excalidraw documents without discarding plugin data.
+pub mod arrowheads;
 pub mod binding;
 pub mod elements;
 pub mod export;
