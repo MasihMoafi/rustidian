@@ -2,6 +2,91 @@
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use std::ops::Range;
 
+fn markdown_options() -> Options {
+    Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_TABLES
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_MATH
+}
+
+/// The Markdown paragraph containing a byte position, without its trailing line break.
+/// A caret at the end of the paragraph's last visible character still counts as inside it.
+pub fn paragraph_range_at(text: &str, byte: usize) -> Option<Range<usize>> {
+    let at_line_start = byte == 0 || text.as_bytes().get(byte.wrapping_sub(1)) == Some(&b'\n');
+    Parser::new_ext(text, markdown_options())
+        .into_offset_iter()
+        .find_map(|(event, range)| {
+            if !matches!(event, Event::Start(Tag::Paragraph)) {
+                return None;
+            }
+            let inside = range.contains(&byte) || (byte == range.end && !at_line_start);
+            if !inside {
+                return None;
+            }
+            let len = text[range.clone()].trim_end_matches(['\r', '\n']).len();
+            (len > 0).then_some(range.start..range.start + len)
+        })
+}
+
+/// Heading sections in byte ranges, ordered as they appear. A section ends before the
+/// next heading of the same or a higher level; trailing line breaks stay unselected.
+fn sections(text: &str) -> Vec<(usize, Range<usize>)> {
+    let headings: Vec<_> = Parser::new_ext(text, markdown_options())
+        .into_offset_iter()
+        .filter_map(|(event, range)| match event {
+            Event::Start(Tag::Heading { level, .. }) => Some((level as usize, range.start)),
+            _ => None,
+        })
+        .collect();
+    headings
+        .iter()
+        .enumerate()
+        .map(|(index, (level, start))| {
+            let end = headings[index + 1..]
+                .iter()
+                .find_map(|(next, start)| (*next <= *level).then_some(*start))
+                .unwrap_or(text.len());
+            let len = text[*start..end].trim_end_matches(['\r', '\n']).len();
+            (*level, *start..*start + len)
+        })
+        .collect()
+}
+
+/// The paragraph selection for a byte position, expanded to its enclosing heading
+/// section when the current selection already exactly matches the previous target.
+pub fn expanding_paragraph_range_at(
+    text: &str,
+    byte: usize,
+    selected: Option<Range<usize>>,
+) -> Option<Range<usize>> {
+    let paragraph = paragraph_range_at(text, byte)?;
+    let sections = sections(text);
+    let containing = |range: &Range<usize>| range.contains(&byte) || byte == range.end;
+    if selected.as_ref() == Some(&paragraph) {
+        return Some(
+            sections
+                .iter()
+                .filter(|(_, range)| containing(range))
+                .max_by_key(|(_, range)| range.start)
+                .map_or(paragraph, |(_, range)| range.clone()),
+        );
+    }
+    if let Some(index) = sections
+        .iter()
+        .position(|(_, range)| containing(range) && selected.as_ref() == Some(range))
+    {
+        let level = sections[index].0;
+        return Some(
+            sections[..index]
+                .iter()
+                .rev()
+                .find(|(parent, _)| *parent < level)
+                .map_or_else(|| sections[index].1.clone(), |(_, range)| range.clone()),
+        );
+    }
+    Some(paragraph)
+}
+
 pub fn link_at(text: &str, caret: usize) -> Option<String> {
     let byte = text
         .char_indices()
@@ -212,12 +297,12 @@ pub fn link_completion(text: &str, caret: usize) -> Option<LinkCompletion> {
     {
         return None;
     }
-    let end = caret
-        + if text[caret..].starts_with("]]") {
-            2
-        } else {
-            0
-        };
+    let line_end = text[caret..]
+        .find('\n')
+        .map_or(text.len(), |offset| caret + offset);
+    let end = text[caret..line_end]
+        .find("]]")
+        .map_or(caret, |offset| caret + offset + 2);
     Some(LinkCompletion {
         query: query.into(),
         range: start..end,
@@ -232,7 +317,26 @@ pub fn complete_link(text: &mut String, completion: &LinkCompletion, target: &st
         return text.chars().count();
     }
     let prefix = text[..completion.range.start].chars().count();
-    let replacement = format!("[[{target}]]");
+    let suffix = text
+        .get(completion.range.clone())
+        .and_then(|source| source.strip_prefix("[[")?.strip_suffix("]]"))
+        .and_then(|inner| {
+            inner
+                .char_indices()
+                .find(|(offset, character)| {
+                    *character == '|'
+                        && inner[..*offset]
+                            .chars()
+                            .rev()
+                            .take_while(|character| *character == '\\')
+                            .count()
+                            % 2
+                            == 0
+                })
+                .map(|(offset, _)| &inner[offset..])
+        })
+        .unwrap_or("");
+    let replacement = format!("[[{target}{suffix}]]");
     let caret = prefix + replacement.chars().count();
     text.replace_range(completion.range.clone(), &replacement);
     caret
@@ -254,15 +358,7 @@ impl Markdown {
         let mut current_item = 0;
         let mut task_positions = text.char_indices().enumerate().peekable();
         let mut table = None;
-        for (event, range) in Parser::new_ext(
-            text,
-            Options::ENABLE_STRIKETHROUGH
-                | Options::ENABLE_TABLES
-                | Options::ENABLE_TASKLISTS
-                | Options::ENABLE_MATH,
-        )
-        .into_offset_iter()
-        {
+        for (event, range) in Parser::new_ext(text, markdown_options()).into_offset_iter() {
             all_maths.extend(crate::math::span(text, &event, range.clone()));
             match event {
                 Event::Start(Tag::Table(alignments)) => {
@@ -991,6 +1087,11 @@ pub fn markdown_enter(text: &mut String, selection: Range<usize>) -> Option<Rang
                     .unwrap_or("")
             )
         };
+        let remaining = if marker.is_none() && !quote.is_empty() && !remaining.contains('>') {
+            format!("{remaining}\n")
+        } else {
+            remaining
+        };
         let cursor = text[..line_start].chars().count() + remaining.chars().count();
         text.replace_range(line_start..line_end, &remaining);
         return Some(cursor..cursor);
@@ -1117,6 +1218,82 @@ pub fn edge_scroll(top: f32, bottom: f32, pointer: f32, dt: f32) -> f32 {
 #[cfg(test)]
 mod span_tests {
     use super::*;
+
+    #[test]
+    fn paragraph_range_covers_the_markdown_block_at_the_caret() {
+        let source = "# A
+foo
+## B
+bar
+# C
+baz
+";
+        for needle in ["foo", "bar", "baz"] {
+            let byte = source.find(needle).unwrap();
+            for caret in [byte, byte + needle.len()] {
+                let range = paragraph_range_at(source, caret)
+                    .unwrap_or_else(|| panic!("no paragraph at {needle:?} caret {caret}"));
+                assert_eq!(&source[range], needle);
+            }
+        }
+        assert_eq!(
+            paragraph_range_at(source, source.find("## B").unwrap()),
+            None
+        );
+        assert_eq!(
+            paragraph_range_at(source, source.find("# C").unwrap()),
+            None
+        );
+    }
+
+    #[test]
+    fn paragraph_selection_expands_through_parent_sections() {
+        let source = "# A
+foo
+## B
+bar
+# C
+baz
+";
+        let range_of = |needle: &str| {
+            let start = source.find(needle).unwrap();
+            start..start + needle.len()
+        };
+        let caret = source.find("bar").unwrap() + 1;
+        let paragraph = expanding_paragraph_range_at(source, caret, None).unwrap();
+        assert_eq!(&source[paragraph.clone()], "bar");
+        let section = expanding_paragraph_range_at(source, caret, Some(paragraph)).unwrap();
+        assert_eq!(
+            &source[section.clone()],
+            "## B
+bar"
+        );
+        let parent = expanding_paragraph_range_at(source, caret, Some(section)).unwrap();
+        assert_eq!(
+            &source[parent.clone()],
+            "# A
+foo
+## B
+bar"
+        );
+        assert_eq!(
+            expanding_paragraph_range_at(source, caret, Some(parent.clone())).unwrap(),
+            parent
+        );
+
+        let foo = range_of("foo");
+        let caret = foo.start + 1;
+        let whole_a = range_of(
+            "# A
+foo
+## B
+bar",
+        );
+        assert_eq!(
+            expanding_paragraph_range_at(source, caret, Some(foo)).unwrap(),
+            whole_a
+        );
+    }
 
     /// Random notes built from every construct the parser decorates, then
     /// damaged by random single-byte edits; `Styles::spans` checks itself

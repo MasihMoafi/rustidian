@@ -4,7 +4,10 @@ use eframe::egui::{
     widgets::text_edit::TextEditState,
 };
 use rustidian::{
-    editor::{Markdown, complete_link, find_matches, link_at, link_completion, wrap},
+    editor::{
+        Markdown, complete_link, expanding_paragraph_range_at, find_matches, link_at,
+        link_completion, wrap,
+    },
     highlight::Color,
     search::FileMatcher,
     tab::Tab,
@@ -1294,6 +1297,12 @@ impl Editor {
         self.edit(tab, Edit::NativeHighlight(color));
     }
 
+    pub fn selection_range(&self, tab: &Tab) -> Option<CCursorRange> {
+        self.selection
+            .filter(|(id, range)| *id == tab.id() && range.primary.index != range.secondary.index)
+            .map(|(_, range)| range)
+    }
+
     pub fn dictation_selection(&self, tab: &Tab) -> Option<CCursorRange> {
         self.selection
             .filter(|(id, _)| *id == tab.id())
@@ -1420,6 +1429,47 @@ impl Editor {
                     CCursor::new(body_start),
                     CCursor::new(tab.document.text.chars().count()),
                 ),
+            );
+            self.focus = true;
+            done = true;
+        }
+        let selection = self
+            .selection
+            .filter(|(owner, _)| *owner == tab.id())
+            .map(|(_, range)| range);
+        let byte_at = |character: usize| {
+            tab.document
+                .text
+                .char_indices()
+                .nth(character)
+                .map_or(tab.document.text.len(), |(byte, _)| byte)
+        };
+        let selection_bytes = selection.map(|range| {
+            if range.primary.index == range.secondary.index {
+                (byte_at(range.primary.index.0), None)
+            } else {
+                let sorted = range.as_sorted_char_range();
+                (
+                    byte_at(sorted.end.0.saturating_sub(1)),
+                    Some(byte_at(sorted.start.0)..byte_at(sorted.end.0)),
+                )
+            }
+        });
+        let characters = |bytes: Range<usize>| {
+            tab.document.text[..bytes.start].chars().count()
+                ..tab.document.text[..bytes.end].chars().count()
+        };
+        let paragraph = selection_bytes.and_then(|(byte, selected)| {
+            expanding_paragraph_range_at(&tab.document.text, byte, selected)
+        });
+        if item(ui, "Select paragraph", "", paragraph.is_some())
+            && let Some(bytes) = paragraph
+        {
+            let range = characters(bytes);
+            set_cursor_range(
+                ui.ctx(),
+                id,
+                CCursorRange::two(CCursor::new(range.start), CCursor::new(range.end)),
             );
             self.focus = true;
             done = true;
@@ -3075,7 +3125,25 @@ impl Editor {
                 && !active_line
                     .as_ref()
                     .is_some_and(|line| line.contains(&byte));
-            if link && (rendered || ui.input(|input| input.modifiers.command)) {
+            let visible_hit = !link
+                || !rendered
+                || self.parsed.spans.get(index).is_some_and(|span| {
+                    if span.style.hidden {
+                        return false;
+                    }
+                    let start =
+                        character - tab.document.text[span.range.start..byte].chars().count();
+                    let end = start + tab.document.text[span.range.clone()].chars().count();
+                    selection_rects(
+                        &output,
+                        CCursorRange::two(CCursor::new(start), CCursor::new(end)),
+                        &images,
+                        &tab.document.text,
+                    )
+                    .iter()
+                    .any(|rect| rect.contains(pointer))
+                });
+            if link && (rendered || ui.input(|input| input.modifiers.command)) && visible_hit {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 if ui.input(|input| input.modifiers.command)
                     && let Some(target) = link_at(&tab.document.text, character)
@@ -4106,10 +4174,11 @@ fn editor_speakers(
         };
         let speaker =
             egui::Rect::from_center_size(egui::pos2(x, first.center().y), egui::vec2(18.0, 18.0));
-        if block_bounds
-            .union(speaker)
-            .expand2(egui::vec2(6.0, 2.0))
-            .contains(pointer)
+        if !crate::read_aloud::text_speakers_hidden()
+            && block_bounds
+                .union(speaker)
+                .expand2(egui::vec2(6.0, 2.0))
+                .contains(pointer)
             && (pressed.is_some() || !ui.input(|input| input.pointer.any_down()))
         {
             crate::ui_probe::record(
@@ -4480,6 +4549,7 @@ fn layout(
             let format = egui::TextFormat {
                 font_id: FontId::new(size, family),
                 color,
+                breakable: !hidden,
                 line_height: Some(if html_break {
                     0.01
                 } else if live && style.callout_header && !active {
@@ -5221,6 +5291,57 @@ mod tests {
             }
         });
         output.textures_delta.clear();
+    }
+
+    #[test]
+    fn hidden_heading_markers_do_not_blank_the_first_wrapped_row() {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let source = "# aaaaaa\n# aaaaaa\n# aaaaaa\n# aaaaaaaaaaaaaaaaaaaaaa\n\n";
+        let parsed = Markdown::parse(source);
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            crate::theme::document_style(ui, crate::theme::DEFAULT_DOCUMENT_FONT_SIZE);
+            let job = layout(
+                ui,
+                source,
+                &parsed,
+                222.0,
+                Decorations {
+                    live: true,
+                    active_line: None,
+                    matched: None,
+                    images: &[],
+                },
+            );
+            let indents = paragraph_indents(source, &parsed, &job, true);
+            let (mut galley, _) =
+                ui.fonts_mut(|fonts| fonts.layout_job_incremental_indented(job, None, &indents));
+            space_rows(&mut galley, source, &parsed, true, &[], None);
+            let marker_only: Vec<_> = galley
+                .rows
+                .iter()
+                .filter(|row| {
+                    row.char_count_excluding_newline().0 > 0
+                        && !row.glyphs.iter().any(|glyph| glyph.chr.is_alphabetic())
+                })
+                .map(|row| row.text())
+                .collect();
+            assert!(marker_only.is_empty(), "{marker_only:?}");
+            let tops: Vec<_> = galley
+                .rows
+                .iter()
+                .filter(|row| row.glyphs.iter().any(|glyph| glyph.chr.is_alphabetic()))
+                .map(|row| row.pos.y)
+                .collect();
+            assert!(tops.len() >= 4, "{tops:?}");
+            let ordinary_gap = tops[1] - tops[0];
+            let wrapped_heading_gap = tops[3] - tops[2];
+            assert!(
+                (wrapped_heading_gap - ordinary_gap).abs() < 2.0,
+                "the long heading gained a blank row: {tops:?}"
+            );
+        })
+        .drop_without_applying_deltas();
     }
 
     #[test]

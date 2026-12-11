@@ -984,7 +984,10 @@ fn line_break(
             }
         }
 
-        row_break_candidates.add(i, &paragraph.glyphs[i..]);
+        let breakable = job.sections[paragraph.glyphs[i].section_index as usize]
+            .format
+            .breakable;
+        row_break_candidates.add(i, &paragraph.glyphs[i..], breakable);
     }
 
     if row_start_idx < paragraph.glyphs.len() {
@@ -1593,7 +1596,10 @@ struct RowBreakCandidates {
 }
 
 impl RowBreakCandidates {
-    fn add(&mut self, index: usize, glyphs: &[Glyph]) {
+    fn add(&mut self, index: usize, glyphs: &[Glyph], breakable: bool) {
+        if !breakable {
+            return;
+        }
         let chr = glyphs[0].chr;
         const NON_BREAKING_SPACE: char = '\u{A0}';
         if chr.is_whitespace() && chr != NON_BREAKING_SPACE {
@@ -2523,6 +2529,36 @@ mod tests {
         assert_eq!(last.chr, '…');
         assert!(last.is_color, "Should come from the priority rasterizer");
         assert!(!last.uv_rect.is_nothing());
+    }
+
+    #[test]
+    fn unbreakable_hidden_glyphs_are_not_line_break_candidates() {
+        let pixels_per_point = 1.0;
+        let mut fonts = test_fonts();
+        let hidden = TextFormat {
+            font_id: FontId::proportional(0.01),
+            color: Color32::TRANSPARENT,
+            breakable: false,
+            ..Default::default()
+        };
+        let visible = TextFormat {
+            font_id: FontId::proportional(14.0),
+            color: Color32::WHITE,
+            ..Default::default()
+        };
+        let mut job = LayoutJob::default();
+        job.append("# ", 0.0, hidden);
+        job.append("aaaaaaaaaaaaaaaaaaaaaa", 0.0, visible);
+        job.wrap.max_width = 80.0;
+
+        let galley = layout(&mut fonts, pixels_per_point, job.into());
+
+        assert!(galley.rows.len() > 1);
+        assert!(
+            galley.rows[0].text().contains('a'),
+            "invisible Markdown markers must not leave an empty first row: {:?}",
+            galley.rows.iter().map(|row| row.text()).collect::<Vec<_>>()
+        );
     }
 
     #[test]

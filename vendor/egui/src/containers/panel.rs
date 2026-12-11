@@ -968,7 +968,7 @@ impl Panel {
     /// [`Id`] of this panel's resize-handle widget.
     ///
     /// See [`resize_widget_id`] for why open and collapsed panels must share it.
-    fn resize_id(&self, parent_ui: &Ui) -> Id {
+    pub fn resize_id(&self, parent_ui: &Ui) -> Id {
         resize_widget_id(self.resize_id_source.unwrap_or_else(|| self.id(parent_ui)))
     }
 

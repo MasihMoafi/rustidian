@@ -31,6 +31,20 @@ use std::{
     time::{Duration, Instant},
 };
 
+fn rename_stem_selection(text: &str) -> (usize, usize) {
+    let start_byte = text.rfind('/').map_or(0, |index| index + 1);
+    let name = &text[start_byte..];
+    let end_byte = start_byte
+        + name
+            .rfind('.')
+            .filter(|index| *index > 0)
+            .unwrap_or(name.len());
+    (
+        text[..start_byte].chars().count(),
+        text[..end_byte].chars().count(),
+    )
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Dialog {
     QuickOpen,
@@ -161,6 +175,7 @@ pub struct NotesApp {
     dialog_input: String,
     dialog_path: Option<PathBuf>,
     dialog_focus: bool,
+    dialog_stem_selected: bool,
     dialog_selected: usize,
     settings_page: settings_ui::Page,
     /// Read aloud's voice choice and OpenRouter accounts (app-wide).
@@ -308,6 +323,7 @@ impl NotesApp {
             dialog_skip_trash: false,
             dialog_path: None,
             dialog_focus: false,
+            dialog_stem_selected: false,
             dialog_selected: 0,
             settings_page: Default::default(),
             voice: rustidian::voice_account::state_base()
@@ -399,6 +415,7 @@ impl NotesApp {
             graph: Default::default(),
             always_update_links: false,
         };
+        crate::read_aloud::sync_read_aloud_config(&app.voice);
         theme::palette::select(&cc.egui_ctx, app.palette);
         app.load_vault(root);
         app
@@ -692,7 +709,7 @@ impl NotesApp {
                 self.voice = before;
             }
         }
-        crate::read_aloud::sync_floating_config(&self.voice);
+        crate::read_aloud::sync_read_aloud_config(&self.voice);
         if let Some(error) = crate::read_aloud::take_error() {
             crate::notices::report(ctx, error);
         }
@@ -1289,17 +1306,30 @@ impl NotesApp {
             self.focus_editor();
             return;
         }
+        let active_blank = self
+            .tabs
+            .get(self.active)
+            .is_some_and(|tab| tab.document.is_blank());
+        let existing_document = self
+            .tabs
+            .iter()
+            .position(|tab| tab.document.path == path && tab.view != View::Graph);
+        let existing_graph = self
+            .tabs
+            .iter()
+            .position(|tab| tab.document.path == path && tab.view == View::Graph);
+        let reuse = existing_document.or(if active_blank { None } else { existing_graph });
+        if !new_tab && let Some(index) = reuse {
+            self.active = index;
+            self.tabs[index].show_document();
+            self.focus_editor();
+            return;
+        }
         if !new_tab {
             let path = path.to_owned();
             if self.save_active_then(move |app| app.open_source_note_at(&path, false)) {
                 return;
             }
-        }
-        if new_tab && let Some(index) = self.tabs.iter().position(|t| t.document.path == path) {
-            self.active = index;
-            self.tabs[index].show_document();
-            self.focus_editor();
-            return;
         }
         let Some(vault) = &self.vault else {
             return;
@@ -1728,6 +1758,7 @@ impl NotesApp {
         self.dialog_selected = 0;
         self.dialog = Some(dialog);
         self.dialog_focus = true;
+        self.dialog_stem_selected = false;
     }
 
     fn dialog_shortcut(&mut self, ctx: &egui::Context, key: Key, dialog: Dialog) {
@@ -3857,20 +3888,37 @@ impl NotesApp {
                     });
                     return;
                 }
+                let mut local_graph_resize = None;
                 if self.graph.local_open && self.local_graph_available() {
                     let maximum = (ui.available_width() - 180.0).max(160.0);
-                    egui::Panel::right("local-graph-pane")
+                    let panel = egui::Panel::right("local-graph-pane")
                         .default_size(440.0)
                         .size_range(160.0..=maximum)
                         .resizable(true)
                         .frame(
                             egui::Frame::side_top_panel(ui.style())
                                 .inner_margin(theme::space::margin(theme::space::INSET, 0.0)),
-                        )
-                        .show(ui, |ui| {
-                            crate::ui_probe::record(ui.ctx(), "local-graph-pane", ui.max_rect());
-                            self.graph_view(ui, true);
-                        });
+                        );
+                    let resize_id = panel.resize_id(ui);
+                    let panel = panel.show(ui, |ui| {
+                        crate::ui_probe::record(ui.ctx(), "local-graph-pane", ui.max_rect());
+                        self.graph_view(ui, true);
+                    });
+                    crate::ui_probe::record(
+                        ui.ctx(),
+                        "local-graph-panel-outer",
+                        panel.response.rect,
+                    );
+                    let resize_rect = egui::Rect::from_x_y_ranges(
+                        egui::Rangef::point(panel.response.rect.left()),
+                        panel.response.rect.y_range(),
+                    )
+                    .expand2(egui::vec2(
+                        ui.style().interaction.resize_grab_radius_side,
+                        0.0,
+                    ));
+                    crate::ui_probe::record(ui.ctx(), "local-graph-resize-handle", resize_rect);
+                    local_graph_resize = Some((resize_id, resize_rect));
                 }
                 egui::Frame::NONE
                     .inner_margin(theme::space::margin(theme::space::M, 0.0))
@@ -4163,6 +4211,14 @@ impl NotesApp {
                         );
                     });
                 self.document_view(ui);
+                if let Some((resize_id, resize_rect)) = local_graph_resize {
+                    ui.interact_opt(
+                        resize_rect,
+                        resize_id,
+                        egui::Sense::click_and_drag(),
+                        egui::InteractOptions { move_to_top: true },
+                    );
+                }
             });
     }
 
@@ -4378,7 +4434,7 @@ impl NotesApp {
         let mut area = ScrollArea::vertical()
             .id_salt(("document", tab.id(), tab.editor_path()))
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
-            .auto_shrink([false, false]);
+            .auto_shrink([true, false]);
         // A tab restored from the last session returns to where it was read, once.
         if let Some(offset) = tab.restore_scroll.take() {
             area = area.vertical_scroll_offset(offset);
@@ -4392,11 +4448,28 @@ impl NotesApp {
             area =
                 area.max_height((ui.available_height() - crate::read_aloud::PLAYER_STRIP).max(0.0));
         }
+        let home_pressed = ui.input(|input| {
+            input.events.iter().any(|event| {
+                matches!(
+                    event,
+                    egui::Event::Key {
+                        key: Key::Home,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if modifiers.command
+                )
+            })
+        });
+        if home_pressed && ui.memory(|memory| memory.has_focus(id)) {
+            area = area.vertical_scroll_offset(0.0);
+        }
         let scroll_id =
             ui.make_persistent_id(egui::IdSalt::new(("document", tab.id(), tab.editor_path())));
         let scroll = self.page_pan.scroll_area(scroll_id, area).show(ui, |ui| {
             theme::document_style(ui, self.document_font_size);
             let width = ui.available_width();
+            ui.set_min_width(width);
             let content_width = if self.editor_preferences.readable_line_length {
                 width.min(920.0)
             } else {
@@ -5617,6 +5690,17 @@ impl NotesApp {
                 // Claim before input, then retain focus until it survives a pass.
                 if !ui.memory(|memory| memory.has_focus(input_id)) {
                     input.request_focus();
+                }
+                if dialog == Dialog::RenameNote && !self.dialog_stem_selected {
+                    let (start, end) = rename_stem_selection(&self.dialog_input);
+                    let mut state = egui::widgets::text_edit::TextEditState::load(ctx, input_id)
+                        .unwrap_or_default();
+                    state.cursor.set_char_range(Some(egui::text::CCursorRange::two(
+                        egui::text::CCursor::new(end),
+                        egui::text::CCursor::new(start),
+                    )));
+                    state.store(ctx, input_id);
+                    self.dialog_stem_selected = true;
                 }
                 self.dialog_focus =
                     dialog != Dialog::TrashNote && (!focus_settled || ui.is_sizing_pass());
@@ -7267,9 +7351,36 @@ impl eframe::App for NotesApp {
                         if self.editor_preferences.show_mode {
                             self.show_view_mode(ui);
                         }
-                        if let Some(document) = self.tabs.get(self.active).map(|tab| &tab.document)
+                        if let Some(tab) = self.tabs.get(self.active)
                             && self.view() != View::Graph
                         {
+                            let document = &tab.document;
+                            if let Some(range) = self.editor.selection_range(tab) {
+                                let range = range.as_sorted_char_range();
+                                let byte_of = |character: usize| {
+                                    document
+                                        .text
+                                        .char_indices()
+                                        .nth(character)
+                                        .map_or(document.text.len(), |(byte, _)| byte)
+                                };
+                                let selected =
+                                    &document.text[byte_of(range.start.0)..byte_of(range.end.0)];
+                                let label = ui.label(
+                                    RichText::new(format!(
+                                        "{} words   {} characters selected",
+                                        selected.split_whitespace().count(),
+                                        selected.chars().count()
+                                    ))
+                                    .size(11.0)
+                                    .weak(),
+                                );
+                                crate::ui_probe::record(
+                                    ui.ctx(),
+                                    "status-selection-count",
+                                    label.rect,
+                                );
+                            }
                             ui.label(
                                 RichText::new(format!(
                                     "{} words   {} characters",
@@ -7405,7 +7516,7 @@ impl NotesApp {
             self.voice = before;
             return;
         }
-        crate::read_aloud::sync_floating_config(&self.voice);
+        crate::read_aloud::sync_read_aloud_config(&self.voice);
         self.status = if self.voice.floating_button_hidden {
             "Floating read aloud button hidden".into()
         } else {

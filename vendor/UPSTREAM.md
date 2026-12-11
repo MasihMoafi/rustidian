@@ -97,3 +97,11 @@ Native scrollbar colors (7 Nov 2026)
 text, button fills and focus states. Unset colors retain upstream behavior;
 existing state opacities still apply. Rustidian's `src/theme.rs` owns the colors
 and gutter. The native palette and visual-control checks inspect painted pixels.
+
+Invisible wrap candidates
+
+`TextFormat::breakable` controls whether glyphs may be nominated as wrapped-row
+break points; explicit newlines still end rows. Rustidian sets it false for
+hidden inactive Markdown markers. Treating their spaces or punctuation as wrap
+candidates could put invisible markers alone on a first row, leaving what looked
+like a blank line before wrapped headings.

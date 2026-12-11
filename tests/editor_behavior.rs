@@ -68,6 +68,21 @@ fn link_completion_handles_unicode_and_existing_closing_brackets() {
 }
 
 #[test]
+fn link_completion_inside_an_existing_link_replaces_the_whole_link() {
+    for caret in 2..=4 {
+        let mut text = "[[nod]]".to_owned();
+        let completion = link_completion(&text, caret).unwrap();
+        complete_link(&mut text, &completion, "node");
+        assert_eq!(text, "[[node]]", "caret {caret}");
+    }
+
+    let mut aliased = "[[no|Shown name]]".to_owned();
+    let completion = link_completion(&aliased, 4).unwrap();
+    complete_link(&mut aliased, &completion, "node");
+    assert_eq!(aliased, "[[node|Shown name]]");
+}
+
+#[test]
 fn inline_preview_styles_prose_and_preserves_every_source_byte() {
     let source = "# Heading\n\n**Bold** and *soft* with [[Notes/你好|你好]] and `**literal**`.\n\n```rust\n**not bold**\n```\n";
     let parsed = Markdown::parse(source);
@@ -241,7 +256,7 @@ fn enter_continues_lists_tasks_quotes_and_exits_empty_items() {
         ("- ", ""),
         ("  - [ ] ", "  "),
         ("> - ", "> "),
-        ("> ", ""),
+        ("> ", "\n"),
         ("- فارسی 🦀", "- فارسی 🦀\n- "),
     ] {
         let mut text = source.to_owned();
@@ -264,6 +279,23 @@ fn enter_continues_lists_tasks_quotes_and_exits_empty_items() {
     let mut text = "- First and second".to_owned();
     assert_eq!(markdown_enter(&mut text, 7..12), Some(10..10));
     assert_eq!(text, "- First\n- second");
+}
+
+#[test]
+fn leaving_a_quote_inserts_a_markdown_blank_line_before_new_text() {
+    use rustidian::editor::markdown_enter;
+    let mut text = "> Quote\n> ".to_owned();
+    let end = text.chars().count();
+    let cursor = markdown_enter(&mut text, end..end).unwrap();
+    assert_eq!(text, "> Quote\n\n");
+    assert_eq!(cursor, text.chars().count()..text.chars().count());
+    text.insert_str(cursor.start, "Outside");
+    assert_eq!(text, "> Quote\n\nOutside");
+
+    let mut nested = "> > Quote\n> > ".to_owned();
+    let end = nested.chars().count();
+    markdown_enter(&mut nested, end..end).unwrap();
+    assert_eq!(nested, "> > Quote\n> ");
 }
 
 #[test]

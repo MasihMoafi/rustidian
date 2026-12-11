@@ -2327,6 +2327,14 @@ int rename(const char *source, const char *destination) {
                         failures.append((view, "distance/direction", step, repeated, reversed_y))
                     assert path.read_text() == source, "Scrolling changed the note"
                     if view == "Live preview":
+                        key("ctrl+End")
+                        pause()
+                        end_y = position()
+                        assert end_y > start_y + 500, (view, start_y, end_y)
+                        key("ctrl+Home")
+                        pause()
+                        assert position() == 0, (view, position())
+                        results.append("Ctrl+End scrolled deep into the note and Ctrl+Home returned the document viewport to its exact top")
                         # Issue #10: a selection drag held at or past the viewport
                         # edge must keep scrolling so the selection can extend.
                         viewport = control_bounds("document-viewport")
@@ -3205,6 +3213,25 @@ int rename(const char *source, const char *destination) {
                     assert source.read_text()==original, "Reading view must reject typing"
                     key("ctrl+e");time.sleep(.2);control_bounds("view-mode:"+mode)
                 results.append("Live Preview and Source accept edits; Reading rejects typing; Ctrl+E restores the chosen editing mode")
+
+                line_breaks = fixture / "Notes" / "Reading line breaks.md"
+                line_break_source = "Plain one\nPlain two\n\n> Quote one\n> Quote two\n"
+                line_breaks.write_text(line_break_source)
+                command("Refresh vault")
+                open_note("Reading line breaks", title="Reading line breaks")
+                command("Reading view")
+                control_bounds("view-mode:Reading")
+                probe = json.loads((base / "ui-probe.json").read_text())
+                def reading_rect_containing(text):
+                    matches = [bounds for name, bounds in probe.items() if name.startswith("reading-text:") and text in name]
+                    assert len(matches) == 1, (text, [name for name in probe if name.startswith("reading-text:")])
+                    return matches[0]
+                for text in ("Plain one", "Quote one"):
+                    bounds = reading_rect_containing(text)
+                    assert bounds[3] - bounds[1] > 40, (text, bounds, "single source lines must stay visibly separate in Reading")
+                capture("native-reading-line-breaks.png")
+                assert line_breaks.read_text() == line_break_source
+                results.append("Reading view kept single line breaks visible in ordinary paragraphs and quotes without rewriting the Markdown bytes")
                 preferred = "Source mode"
                 for choice,mode in (("Reading","Reading"),("Source mode","Source mode"),("Live Preview","Live preview")):
                     probe=json.loads(Path(environment["RUSTIDIAN_UI_PROBE"]).read_text())
@@ -3415,6 +3442,28 @@ int rename(const char *source, const char *destination) {
                 title_contains("Plan UI")
                 assert plan.read_text() == plan_source
                 results.append("A held click follows the original rendered Live link across separate input frames; dragging that link selects text without opening its file")
+
+                hit_note = fixture / "Notes/Link hit area.md"
+                hit_source = "# Link hit area\n\n[[Notes/Linked target]]\n\n"
+                hit_note.write_text(hit_source)
+                time.sleep(.6)
+                open_note("Link hit area")
+                command("Live preview")
+                key("ctrl+End")
+                link = control_bounds("editor-link:Notes/Linked target")
+                editor = control_bounds("editor")
+                y = round((link[1] + link[3]) / 2)
+                xdo("mousemove", "--sync", str(round(editor[2] - 40)), str(y), "click", "1")
+                pause()
+                title_contains("Link hit area")
+                capture("native-link-hit-area.png")
+                key("ctrl+End")
+                click_control("editor-link:Notes/Linked target")
+                title_contains("Linked target")
+                key("alt+Left")
+                title_contains("Link hit area")
+                assert hit_note.read_text() == hit_source
+                results.append("A rendered wiki link was clickable on its visible text but not in the empty width to its right")
 
                 origin = fixture / "Notes/Queued origin.md"
                 destination = fixture / "Notes/Queued target.md"
@@ -3976,6 +4025,18 @@ int rename(const char *source, const char *destination) {
                     assert renamed.read_text() == "Write immediately after naming. Continues after cancelling."
                     key("ctrl+z"); key("ctrl+s")
                     assert renamed.read_text() == "Write immediately after naming."
+                selection_note = fixture / "Rename selection.md"
+                selection_note.write_text("Rename selection body.\n")
+                command("Refresh vault")
+                open_note("Rename selection")
+                command("Rename or move file")
+                control_bounds("dialog-input-focused")
+                type_text("Renamed stem")
+                key("Return")
+                assert (fixture / "Renamed stem.md").read_text() == "Rename selection body.\n"
+                assert not selection_note.exists()
+                results.append("Rename preselects only the filename stem, so immediate typing replaces the name and preserves its Markdown extension")
+
                 open_note("Quick thought")
                 file_menu("Quick thought.md")
                 key("d")
@@ -4565,6 +4626,37 @@ int rename(const char *source, const char *destination) {
                 saved(rows_note, head + "| A | B |\n| --- | --- |\n| 5 | 6 |\n" + tail, "Delete key over selected rows removes them")
                 assert app.poll() is None, "The app must survive range selection"
 
+                drag_note = fixture / "Notes/Table drag stability.md"
+                lines = ["# Table drag stability", "", "| A | B |", "| --- | --- |", "| one | two |", "| three | four |", ""]
+                lines += [f"After line {index} with enough words to select" for index in range(1, 15)]
+                drag_source = "\n".join(lines) + "\n"
+                drag_note.write_text(drag_source)
+                time.sleep(.6)
+                open_note("Table drag stability")
+                command("Live preview")
+                left, top, right, bottom = control_bounds("edit-table:0")
+                x = round((left + right) / 2)
+                start_y = round(bottom + 80)
+                end_y = round((top + bottom) / 2)
+                xdo("mousemove", "--sync", str(x), str(start_y), "mousedown", "1")
+                try:
+                    for step in range(1, 7):
+                        y = round(start_y + (end_y - start_y) * step / 6)
+                        xdo("mousemove", "--sync", str(x), str(y))
+                        time.sleep(.04)
+                    states = []
+                    for _ in range(8):
+                        states.append(control_bounds("edit-table:0", required=False) is not None)
+                        time.sleep(.04)
+                    assert all(states), ("The rendered table must stay stable while the drag crosses it", states)
+                    capture("native-table-document-drag-stable.png")
+                finally:
+                    xdo("mouseup", "1")
+                pause()
+                assert control_bounds("edit-table:0", required=False) is None, "After release the selection reaching the table shows its Markdown source"
+                assert drag_note.read_text() == drag_source
+                results.append("Dragging prose upward into a Live table kept its rendered layout stable during the gesture, then revealed the selected Markdown source on release")
+
             def table_edge_checks():
                 observations = []
 
@@ -4752,9 +4844,38 @@ int rename(const char *source, const char *destination) {
                 assert arrows.read_text() == expected_arrows, repr(arrows.read_text())
                 results.append("Up and Down moved vertically between table cells in Live preview without disturbing surrounding Markdown")
 
+                boundary = fixture / "Notes/Table boundary.md"
+                boundary_source = "| a | b | c |\n| --- | --- | --- |\n| 1 | 0 | 0 |\n| 0 | 1 | 0 |\n| 0 | 0 | 1 |\n\ntest\n"
+                boundary.write_text(boundary_source)
+                time.sleep(.6)
+                open_note("Table boundary")
+                command("Live preview")
+                key("ctrl+End")
+                key("ctrl+Home")
+                type_text("Before")
+                key("Return")
+                key("ctrl+s")
+                assert boundary.read_text() == "Before\n" + boundary_source, repr(boundary.read_text())
+                results.append("Ctrl+Home stopped before a leading table in Live preview, so typing inserted text before it rather than editing the first cell")
+
+                deletion = fixture / "Notes/Table boundary delete.md"
+                deletion_source = "\n| a | b | c |\n| --- | --- | --- |\n| 1 | 0 | 0 |\n| 0 | 1 | 0 |\n| 0 | 0 | 1 |\n"
+                deletion.write_text(deletion_source)
+                time.sleep(.6)
+                open_note("Table boundary delete")
+                command("Live preview")
+                key("ctrl+End")
+                key("ctrl+Home")
+                key("Delete")
+                key("ctrl+s")
+                assert deletion.read_text() == deletion_source[1:], repr(deletion.read_text())
+                results.append("Deleting the blank line before a Live table removed only that line and preserved the first cell")
+
             def table_link_checks():
                 source = "# Table links\n\n| Destination | Literal |\n| --- | --- |\n| [[Home]] | `[[Never open]]` |\n"
                 note = fixture / "Notes/Table links.md"
+                home = fixture / "Home.md"
+                home_source = home.read_text()
                 note.write_text(source)
                 time.sleep(.6)
                 open_note("Table links")
@@ -4763,11 +4884,15 @@ int rename(const char *source, const char *destination) {
                 key("ctrl+Return")
                 title_contains("Table links")
                 assert not (fixture / "Never open.md").exists()
-                click_control("edit-table-cell:0:1:0")
+                link_cell = control_bounds("edit-table-cell:0:1:0")
+                xdo("mousemove", "--sync", str(round((link_cell[0] + link_cell[2]) / 2)), str(round((link_cell[1] + link_cell[3]) / 2)), "click", "--repeat", "2", "--delay", "100", "1")
+                pause()
                 key("ctrl+a")
                 queued_text("[[Home]]", "ctrl+Return")
                 title_contains("Home")
                 assert note.read_text() == source
+                assert home.read_text() == home_source
+                assert control_bounds("tab-full:Notes/Table links.md")
                 open_note("Table links")
                 command("Live preview")
                 left, top, right, bottom = control_bounds("edit-table-cell:0:1:0")
@@ -4878,6 +5003,7 @@ int rename(const char *source, const char *destination) {
                 key("ctrl+y")
                 key("ctrl+s")
                 assert note.read_text() == expected
+                click_control("edit-table-cell:0:1:1")
                 key("Return")
                 type_text("7")
                 key("shift+Tab")
@@ -4930,6 +5056,27 @@ int rename(const char *source, const char *destination) {
                 key("ctrl+s")
                 assert note.read_text() == expected
                 results.append("Native column insertion/moves/deletion retained escaped pipes and alignment; alignment undo kept all note bytes")
+
+                click_control("edit-table-cell:0:1:0", button="3")
+                click_control("table-action:Select entire table")
+                selected = control_bounds("edit-table-selection:0")
+                table = control_bounds("edit-table:0")
+                assert abs(selected[0] - table[0]) <= 2 and abs(selected[1] - table[1]) <= 2 and abs(selected[2] - table[2]) <= 2 and abs(selected[3] - table[3]) <= 2, (selected, table)
+                capture("native-table-select-entire.png")
+                click_control("edit-table-cell:0:1:0", button="3")
+                click_control("table-action:Copy selection")
+                copied_table = "| Item | Value |\n| --- | --- |\n| Edited π \\| value | 5 |\n| Queued \\| cell | 7 |\n"
+                deadline = time.monotonic() + 3
+                copied = None
+                while time.monotonic() < deadline:
+                    result = subprocess.run(["xclip", "-selection", "clipboard", "-out", "-target", "UTF8_STRING"], env=environment, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=1)
+                    copied = result.stdout.decode() if result.returncode == 0 else None
+                    if copied == copied_table:
+                        break
+                    time.sleep(.05)
+                assert copied == copied_table, (copied_table, copied)
+                assert note.read_text() == expected
+                results.append("Select entire table highlighted the whole visual table and Copy selection copied it as a standalone Markdown table without editing the note")
                 command("Switch appearance")
                 capture("native-edit-table-light.png")
                 command("Switch appearance")
@@ -5833,6 +5980,7 @@ int rename(const char *source, const char *destination) {
                 for dark in (False, True):
                     set_theme(dark)
                     click_control("editor")
+                    assert control_bounds("status-selection-count", required=False) is None
                     start = caret_at(2, 6)
                     key("End")
                     end = control_bounds("editor-caret")
@@ -5848,6 +5996,7 @@ int rename(const char *source, const char *destination) {
                     pause()
                     xdo("mouseup", "1")
                     pause()
+                    assert control_bounds("status-selection-count"), "The footer must count the active selection"
                     theme_name = "dark" if dark else "light"
                     capture(f"native-selection-{theme_name}.png")
                     after, _ = background_share(ImageGrab.grab(xdisplay=display).convert("RGB"), band, background)
@@ -5865,7 +6014,7 @@ int rename(const char *source, const char *destination) {
                     menu_item("editor-menu:Copy")
                     wait_clipboard("beta gamma delta")
                     assert note.read_text() == source
-                results.append("In both themes a drag from one word to another painted its selection (also with an image on another line), a right-click kept it and opened the menu, and Copy put exactly the selected text on the clipboard")
+                results.append("In both themes a drag from one word to another painted its selection and counted it in the footer (also with an image on another line), a right-click kept it and opened the menu, and Copy put exactly the selected text on the clipboard")
 
                 # Paste inserts the clipboard where the right-click placed the caret.
                 pasted = "PASTED_π"
@@ -5890,6 +6039,37 @@ int rename(const char *source, const char *destination) {
                     owner.terminate()
                     owner.wait(timeout=5)
                 results.append("Paste from the editor menu inserted the clipboard at the right-clicked position")
+
+                # Select paragraph uses the right-clicked line, even when the pointer is past its end.
+                line = caret_at(6, 0)
+                xdo("mousemove", "--sync", str(round(line[0] + 600)), str(round((line[1] + line[3]) / 2)), "click", "3")
+                pause()
+                menu_item("editor-menu:Select paragraph")
+                key("ctrl+c")
+                wait_clipboard("second line of prose" + pasted)
+                assert note.read_text() == expected
+                results.append("Select paragraph from the editor menu selected exactly the right-clicked paragraph")
+
+                # Repeating the command inside its selection expands through parent sections.
+                sections_note = fixture / "Notes/Paragraph sections.md"
+                sections_source = "# A\nfoo\n## B\nbar\n# C\nbaz\n"
+                sections_note.write_text(sections_source)
+                time.sleep(.6)
+                open_note("Paragraph sections")
+                command("Live preview")
+                line = caret_at(3, 1)
+                x = round(line[0] + 12)
+                y = round((line[1] + line[3]) / 2)
+                for expected_selection in ("bar", "## B\nbar", "# A\nfoo\n## B\nbar"):
+                    xdo("mousemove", "--sync", str(x), str(y), "click", "3")
+                    pause()
+                    menu_item("editor-menu:Select paragraph")
+                    key("ctrl+c")
+                    wait_clipboard(expected_selection)
+                assert sections_note.read_text() == sections_source
+                results.append("Repeating Select paragraph expanded bar to its subsection and then to its parent section without changing the note")
+                open_note("Context menu")
+                command("Live preview")
 
                 # Select all, then Copy: the whole note.
                 editor = control_bounds("editor")
@@ -8631,6 +8811,27 @@ int rename(const char *source, const char *destination) {
                     time.sleep(.1)
                 assert control_bounds("read-aloud-player", required=False) is None, "The player closes when the reading ends"
                 results.append("A paragraph's margin speaker voiced and played its three sentences in order, one chunk each, and the player bar closed at the end")
+                # Hovering the selection speaker reveals a close control that hides it without reading.
+                reset()
+                key("ctrl+a")
+                speaker = control_bounds("read-aloud-selection")
+                xdo("mousemove", "--sync", str(round((speaker[0] + speaker[2]) / 2)), str(round((speaker[1] + speaker[3]) / 2)))
+                pause()
+                close = control_bounds("read-aloud-hide-floating")
+                capture("native-read-aloud-floating-close.png")
+                xdo("mousemove", "--sync", str(round((close[0] + close[2]) / 2)), str(round((close[1] + close[3]) / 2)))
+                pause()
+                xdo("click", "1")
+                pause()
+                assert control_bounds("read-aloud-selection", required=False) is None, "The close control must hide the floating speaker"
+                assert not lines(voiced) and not lines(played) and control_bounds("read-aloud-player", required=False) is None, "The close control must not start reading"
+                state = base / "state" / "rustidian" / "voice.json"
+                assert json.loads(state.read_text())["floating_button_hidden"] is True
+                key("ctrl+r")
+                key("ctrl+a")
+                control_bounds("read-aloud-selection")
+                assert json.loads(state.read_text())["floating_button_hidden"] is False
+                results.append("Hovering the floating speaker revealed a close control; clicking it hid and saved the button without reading, and Ctrl+R restored it")
                 # A settings dialog covers the previously visible selection speaker.
                 block = control_bounds("reading-block:1")
                 y = round((block[1] + block[3]) / 2)
@@ -8661,6 +8862,45 @@ int rename(const char *source, const char *destination) {
                 assert not lines(voiced) and not lines(played) and control_bounds("read-aloud-player", required=False) is None, "A click on a hidden former speaker started reading"
                 assert note.read_bytes() == before
                 results.append("Clicking a hidden former paragraph speaker did not start reading or change the note")
+                # The hover speakers beside text can be turned off without disabling read aloud itself.
+                block = control_bounds("reading-block:1")
+                block_x = round(block[0] + 40)
+                block_y = round((block[1] + block[3]) / 2)
+                xdo("mousemove", "--sync", str(block_x), str(block_y)); pause()
+                shown_speaker = control_bounds("read-aloud-block:1")
+                state = base / "state" / "rustidian" / "voice.json"
+
+                def text_speaker_hidden(hidden):
+                    deadline = time.monotonic() + 3
+                    while time.monotonic() < deadline:
+                        present = control_bounds("read-aloud-block:1", required=False) is not None
+                        if present != hidden:
+                            return
+                        time.sleep(.05)
+                    raise AssertionError(("text speaker visibility", hidden, present))
+
+                key("ctrl+comma")
+                click_control("settings-page:Read aloud")
+                click_control("settings-voice-text-buttons-visible")
+                assert json.loads(state.read_text())["text_buttons_hidden"] is True
+                capture("native-read-aloud-hide-text-buttons.png")
+                key("Escape")
+                xdo("mousemove", "--sync", "1100", "800"); pause()
+                xdo("mousemove", "--sync", str(block_x), str(block_y)); pause()
+                text_speaker_hidden(True)
+                reset()
+                xdo("mousemove", "--sync", str(round((shown_speaker[0] + shown_speaker[2]) / 2)), str(round((shown_speaker[1] + shown_speaker[3]) / 2)), "click", "1")
+                time.sleep(.4)
+                assert not lines(voiced) and not lines(played) and control_bounds("read-aloud-player", required=False) is None, "A disabled text speaker started reading"
+                key("ctrl+comma")
+                click_control("settings-page:Read aloud")
+                click_control("settings-voice-text-buttons-visible")
+                assert json.loads(state.read_text())["text_buttons_hidden"] is False
+                key("Escape")
+                xdo("mousemove", "--sync", "1100", "800"); pause()
+                xdo("mousemove", "--sync", str(block_x), str(block_y)); pause()
+                text_speaker_hidden(False)
+                results.append("Settings hid the hover speakers beside headings and paragraphs, saved the choice, blocked their press, and restored them when re-enabled")
                 # Local speed changes affect playback without cancelling or revoicing a sentence.
                 requests = log.with_suffix(".requests")
                 for speed in (1.3, 1.4):
@@ -10755,7 +10995,31 @@ int rename(const char *source, const char *destination) {
                 originals={p.relative_to(fixture).as_posix():p.read_bytes() for p in fixture.rglob("*.md")}
                 notes={"Pinned first.md":b"# Pinned first\n\n[[Pinned third]]\n", "Pinned second.md":b"# Pinned second\n\nKeep second.\n", "Pinned third.md":b"# Pinned third\n\nKeep third.\n", "Pinned fourth.md":b"# Pinned fourth\n\nKeep fourth.\n"}
                 for name,data in notes.items():(fixture/name).write_bytes(data)
-                command("Refresh vault");pause();open_note("Pinned first")
+                (fixture/"Dedupe one.md").write_text("# Dedupe one\n")
+                (fixture/"Dedupe two.md").write_text("# Dedupe two\n")
+                command("Refresh vault");pause()
+                open_note("Dedupe one")
+                key("ctrl+t")
+                open_note("Dedupe two")
+                open_note("Dedupe one")
+                title_contains("Dedupe one")
+                controls=json.loads((base/"ui-probe.json").read_text())
+                dedupe_tabs={name.removeprefix("tab-full:") for name in controls if name.startswith("tab-full:Dedupe ")}
+                assert dedupe_tabs == {"Dedupe one.md", "Dedupe two.md"}, dedupe_tabs
+                results.append("Opening a file that already had a tab switched to it instead of replacing the current tab with a duplicate")
+
+                close_tabs()
+                open_note("Dedupe one")
+                key("ctrl+t")
+                open_note("Dedupe one")
+                title_contains("Dedupe one")
+                assert control_bounds("tab-count")[0] == 2
+                controls=json.loads((base/"ui-probe.json").read_text())
+                dedupe_tabs={name.removeprefix("tab-full:") for name in controls if name.startswith("tab-full:Dedupe ")}
+                assert dedupe_tabs == {"Dedupe one.md"}, dedupe_tabs
+                results.append("Opening a file from a blank tab activated its existing document tab instead of filling the blank with a duplicate")
+                close_tabs()
+                open_note("Pinned first")
                 key("ctrl+p");type_text("Save note");assert control_bounds("command:Save note");key("Escape")
                 command("Toggle pin")
                 control_bounds("unpin-tab:Pinned first.md")
@@ -11669,6 +11933,11 @@ int rename(const char *source, const char *destination) {
                 plain = fixture / "Notes" / "Continue literal.txt"
                 plain.write_bytes(b"- Alpha")
                 fixtures.append((plain, "Source editing", "- Alpha", "- Alpha\n", "Beta", []))
+                quote_exits = []
+                for prefix, mode in [("Source", "Source editing"), ("Live", "Live preview")]:
+                    path = fixture / "Notes" / f"Quote exit {prefix}.md"
+                    path.write_bytes(b"> Alpha")
+                    quote_exits.append((path, mode))
                 command("Refresh vault")
 
                 def saved(path, expected):
@@ -11691,8 +11960,18 @@ int rename(const char *source, const char *destination) {
                         paste_text(suffix); saved(path, entered + suffix)
                     if "unicode" in path.stem:
                         capture(f"native-list-enter-{mode.split()[0].lower()}.png")
+                for path, mode in quote_exits:
+                    open_note(path.name, title=path.stem); command(mode); editor_end()
+                    key("Return"); saved(path, "> Alpha\n> ")
+                    key("Return"); saved(path, "> Alpha\n\n")
+                    type_text("Outside"); saved(path, "> Alpha\n\nOutside")
+                    command("Reading view")
+                    control_bounds("reading-text:Outside")
+                    if mode == "Live preview":
+                        capture("native-quote-enter-exit.png")
                 results.append("Source and Live Enter continued bullets, numbered items, unchecked task markers, nested/quoted and Unicode lists; empty items exited, mid-item splits retained text, and exact saved bytes survived Undo/Redo")
                 results.append("Indented code and plain text Enter inserted an ordinary newline without continuing a Markdown-looking list")
+                results.append("Entering out of a quote left a real Markdown blank line, so the next typed paragraph stayed outside the quote in exact bytes and Reading view")
 
             def tab_drag_checks():
                 nonlocal app, window
@@ -12678,6 +12957,23 @@ int rename(const char *source, const char *destination) {
                 assert {"rectangle", "text", "image", "arrow"} <= {e.get("type") for e in data["elements"]}
                 capture("native-drawing-reopened.png")
                 assert path.read_bytes() == after_save
+
+                click_control("drawing-tool:hand", hold=.15)
+                canvas = control_bounds("drawing-canvas")
+                start = (round((canvas[0] + canvas[2]) / 2), round(canvas[1] + 500))
+                drag(start, (start[0], round(canvas[1] + 12)))
+                capture("native-drawing-pan-clip.png")
+                picture = Image.open(reports / "native-drawing-pan-clip.png").convert("RGB")
+                canvas = control_bounds("drawing-canvas")
+                stray = []
+                for y in range(max(0, round(canvas[1] - 130)), round(canvas[1])):
+                    for x in range(round(canvas[0]), round(canvas[2])):
+                        red, green, blue = picture.getpixel((x, y))[:3]
+                        if blue > 120 and blue > red * 1.5 and blue > green * 1.25:
+                            stray.append((x, y))
+                assert not stray, ("Hand-panning painted a filled drawing element above its canvas", canvas, stray[:12], len(stray))
+                assert path.read_bytes() == after_save
+                results.append("Hand-panning a filled drawing upward kept every element clipped inside the canvas and did not edit its bytes")
                 open_note("Agent family map")
                 title_contains("Agent family map")
                 data = payload(sample)
@@ -14317,6 +14613,87 @@ int rename(const char *source, const char *destination) {
                 click_control("local-graph:node:Beta.md", hold=.15)
                 title_contains("Beta");ready("local-graph", 4, 3)
                 set_theme(False);capture("native-graph-local-light.png")
+                def splitter_hit_x():
+                    handle = control_bounds("local-graph-resize-handle")
+                    return int((handle[0] + handle[2]) / 2) + 1
+
+                def drag_local_graph(hit, target, steps):
+                    xdo("mousemove", "--sync", str(hit + 24), "500")
+                    time.sleep(.05)
+                    xdo("mousemove", "--sync", str(hit), "500")
+                    time.sleep(.1)
+                    xdo("mousedown", "1")
+                    try:
+                        for step in range(1, steps + 1):
+                            xdo("mousemove", "--sync", str(round(hit + (target - hit) * step / steps)), "500")
+                            time.sleep(.04)
+                    finally:
+                        xdo("mouseup", "1")
+                    pause()
+
+                pane = control_bounds("local-graph-pane")
+                hit = splitter_hit_x()
+                drag_local_graph(hit, hit - 380, 7)
+                narrow_pane = control_bounds("local-graph-pane")
+                assert narrow_pane[0] <= pane[0] - 250, ("The local graph delimiter did not narrow the document", pane, narrow_pane)
+                narrow_hit = splitter_hit_x()
+                viewport = control_bounds("document-viewport")
+                assert viewport[2] <= narrow_hit + 1, ("The document viewport must stop before the graph delimiter", viewport, narrow_hit)
+                assert control_bounds("document-content-width")[0] < 330
+                capture("native-graph-local-narrow.png")
+
+                heading_source = "# aaaaaa\n# aaaaaa\n# aaaaaa\n# aaaaaaaaaaaaaaaaaaaaaa\n\n"
+                command("Live preview")
+                editor_end()
+                key("ctrl+a")
+                paste_text(heading_source)
+                editor_end()
+                key("ctrl+s")
+                capture("native-graph-heading-wrap.png")
+                editor = control_bounds("editor")
+                picture = Image.open(reports / "native-graph-heading-wrap.png").convert("RGB")
+                background = picture.getpixel((round(editor[0] + 4), round(editor[1] + 4)))
+                left = round(editor[0] + 4)
+                right = min(round(editor[2]), left + 310)
+                ink_columns = {}
+                for y in range(round(editor[1]), round(min(editor[3], editor[1] + 430))):
+                    xs = [
+                        x
+                        for x in range(left, right)
+                        if pixel_contrast(picture.getpixel((x, y)), background) >= 3
+                    ]
+                    if len(xs) >= 4:
+                        ink_columns[y] = xs
+                bands = []
+                for y in ink_columns:
+                    if not bands or y > bands[-1][-1] + 1:
+                        bands.append([y])
+                    else:
+                        bands[-1].append(y)
+                bands = [(band[0], band[-1]) for band in bands if len(band) >= 2]
+                widths = []
+                for band in bands:
+                    xs = [x for y in range(band[0], band[1] + 1) for x in ink_columns.get(y, [])]
+                    widths.append(max(xs) - min(xs) + 1)
+                assert len(bands) >= 5, ("Expected three short heading rows and a wrapped long heading", bands)
+                assert widths[3] > 60 and widths[4] > 60, ("The long heading must wrap onto two text rows rather than merely reaching its caret", bands, widths)
+                ordinary_gap = bands[1][0] - bands[0][0]
+                wrapped_heading_gap = bands[3][0] - bands[2][0]
+                assert abs(wrapped_heading_gap - ordinary_gap) <= 3, ("The wrapped heading gained a blank row", bands, widths, ordinary_gap, wrapped_heading_gap)
+                (reports / "heading-wrap-bands.json").write_text(json.dumps({"bands": bands, "widths": widths, "ordinary_gap": ordinary_gap, "wrapped_heading_gap": wrapped_heading_gap}, indent=2) + "\n")
+                assert (graph_root / "Beta.md").read_text() == heading_source
+                results.append("A narrow local graph wrapped a long heading without inserting a false blank row before it")
+
+                drag_local_graph(narrow_hit, narrow_hit + 180, 5)
+                widened_pane = control_bounds("local-graph-pane")
+                assert widened_pane[0] >= narrow_pane[0] + 120, ("The graph delimiter must remain draggable after narrowing", narrow_pane, widened_pane)
+                results.append("Narrowing the local graph kept the document viewport behind its delimiter, and that delimiter remained draggable back open")
+                editor_end()
+                key("ctrl+a")
+                paste_text(sources["Beta.md"])
+                key("ctrl+s")
+                command("Refresh vault")
+                assert (graph_root / "Beta.md").read_text() == sources["Beta.md"]
                 click_control("local-graph:close", hold=.15)
                 assert control_bounds("local-graph:canvas", required=False) is None
                 set_theme(True)

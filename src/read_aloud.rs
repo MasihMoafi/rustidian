@@ -134,6 +134,7 @@ struct Shared {
     jump: AtomicBool,
     floating: Mutex<FloatingConfig>,
     floating_dirty: AtomicBool,
+    text_buttons_hidden: AtomicBool,
 }
 
 static SHARED: LazyLock<Shared> = LazyLock::new(|| Shared {
@@ -143,6 +144,7 @@ static SHARED: LazyLock<Shared> = LazyLock::new(|| Shared {
     jump: AtomicBool::new(false),
     floating: Mutex::new(FloatingConfig::default()),
     floating_dirty: AtomicBool::new(false),
+    text_buttons_hidden: AtomicBool::new(false),
 });
 static SERVICE: OnceLock<Result<worker::Service, String>> = OnceLock::new();
 
@@ -879,7 +881,10 @@ fn speaker_pressed(ui: &egui::Ui, response: &egui::Response, rect: egui::Rect) -
         })
 }
 
-pub fn sync_floating_config(settings: &voice_account::Settings) {
+pub fn sync_read_aloud_config(settings: &voice_account::Settings) {
+    SHARED
+        .text_buttons_hidden
+        .store(settings.text_buttons_hidden, Ordering::SeqCst);
     if SHARED.floating_dirty.load(Ordering::SeqCst) {
         return;
     }
@@ -887,6 +892,10 @@ pub fn sync_floating_config(settings: &voice_account::Settings) {
     cfg.hidden = settings.floating_button_hidden;
     cfg.pinned = settings.floating_button_pinned;
     cfg.pos = settings.floating_button_pos;
+}
+
+pub fn text_speakers_hidden() -> bool {
+    SHARED.text_buttons_hidden.load(Ordering::SeqCst)
 }
 
 pub fn take_floating_config_changed() -> Option<FloatingConfig> {
@@ -937,6 +946,19 @@ pub fn floating_button_rect(
     }
 }
 
+fn floating_close_rect(rect: egui::Rect) -> egui::Rect {
+    egui::Rect::from_center_size(
+        rect.right_top() + egui::vec2(-6.0, 6.0),
+        egui::Vec2::splat(14.0),
+    )
+}
+
+fn hide_floating_button() {
+    let mut cfg = SHARED.floating.lock().unwrap_or_else(|e| e.into_inner());
+    cfg.hidden = true;
+    SHARED.floating_dirty.store(true, Ordering::SeqCst);
+}
+
 /// Take a selection saved when its speaker was drawn, only if that speaker was clicked
 /// (ignoring drags to reposition/pin the button and right-click context actions).
 pub fn selection_speaker_pressed(
@@ -979,6 +1001,24 @@ pub fn selection_speaker_pressed(
     let (rect, text) = ui
         .ctx()
         .data(|data| data.get_temp::<(egui::Rect, String)>(shown))?;
+    let close = floating_close_rect(rect);
+    let interactive = ui.memory(|memory| memory.allows_interaction(ui.layer_id()));
+    let close_pressed = ui.input(|input| {
+        interactive
+            && input.pointer.primary_pressed()
+            && input
+                .pointer
+                .interact_pos()
+                .is_some_and(|pos| close.contains(pos))
+    });
+    if close_pressed {
+        hide_floating_button();
+        ui.ctx()
+            .data_mut(|data| data.remove::<(egui::Rect, String)>(shown));
+        ui.ctx()
+            .data_mut(|data| data.remove::<(egui::Rect, String)>(armed_id));
+        return None;
+    }
     let response = response?;
     if !speaker_pressed(ui, &response, rect) {
         return None;
@@ -1099,6 +1139,44 @@ pub fn floating_speaker_button(
     let icon_rect =
         egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(crate::theme::space::ICON));
     paint_speaker(painter, icon_rect, ink);
+    let close = response.container_contains_pointer().then(|| {
+        let close_rect = floating_close_rect(rect);
+        let close = ui.interact(close_rect, id.with("hide"), egui::Sense::click());
+        crate::ui_probe::record(ui.ctx(), "read-aloud-hide-floating", close_rect);
+        let fill = if close.hovered() {
+            crate::theme::hover_fill(ui)
+        } else {
+            ui.visuals().window_fill()
+        };
+        painter.circle(
+            close_rect.center(),
+            close_rect.width() / 2.0,
+            fill,
+            ui.visuals().window_stroke(),
+        );
+        let ink = if close.hovered() {
+            ui.visuals().text_color()
+        } else {
+            ui.visuals().weak_text_color()
+        };
+        for (start, end) in [
+            (egui::vec2(-3.0, -3.0), egui::vec2(3.0, 3.0)),
+            (egui::vec2(-3.0, 3.0), egui::vec2(3.0, -3.0)),
+        ] {
+            painter.line_segment(
+                [close_rect.center() + start, close_rect.center() + end],
+                egui::Stroke::new(1.3, ink),
+            );
+        }
+        close
+    });
+    if close.clone().is_some_and(|close| {
+        close
+            .on_hover_text("Hide floating button")
+            .is_pointer_button_down_on()
+    }) {
+        hide_floating_button();
+    }
     response.context_menu(|ui| {
         crate::theme::menu_style(ui);
         if ui
@@ -1124,13 +1202,14 @@ pub fn floating_speaker_button(
             ui.close();
         }
         if ui.button("Hide floating button").clicked() {
-            let mut cfg = SHARED.floating.lock().unwrap_or_else(|e| e.into_inner());
-            cfg.hidden = true;
-            SHARED.floating_dirty.store(true, Ordering::SeqCst);
+            hide_floating_button();
             ui.close();
         }
     });
-    let pressed = speaker_pressed(ui, &response, rect);
+    let pressed = speaker_pressed(ui, &response, rect)
+        && !close
+            .as_ref()
+            .is_some_and(|close| close.hovered() || close.is_pointer_button_down_on());
     let tooltip = if pinned {
         "Read aloud · Drag to move · Right-click to unpin or hide"
     } else {

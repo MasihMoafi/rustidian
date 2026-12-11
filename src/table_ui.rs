@@ -7,7 +7,7 @@ use rustidian::{
     tab::Tab,
     tables::{Action, CellDraft, Table},
 };
-use std::ops::Range;
+use std::{collections::HashMap, ops::Range};
 
 type CellKey = (usize, usize, usize);
 const EDGE_SIZE: f32 = 14.0;
@@ -133,6 +133,7 @@ pub struct Tables {
     exit: Option<usize>,
     selection: Option<Selection>,
     drag: Option<CellKey>,
+    drag_sources: HashMap<usize, bool>,
     link_press: Option<LinkPress>,
     pending_link: Option<PendingLink>,
 }
@@ -498,22 +499,37 @@ impl Tables {
                 counted.1
             })
             .collect();
-        self.views
+        let dragging = ui.input(|input| input.pointer.primary_down());
+        if !dragging {
+            self.drag_sources.clear();
+        }
+        let views = &self.views;
+        let focus = &mut self.focus;
+        let drag_sources = &mut self.drag_sources;
+        views
             .iter()
             .enumerate()
             .filter_map(|(ordinal, view)| {
+                let mut show_source = false;
                 if active_line.is_some_and(|line| {
                     line.start < view.model.range.end && line.end >= view.model.range.start
                 }) {
                     // A caret entering the table edits its cell in place, as in Obsidian;
                     // only a selection that reaches into the table shows the Markdown source.
                     match caret.filter(|byte| view.model.range.contains(byte)) {
-                        Some(byte) => {
+                        Some(byte) if byte > view.model.range.start => {
                             let (row, column) = view.model.cell_at(byte);
-                            self.focus.get_or_insert((ordinal, row, column));
+                            focus.get_or_insert((ordinal, row, column));
                         }
-                        None => return None,
+                        Some(_) => {}
+                        None => show_source = true,
                     }
+                }
+                if dragging {
+                    show_source = *drag_sources.entry(ordinal).or_insert(show_source);
+                }
+                if show_source {
+                    return None;
                 }
                 let start = starts[ordinal];
                 if hidden.iter().any(|range| range.contains(&start)) {
@@ -765,6 +781,7 @@ impl Tables {
             self.selection_keys(ui, tab);
         }
         let mut clear_selection = false;
+        let mut keep_selection = false;
         let mut table_areas = Vec::new();
         for (placement, origin) in placements.iter().zip(origins) {
             let table = placement.ordinal;
@@ -1200,9 +1217,31 @@ impl Tables {
                                     }
                                     let columns = view.model.alignments.len();
                                     let count = view.model.rows.len();
+                                    let response = ui.button("Select entire table");
+                                    crate::ui_probe::record(
+                                        ui.ctx(),
+                                        "table-action:Select entire table",
+                                        response.rect,
+                                    );
+                                    if response.clicked() {
+                                        self.selection = Some(Selection {
+                                            table,
+                                            anchor: (0, 0),
+                                            head: (count - 1, columns - 1),
+                                        });
+                                        keep_selection = true;
+                                        ui.close();
+                                    }
+                                    ui.separator();
                                     if let Some(selection) = selected {
                                         let (rows, chosen) = selection.ranges(count, columns);
-                                        if ui.button("Copy selection").clicked() {
+                                        let copy = ui.button("Copy selection");
+                                        crate::ui_probe::record(
+                                            ui.ctx(),
+                                            "table-action:Copy selection",
+                                            copy.rect,
+                                        );
+                                        if copy.clicked() {
                                             ui.ctx().copy_text(view.model.copy(
                                                 &tab.document.text,
                                                 rows.clone(),
@@ -1210,7 +1249,13 @@ impl Tables {
                                             ));
                                             ui.close();
                                         }
-                                        if ui.button("Clear selection").clicked() {
+                                        let clear = ui.button("Clear selection");
+                                        crate::ui_probe::record(
+                                            ui.ctx(),
+                                            "table-action:Clear selection",
+                                            clear.rect,
+                                        );
+                                        if clear.clicked() {
                                             edit = Some((
                                                 table,
                                                 Action::Clear {
@@ -1699,7 +1744,7 @@ impl Tables {
                     .interact_pos()
                     .is_some_and(|pointer| !table_areas.iter().any(|area| area.contains(pointer)))
         });
-        if clear_selection || outside && !egui::Popup::is_any_open(ui.ctx()) {
+        if clear_selection || outside && !keep_selection && !egui::Popup::is_any_open(ui.ctx()) {
             self.selection = None;
         }
         if let Some((table, action)) = edit {

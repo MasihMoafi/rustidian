@@ -506,6 +506,14 @@ pub struct TextFormat {
     /// Default: 1.0
     pub expand_bg: f32,
 
+    /// Whether wrapping may break a row after glyphs in this section.
+    ///
+    /// Explicit newlines always end rows.
+    ///
+    /// Default: true.
+    #[cfg_attr(feature = "serde", serde(default = "default_breakable"))]
+    pub breakable: bool,
+
     pub coords: VariationCoords,
 
     pub italics: bool,
@@ -543,6 +551,7 @@ impl Default for TextFormat {
             color: Color32::GRAY,
             background: Color32::TRANSPARENT,
             expand_bg: 1.0,
+            breakable: true,
             coords: VariationCoords::default(),
             italics: false,
             underline: Stroke::NONE,
@@ -550,6 +559,11 @@ impl Default for TextFormat {
             valign: Align::BOTTOM,
         }
     }
+}
+
+#[cfg(feature = "serde")]
+fn default_breakable() -> bool {
+    true
 }
 
 impl core::hash::Hash for TextFormat {
@@ -562,6 +576,7 @@ impl core::hash::Hash for TextFormat {
             color,
             background,
             expand_bg,
+            breakable,
             coords,
             italics,
             underline,
@@ -576,6 +591,7 @@ impl core::hash::Hash for TextFormat {
         color.hash(state);
         background.hash(state);
         emath::OrderedFloat(*expand_bg).hash(state);
+        breakable.hash(state);
         coords.hash(state);
         italics.hash(state);
         underline.hash(state);

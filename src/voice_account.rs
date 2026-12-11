@@ -220,6 +220,8 @@ pub struct Settings {
     #[serde(default)]
     pub floating_button_hidden: bool,
     #[serde(default)]
+    pub text_buttons_hidden: bool,
+    #[serde(default)]
     pub floating_button_pinned: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub floating_button_pos: Option<[f32; 2]>,
@@ -244,6 +246,7 @@ impl Default for Settings {
             selected: None,
             pending_secret_removal: Vec::new(),
             floating_button_hidden: false,
+            text_buttons_hidden: false,
             floating_button_pinned: false,
             floating_button_pos: None,
             toggle_floating_button_shortcut: default_toggle_floating_shortcut(),
@@ -1005,12 +1008,14 @@ mod speed_tests {
         assert_eq!(settings.speed, None);
         settings.speed = Some(1.3);
         settings.floating_button_pinned = true;
+        settings.text_buttons_hidden = true;
         settings.floating_button_pos = Some([0.85, 0.2]);
         settings.toggle_floating_button_shortcut = "Alt+R".into();
         settings.save(state.path()).unwrap();
         let loaded = Settings::load(state.path());
         assert_eq!(loaded.speed, Some(1.3));
         assert!(loaded.floating_button_pinned);
+        assert!(loaded.text_buttons_hidden);
         assert_eq!(loaded.floating_button_pos, Some([0.85, 0.2]));
         assert_eq!(loaded.toggle_floating_button_shortcut, "Alt+R");
     }
