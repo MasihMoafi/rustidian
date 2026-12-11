@@ -932,12 +932,7 @@ pub(crate) fn rename_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
         // ntfs-3g, fuse exFAT, NFSv3, 9p and similar mounts reject renameat2
         // flags even though plain renaming works; keep the no-clobber intent
         // as closely as those filesystems allow.
-        Err(error)
-            if matches!(
-                error,
-                rustix::io::Errno::INVAL | rustix::io::Errno::NOSYS | rustix::io::Errno::OPNOTSUPP
-            ) =>
-        {
+        Err(rustix::io::Errno::INVAL | rustix::io::Errno::NOSYS | rustix::io::Errno::OPNOTSUPP) => {
             match std::fs::symlink_metadata(to) {
                 Ok(_) => Err(std::io::Error::new(
                     std::io::ErrorKind::AlreadyExists,
