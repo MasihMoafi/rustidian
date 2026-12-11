@@ -1,0 +1,13 @@
+[package]
+name = "drawing-renderer-reference"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+roughr = { package = "roughr-merman", version = "=0.12.4", default-features = false }
+euclid = "0.22"
+palette = { version = "0.7", default-features = false, features = ["std"] }
+serde_json = "1"
