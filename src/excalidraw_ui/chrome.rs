@@ -339,13 +339,13 @@ fn paint_choice(painter: &egui::Painter, rect: Rect, color: Color32, label: &str
         }
     } else {
         let (text, font) = if probe.starts_with("drawing-font:") {
-            let family = if probe.ends_with(":3") || probe.ends_with(":8") {
-                FontFamily::Monospace
-            } else if probe.ends_with(":1") || probe.ends_with(":5") {
-                FontFamily::Name("excalidraw-hand".into())
-            } else {
-                FontFamily::Proportional
-            };
+            let id = probe
+                .rsplit(':')
+                .next()
+                .and_then(|id| id.parse::<i64>().ok())
+                .unwrap_or(5);
+            let face = rustidian::excalidraw::fonts::face(&serde_json::json!({"fontFamily":id}));
+            let family = FontFamily::Name(face.name.into());
             ("Aa", FontId::new(16.0, family))
         } else {
             (label, FontId::proportional(14.0))
