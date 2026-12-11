@@ -2992,7 +2992,7 @@ int rename(const char *source, const char *destination) {
                     for _ in range(13): key("Left")
                     for _ in range((percent-80)//10): key("Right")
                     key("Escape")
-                    assert json.loads((base/"state/rustidian/appearance/math-percent").read_text()) == percent
+                    assert json.loads((base/"state/rustidian/ui-preferences/math-percent").read_text()) == percent
 
                 command("Reading view");font(18)
                 default_name, default_box = sample("reading", "default", "120-percent")
@@ -11756,7 +11756,7 @@ int rename(const char *source, const char *destination) {
                 # With everything optional hidden, the mandatory palette must still reach Settings.
                 click_control("ribbon-commands");type_text("Open settings");key("Return")
                 click_control("settings-page:Interface")
-                hidden_path=base/"state/rustidian/appearance/shortcut-templates"
+                hidden_path=base/"state/rustidian/ui-preferences/shortcut-templates"
                 held=base/"held-shortcut";hidden_path.rename(held);hidden_path.mkdir()
                 try:
                     click_control("settings-shortcut:templates")

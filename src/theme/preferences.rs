@@ -32,7 +32,7 @@ where
 fn path(name: &str) -> Option<std::path::PathBuf> {
     super::palette::state_base().map(|base| {
         rustidian::paths::app_directory(&base)
-            .join("appearance")
+            .join("ui-preferences")
             .join(name)
     })
 }
