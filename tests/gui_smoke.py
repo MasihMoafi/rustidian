@@ -10097,10 +10097,10 @@ int rename(const char *source, const char *destination) {
                         fail_terminal(lambda: xdo("key", "--clearmodifiers", "ctrl+shift+a"))
                         capture("native-quiet-errors-terminal.png")
                         faded()
-                        fail_terminal(lambda: click_control("agent-restart"))
+                        fail_terminal(lambda: key("ctrl+shift+w"))
                         faded()
                         key("ctrl+shift+a")
-                        results.append("A terminal launch failure warned once outside the terminal; Restart gave fresh feedback and both notices expired")
+                        results.append("A terminal launch failure warned once outside the terminal; opening a fresh chat gave fresh feedback and both notices expired")
                     finally:
                         app.terminate()
                         app.wait(timeout=5)
