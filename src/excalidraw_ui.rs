@@ -92,6 +92,7 @@ struct StyleControls {
     font_family: i64,
     font_size: f32,
     text_align: String,
+    text_vertical_align: String,
     opacity: f32,
 }
 
@@ -114,6 +115,7 @@ impl StyleControls {
             font_family: state.font_family,
             font_size: state.font_size,
             text_align: state.text_align.clone(),
+            text_vertical_align: state.text_vertical_align.clone(),
             opacity: state.opacity,
         }
     }
@@ -145,6 +147,7 @@ pub struct ExcalidrawViewState {
     font_family: i64,
     font_size: f32,
     text_align: String,
+    text_vertical_align: String,
     opacity: f32,
     style_selection: Vec<String>,
     point_edit: Option<String>,
@@ -211,6 +214,7 @@ impl Default for ExcalidrawViewState {
             font_family: 5,
             font_size: 20.0,
             text_align: "left".into(),
+            text_vertical_align: "middle".into(),
             opacity: 100.0,
             style_selection: Vec::new(),
             point_edit: None,
@@ -815,6 +819,9 @@ fn apply_style_controls(
         element["fontFamily"] = json!(controls.font_family);
         element["fontSize"] = json!(controls.font_size);
         element["textAlign"] = json!(controls.text_align);
+        if !element["containerId"].is_null() {
+            element["verticalAlign"] = json!(controls.text_vertical_align);
+        }
     }
 }
 
@@ -887,7 +894,16 @@ fn apply_style_changes(
             };
         }
     }
+    apply_text_style_changes(element, before, after);
+}
+
+fn apply_text_style_changes(element: &mut Value, before: &StyleControls, after: &StyleControls) {
     if element["type"].as_str() == Some("text") {
+        if before.text_vertical_align != after.text_vertical_align
+            && !element["containerId"].is_null()
+        {
+            element["verticalAlign"] = json!(after.text_vertical_align);
+        }
         if before.font_family != after.font_family {
             element["fontFamily"] = json!(after.font_family);
         }
@@ -965,6 +981,10 @@ fn load_style_from_element(
         state.font_family = element["fontFamily"].as_i64().unwrap_or(5);
         state.font_size = element["fontSize"].as_f64().unwrap_or(20.0) as f32;
         state.text_align = element["textAlign"].as_str().unwrap_or("left").to_owned();
+        state.text_vertical_align = element["verticalAlign"]
+            .as_str()
+            .unwrap_or("middle")
+            .to_owned();
     }
     state.opacity = number(element, "opacity").clamp(0.0, 100.0);
 }
@@ -985,6 +1005,20 @@ fn sync_style_from_selection(
     }
     if let Some(element) = elements.iter().find(|element| selected(element, &ids)) {
         load_style_from_element(state, element, colors, fills);
+    }
+    if let Some(label) = elements.iter().find(|element| {
+        element["type"] == "text"
+            && element["containerId"]
+                .as_str()
+                .is_some_and(|id| ids.iter().any(|selected| selected == id))
+    }) {
+        state.font_family = label["fontFamily"].as_i64().unwrap_or(5);
+        state.font_size = label["fontSize"].as_f64().unwrap_or(20.0) as f32;
+        state.text_align = label["textAlign"].as_str().unwrap_or("center").to_owned();
+        state.text_vertical_align = label["verticalAlign"]
+            .as_str()
+            .unwrap_or("middle")
+            .to_owned();
     }
     state.style_selection = ids;
 }
@@ -1236,6 +1270,34 @@ fn wrap_text_for_width(ctx: &egui::Context, element: &Value, text: &str, width: 
         .join("\n")
 }
 
+// Excalidraw textElement.ts: five-pixel padding and inscribed text areas.
+fn bound_text_area(kind: &str, bounds: Rect, font_size: f32) -> Rect {
+    if kind == "arrow" {
+        return Rect::from_center_size(
+            bounds.center(),
+            egui::vec2(
+                (bounds.width() * 0.7).max(font_size * 11.0),
+                bounds.height(),
+            ),
+        );
+    }
+    let factor = match kind {
+        "ellipse" => std::f32::consts::FRAC_1_SQRT_2,
+        "diamond" => 0.5,
+        _ => 1.0,
+    };
+    let offset = bounds.size() * ((1.0 - factor) * 0.5) + Vec2::splat(5.0);
+    let size = if factor == 1.0 {
+        bounds.size()
+    } else {
+        egui::vec2(
+            (bounds.width() * factor).round(),
+            (bounds.height() * factor).round(),
+        )
+    } - Vec2::splat(10.0);
+    Rect::from_min_size(bounds.min + offset, size.max(Vec2::splat(1.0)))
+}
+
 fn sync_container_texts(ctx: &egui::Context, elements: &mut [Value], before: &[Value]) -> bool {
     let containers: Vec<(String, String, Rect, f32)> = elements
         .iter()
@@ -1281,6 +1343,7 @@ fn sync_container_texts(ctx: &egui::Context, elements: &mut [Value], before: &[V
                 "fontFamily",
                 "fontSize",
                 "textAlign",
+                "verticalAlign",
             ]
             .iter()
             .any(|key| old[*key] != element[*key])
@@ -1316,12 +1379,12 @@ fn sync_container_texts(ctx: &egui::Context, elements: &mut [Value], before: &[V
             continue;
         }
         if text_changed || resized {
-            let factor = match container_type.as_str() {
-                "diamond" => 0.56,
-                "ellipse" => 0.72,
-                _ => 0.84,
-            };
-            let wrap_width = (container_bounds.width() * factor).max(24.0);
+            let wrap_width = bound_text_area(
+                &container_type,
+                container_bounds,
+                number(element, "fontSize"),
+            )
+            .width();
             let original = element["originalText"]
                 .as_str()
                 .unwrap_or_else(|| element["text"].as_str().unwrap_or(""))
@@ -1344,15 +1407,20 @@ fn sync_container_texts(ctx: &egui::Context, elements: &mut [Value], before: &[V
             element["textAlign"] = json!("center");
             element["verticalAlign"] = json!("middle");
         }
-        let center = container_bounds.center();
+        let text_area = bound_text_area(
+            &container_type,
+            container_bounds,
+            number(element, "fontSize"),
+        );
+        let center = text_area.center();
         let x = match element["textAlign"].as_str() {
-            Some("left") => container_bounds.left() + 5.0,
-            Some("right") => container_bounds.right() - 5.0 - number(element, "width"),
+            Some("left") => text_area.left(),
+            Some("right") => text_area.right() - number(element, "width"),
             _ => center.x - number(element, "width") / 2.0,
         };
         let y = match element["verticalAlign"].as_str() {
-            Some("top") => container_bounds.top() + 5.0,
-            Some("bottom") => container_bounds.bottom() - 5.0 - number(element, "height"),
+            Some("top") => text_area.top(),
+            Some("bottom") => text_area.bottom() - number(element, "height"),
             _ => center.y - number(element, "height") / 2.0,
         };
         if (number(element, "x") - x).abs() > 0.01 {
@@ -1794,6 +1862,7 @@ fn clear_canvas(
     state.font_family = 5;
     state.font_size = 20.0;
     state.text_align = "left".into();
+    state.text_vertical_align = "middle".into();
     state.opacity = 100.0;
     state.snap_objects = false;
     state.zen_mode = false;
@@ -4178,7 +4247,14 @@ pub fn show(
         || selected_elements
             .iter()
             .any(|element| xelements::shape(element));
+    let bound_text_selected = elements.iter().any(|element| {
+        element["type"] == "text"
+            && element["containerId"]
+                .as_str()
+                .is_some_and(|id| state.selected.iter().any(|selected| selected == id))
+    });
     let text_context = editing_text
+        || bound_text_selected
         || state.tool == Tool::Text
         || selected_elements
             .iter()
@@ -4598,6 +4674,55 @@ pub fn show(
                                         }
                                     });
                                 }
+                                if text_context
+                                    && elements.iter().any(|label| {
+                                        label["type"] == "text"
+                                            && label["containerId"].as_str().is_some_and(|id| {
+                                                elements.iter().any(|container| {
+                                                    container["id"] == id
+                                                        && container["type"] != "arrow"
+                                                        && (selected(container, &state.selected)
+                                                            || selected(label, &state.selected)
+                                                            || state.text_id.as_deref()
+                                                                == label["id"].as_str())
+                                                })
+                                            })
+                                    })
+                                {
+                                    ui.horizontal(|ui| {
+                                        for (label, align, artwork) in [
+                                            ("Align text to top", "top", "align-top"),
+                                            (
+                                                "Center text vertically",
+                                                "middle",
+                                                "center-vertically",
+                                            ),
+                                            ("Align text to bottom", "bottom", "align-bottom"),
+                                        ] {
+                                            let response = theme::toolbar_button(
+                                                ui,
+                                                label,
+                                                state.text_vertical_align == align,
+                                                |ui, rect, color| {
+                                                    icons::paint(
+                                                        ui,
+                                                        artwork,
+                                                        rect.shrink(6.0),
+                                                        color,
+                                                    )
+                                                },
+                                            );
+                                            crate::ui_probe::record(
+                                                ui.ctx(),
+                                                format!("drawing-text-vertical:{align}"),
+                                                response.rect,
+                                            );
+                                            if response.clicked() {
+                                                state.text_vertical_align = align.to_owned();
+                                            }
+                                        }
+                                    });
+                                }
                                 ui.label(egui::RichText::new("Opacity").strong());
                                 ui.add(
                                     egui::Slider::new(&mut state.opacity, 0.0..=100.0)
@@ -4818,7 +4943,18 @@ pub fn show(
         if style_before.font_family != style_after.font_family
             || style_before.font_size != style_after.font_size
             || style_before.text_align != style_after.text_align
+            || style_before.text_vertical_align != style_after.text_vertical_align
         {
+            if !editing_text {
+                for label in elements.iter_mut().filter(|element| {
+                    element["type"] == "text"
+                        && element["containerId"]
+                            .as_str()
+                            .is_some_and(|id| state.selected.iter().any(|selected| selected == id))
+                }) {
+                    apply_text_style_changes(label, &style_before, &style_after);
+                }
+            }
             sync_container_texts(ui.ctx(), &mut elements, &before);
         }
         if elements != before {
@@ -6823,12 +6959,14 @@ pub fn show(
             |element| element_stroke(element, state.zoom, active_stroke(state, &colors)).color,
         );
         let max_width = container.map_or(rect.width().max(8.0), |element| {
-            let factor = match element["type"].as_str() {
-                Some("diamond") => 0.56,
-                Some("ellipse") => 0.72,
-                _ => 0.84,
-            };
-            (unrotated_bounds(element).width() * factor * state.zoom).max(8.0)
+            (bound_text_area(
+                element["type"].as_str().unwrap_or("rectangle"),
+                unrotated_bounds(element),
+                font_size / state.zoom,
+            )
+            .width()
+                * state.zoom)
+                .max(8.0)
         });
         let alignment = existing.map_or(
             if container.is_some() {

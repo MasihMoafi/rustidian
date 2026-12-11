@@ -13364,6 +13364,18 @@ int rename(const char *source, const char *destination) {
                     type_text("Vault API")
                     key("Escape")
                     original = wait_elements(path,2)["elements"]
+                    # A selected labeled shape exposes its label's typography.
+                    click_control("drawing-font:6")
+                    changed = wait_for(lambda: (scene if (scene := payload(path))["elements"][1]["fontFamily"] == 6 else None), "Shape font control did not change its label")
+                    assert changed["elements"][0] == original[0]
+                    click_control("drawing-text-align:left")
+                    click_control("drawing-text-vertical:top")
+                    aligned = wait_for(lambda: (scene if (scene := payload(path))["elements"][1]["verticalAlign"] == "top" else None), "Vertical label control did not move the label")
+                    box, label = aligned["elements"]
+                    assert box == original[0]
+                    assert abs(label["x"] - box["x"] - 5) < .1 and abs(label["y"] - box["y"] - 5) < .1
+                    for _ in range(3): click_control("drawing-undo")
+                    assert payload(path)["elements"] == original
                     def selected_context():
                         xdo("mousemove","--sync",*map(str,canvas_point(530,320)),"click","3")
                         pause()
