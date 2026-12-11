@@ -3493,8 +3493,12 @@ impl NotesApp {
                     }
                 }
                 FileAction::TrashMany(paths) => {
-                    self.file_move.ask_trash(paths);
-                    self.editor.focus = false;
+                    if self.confirm_trash {
+                        self.file_move.ask_trash(paths);
+                        self.editor.focus = false;
+                    } else {
+                        self.trash_entries(ui.ctx(), &paths);
+                    }
                 }
                 FileAction::MoveManyInto { sources, folder } => {
                     self.move_entries(&sources, &folder, false)
@@ -5579,7 +5583,15 @@ impl NotesApp {
                             self.move_entries(&sources, &folder, create);
                         }
                     }
-                    crate::file_move_ui::Action::Trash(paths) => self.trash_entries(ctx, &paths),
+                    crate::file_move_ui::Action::Trash {
+                        paths,
+                        skip_confirmation,
+                    } => {
+                        if skip_confirmation {
+                            self.remember_skip_trash();
+                        }
+                        self.trash_entries(ctx, &paths);
+                    }
                     crate::file_move_ui::Action::Update { updates, always } => {
                         if always {
                             self.always_update_links = true;
@@ -6312,6 +6324,17 @@ impl NotesApp {
         crate::explorer_selection::reset(ctx);
     }
 
+    fn remember_skip_trash(&mut self) {
+        let previous = self.confirm_trash;
+        self.confirm_trash = false;
+        if let Err(error) = self.write_session() {
+            self.confirm_trash = previous;
+            self.error = Some(format!(
+                "Trash confirmation preference wasn’t saved: {error}"
+            ));
+        }
+    }
+
     fn reveal_in_file_manager(&mut self, relative: PathBuf) {
         let Some(vault) = &self.vault else {
             return;
@@ -6566,7 +6589,7 @@ impl NotesApp {
                 return match self.trash_for_undo(std::slice::from_ref(&source)) {
                     Ok(()) => {
                         if self.dialog_skip_trash {
-                            self.confirm_trash = false;
+                            self.remember_skip_trash();
                         }
                         true
                     }

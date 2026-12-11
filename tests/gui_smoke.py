@@ -927,6 +927,7 @@ def main():
                     results.append("Explorer delete then immediate Ctrl+Z restores exact CRLF/Unicode bytes and reopens the deleted tab")
 
                 def keyboard_selection():
+                    nonlocal app, window
                     def wait_until(predicate, message):
                         deadline = time.monotonic() + 5
                         while not predicate():
@@ -939,6 +940,7 @@ def main():
                     click_control("file:" + first.name)
                     key("Delete")
                     control_bounds("explorer-trash-confirm")
+                    click_control("explorer-trash-dont-ask")
                     click_control("explorer-trash-cancel")
                     assert first.read_bytes() == original and second.read_bytes() == original
 
@@ -948,6 +950,8 @@ def main():
                     key("Down")
                     title_contains(second.stem)
                     key("Delete")
+                    # Cancelling the earlier dialog must not commit its checkbox.
+                    click_control("explorer-trash-dont-ask")
                     click_control("explorer-trash-confirm")
                     wait_until(lambda: not second.exists(), "Keyboard deletion did not happen")
                     assert first.read_bytes() == original
@@ -957,6 +961,24 @@ def main():
                     wait_until(second.exists, "Keyboard deletion was not restored")
                     restored(second)
                     capture("native-deletion-undo-keyboard.png")
+                    click_control("file:" + second.name);key("Delete")
+                    wait_until(lambda: not second.exists(), "Remembered checkbox did not suppress keyboard confirmation")
+                    assert control_bounds("explorer-trash-confirm",required=False) is None
+                    key("ctrl+z");wait_until(second.exists,"Unprompted Delete lost Undo");restored(second)
+                    confirm_quit();app.wait(timeout=5)
+                    app=launch_app(launch_command);window=ready_window()
+                    click_control("file:" + second.name);key("Delete")
+                    wait_until(lambda: not second.exists(), "Confirmation preference was lost on restart")
+                    key("ctrl+z");wait_until(second.exists,"Restarted unprompted Delete lost Undo");restored(second)
+                    file_menu(str(second.relative_to(fixture)));click_control("menu:D  Delete")
+                    wait_until(lambda: not second.exists(), "Context deletion did not share the keyboard preference")
+                    key("ctrl+z");wait_until(second.exists,"Context deletion lost Undo");restored(second)
+                    command("Open settings");click_control("settings-page:Files and links")
+                    click_control("settings-confirm-trash");key("Escape")
+                    click_control("file:" + second.name);key("Delete")
+                    control_bounds("explorer-trash-confirm");click_control("explorer-trash-cancel")
+                    assert first.read_bytes() == original and second.read_bytes() == original
+                    results.append("Keyboard Don’t ask again is clickable, Cancel leaves it unchanged, confirmed choice survives restart and applies to keyboard/context deletion with exact Ctrl+Z restoration; Settings can re-enable confirmation")
 
                     # Delete belongs to the editor once Enter transfers focus into it.
                     command("Source editing")
