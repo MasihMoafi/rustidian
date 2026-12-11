@@ -5,7 +5,8 @@ use eframe::egui::{
 };
 use rustidian::{
     editor::{
-        Markdown, complete_link, find_matches, link_at, link_completion, paragraph_range_at, wrap,
+        Markdown, complete_link, expanding_paragraph_range_at, find_matches, link_at,
+        link_completion, wrap,
     },
     highlight::Color,
     search::FileMatcher,
@@ -1432,21 +1433,35 @@ impl Editor {
             self.focus = true;
             done = true;
         }
-        let caret_byte =
-            self.selection
-                .filter(|(owner, _)| *owner == tab.id())
-                .map(|(_, range)| {
-                    tab.document
-                        .text
-                        .char_indices()
-                        .nth(range.primary.index.0)
-                        .map_or(tab.document.text.len(), |(byte, _)| byte)
-                });
+        let selection = self
+            .selection
+            .filter(|(owner, _)| *owner == tab.id())
+            .map(|(_, range)| range);
+        let byte_at = |character: usize| {
+            tab.document
+                .text
+                .char_indices()
+                .nth(character)
+                .map_or(tab.document.text.len(), |(byte, _)| byte)
+        };
+        let selection_bytes = selection.map(|range| {
+            if range.primary.index == range.secondary.index {
+                (byte_at(range.primary.index.0), None)
+            } else {
+                let sorted = range.as_sorted_char_range();
+                (
+                    byte_at(sorted.end.0.saturating_sub(1)),
+                    Some(byte_at(sorted.start.0)..byte_at(sorted.end.0)),
+                )
+            }
+        });
         let characters = |bytes: Range<usize>| {
             tab.document.text[..bytes.start].chars().count()
                 ..tab.document.text[..bytes.end].chars().count()
         };
-        let paragraph = caret_byte.and_then(|byte| paragraph_range_at(&tab.document.text, byte));
+        let paragraph = selection_bytes.and_then(|(byte, selected)| {
+            expanding_paragraph_range_at(&tab.document.text, byte, selected)
+        });
         if item(ui, "Select paragraph", "", paragraph.is_some())
             && let Some(bytes) = paragraph
         {

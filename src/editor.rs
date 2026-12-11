@@ -28,6 +28,65 @@ pub fn paragraph_range_at(text: &str, byte: usize) -> Option<Range<usize>> {
         })
 }
 
+/// Heading sections in byte ranges, ordered as they appear. A section ends before the
+/// next heading of the same or a higher level; trailing line breaks stay unselected.
+fn sections(text: &str) -> Vec<(usize, Range<usize>)> {
+    let headings: Vec<_> = Parser::new_ext(text, markdown_options())
+        .into_offset_iter()
+        .filter_map(|(event, range)| match event {
+            Event::Start(Tag::Heading { level, .. }) => Some((level as usize, range.start)),
+            _ => None,
+        })
+        .collect();
+    headings
+        .iter()
+        .enumerate()
+        .map(|(index, (level, start))| {
+            let end = headings[index + 1..]
+                .iter()
+                .find_map(|(next, start)| (*next <= *level).then_some(*start))
+                .unwrap_or(text.len());
+            let len = text[*start..end].trim_end_matches(['\r', '\n']).len();
+            (*level, *start..*start + len)
+        })
+        .collect()
+}
+
+/// The paragraph selection for a byte position, expanded to its enclosing heading
+/// section when the current selection already exactly matches the previous target.
+pub fn expanding_paragraph_range_at(
+    text: &str,
+    byte: usize,
+    selected: Option<Range<usize>>,
+) -> Option<Range<usize>> {
+    let paragraph = paragraph_range_at(text, byte)?;
+    let sections = sections(text);
+    let containing = |range: &Range<usize>| range.contains(&byte) || byte == range.end;
+    if selected.as_ref() == Some(&paragraph) {
+        return Some(
+            sections
+                .iter()
+                .filter(|(_, range)| containing(range))
+                .max_by_key(|(_, range)| range.start)
+                .map_or(paragraph, |(_, range)| range.clone()),
+        );
+    }
+    if let Some(index) = sections
+        .iter()
+        .position(|(_, range)| containing(range) && selected.as_ref() == Some(range))
+    {
+        let level = sections[index].0;
+        return Some(
+            sections[..index]
+                .iter()
+                .rev()
+                .find(|(parent, _)| *parent < level)
+                .map_or_else(|| sections[index].1.clone(), |(_, range)| range.clone()),
+        );
+    }
+    Some(paragraph)
+}
+
 pub fn link_at(text: &str, caret: usize) -> Option<String> {
     let byte = text
         .char_indices()
@@ -1184,6 +1243,55 @@ baz
         assert_eq!(
             paragraph_range_at(source, source.find("# C").unwrap()),
             None
+        );
+    }
+
+    #[test]
+    fn paragraph_selection_expands_through_parent_sections() {
+        let source = "# A
+foo
+## B
+bar
+# C
+baz
+";
+        let range_of = |needle: &str| {
+            let start = source.find(needle).unwrap();
+            start..start + needle.len()
+        };
+        let caret = source.find("bar").unwrap() + 1;
+        let paragraph = expanding_paragraph_range_at(source, caret, None).unwrap();
+        assert_eq!(&source[paragraph.clone()], "bar");
+        let section = expanding_paragraph_range_at(source, caret, Some(paragraph)).unwrap();
+        assert_eq!(
+            &source[section.clone()],
+            "## B
+bar"
+        );
+        let parent = expanding_paragraph_range_at(source, caret, Some(section)).unwrap();
+        assert_eq!(
+            &source[parent.clone()],
+            "# A
+foo
+## B
+bar"
+        );
+        assert_eq!(
+            expanding_paragraph_range_at(source, caret, Some(parent.clone())).unwrap(),
+            parent
+        );
+
+        let foo = range_of("foo");
+        let caret = foo.start + 1;
+        let whole_a = range_of(
+            "# A
+foo
+## B
+bar",
+        );
+        assert_eq!(
+            expanding_paragraph_range_at(source, caret, Some(foo)).unwrap(),
+            whole_a
         );
     }
 

@@ -6050,6 +6050,27 @@ int rename(const char *source, const char *destination) {
                 assert note.read_text() == expected
                 results.append("Select paragraph from the editor menu selected exactly the right-clicked paragraph")
 
+                # Repeating the command inside its selection expands through parent sections.
+                sections_note = fixture / "Notes/Paragraph sections.md"
+                sections_source = "# A\nfoo\n## B\nbar\n# C\nbaz\n"
+                sections_note.write_text(sections_source)
+                time.sleep(.6)
+                open_note("Paragraph sections")
+                command("Live preview")
+                line = caret_at(3, 1)
+                x = round(line[0] + 12)
+                y = round((line[1] + line[3]) / 2)
+                for expected_selection in ("bar", "## B\nbar", "# A\nfoo\n## B\nbar"):
+                    xdo("mousemove", "--sync", str(x), str(y), "click", "3")
+                    pause()
+                    menu_item("editor-menu:Select paragraph")
+                    key("ctrl+c")
+                    wait_clipboard(expected_selection)
+                assert sections_note.read_text() == sections_source
+                results.append("Repeating Select paragraph expanded bar to its subsection and then to its parent section without changing the note")
+                open_note("Context menu")
+                command("Live preview")
+
                 # Select all, then Copy: the whole note.
                 editor = control_bounds("editor")
                 xdo("mousemove", "--sync", str(round(editor[0] + 40)), str(round(editor[1] + 12)), "click", "3")
