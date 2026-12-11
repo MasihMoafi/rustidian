@@ -6058,7 +6058,7 @@ int rename(const char *source, const char *destination) {
                     assert_note_toolbar_alignment()
                     click_control("button:More options");control_bounds("note-menu:Rename or move…");key("Escape")
                     capture(f"native-note-toolbar-{width}.png")
-                open_note("Attachment", title="Attachment.png")
+                open_note("Assets/Attachment.png", title="Attachment")
                 assert_note_toolbar_alignment()
                 click_control("image-scale:100%");assert_note_toolbar_alignment()
                 capture("native-image-toolbar-aligned.png")
@@ -6068,7 +6068,8 @@ int rename(const char *source, const char *destination) {
                 for mode in ("Live preview", "Reading view", "Source editing"):
                     command(mode);key("Escape")
                     left,top,right,bottom=control_bounds("note-title")
-                    xdo("mousemove",str(round(right-35)),str(round((top+bottom)/2)),"click","1");pause()
+                    target_x=left+control_bounds("document-content-width")[0]-35
+                    xdo("mousemove",str(round(target_x)),str(round((top+bottom)/2)),"click","1");pause()
                     control_bounds("note-title-input");key("ctrl+a");type_text("Design renamed");key("Return")
                     moved=fixture/"Design renamed.md"
                     assert moved.exists() and moved.read_bytes()==b"" and not rename.exists(), mode
