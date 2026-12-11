@@ -14613,6 +14613,10 @@ int rename(const char *source, const char *destination) {
                 click_control("local-graph:node:Beta.md", hold=.15)
                 title_contains("Beta");ready("local-graph", 4, 3)
                 set_theme(False);capture("native-graph-local-light.png")
+                def splitter_hit_x():
+                    handle = control_bounds("local-graph-resize-handle")
+                    return int((handle[0] + handle[2]) / 2) + 1
+
                 def drag_local_graph(hit, target, steps):
                     xdo("mousemove", "--sync", str(hit + 24), "500")
                     time.sleep(.05)
@@ -14628,11 +14632,11 @@ int rename(const char *source, const char *destination) {
                     pause()
 
                 pane = control_bounds("local-graph-pane")
-                hit = round(control_bounds("local-graph-panel-outer")[0])
+                hit = splitter_hit_x()
                 drag_local_graph(hit, hit - 380, 7)
                 narrow_pane = control_bounds("local-graph-pane")
                 assert narrow_pane[0] <= pane[0] - 250, ("The local graph delimiter did not narrow the document", pane, narrow_pane)
-                narrow_hit = round(control_bounds("local-graph-panel-outer")[0])
+                narrow_hit = splitter_hit_x()
                 viewport = control_bounds("document-viewport")
                 assert viewport[2] <= narrow_hit + 1, ("The document viewport must stop before the graph delimiter", viewport, narrow_hit)
                 assert control_bounds("document-content-width")[0] < 330
