@@ -1,6 +1,8 @@
 name: Drawing renderer reference evaluation
 on:
   workflow_dispatch:
+  push:
+    branches: ['work/drawing-renderer-evaluation']
 permissions:
   contents: read
 jobs:
