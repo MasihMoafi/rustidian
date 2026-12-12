@@ -1,8 +1,101 @@
 """Capture actual reference gestures in a disposable browser context."""
 import json
+import math
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
+
+
+def fresh_board(context):
+    page = context.new_page()
+    page.goto("https://excalidraw.com", wait_until="domcontentloaded")
+    page.get_by_role("button", name="Arrow", exact=True).wait_for()
+    page.locator(".reset-zoom-button", has_text="100%").wait_for()
+    return page
+
+
+def capture_interactions(browser, reports):
+    # Mirror drawing_checks in gui_smoke.py at unit scale, in canvas coordinates.
+    for journey in ("pen", "label"):
+        context = browser.new_context(viewport={"width": 1440, "height": 960}, device_scale_factor=1)
+        try:
+            page = fresh_board(context)
+            if journey == "pen":
+                page.keyboard.press("p")
+                for row, mode in ((380, "Constant"), (490, "Variable")):
+                    page.locator(f'label[title="{mode}"]:has(input[name="strokeOptions.variability"])').click()
+                    page.mouse.move(420, row)
+                    page.mouse.down()
+                    for step in range(1, 81):
+                        page.mouse.move(420 + step * 4, round(row + math.sin(step / 10) * 35))
+                        page.wait_for_timeout(16)
+                    page.mouse.up()
+                page.mouse.click(800, 550)
+                page.wait_for_function("JSON.parse(localStorage.getItem('excalidraw') || '[]').length === 3")
+                page.screenshot(path=str(reports / "reference-continuous-pen.png"))
+            else:
+                page.keyboard.press("r")
+                page.mouse.move(420, 260)
+                page.mouse.down()
+                page.mouse.move(660, 400, steps=8)
+                page.mouse.up()
+                page.mouse.dblclick(540, 330)
+                editor = page.locator("textarea:visible")
+                editor.wait_for()
+                page.keyboard.type("Original label")
+                page.mouse.click(960, 650)
+                editor.wait_for(state="hidden")
+                page.screenshot(path=str(reports / "reference-label-dismissed.png"))
+                page.mouse.dblclick(540, 330)
+                editor.wait_for()
+                selection = editor.evaluate("e => [e.selectionStart, e.selectionEnd, e.value]")
+                page.screenshot(path=str(reports / "reference-label-selected.png"))
+                assert selection == [0, len("Original label"), "Original label"], selection
+                page.keyboard.type("Replaced label")
+                page.keyboard.press("Control+Enter")
+                editor.wait_for(state="hidden")
+                page.screenshot(path=str(reports / "reference-double-click-label.png"))
+                page.keyboard.press("Control+z")
+                for name, x, y in (("object", 540, 330), ("canvas", 900, 600)):
+                    page.mouse.click(x, y, button="right")
+                    page.wait_for_timeout(200)
+                    page.screenshot(path=str(reports / f"reference-{name}-context.png"))
+                    page.keyboard.press("Escape")
+            page.wait_for_timeout(700)
+            scene = page.evaluate("JSON.parse(localStorage.getItem('excalidraw') || '[]')")
+            (reports / f"reference-{journey}.json").write_text(json.dumps(scene, indent=2))
+        finally:
+            context.close()
+
+
+def capture_constraints(browser, reports):
+    cases = json.loads((Path(__file__).parent / "fixtures/excalidraw-constraints.json").read_text())
+    observed = []
+    for case in cases:
+        context = browser.new_context(viewport={"width": 1440, "height": 960}, device_scale_factor=1)
+        try:
+            page = fresh_board(context)
+            page.keyboard.press(case["key"])
+            page.mouse.move(*case["start"])
+            for modifier in case["modifiers"]:
+                page.keyboard.down(modifier)
+            page.mouse.down()
+            page.mouse.move(*case["end"], steps=8)
+            page.wait_for_timeout(120)
+            page.mouse.up()
+            for modifier in reversed(case["modifiers"]):
+                page.keyboard.up(modifier)
+            page.wait_for_function("JSON.parse(localStorage.getItem('excalidraw') || '[]').length === 1")
+            element = page.evaluate("JSON.parse(localStorage.getItem('excalidraw'))[0]")
+            assert element["type"] == case["tool"], element
+            x, y = case["start"]
+            box = [element["x"] - x, element["y"] - y, element["width"], element["height"]]
+            observed.append({"case": case, "box": box, "element": element})
+            page.screenshot(path=str(reports / f"reference-constraint-{case['tool']}.png"))
+        finally:
+            context.close()
+    (reports / "reference-constraints.json").write_text(json.dumps(observed, indent=2))
+    return observed
 
 
 def main():
@@ -12,6 +105,8 @@ def main():
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         try:
+            observations.extend(capture_constraints(browser, reports))
+            capture_interactions(browser, reports)
             context = browser.new_context(viewport={"width": 1200, "height": 800})
             try:
                 page=context.new_page()

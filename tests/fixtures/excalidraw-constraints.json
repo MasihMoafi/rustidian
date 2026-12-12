@@ -1,0 +1,6 @@
+[
+  {"tool":"rectangle","key":"r","start":[480,300],"end":[640,395],"modifiers":["Shift"],"box":[0,0,160,160]},
+  {"tool":"ellipse","key":"o","start":[620,460],"end":[560,350],"modifiers":["Shift"],"box":[-110,-110,110,110]},
+  {"tool":"diamond","key":"d","start":[620,390],"end":[700,440],"modifiers":["Alt","Shift"],"box":[-80,-80,160,160]},
+  {"tool":"line","key":"l","start":[480,300],"end":[680,460],"modifiers":["Shift"],"box":[0,0,180,180]}
+]
