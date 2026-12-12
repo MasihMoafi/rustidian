@@ -206,23 +206,31 @@ pub fn rough_curve(
     flatten_catmull_rom(&padded)
 }
 
-pub fn segment_midpoint(points: &[Point], segment: usize, curved: bool) -> Option<Point> {
-    let p1 = *points.get(segment)?;
-    let p2 = *points.get(segment + 1)?;
+/// The editor and bound labels use half the travelled distance, which can
+/// differ substantially from evaluating a cubic at parameter 0.5.
+pub fn segment_metrics(points: &[Point], segment: usize, curved: bool) -> Option<(Point, f32)> {
+    let a = *points.get(segment)?;
+    let b = *points.get(segment + 1)?;
     if !curved || points.len() < 3 {
-        return Some(p1.midpoint(p2));
+        return Some((a.midpoint(b), a.distance(b)));
     }
-    let p0 = if segment == 0 {
-        points[0]
-    } else {
-        points[segment - 1]
-    };
-    let p3 = if segment + 2 < points.len() {
-        points[segment + 2]
-    } else {
-        p2
-    };
-    Some(catmull_rom_point(p0, p1, p2, p3, 0.5))
+    let previous = points[segment.saturating_sub(1)];
+    let next = points.get(segment + 2).copied().unwrap_or(b);
+    let path = flatten_catmull_rom(&[previous, a, b, next]);
+    let length: f32 = path.windows(2).map(|p| p[0].distance(p[1])).sum();
+    let mut remaining = length * 0.5;
+    for pair in path.windows(2) {
+        let span = pair[0].distance(pair[1]);
+        if span > 0.0 && remaining <= span {
+            return Some((pair[0] + (pair[1] - pair[0]) * (remaining / span), length));
+        }
+        remaining -= span;
+    }
+    Some((a, length))
+}
+
+pub fn segment_midpoint(points: &[Point], segment: usize, curved: bool) -> Option<Point> {
+    segment_metrics(points, segment, curved).map(|(mid, _)| mid)
 }
 
 pub fn insert_midpoint(
@@ -546,6 +554,20 @@ mod tests {
         assert_eq!(index, 1);
         assert_eq!(inserted.len(), 4);
         assert_eq!(inserted[1], curved);
+    }
+
+    #[test]
+    fn curve_handles_bisect_distance_even_with_unequal_collinear_spans() {
+        let points = [
+            Point::default(),
+            Point::new(100.0, 0.0),
+            Point::new(300.0, 0.0),
+        ];
+        let (mid, length) = segment_metrics(&points, 0, true).unwrap();
+        assert_eq!(length, 100.0);
+        assert_eq!(mid, Point::new(50.0, 0.0));
+        assert_eq!(insert_midpoint(&points, 0, true).unwrap().0[1], mid);
+        assert_eq!(segment_metrics(&[mid; 3], 1, true), Some((mid, 0.0)));
     }
 
     #[test]

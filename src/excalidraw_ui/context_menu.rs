@@ -56,18 +56,7 @@ pub(super) fn show(
         let cut = !locked && item(ui, "Cut", "Ctrl+X", "cut");
         let copy = item(ui, "Copy", "Ctrl+C", "copy");
         if cut || copy {
-            let ids = deletion_ids(elements, &state.selected);
-            if let Some(payload) = clipboard_payload(elements, &drawing.data["files"], &ids) {
-                ui.ctx().copy_text(payload);
-                if cut {
-                    let before = snapshot(elements, drawing);
-                    elements.retain(|element| !selected(element, &ids));
-                    xbinding::drop_bindings_to(elements, &ids);
-                    remember(state, before);
-                    state.selected.clear();
-                    changed = true;
-                }
-            }
+            changed |= copy_selection(ui.ctx(), elements, drawing, state, cut);
         }
     }
     if !state.view_mode && item(ui, "Paste", "Ctrl+V", "paste") {

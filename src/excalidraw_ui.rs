@@ -3,6 +3,8 @@
 mod chrome;
 #[path = "excalidraw_ui/clipboard_export.rs"]
 mod clipboard_export;
+#[path = "excalidraw_ui/constraints.rs"]
+mod constraints;
 #[path = "excalidraw_ui/context_menu.rs"]
 mod context_menu;
 #[path = "excalidraw_ui/frame_actions.rs"]
@@ -126,7 +128,18 @@ impl StyleControls {
 #[derive(Clone)]
 struct Snapshot {
     elements: Vec<Value>,
-    files: Value,
+    files: Option<Value>,
+}
+
+impl Snapshot {
+    fn restore(self, drawing: &mut Drawing) -> Vec<Value> {
+        if let Some(files) = self.files {
+            drawing.data["files"] = files;
+        } else if let Some(scene) = drawing.data.as_object_mut() {
+            scene.remove("files");
+        }
+        self.elements
+    }
 }
 
 pub struct ExcalidrawViewState {
@@ -500,10 +513,11 @@ fn resize_element(element: &mut Value, from: Rect, to: Rect) {
     element["y"] = json!(next.y);
     element["width"] = json!(number(element, "width") * scale.x);
     element["height"] = json!(number(element, "height") * scale.y);
-    if let Some(points) = element["points"].as_array_mut() {
+    if let Some(points) = element.get_mut("points").and_then(Value::as_array_mut) {
         for p in points {
             if let (Some(x), Some(y)) = (p[0].as_f64(), p[1].as_f64()) {
-                *p = json!([x as f32 * scale.x, y as f32 * scale.y]);
+                p[0] = json!(x * f64::from(scale.x));
+                p[1] = json!(y * f64::from(scale.y));
             }
         }
     }
@@ -1081,8 +1095,10 @@ fn snapped_selection_movement(
     grid: bool,
     object_snap: bool,
     zoom: f32,
+    shift: bool,
 ) -> (Vec2, Vec<(Pos2, Pos2)>) {
-    let mut movement = movement;
+    let locked = axis_locked(movement, shift);
+    let mut movement = locked;
     let mut guides = Vec::new();
     let Some(selected_bounds) = selection_bounds(baseline, selected_ids) else {
         return (movement, guides);
@@ -1114,6 +1130,17 @@ fn snapped_selection_movement(
             .chunks_exact(2)
             .map(|pair| (egui_point(pair[0]), egui_point(pair[1])))
             .collect();
+    }
+    // Grid and object snapping may only adjust the axis being dragged.
+    if shift {
+        if locked.x == 0.0 {
+            movement.x = 0.0;
+            guides.retain(|(a, b)| a.y == b.y);
+        }
+        if locked.y == 0.0 {
+            movement.y = 0.0;
+            guides.retain(|(a, b)| a.x == b.x);
+        }
     }
     (movement, guides)
 }
@@ -1212,6 +1239,33 @@ fn clipboard_files(elements: &[Value], files: &Value) -> Value {
     Value::Object(out)
 }
 
+// Cut includes frame contents, while ordinary frame deletion leaves them on
+// the board. Use the same selection expansion for keyboard and menu actions.
+fn copy_selection(
+    ctx: &egui::Context,
+    elements: &mut Vec<Value>,
+    drawing: &Drawing,
+    state: &mut ExcalidrawViewState,
+    cut: bool,
+) -> bool {
+    let ids = duplication_ids(elements, &state.selected);
+    let Some(payload) = clipboard_payload(elements, &drawing.data["files"], &ids) else {
+        return false;
+    };
+    ctx.copy_text(payload);
+    if !cut {
+        return false;
+    }
+    let before = snapshot(elements, drawing);
+    elements.retain(|e| !selected(e, &ids));
+    xbinding::drop_bindings_to(elements, &ids);
+    state.selected.clear();
+    state.point_edit = None;
+    state.selected_point = None;
+    remember(state, before);
+    true
+}
+
 fn clipboard_payload(elements: &[Value], files: &Value, ids: &[String]) -> Option<String> {
     let selected: Vec<Value> = elements
         .iter()
@@ -1302,6 +1356,35 @@ fn bound_text_area(kind: &str, bounds: Rect, font_size: f32) -> Rect {
     Rect::from_min_size(bounds.min + offset, size.max(Vec2::splat(1.0)))
 }
 
+// An arrow label follows its middle vertex (odd count) or the middle
+// segment (even count). Keep the original bounds size for text wrapping.
+fn label_bounds(element: &Value) -> Rect {
+    let bounds = unrotated_bounds(element);
+    if element["type"] != "arrow" {
+        return bounds;
+    }
+    let mut points = linear_absolute_points(element);
+    let kind = xelements::arrow_type(element);
+    if kind == xelements::ArrowType::Elbow {
+        points = linear_render_points(&points, element);
+    }
+    if points.len() < 2 {
+        return bounds;
+    }
+    let middle = points.len() / 2;
+    let center = if points.len() % 2 == 1 {
+        points[middle]
+    } else {
+        xgeometry::segment_midpoint(
+            &model_points(&points),
+            middle - 1,
+            kind == xelements::ArrowType::Curved,
+        )
+        .map_or(bounds.center(), egui_point)
+    };
+    Rect::from_center_size(transformed_point(element, center), bounds.size())
+}
+
 fn sync_container_texts(ctx: &egui::Context, elements: &mut [Value], before: &[Value]) -> bool {
     let containers: Vec<(String, String, Rect, f32)> = elements
         .iter()
@@ -1316,14 +1399,14 @@ fn sync_container_texts(ctx: &egui::Context, elements: &mut [Value], before: &[V
             Some((
                 element["id"].as_str()?.to_owned(),
                 element["type"].as_str()?.to_owned(),
-                unrotated_bounds(element),
+                label_bounds(element),
                 element_angle(element),
             ))
         })
         .collect();
     let mut changed = false;
     for element in elements.iter_mut() {
-        if element["type"].as_str() != Some("text") {
+        if !visible(element) || element["type"].as_str() != Some("text") {
             continue;
         }
         let Some(container_id) = element["containerId"].as_str() else {
@@ -1353,14 +1436,14 @@ fn sync_container_texts(ctx: &egui::Context, elements: &mut [Value], before: &[V
             .any(|key| old[*key] != element[*key])
         });
         let resized = old_container.is_none_or(|old| {
-            let previous = unrotated_bounds(old);
+            let previous = label_bounds(old);
             (previous.width() - container_bounds.width()).abs() > 0.01
                 || (previous.height() - container_bounds.height()).abs() > 0.01
         });
         if !text_changed
             && !resized
             && old_container.is_some_and(|old| {
-                unrotated_bounds(old) == container_bounds && element_angle(old) == container_angle
+                label_bounds(old) == container_bounds && element_angle(old) == container_angle
             })
         {
             continue;
@@ -1369,7 +1452,7 @@ fn sync_container_texts(ctx: &egui::Context, elements: &mut [Value], before: &[V
             && !resized
             && let (Some(old_label), Some(old_box)) = (old_text, old_container)
         {
-            let previous = unrotated_bounds(old_box);
+            let previous = label_bounds(old_box);
             let delta_angle = container_angle - element_angle(old_box);
             let label_center = rotate_point(
                 unrotated_bounds(old_label).center(),
@@ -1464,7 +1547,10 @@ fn add_bound_text(elements: &mut [Value], container_id: &str, text_id: &str) {
 
 fn remove_bound_text(elements: &mut [Value], text_id: &str) {
     for element in elements.iter_mut() {
-        if let Some(bound) = element["boundElements"].as_array_mut() {
+        if let Some(bound) = element
+            .get_mut("boundElements")
+            .and_then(Value::as_array_mut)
+        {
             bound.retain(|item| item["id"].as_str() != Some(text_id));
         }
     }
@@ -1598,12 +1684,42 @@ fn linear_absolute_points(element: &Value) -> Vec<Pos2> {
         .unwrap_or_default()
 }
 
+fn point_handle(element: &Value, editing: bool, index: usize, count: usize) -> bool {
+    index == 0
+        || index + 1 == count
+        || (editing && xelements::arrow_type(element) != xelements::ArrowType::Elbow)
+}
+
+// Painting and pointer dispatch must agree, including at low zoom.
+fn segment_handle(
+    element: &Value,
+    points: &[xgeometry::Point],
+    segment: usize,
+    state: &ExcalidrawViewState,
+) -> Option<Pos2> {
+    let kind = xelements::arrow_type(element);
+    let elbow = kind == xelements::ArrowType::Elbow;
+    if !elbow
+        && points.len() > 2
+        && state.point_edit.as_deref() != element["id"].as_str()
+        && !element["boundElements"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|entry| entry["type"] == "text"))
+    {
+        return None;
+    }
+    let (mid, length) =
+        xgeometry::segment_metrics(points, segment, kind == xelements::ArrowType::Curved)?;
+    let minimum = if elbow { 5.0 } else { 40.0 };
+    (length * state.zoom >= minimum).then(|| transformed_point(element, egui_point(mid)))
+}
+
 fn hit_linear_control(
     elements: &[Value],
     state: &ExcalidrawViewState,
     at: Pos2,
 ) -> Option<(String, usize)> {
-    let tolerance = 9.0 / state.zoom;
+    let tolerance = 11.0 / state.zoom;
     for element in elements.iter().rev() {
         if !matches!(element["type"].as_str(), Some("line" | "arrow")) || !visible(element) {
             continue;
@@ -1611,13 +1727,14 @@ fn hit_linear_control(
         let id = element["id"].as_str()?;
         let editing = state.point_edit.as_deref() == Some(id);
         let selected_element = selected(element, &state.selected);
-        if !editing && !selected_element {
+        if element["locked"] == true || (!editing && !selected_element) {
             continue;
         }
         let points = linear_absolute_points(element);
-        for (index, point) in points.iter().enumerate() {
-            let endpoint = index == 0 || index + 1 == points.len();
-            if (editing || endpoint) && point.distance(at) <= tolerance {
+        for (index, point) in points.iter().enumerate().rev() {
+            if point_handle(element, editing, index, points.len())
+                && transformed_point(element, *point).distance(at) < tolerance
+            {
                 return Some((id.to_owned(), index));
             }
         }
@@ -1625,64 +1742,30 @@ fn hit_linear_control(
     None
 }
 
-fn hit_linear_midpoint(
+fn hit_segment_handle(
     elements: &[Value],
     state: &ExcalidrawViewState,
     at: Pos2,
+    elbow: bool,
 ) -> Option<(String, usize)> {
-    let tolerance = 8.0 / state.zoom;
     for element in elements.iter().rev() {
         if !matches!(element["type"].as_str(), Some("line" | "arrow"))
-            || !visible(element)
             || !selected(element, &state.selected)
+            || element["locked"] == true
+            || (xelements::arrow_type(element) == xelements::ArrowType::Elbow) != elbow
         {
             continue;
         }
-        if xelements::arrow_type(element) == xelements::ArrowType::Elbow {
-            continue;
+        let mut points = linear_absolute_points(element);
+        if elbow {
+            points = linear_render_points(&points, element);
         }
-        let points = linear_absolute_points(element);
         let model = model_points(&points);
-        let curved = xelements::arrow_type(element) == xelements::ArrowType::Curved;
         for segment in 0..model.len().saturating_sub(1) {
-            if let Some(mid) = xgeometry::segment_midpoint(&model, segment, curved)
-                && mid.distance(model_point(at)) <= tolerance
+            if let Some(mid) = segment_handle(element, &model, segment, state)
+                && mid.distance(at) * state.zoom < 11.0
             {
-                return Some((
-                    element["id"].as_str().unwrap_or_default().to_owned(),
-                    segment,
-                ));
-            }
-        }
-    }
-    None
-}
-
-fn hit_elbow_segment(
-    elements: &[Value],
-    state: &ExcalidrawViewState,
-    at: Pos2,
-) -> Option<(String, usize)> {
-    let tolerance = 8.0 / state.zoom;
-    for element in elements.iter().rev() {
-        if !matches!(element["type"].as_str(), Some("line" | "arrow"))
-            || !visible(element)
-            || !selected(element, &state.selected)
-            || xelements::arrow_type(element) != xelements::ArrowType::Elbow
-        {
-            continue;
-        }
-        let logical = linear_absolute_points(element);
-        let points = linear_render_points(&logical, element);
-        for segment in 0..points.len().saturating_sub(1) {
-            let start = points[segment];
-            let end = points[segment + 1];
-            let mid = egui::pos2((start.x + end.x) * 0.5, (start.y + end.y) * 0.5);
-            if mid.distance(at) <= tolerance {
-                return Some((
-                    element["id"].as_str().unwrap_or_default().to_owned(),
-                    segment,
-                ));
+                return Some((element["id"].as_str()?.to_owned(), segment));
             }
         }
     }
@@ -1722,12 +1805,21 @@ fn move_elbow_segment(element: &mut Value, segment: usize, delta: Vec2) {
     write_linear_points(element, points);
 }
 
-fn move_linear_control(element: &mut Value, control: &(String, usize), at: Pos2) {
+fn move_linear_control(element: &mut Value, index: usize, at: Pos2, lock: bool) {
     let mut points = linear_absolute_points(element);
-    if control.1 >= points.len() {
+    if index >= points.len() || points.len() < 2 {
         return;
     }
-    points[control.1] = at;
+    let mut target = at;
+    if lock && xelements::arrow_type(element) != xelements::ArrowType::Elbow {
+        let pivot = points[if index == 0 { 1 } else { index - 1 }];
+        target = constraints::linear(
+            transformed_point(element, pivot),
+            at,
+            Some(transformed_point(element, points[index])),
+        );
+    }
+    points[index] = rotate_point(target, rotation_center(element), -element_angle(element));
     write_linear_points(element, points);
 }
 
@@ -1749,8 +1841,15 @@ fn write_linear_points(element: &mut Value, mut points: Vec<Pos2>) {
     for point in &points {
         bounds.extend_with(*point);
     }
-    element["x"] = json!(first.x);
-    element["y"] = json!(first.y);
+    // Keep stationary vertices fixed when the edit changes the rotation pivot.
+    let center = first + bounds.size() * 0.5;
+    let origin = if element_angle(element) == 0.0 {
+        first
+    } else {
+        first + (transformed_point(element, center) - center)
+    };
+    element["x"] = json!(origin.x);
+    element["y"] = json!(origin.y);
     element["width"] = json!(bounds.width());
     element["height"] = json!(bounds.height());
     for point in &mut points {
@@ -2091,7 +2190,7 @@ fn save(document: &mut Document, drawing: &mut Drawing, elements: &[Value]) -> b
 fn snapshot(elements: &[Value], drawing: &Drawing) -> Snapshot {
     Snapshot {
         elements: elements.to_vec(),
-        files: drawing.data["files"].clone(),
+        files: drawing.data.get("files").cloned(),
     }
 }
 fn remember(state: &mut ExcalidrawViewState, before: Snapshot) {
@@ -2864,12 +2963,18 @@ fn paint_freehand(painter: &egui::Painter, points: &[Pos2], color: Color32, id: 
     if !bounds.is_finite() || !bounds.intersects(painter.clip_rect()) {
         return;
     }
-    let scale = painter
-        .ctx()
-        .pixels_per_point()
-        .min(2048.0 / bounds.width().max(bounds.height()));
-    let width = (bounds.width() * scale).ceil().max(1.0) as u32;
-    let height = (bounds.height() * scale).ceil().max(1.0) as u32;
+    // Rasterize and present the same pixel rectangle. Stretching a ceil-sized
+    // pixmap into fractional bounds bilinearly filters the antialiased edge twice.
+    let pixels = painter.ctx().pixels_per_point();
+    let min = egui::pos2(
+        (bounds.min.x * pixels).floor() / pixels,
+        (bounds.min.y * pixels).floor() / pixels,
+    );
+    let span = bounds.max - min;
+    let scale = pixels.min(2048.0 / span.x.max(span.y));
+    let width = (span.x * scale).ceil().max(1.0) as u32;
+    let height = (span.y * scale).ceil().max(1.0) as u32;
+    let bounds = Rect::from_min_size(min, egui::vec2(width as f32, height as f32) / scale);
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     color.hash(&mut hash);
     width.hash(&mut hash);
@@ -4404,7 +4509,7 @@ pub fn show(
                                         }
                                     });
                                     if freehand_context {
-                                        ui.label(egui::RichText::new("Stroke shape").strong());
+                                        ui.label(egui::RichText::new("Pressure").strong());
                                         ui.horizontal(|ui| {
                                             for (label, constant) in
                                                 [("Constant", true), ("Variable", false)]
@@ -5346,8 +5451,7 @@ pub fn show(
             }) || ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Y));
             if redo && let Some(next) = state.redo.pop() {
                 state.undo.push(snapshot(&elements, &drawing));
-                elements = next.elements;
-                drawing.data["files"] = next.files;
+                elements = next.restore(&mut drawing);
                 history_restored = true;
                 changed = true;
             } else if !redo
@@ -5355,8 +5459,7 @@ pub fn show(
                 && let Some(previous) = state.undo.pop()
             {
                 state.redo.push(snapshot(&elements, &drawing));
-                elements = previous.elements;
-                drawing.data["files"] = previous.files;
+                elements = previous.restore(&mut drawing);
                 history_restored = true;
                 changed = true;
             }
@@ -5397,20 +5500,8 @@ pub fn show(
                     .iter()
                     .any(|event| matches!(event, egui::Event::Cut))
             }) || ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::X));
-            let clipboard_ids = deletion_ids(&elements, &state.selected);
-            if (copy || cut)
-                && let Some(payload) =
-                    clipboard_payload(&elements, &drawing.data["files"], &clipboard_ids)
-            {
-                ui.ctx().copy_text(payload);
-                if cut {
-                    let before = elements.clone();
-                    elements.retain(|e| !selected(e, &clipboard_ids));
-                    xbinding::drop_bindings_to(&mut elements, &clipboard_ids);
-                    state.selected.clear();
-                    remember(state, snapshot(&before, &drawing));
-                    changed = true;
-                }
+            if copy || cut {
+                changed |= copy_selection(ui.ctx(), &mut elements, &drawing, state, cut);
             }
             let ungroup = ui.input_mut(|i| {
                 i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::G)
@@ -5672,8 +5763,28 @@ pub fn show(
         .show(|ui| {
             changed |= context_menu::show(ui, &mut elements, &mut drawing, state);
         });
-    let copy_drag_modifiers = ui.input(|i| i.modifiers.alt);
-    let shift_locked = ui.input(|i| i.modifiers.shift);
+    // A key-up can share a frame with mouse-up across the plugin boundary.
+    // Commit the modifiers held at release, even if the frame ends unmodified.
+    let modifiers = ui.input(|input| {
+        input
+            .events
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                egui::Event::PointerButton {
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers,
+                    ..
+                } => Some(*modifiers),
+                _ => None,
+            })
+            .unwrap_or(input.modifiers)
+    });
+    let alt = modifiers.alt;
+    let shift_locked = modifiers.shift;
+    let lock_segment = shift_locked
+        && (state.tool == Tool::Line || state.arrow_type != xelements::ArrowType::Elbow);
     // While the crop editor owns an image its pointer gestures adjust the
     // crop window itself; clicking outside the image confirms and leaves.
     let mut crop_intercepted = false;
@@ -5754,7 +5865,7 @@ pub fn show(
         if linear_point.is_none()
             && !pan
             && state.tool == Tool::Select
-            && let Some((id, segment)) = hit_elbow_segment(&elements, state, start)
+            && let Some((id, segment)) = hit_segment_handle(&elements, state, start, true)
         {
             state.selected_point = None;
             state.selected = vec![id.clone()];
@@ -5764,7 +5875,7 @@ pub fn show(
             && linear_segment.is_none()
             && !pan
             && state.tool == Tool::Select
-            && let Some((id, segment)) = hit_linear_midpoint(&elements, state, start)
+            && let Some((id, segment)) = hit_segment_handle(&elements, state, start, false)
         {
             let before_insert = elements.clone();
             let inserted = elements
@@ -5811,8 +5922,14 @@ pub fn show(
             } else {
                 None
             };
-        if !pan && state.tool == Tool::Select && resize.is_none() && rotate.is_none() {
-            if selection.is_some_and(|r| r.contains(start)) && !ui.input(|i| i.modifiers.shift) {
+        if !pan
+            && state.tool == Tool::Select
+            && resize.is_none()
+            && rotate.is_none()
+            && linear_point.is_none()
+            && linear_segment.is_none()
+        {
+            if selection.is_some_and(|r| r.contains(start)) && !shift_locked {
                 // Excalidraw gives the existing selection precedence inside its
                 // bounds, even where a newer unselected element overlaps it.
             } else if let Some(index) = index {
@@ -5823,7 +5940,7 @@ pub fn show(
                         .iter()
                         .all(|id| state.selected.iter().any(|selected| selected == id))
                 {
-                    if !ui.input(|i| i.modifiers.shift) {
+                    if !shift_locked {
                         state.selected.clear();
                     }
                     for id in members {
@@ -5844,7 +5961,7 @@ pub fn show(
         let original = linear_insert_original.unwrap_or_else(|| elements.clone());
         let mut baseline = elements.clone();
         let mut copied = false;
-        if copy_drag_modifiers
+        if alt
             && !pan
             && state.tool == Tool::Select
             && resize.is_none()
@@ -5940,7 +6057,7 @@ pub fn show(
                     && drag.linear_segment.is_none()
                     && (index.is_some()
                         || drag.selection_bounds.is_some_and(|r| r.contains(start)));
-                if moving_selection && copy_drag_modifiers && !drag.copied {
+                if moving_selection && alt && !drag.copied {
                     duplicate_dragged_selection(&mut elements, drag, &state.selected);
                 }
                 if let Some(handle) = drag.crop_handle.map(usize::from) {
@@ -6043,7 +6160,7 @@ pub fn show(
                     state.laser_trail.push((current, Instant::now()));
                     ui.ctx().request_repaint();
                 } else if state.tool == Tool::Eraser {
-                    let unerase = ui.input(|i| i.modifiers.alt);
+                    let unerase = alt;
                     let previous = drag.points.last().copied().unwrap_or(start);
                     apply_eraser_hit(
                         &mut drag.eraser_ids,
@@ -6064,7 +6181,9 @@ pub fn show(
                         .find(|element| element["id"].as_str() == Some(control.0.as_str()))
                     {
                         normalize_elbow_points(element);
-                        move_elbow_segment(element, control.1, current - start);
+                        let delta = rotate_delta(current - start, -element_angle(element));
+                        move_elbow_segment(element, control.1, delta);
+                        sync_container_texts(ui.ctx(), &mut elements, &drag.original);
                     }
                 } else if state.tool == Tool::Select
                     && let Some(control) = drag.linear_point.clone()
@@ -6074,15 +6193,27 @@ pub fn show(
                         .iter_mut()
                         .find(|element| element["id"].as_str() == Some(control.0.as_str()))
                     {
-                        move_linear_control(element, &control, current);
+                        move_linear_control(element, control.1, current, shift_locked);
+                        sync_container_texts(ui.ctx(), &mut elements, &drag.original);
                     }
                 } else if state.tool == Tool::Select
                     && let Some(rotate) = &drag.rotate
                 {
                     elements = drag.baseline.clone();
-                    let delta = normalized_angle(
+                    let mut delta = normalized_angle(
                         pointer_angle(rotate.center, current) - rotate.start_angle,
                     );
+                    if shift_locked {
+                        let initial = if state.selected.len() == 1 {
+                            elements
+                                .iter()
+                                .find(|e| selected(e, &state.selected))
+                                .map_or(0.0, element_angle)
+                        } else {
+                            0.0
+                        };
+                        delta = constraints::snap_angle(initial + delta) - initial;
+                    }
                     for e in elements.iter_mut().filter(|e| selected(e, &state.selected)) {
                         let center = rotation_center(e);
                         let moved = rotate_point(center, rotate.center, delta);
@@ -6097,13 +6228,7 @@ pub fn show(
                     && let Some(handle) = drag.resize
                     && let Some(from) = drag.selection_bounds
                 {
-                    let to = resized_bounds(
-                        from,
-                        handle,
-                        current - start,
-                        copy_drag_modifiers,
-                        shift_locked,
-                    );
+                    let to = resized_bounds(from, handle, current - start, alt, shift_locked);
                     elements = drag.baseline.clone();
                     for e in elements.iter_mut().filter(|e| selected(e, &state.selected)) {
                         resize_element(e, from, to);
@@ -6114,17 +6239,17 @@ pub fn show(
                     && (index.is_some() || drag.selection_bounds.is_some_and(|r| r.contains(start)))
                 {
                     elements = drag.baseline.clone();
-                    let movement = axis_locked(current - drag.move_origin, shift_locked);
-                    let ctrl = ui.input(|input| input.modifiers.ctrl);
+                    let ctrl = modifiers.ctrl;
                     let object_snap = (state.snap_objects && !ctrl)
                         || (!state.snap_objects && ctrl && !state.grid);
                     let (movement, guides) = snapped_selection_movement(
                         &drag.baseline,
                         &state.selected,
-                        movement,
+                        current - drag.move_origin,
                         state.grid,
                         object_snap,
                         state.zoom,
+                        shift_locked,
                     );
                     state.guides = guides;
                     let moved =
@@ -6194,11 +6319,8 @@ pub fn show(
                         _ => "freedraw",
                     };
                     let linear = matches!(state.tool, Tool::Arrow | Tool::Line | Tool::Freedraw);
-                    let origin = if linear {
-                        start
-                    } else {
-                        egui::pos2(start.x.min(current.x), start.y.min(current.y))
-                    };
+                    let shape = constraints::shape(start, current, shift_locked, alt);
+                    let origin = if linear { start } else { shape.min };
                     let mut e = new_element(kind, origin, style_stroke, style_width);
                     if let Some((id, seed)) = previous_draft {
                         e["id"] = id;
@@ -6210,28 +6332,18 @@ pub fn show(
                         style_stroke,
                         if kind == "frame" { None } else { style_fill },
                     );
-                    e["width"] = json!(if linear {
-                        current.x - start.x
-                    } else {
-                        (current.x - start.x).abs()
-                    });
-                    e["height"] = json!(if linear {
-                        current.y - start.y
-                    } else {
-                        (current.y - start.y).abs()
-                    });
                     if linear {
                         let points = if state.tool == Tool::Freedraw {
                             drag.points.clone()
+                        } else if lock_segment {
+                            vec![start, constraints::linear(start, current, None)]
                         } else {
                             vec![start, current]
                         };
-                        e["points"] = json!(
-                            points
-                                .iter()
-                                .map(|p| vec![p.x - start.x, p.y - start.y])
-                                .collect::<Vec<_>>()
-                        );
+                        write_linear_points(&mut e, points);
+                    } else {
+                        e["width"] = json!(shape.width());
+                        e["height"] = json!(shape.height());
                     }
                     let id = e["id"].as_str().unwrap_or_default().to_owned();
                     elements.push(e);
@@ -6277,12 +6389,13 @@ pub fn show(
                     .is_some_and(|points| *point_index == 0 || *point_index + 1 == points.len())
             {
                 xbinding::bind_arrow_endpoints(&mut elements, arrow_id, 8.0 / state.zoom.max(0.1));
+                sync_container_texts(ui.ctx(), &mut elements, &drag.original);
             }
             remember(
                 state,
                 Snapshot {
                     elements: drag.original,
-                    files: drawing.data["files"].clone(),
+                    files: drawing.data.get("files").cloned(),
                 },
             );
             changed = true;
@@ -6313,11 +6426,11 @@ pub fn show(
     if editing_action_available(state)
         && response.clicked()
         && state.tool == Tool::Select
-        && ui.input(|i| i.modifiers.alt)
+        && alt
         && let Some(p) = pointer
     {
         let at = canvas_pos(p, rect, state);
-        if let Some((id, segment)) = hit_linear_midpoint(&elements, state, at) {
+        if let Some((id, segment)) = hit_segment_handle(&elements, state, at, false) {
             let before = elements.clone();
             if let Some(element) = elements
                 .iter_mut()
@@ -6327,6 +6440,7 @@ pub fn show(
                 state.point_edit = Some(id.clone());
                 state.selected_point = Some(index);
                 state.selected = vec![id];
+                sync_container_texts(ui.ctx(), &mut elements, &before);
                 remember(state, snapshot(&before, &drawing));
                 changed = true;
                 linear_click_consumed = true;
@@ -6401,7 +6515,7 @@ pub fn show(
                             .as_str()
                             .unwrap_or_default()
                             .to_owned();
-                        if ui.input(|i| i.modifiers.shift) {
+                        if shift_locked {
                             if members
                                 .iter()
                                 .all(|id| state.selected.iter().any(|selected| selected == id))
@@ -6425,7 +6539,7 @@ pub fn show(
                             });
                         let double_click = response.double_clicked() || repeated_click;
                         state.last_click = Some((id.clone(), Instant::now()));
-                        if double_click && !ui.input(|i| i.modifiers.alt) {
+                        if double_click && !alt {
                             let element_type = elements[index]["type"].as_str().unwrap_or("");
                             state.point_edit = None;
                             state.selected_point = None;
@@ -6452,7 +6566,7 @@ pub fn show(
                             } else if state.selected.len() == 1
                                 && (element_type == "line"
                                     || (element_type == "arrow"
-                                        && ui.input(|i| i.modifiers.command)
+                                        && modifiers.command
                                         && xelements::arrow_type(&elements[index])
                                             != xelements::ArrowType::Elbow))
                             {
@@ -6499,7 +6613,7 @@ pub fn show(
                                 } else {
                                     state.text.clear();
                                     state.text_position =
-                                        Some(unrotated_bounds(&elements[index]).center());
+                                        Some(label_bounds(&elements[index]).center());
                                     state.text_id = None;
                                     state.text_container = Some(id.to_owned());
                                 }
@@ -6527,7 +6641,7 @@ pub fn show(
                         state.selected_point = None;
                         state.editing_group = None;
                         state.last_click = None;
-                        if response.double_clicked() && !ui.input(|i| i.modifiers.alt) {
+                        if response.double_clicked() && !alt {
                             state.text.clear();
                             state.text_position =
                                 Some(p - egui::vec2(0.0, state.font_size * 0.625));
@@ -6560,6 +6674,8 @@ pub fn show(
                         active_stroke(state, &colors),
                         None,
                     );
+                    element["width"] = json!(0.0001);
+                    element["height"] = json!(0.0001);
                     element["points"] = json!([[0.0, 0.0], [0.0001, 0.0001]]);
                     element["lastCommittedPoint"] = json!([0.0001, 0.0001]);
                     state.selected.clear();
@@ -6574,6 +6690,14 @@ pub fn show(
                 }
                 Tool::Arrow | Tool::Line => {
                     let arrow = state.tool == Tool::Arrow;
+                    let p = if lock_segment
+                        && let Some(last) =
+                            state.linear_draft.as_ref().and_then(|d| d.points.last())
+                    {
+                        constraints::linear(*last, p, None)
+                    } else {
+                        p
+                    };
                     if response.double_clicked() {
                         if let Some(draft) = state.linear_draft.as_mut() {
                             push_linear_draft_point(draft, p, state.zoom);
@@ -6646,7 +6770,10 @@ pub fn show(
     if let Some(draft) = &state.linear_draft {
         let mut points = draft.points.clone();
         if let Some(p) = pointer.or_else(|| response.hover_pos()) {
-            let p = canvas_pos(p, rect, state);
+            let mut p = canvas_pos(p, rect, state);
+            if lock_segment && let Some(last) = points.last() {
+                p = constraints::linear(*last, p, None);
+            }
             if points
                 .last()
                 .is_none_or(|last| last.distance(p) > 1.0 / state.zoom)
@@ -6670,6 +6797,7 @@ pub fn show(
     }
     for element in elements.iter().filter(|element| {
         state.text_position.is_none()
+            && element["locked"] != true
             && matches!(element["type"].as_str(), Some("line" | "arrow"))
             && visible(element)
             && selected(element, &state.selected)
@@ -6680,11 +6808,10 @@ pub fn show(
         let arrow_type = xelements::arrow_type(element);
         let accent = Color32::from_rgb(105, 101, 219);
         for (index, point) in points.iter().enumerate() {
-            let endpoint = index == 0 || index + 1 == points.len();
-            if !editing && !endpoint {
+            if !point_handle(element, editing, index, points.len()) {
                 continue;
             }
-            let screen = screen_pos(*point, rect, state);
+            let screen = screen_pos(transformed_point(element, *point), rect, state);
             let chosen = editing && state.selected_point == Some(index);
             painter.circle_filled(
                 screen,
@@ -6704,10 +6831,9 @@ pub fn show(
                 points.clone()
             };
             let model = model_points(&midpoint_source);
-            let curved = arrow_type == xelements::ArrowType::Curved;
             for segment in 0..model.len().saturating_sub(1) {
-                if let Some(mid) = xgeometry::segment_midpoint(&model, segment, curved) {
-                    let screen = screen_pos(egui_point(mid), rect, state);
+                if let Some(mid) = segment_handle(element, &model, segment, state) {
+                    let screen = screen_pos(mid, rect, state);
                     painter.circle_filled(screen, 4.0, accent);
                     painter.circle_stroke(screen, 4.0, Stroke::new(1.0, Color32::WHITE));
                 }
@@ -6918,8 +7044,8 @@ pub fn show(
             match handle {
                 _ if p.is_some_and(|p| {
                     hit_linear_control(&elements, state, p).is_some()
-                        || hit_linear_midpoint(&elements, state, p).is_some()
-                        || hit_elbow_segment(&elements, state, p).is_some()
+                        || hit_segment_handle(&elements, state, p, false).is_some()
+                        || hit_segment_handle(&elements, state, p, true).is_some()
                 }) =>
                 {
                     egui::CursorIcon::PointingHand
@@ -7008,7 +7134,7 @@ pub fn show(
         let pos = container.filter(|_| existing.is_none()).map_or_else(
             || screen_pos(p, rect, state),
             |element| {
-                screen_pos(unrotated_bounds(element).center(), rect, state)
+                screen_pos(label_bounds(element).center(), rect, state)
                     - egui::vec2(width, height) * 0.5
             },
         );
@@ -7183,8 +7309,7 @@ pub fn show(
                                 && let Some(previous) = state.undo.pop()
                             {
                                 state.redo.push(snapshot(&elements, &drawing));
-                                elements = previous.elements;
-                                drawing.data["files"] = previous.files;
+                                elements = previous.restore(&mut drawing);
                                 history_restored = true;
                                 changed = true;
                             }
@@ -7192,8 +7317,7 @@ pub fn show(
                                 && let Some(next) = state.redo.pop()
                             {
                                 state.undo.push(snapshot(&elements, &drawing));
-                                elements = next.elements;
-                                drawing.data["files"] = next.files;
+                                elements = next.restore(&mut drawing);
                                 history_restored = true;
                                 changed = true;
                             }
@@ -7915,6 +8039,70 @@ mod tests {
     }
 
     #[test]
+    fn shift_move_cannot_snap_the_perpendicular_axis() {
+        let elements = [
+            json!({"id":"a","type":"rectangle","x":7,"y":13,"width":50,"height":40}),
+            json!({"id":"b","type":"rectangle","x":86,"y":15,"width":50,"height":40}),
+        ];
+        for (grid, snap) in [(true, false), (false, true)] {
+            let (delta, guides) = snapped_selection_movement(
+                &elements,
+                &["a".into()],
+                egui::vec2(80.0, 60.0),
+                grid,
+                snap,
+                1.0,
+                true,
+            );
+            assert_eq!(delta.y, 0.0);
+            assert!(delta.x > 60.0);
+            assert!(guides.iter().all(|(a, b)| a.x == b.x));
+        }
+    }
+
+    #[test]
+    fn rotated_vertex_drag_preserves_the_other_endpoint() {
+        let mut line = json!({"id":"l","type":"line","x":0,"y":0,"width":100,"height":0,
+            "angle":std::f32::consts::FRAC_PI_2,"points":[[0,0],[100,0]]});
+        let state = ExcalidrawViewState {
+            selected: vec!["l".into()],
+            zoom: 1.0,
+            ..Default::default()
+        };
+        let start = egui::pos2(50.0, -50.0);
+        let target = egui::pos2(70.0, 90.0);
+        assert_eq!(
+            hit_linear_control(std::slice::from_ref(&line), &state, start),
+            Some(("l".into(), 0))
+        );
+        move_linear_control(&mut line, 1, target, false);
+        let points = linear_absolute_points(&line);
+        assert!(transformed_point(&line, points[0]).distance(start) < 0.001);
+        assert!(transformed_point(&line, points[1]).distance(target) < 0.001);
+    }
+
+    #[test]
+    fn arrow_label_and_handles_follow_the_path_and_zoom() {
+        let arrow = json!({"id":"a","type":"arrow","x":10,"y":20,"points":[[0,0],[60,80],[250,0]]});
+        let mut state = ExcalidrawViewState {
+            selected: vec!["a".into()],
+            zoom: 1.0,
+            ..Default::default()
+        };
+        assert_eq!(label_bounds(&arrow).center(), egui::pos2(70.0, 100.0));
+        let elements = [arrow];
+        let mid = egui::pos2(40.0, 60.0);
+        assert_eq!(hit_segment_handle(&elements, &state, mid, false), None);
+        state.point_edit = Some("a".into());
+        assert_eq!(
+            hit_segment_handle(&elements, &state, mid, false),
+            Some(("a".into(), 0))
+        );
+        state.zoom = 0.25;
+        assert_eq!(hit_segment_handle(&elements, &state, mid, false), None);
+    }
+
+    #[test]
     fn shift_axis_lock_chooses_the_dominant_direction() {
         assert_eq!(
             axis_locked(egui::vec2(30.0, 20.0), true),
@@ -7944,6 +8132,51 @@ mod tests {
         assert_eq!(curved.first(), points.first());
         assert_eq!(curved.last(), points.last());
         assert!(curved.iter().any(|p| (p.y - 7.5).abs() > 0.2));
+    }
+
+    #[test]
+    fn frame_cut_carries_children_and_labels_and_restores_missing_files_key() {
+        let mut drawing = Drawing::parse(r#"{"elements":[],"extra":42}"#).unwrap();
+        let original = vec![
+            json!({"id":"frame","type":"frame"}),
+            json!({"id":"box","type":"rectangle","frameId":"frame"}),
+            json!({"id":"text","type":"text","containerId":"box"}),
+            json!({"id":"other","type":"text","custom":7}),
+        ];
+        let mut elements = original.clone();
+        let mut state = ExcalidrawViewState {
+            selected: vec!["frame".into()],
+            ..Default::default()
+        };
+        let ctx = egui::Context::default();
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            assert!(copy_selection(
+                ui.ctx(),
+                &mut elements,
+                &drawing,
+                &mut state,
+                true
+            ));
+        });
+        let copied = output
+            .platform_output
+            .commands
+            .iter()
+            .find_map(|command| {
+                if let egui::OutputCommand::CopyText(text) = command {
+                    parse_clipboard(text)
+                } else {
+                    None
+                }
+            })
+            .unwrap();
+        assert_eq!(copied.0, original[..3]);
+        assert_eq!(elements, original[3..]);
+        assert_eq!(state.undo.len(), 1);
+        drawing.data["files"] = json!({"new":{}});
+        assert_eq!(state.undo.pop().unwrap().restore(&mut drawing), original);
+        assert!(drawing.data.get("files").is_none());
+        assert_eq!(drawing.data["extra"], 42);
     }
 
     #[test]
