@@ -7102,14 +7102,18 @@ pub fn show(
                 * state.zoom)
                 .max(8.0)
         });
-        let alignment = existing.map_or(
-            if container.is_some() {
-                "center"
-            } else {
-                "left"
-            },
-            |e| e["textAlign"].as_str().unwrap_or("left"),
-        );
+        let alignment =
+            existing
+                .and_then(|e| e["textAlign"].as_str())
+                .unwrap_or(if container.is_some() {
+                    "center"
+                } else {
+                    "left"
+                });
+        let line_height = font_size
+            * existing
+                .and_then(|e| e["lineHeight"].as_f64())
+                .unwrap_or(1.25) as f32;
         let mut layouter = |ui: &egui::Ui, buffer: &dyn egui::TextBuffer, _width: f32| {
             let mut job = egui::text::LayoutJob::simple(
                 buffer.as_str().to_owned(),
@@ -7122,22 +7126,37 @@ pub fn show(
                 "right" => egui::Align::Max,
                 _ => egui::Align::Min,
             };
-            job.first_row_min_height = font_size * 1.25;
+            job.first_row_min_height = line_height;
             for section in &mut job.sections {
-                section.format.line_height = Some(font_size * 1.25);
+                section.format.line_height = Some(line_height);
             }
             ui.fonts_mut(|fonts| fonts.layout_job(job))
         };
         let galley = layouter(ui, &state.text, max_width);
         let width = (galley.size().x + 2.0).max(8.0).min(max_width);
-        let height = galley.size().y.max(font_size * 1.25);
-        let pos = container.filter(|_| existing.is_none()).map_or_else(
-            || screen_pos(p, rect, state),
-            |element| {
-                screen_pos(label_bounds(element).center(), rect, state)
-                    - egui::vec2(width, height) * 0.5
-            },
-        );
+        let height = galley.size().y.max(line_height);
+        let pos = if let Some(element) = existing {
+            // Keep the same anchor as the painted text when the measured font
+            // differs from the dimensions stored by the exporting application.
+            let spare = unrotated_bounds(element).size() * state.zoom - galley.size();
+            let x = match alignment {
+                "center" => spare.x * 0.5,
+                "right" => spare.x,
+                _ => 0.0,
+            };
+            let y = match element["verticalAlign"].as_str() {
+                Some("middle") => spare.y * 0.5,
+                Some("bottom") => spare.y,
+                None if container.is_some() => spare.y * 0.5,
+                _ => 0.0,
+            };
+            screen_pos(p, rect, state) + egui::vec2(x, y)
+        } else if let Some(element) = container {
+            screen_pos(label_bounds(element).center(), rect, state)
+                - egui::vec2(width, height) * 0.5
+        } else {
+            screen_pos(p, rect, state)
+        };
         let accept_text = ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Enter));
         let response = ui.put(
             Rect::from_min_size(pos, egui::vec2(width, height)),
@@ -7475,8 +7494,9 @@ mod tests {
         };
         let ctx = egui::Context::default();
         theme::set_fonts(&ctx, &Default::default());
-        let mut output = ctx.run_ui(egui::RawInput::default(), |_| {});
-        output.textures_delta.clear();
+        ctx.run_ui(egui::RawInput::default(), |_| {})
+            .textures_delta
+            .clear();
         assert!(finish_text(
             &ctx,
             &mut elements,
@@ -8149,7 +8169,7 @@ mod tests {
             ..Default::default()
         };
         let ctx = egui::Context::default();
-        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             assert!(copy_selection(
                 ui.ctx(),
                 &mut elements,
@@ -8158,6 +8178,7 @@ mod tests {
                 true
             ));
         });
+        output.textures_delta.clear();
         let copied = output
             .platform_output
             .commands
@@ -8273,8 +8294,9 @@ mod tests {
     fn text_measurement_uses_visible_glyphs_and_wraps_at_real_width() {
         let ctx = egui::Context::default();
         let _ = theme::set_fonts(&ctx, &Default::default());
-        let mut output = ctx.run_ui(egui::RawInput::default(), |_| {});
-        output.textures_delta.clear();
+        ctx.run_ui(egui::RawInput::default(), |_| {})
+            .textures_delta
+            .clear();
         for family in [1, 2, 3, 5, 6, 7, 8, 9, 10] {
             let mut narrow = json!({"text":"iiiiii", "fontFamily":family, "fontSize":20});
             let mut wide = json!({"text":"WWWWWW", "fontFamily":family, "fontSize":20});
