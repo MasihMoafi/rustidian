@@ -16806,6 +16806,9 @@ int rename(const char *source, const char *destination) {
                 note.write_text(source);open_note("Visual controls");command("Reading view")
                 for dark in (True, False):
                     set_theme(dark);command("Open settings");click_control("settings-page:Appearance")
+                    # Bring the font row below the palette cards into view before sampling pixels.
+                    click_control("settings-font-size", hold=.15)
+                    assert control_bounds("settings-font-size")[3] <= control_bounds("settings-viewport")[3]
                     verify("settings-font-" + ("dark" if dark else "light"), lambda: slider_pixels("settings-font-size", "settings-font", dark))
                     key("Escape")
                     size = round(control_bounds("document-font-size")[0])
