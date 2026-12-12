@@ -1,248 +1,203 @@
 <div align="center">
 
-<table>
-  <tr>
-    <td align="center"><img src="docs/brand/themes/signature.png" width="112" height="112" alt="Rustidian signature pink logo"><br><sub>Main · Signature</sub></td>
-    <td align="center"><img src="docs/brand/rustidian.png" width="112" height="112" alt="Rustidian teal logo"><br><sub>Teal</sub></td>
-    <td align="center"><img src="docs/brand/themes/love-space.png" width="112" height="112" alt="Rustidian Love Space logo"><br><sub>Love Space</sub></td>
-    <td align="center"><img src="docs/brand/themes/elpis-gold.png" width="112" height="112" alt="Rustidian Elpis Gold logo"><br><sub>Elpis Gold</sub></td>
-  </tr>
-</table>
+<img src="docs/brand/themes/signature.png" width="80" height="80" alt="">
 
 # Rustidian
 
-### Like Obsidian, but fast.<br>A native Markdown notebook for Linux. Your files, no account.
+**A fast Markdown notebook for Linux.**<br>
+Write, link and sketch in the same folder. Open an existing Obsidian vault without importing a thing.
 
-[![Latest release](https://img.shields.io/github/v/release/MasihMoafi/rustidian?style=flat-square&color=0f766e&label=release)](https://github.com/MasihMoafi/rustidian/releases/latest)
-[![Linux](https://img.shields.io/badge/Linux-x86__64-0f766e?style=flat-square&logo=linux&logoColor=white)](#quick-start)
-[![Written in Rust](https://img.shields.io/badge/written_in-Rust-b7410e?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org)
-[![MIT license](https://img.shields.io/badge/license-MIT-555?style=flat-square)](LICENSE)
-[![Stars](https://img.shields.io/github/stars/MasihMoafi/rustidian?style=flat-square&color=c9a227)](https://github.com/MasihMoafi/rustidian/stargazers)
+[**Download for Ubuntu 24.04+ (.deb)**](https://github.com/MasihMoafi/rustidian/releases/latest/download/rustidian-linux-amd64.deb) · [Other Linux packages](#quick-start)
 
-<a href="https://github.com/MasihMoafi/rustidian/releases/latest/download/rustidian-linux-amd64.deb"><img src="https://img.shields.io/badge/Download_.deb-Ubuntu_24.04+-0f766e?style=for-the-badge&logo=ubuntu&logoColor=white" alt="Download the .deb"></a>
-&nbsp;
-<a href="#quick-start"><img src="https://img.shields.io/badge/Snap_·_AppImage_·_AUR-more_installs-333?style=for-the-badge&logo=snapcraft&logoColor=white" alt="Other ways to install"></a>
-
-Opens your Obsidian vaults as they are. Started in **0.61 s vs Obsidian's 3.77 s** in our [paired test](docs/performance/startup-2026-10-22/README.md).<br><sub>Independent project, not affiliated with Obsidian.</sub>
+[First note](#your-first-note) · [Drawboard](#drawboard) · [Shortcuts](#shortcuts) · [Compatibility](#compatibility)
 
 </div>
 
-<br>
-
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/images/rustidian-light.png">
-  <img src="docs/images/rustidian.png" alt="Rustidian showing its bundled Markdown notebook">
+  <img src="docs/images/rustidian.png" alt="The Rustidian demo notebook with its folder tree and an open Markdown note">
 </picture>
 
-I built Rustidian for myself because every note editor I tried felt too slow. **Speed and stability** guide it: ordinary Markdown folders, native editing, linked notes and graphs. Contributors are welcome.
-
-<img src="docs/images/rustidian-graph.gif" width="100%" alt="Rustidian's graph animation revealing linked notes and highlighting their connections">
-
-<img src="docs/images/rustidian-drawing.gif" width="100%" alt="A whale approaches a lantern on the water. Two figures reach for each other under a starry sky. Both scenes take shape in Drawboard.">
-<p align="center"><sub><em>The Listening Sea</em> and <em>In Your Hands</em> take shape layer by layer in Drawboard. Each drawing is an editable Excalidraw scene saved in a Markdown file. <a href="docs/NATIVE_PLUGINS.md#install-update-and-roll-back">Install or update Drawboard</a></sub></p>
-
-## New in 0.1.7: listen and dictate
-
-<table>
-<tr>
-<td width="50%" valign="top">
-
-### 🔊 Hear any passage
-
-Select text and a red speaker appears beside it: it reads only those sentences. The toolbar speaker reads the whole note, in reading and editing views. Markdown symbols are skipped, at speeds up to 2×.
-
-</td>
-<td width="50%" valign="top">
-
-### 🎙️ Dictate into a note
-
-Click the microphone, speak, click again. The text lands at your cursor as one edit you can undo.
-
-Both run on your own [OpenRouter](https://openrouter.ai) key, kept in your system keyring, or fully on your machine with [Kokoro](https://github.com/thewh1teagle/kokoro-onnx) and [WhisperType](https://github.com/MasihMoafi/WhisperType).
-
-</td>
-</tr>
-</table>
-
-https://github.com/user-attachments/assets/ffa86f67-2869-4b31-a748-9938c9ab750f
-
-<p align="center"><sub>Three sentences selected in turn; each red speaker reads only its sentence. Turn the sound on.</sub></p>
-
-https://github.com/user-attachments/assets/f63fccee-77ce-4d7c-96f2-584041b21f45
-
-<p align="center"><sub>The microphone turns red while recording; the transcript appears at the cursor.</sub></p>
-
-### 🎨 Four palettes, logo included
-
-<table>
-  <tr>
-    <td align="center"><img src="docs/brand/rustidian.png" width="72" alt=""><br><sub>Teal</sub></td>
-    <td align="center"><img src="docs/brand/themes/love-space.png" width="72" alt=""><br><sub>Love Space</sub></td>
-    <td align="center"><img src="docs/brand/themes/elpis-gold.png" width="72" alt=""><br><sub>Elpis Gold</sub></td>
-    <td align="center"><img src="docs/brand/themes/signature.png" width="72" alt=""><br><sub>Signature</sub></td>
-  </tr>
-</table>
-
-## Why Rustidian?
-
-<table>
-<tr>
-<td width="33%" valign="top"><b>⚡ Native throughout</b><br>Rust powers the interface, editor, Markdown renderer, search and vault operations.</td>
-<td width="33%" valign="top"><b>✍️ Write your way</b><br>Live, source and reading modes. Tables, callouts, images, LaTeX math and native Mermaid diagrams.</td>
-<td width="33%" valign="top"><b>🔗 Follow your ideas</b><br>Wiki links, backlinks, tags, aliases, properties, bookmarks and vault-wide search.</td>
-</tr>
-<tr>
-<td valign="top"><b>📅 Return to your rhythm</b><br>Daily notes, a configurable home note, templates, pinned tabs, named workspaces and tab restoration.</td>
-<td valign="top"><b>🤖 Work beside an agent</b><br>The Agent tab (Ctrl+Shift+A) runs Codex, Claude Code or Elpis in your vault folder.</td>
-<td valign="top"><b>🛡️ Keep control of your files</b><br>Plain Markdown, atomic saves, external-change protection, recovery snapshots and a recoverable Trash.</td>
-</tr>
-</table>
+I built Rustidian because every note editor I tried felt too slow. Your notes stay on your computer as plain Markdown files. You can open them in another editor at any time.
 
 ## Quick start
 
-Needs Linux x86_64 with **glibc 2.39 or newer** (Ubuntu 24.04+; check with `ldd --version`) and an X11 or Wayland desktop.
+You'll need 64-bit Linux on Intel or AMD, with X11 or Wayland and glibc 2.39 or newer. Run `ldd --version` to check.
 
-Download the **[Debian/Ubuntu package](https://github.com/MasihMoafi/rustidian/releases/latest/download/rustidian-linux-amd64.deb)** and its [checksums](https://github.com/MasihMoafi/rustidian/releases/latest/download/SHA256SUMS), then:
+**Ubuntu 24.04 or newer** · Save the [package](https://github.com/MasihMoafi/rustidian/releases/latest/download/rustidian-linux-amd64.deb) and [checksums](https://github.com/MasihMoafi/rustidian/releases/latest/download/SHA256SUMS) in the same folder. Open a terminal there. This checks the download before installing and opening Rustidian.
 
 ```sh
-sha256sum --check --ignore-missing SHA256SUMS
-sudo apt install ./rustidian-linux-amd64.deb
+sha256sum --check --ignore-missing SHA256SUMS &&
+sudo apt install ./rustidian-linux-amd64.deb &&
 rustidian
 ```
 
-The first launch opens a writable demo vault. To use your own notes, try a copy of your vault first: **File → Open folder…**, no import or account needed.
-
 <details>
-<summary><b>Other ways to install</b>: Snap, AppImage, Arch, portable archive</summary>
+<summary><b>AppImage, Snap, Arch, npm and portable installs</b></summary>
 
-- **npm:** Run `npx rustidian` on Linux x86_64. The launcher verifies the release archive before opening the app.
-- **Snap:** `sudo snap install rustidian`. It reads vaults in your home folder; `sudo snap connect rustidian:removable-media` opens vaults on other drives.
-- **AppImage:** download it from the [latest release](https://github.com/MasihMoafi/rustidian/releases/latest), `chmod +x` it and run it.
-- **Arch and Omarchy:** `git clone https://github.com/MasihMoafi/rustidian && cd rustidian/packaging/aur-bin && makepkg -si` builds a native package from the release's exact executable.
-- **Portable:** download the [tar archive](https://github.com/MasihMoafi/rustidian/releases/latest/download/rustidian-linux-x86_64.tar.gz) and the checksums. The Open dialogs need `zenity`.
+- **AppImage** · Download the `.AppImage` file from the [latest release](https://github.com/MasihMoafi/rustidian/releases/latest), mark it executable in its file properties and open it.
+- **Snap** · Run `sudo snap install rustidian`. For notes on removable drives, also run `sudo snap connect rustidian:removable-media`.
+- **Arch and Omarchy** · Clone this repository, then run `makepkg -si` in [packaging/aur-bin](packaging/aur-bin).
+- **npm** · Run `npx rustidian`. The launcher verifies the archive before opening Rustidian.
+- **Portable** · Download the [archive](https://github.com/MasihMoafi/rustidian/releases/latest/download/rustidian-linux-x86_64.tar.gz) and [checksums](https://github.com/MasihMoafi/rustidian/releases/latest/download/SHA256SUMS) into the same folder. The file picker needs `zenity`. After the checksum passes, extract and run the app.
 
   ```sh
   sha256sum --check --ignore-missing SHA256SUMS
   mkdir rustidian && tar -xzf rustidian-linux-x86_64.tar.gz -C rustidian
-  cd rustidian && ./rustidian            # python3 install.py adds it to your menu
+  cd rustidian && ./rustidian
   ```
 
 </details>
 
-<details>
-<summary><b>Keyboard shortcuts</b></summary>
+## Your first note
 
-| Shortcut | Action |
+Rustidian opens a demo notebook on first launch. Try this before you bring in your own notes.
+
+1. Press **Ctrl+O**, type **First steps** and press **Enter**.
+2. Press **Ctrl+E** to edit. Add a line like `Pick up where I left off in [[Home]].` and press **Ctrl+S**.
+3. Press **Ctrl+E** again and click **Home** to follow the link.
+
+To see where else that note leads, press **Ctrl+P** and choose **Graph view: Open local graph**. Choose **Graph view: Open graph view** to see the whole notebook.
+
+![The graph reveals groups of notes and highlights the links between them](docs/images/rustidian-graph.gif)
+
+**Ready for your notes?** Choose **File → Open folder…** or press **Ctrl+Alt+O**. Start with a copy of your notes folder, also called a *vault*.
+
+## Drawboard
+
+Some ideas are easier to sketch. Drawboard saves editable Excalidraw drawings alongside your notes.
+
+![A whale rises toward a lantern. Two figures reach for each other beneath the stars. Both scenes appear layer by layer in Drawboard.](docs/images/rustidian-drawing.gif)
+
+<p align="center"><sub><em>The Listening Sea</em> &nbsp;·&nbsp; <em>In Your Hands</em></sub></p>
+
+1. In **Settings → Plugins**, install **Drawboard** and make sure it's enabled.
+2. Press **Ctrl+P** and choose **Excalidraw: Create new drawing**.
+3. Draw a rectangle and a line across it. Press **B**, then click one side to fill just that region.
+
+<details>
+<summary><b>Align shapes, chart a table or update Drawboard</b></summary>
+
+- Select several shapes and press **Ctrl+Shift+Arrow** to align their edges. With three or more, **Alt+H** and **Alt+V** even out the gaps.
+- Paste a table with labels in the first column and numbers in the rest to create a bar, line or radar chart.
+- Press **Ctrl+/** on the canvas to find more commands, including Mermaid diagrams.
+- To switch to the copy bundled with Rustidian, save your work, disable Drawboard and choose **… → Use bundled version**. Enable it again. You can also [install a separate version](docs/NATIVE_PLUGINS.md#install-update-and-roll-back).
+
+</details>
+
+## Shortcuts
+
+Press **Ctrl+P** to find a command by name. Here are the ones to try first.
+
+| To do this | Press |
 | --- | --- |
-| Ctrl+P | Command palette |
-| Ctrl+O | Quick switcher |
-| Ctrl+Shift+O | Open an existing file |
-| Ctrl+Alt+O | Open an existing folder as a vault |
-| Ctrl+N | New note |
-| Ctrl+Alt+H | Open the configured home note |
-| Ctrl+E | Switch reading/editing |
-| Alt+Page Up / Page Down | Jump to the previous or next heading |
-| F6 | Switch between the editor and the file list |
-| Up / Down, then Enter | Browse files and return to the note |
-| Ctrl+C / X / V | Copy, cut or paste text. In Files, copy or cut selected files and folders, then paste into a folder or beside a file. Cut moves the originals only when you paste. |
-| Alt+Left / Right or mouse Back / Forward | Return to a previous document or go forward |
-| Ctrl+H / Ctrl+J / Ctrl+K / Ctrl+L | Move left, down, up or right between table cells |
-| Ctrl+Shift+F | Search the vault |
-| Ctrl+S | Save |
+| Create a note | Ctrl+N |
+| Jump to a note | Ctrl+O |
+| Search all notes | Ctrl+Shift+F |
+| Switch between reading and editing | Ctrl+E |
+| Move between the editor and Files | F6 |
+| Browse Files and open a note | ↑ or ↓, then Enter |
+| Go back or forward | Alt+← or Alt+→ |
+| Copy, cut or paste text or files | Ctrl+C, Ctrl+X or Ctrl+V |
 
-To change a listed command, open **Settings → Hotkeys**, click its shortcut
-and press the new keys. Escape cancels. Reset restores the default.
-Ctrl+C, Ctrl+X and Ctrl+V are reserved for the clipboard. For a numbered
-duplicate or a folder picker, use Ctrl+P and search for **Make a copy of the
-current file** or **Move current file to another folder**.
-Ctrl+Alt+Up and Ctrl+Alt+Down also jump between headings on desktops
-that leave those shortcuts available.
+In **Files**, paste into a folder or beside a file. Cut leaves the original in place until you paste.
 
-Drag an icon within the left shortcut strip, either sidebar tab row or
-the file toolbar to move it. Right-click a button in that group to hide,
-restore or move items, or reset the layout. Choose **Add shortcut** on the
-left strip for quick access to Agent, Settings or a sidebar panel. If you
-hide a whole group, use its **…** button to bring items back.
+<details>
+<summary><b>More shortcuts and how to change them</b></summary>
 
-In Live Preview, a colored word keeps its formatting while you edit it.
-Switch to Source editing to see the underlying color markers.
+In **Settings → Hotkeys**, click a shortcut and press the new keys. **Escape** cancels. **Reset** restores the default. **Ctrl+C**, **Ctrl+X** and **Ctrl+V** stay reserved for the clipboard.
 
-Drag a file or folder to a row boundary to reorder siblings. Drop it on a
-folder to move it inside.
+- **Ctrl+Shift+O** opens a file from disk. **Ctrl+Alt+H** opens your home note.
+- **Alt+Page Up** and **Alt+Page Down** jump between headings.
+- **Ctrl+H**, **Ctrl+J**, **Ctrl+K** and **Ctrl+L** move left, down, up and right in a table.
+- For a numbered duplicate or a folder picker, press **Ctrl+P** and search for **Make a copy of the current file** or **Move current file to another folder**.
 
-In Agent, select a reply and right-click to copy it. Use Shift while
-dragging if the terminal application handles mouse input. Each chat has
-its own editable draft. Right-click the draft for Cut, Copy, Paste and
-Select all. Send submits it. Click the terminal to use its own shortcuts.
+</details>
 
-See [installing a plugin from a folder](docs/NATIVE_PLUGINS.md#install-update-and-roll-back)
-to add a package or update it independently.
+## Make it yours
+
+<p>
+  <img src="docs/brand/themes/signature.png" width="44" alt="Signature">
+  <img src="docs/brand/rustidian.png" width="44" alt="Original teal">
+  <img src="docs/brand/themes/love-space.png" width="44" alt="Love Space">
+  <img src="docs/brand/themes/elpis-gold.png" width="44" alt="Elpis Gold">
+  <img src="docs/brand/themes/midnight-ice.png" width="44" alt="Midnight Ice">
+</p>
+
+Pick a palette in **Settings → Appearance**. Set a home note, start a daily note from a template or pin the tabs you reach for most.
+
+<details>
+<summary><b>Arrange the sidebars and file tree</b></summary>
+
+Drag icons to reorder the left shortcut strip, sidebar tabs or file toolbar. Right-click a button to move, hide or restore items. Choose **Add shortcut** on the left strip to add a panel. If you hide a group, use **…** to bring it back.
+
+Drag a file or folder between rows to reorder it. Drop it directly on a folder to move it inside.
 
 </details>
 
 <details>
-<summary><b>Drawboard</b> · Edit Excalidraw drawings</summary>
+<summary><b>Write in Markdown or preview as you type</b></summary>
 
-Open **Settings → Plugins** and enable **Drawboard**. If an earlier
-package is selected, save your work, turn Drawboard off and open **…**.
-Choose **Use bundled version** and turn Drawboard back on. You can also
-[install Drawboard separately](docs/NATIVE_PLUGINS.md#install-update-and-roll-back).
-
-Press **Ctrl+P** and choose **Excalidraw: Create new drawing**. Try these controls on the canvas.
-
-- Draw a rectangle and a line across it. Press **B** and click either region to fill it.
-- Select several shapes. **Ctrl+Shift+Arrow** aligns their edges. With three or more selected, **Alt+H** and **Alt+V** even out the gaps.
-- Paste a table with labels in the first column and numbers in the others to create a bar, line or radar chart.
-- Press **Ctrl+/** to find drawing commands, including polygon conversion and Mermaid diagrams.
+Use Live Preview to edit formatted text, including colored words. Switch to Source to see the markup or split the view to see both. Notes support tables, tasks, callouts, images, LaTeX math and Mermaid diagrams.
 
 </details>
 
 <details>
-<summary><b>Coming from Obsidian?</b> Why plugins don't run, and how saving works</summary>
+<summary><b>Listen to a passage or dictate a note</b></summary>
 
-Rustidian reads ordinary Markdown files and selected Obsidian settings. Its interface is native Rust (egui/eframe); Obsidian plugins need Obsidian's JavaScript API and often its browser DOM, so they do not run. Drawboard edits Excalidraw-format drawings locally. Some Excalidraw features and live collaboration remain unsupported. Obsidian Canvas, Bases and other plugin workflows are still missing; keep Obsidian for those.
+Install **Read aloud** or **Speech to text** in **Settings → Plugins**. Use local voices and transcription with [Kokoro](https://github.com/thewh1teagle/kokoro-onnx) and [WhisperType](https://github.com/MasihMoafi/WhisperType), or connect your own [OpenRouter](https://openrouter.ai) key.
 
-Edits autosave after 600 ms of inactivity; **Ctrl+S** saves at once. If another program changes a note, Rustidian keeps your buffer and refuses to overwrite the outside change; **Save a copy** keeps your version.
+**Listen** · Select a passage and click the red speaker to hear just that part. The toolbar speaker reads the whole note.
+
+https://github.com/user-attachments/assets/ffa86f67-2869-4b31-a748-9938c9ab750f
+
+**Dictate** · Click the microphone, speak and click again. The transcript appears at your cursor. Undo removes it in one step.
+
+https://github.com/user-attachments/assets/f63fccee-77ce-4d7c-96f2-584041b21f45
 
 </details>
 
-## Sync between computers
+<details>
+<summary><b>Open a chat beside your notes</b></summary>
 
-Rustidian has no sync service or account. Because a vault is an ordinary Markdown folder, [Syncthing can synchronize it directly between your computers](docs/SYNCING.md), with optional file versioning and explicit conflict copies.
+Install **Agent** in **Settings → Plugins**. Press **Ctrl+Shift+A** to run Codex, Claude Code or Elpis in the vault folder.
 
-## Speed
+Select a reply and right-click to copy it. Hold **Shift** while dragging if the terminal handles mouse input. Each chat keeps its own draft. Right-click the draft to cut, copy, paste or select all.
 
-| Test | Rustidian | Other |
-| --- | ---: | ---: |
-| [Startup to a complete note](docs/performance/startup-2026-10-22/README.md) | **0.61 s** | Obsidian 1.14.4: 3.77 s |
-| [Edit-and-save acknowledgement](https://github.com/MasihMoafi/rustidian/actions/runs/39817952278) | **78.57 ms** | Ferrite 0.3.0: 439.32 ms |
-| [Memory with a note open](docs/performance/footprint-2026-11-08/README.md) | **98 MB** | Obsidian 1.5.12: 284 MB |
-| [Linux download](docs/performance/footprint-2026-11-08/README.md) | **28 MB** | Obsidian 1.5.12: 108 MB |
+</details>
 
-<sub>Startup and save were measured on older builds; memory (whole process tree, PSS) and download on 8 Nov 2026 with the same vault on one Linux machine. Method and limits are in the linked reports and the [comparison script](scripts/compare-editors.py).</sub>
+## Compatibility
 
-## Status
+**Coming from Obsidian?** Rustidian reads Markdown notes, wiki links, tags, aliases, properties and selected settings. You can follow backlinks and explore local and global graphs. Keep Obsidian handy for Canvas, Bases and community plugins. Drawboard supports part of the Excalidraw format and has no live collaboration. [Check feature support](docs/PARITY.md).
 
-A work in progress toward full support for Obsidian-format vaults.
+**How are edits saved?** Rustidian saves after 600 milliseconds of inactivity. **Ctrl+S** saves immediately. If another app changes the same note, Rustidian keeps your edits open and pauses the save. Choose **Save a copy** to keep both versions.
 
-| Area | State |
-| --- | --- |
-| Markdown editing, links, tasks, tables, Mermaid, LaTeX math | ✅ Works; parity work continues |
-| Vaults, daily notes, templates, workspaces, recovery | ✅ Works, with gaps |
-| Global and local graph | ✅ Works; parity work continues |
-| Excalidraw-format drawings | ✅ Native editing with Drawboard. Compatibility is partial. |
-| Canvas, Bases, full settings and hotkeys | 🚧 Missing or incomplete |
-| Obsidian community plugins | ❌ Unsupported |
+**Can I sync computers?** You don't need a Rustidian account. [Sync the folder with Syncthing](docs/SYNCING.md) to keep copies on your own devices.
 
-The [coverage ledger](docs/PARITY.md) lists what works and what is left.
+<details>
+<summary><b>How fast is Rustidian?</b></summary>
+
+These measurements come from earlier Linux builds. The reports describe the hardware, versions and limits of each comparison.
+
+| Test | Rustidian | Compared with |
+| --- | ---: | --- |
+| [Open a note at startup](docs/performance/startup-2026-10-22/README.md) | 0.61 s | Obsidian 1.14.4 in 3.77 s |
+| [Confirm an edit and save](https://github.com/MasihMoafi/rustidian/actions/runs/39817952278) | 78.57 ms | Ferrite 0.3.0 in 439.32 ms |
+| [Memory with a note open](docs/performance/footprint-2026-11-08/README.md) | 98 MB | Obsidian 1.5.12 at 284 MB |
+| [Linux download](docs/performance/footprint-2026-11-08/README.md) | 28 MB | Obsidian 1.5.12 at 108 MB |
+
+</details>
 
 ## Contribute
 
-Open a copied vault, edit and save a note, follow a link, then reopen it. [Report what broke](https://github.com/MasihMoafi/rustidian/issues/new?template=bug_report.yml) with `rustidian --version` and your Linux setup, or a [difference from Obsidian](https://github.com/MasihMoafi/rustidian/issues/new?template=parity_gap.yml). Rust/egui contributors can start with Markdown rendering, keyboard access or Wayland testing; see [CONTRIBUTING.md](CONTRIBUTING.md).
+If something breaks, [report a bug](https://github.com/MasihMoafi/rustidian/issues/new?template=bug_report.yml) with your Linux setup, the output of `rustidian --version` and the steps you took. If a vault behaves differently in Obsidian, [tell us what changed](https://github.com/MasihMoafi/rustidian/issues/new?template=parity_gap.yml).
 
-If Rustidian is useful to you, a ⭐ helps others find it.
+Rustidian is written in Rust with egui. [Start contributing](CONTRIBUTING.md) with a keyboard fix, a Markdown example or a test on Wayland.
 
-<div align="center"><sub><a href="LICENSE">MIT license</a> · <a href="THIRD_PARTY_NOTICES.txt">Third-party notices</a> · Independent, not affiliated with Obsidian.</sub></div>
+[MIT license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.txt) · Rustidian is independent of Obsidian.
+
+<details>
+<summary>More projects by Masih</summary>
 
 <!-- more-projects:start -->
 ## More projects
@@ -259,3 +214,5 @@ If Rustidian is useful to you, a ⭐ helps others find it.
 
 All of them: [masihmoafi.com](https://masihmoafi.com/projects)
 <!-- more-projects:end -->
+
+</details>
