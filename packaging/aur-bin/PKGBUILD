@@ -2,7 +2,9 @@
 pkgname=rustidian-bin
 _name=rustidian
 pkgver=0.1.12
-pkgrel=1
+pkgrel=2
+# Keep the prebuilt executables intact. They have no split debug files.
+options=('!strip' '!debug')
 pkgdesc='Native Markdown notebook for local vaults (opens Obsidian-format vaults; not affiliated with Obsidian)'
 arch=('x86_64')
 url='https://github.com/MasihMoafi/rustidian'
