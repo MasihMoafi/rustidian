@@ -250,6 +250,20 @@ fn element_svg(element: &Value, files: &Value, index: usize) -> String {
     let pattern_id = format!("fill-pattern-{index}");
     let fill = fill_value(element, Some(&pattern_id));
     match element["type"].as_str().unwrap_or("") {
+        "stickynote" => {
+            let radius = if element["roundness"].is_null() {
+                0
+            } else {
+                10
+            };
+            let mut out = format!(
+                r#"<g opacity="{opacity}"{transform}><rect x="{x}" y="{y}" width="{width}" height="{height}" rx="{radius}" fill="{fill}"/>"#
+            );
+            if let Some(date) = super::elements::note_date(element) {
+                out.push_str(&format!(r#"<text x="{}" y="{}" text-anchor="end" font-family="Liberation Sans" font-size="12" fill="{}">{date}</text>"#,x+width-14.,y+height-14.,escape(&color(element,"strokeColor","#1e1e1e"))));
+            }
+            out + "</g>"
+        }
         "rectangle" => {
             let radius = if element["roundness"].is_null() {
                 0.0

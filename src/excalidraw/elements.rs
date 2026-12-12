@@ -64,17 +64,26 @@ pub fn linear(element: &Value) -> bool {
     )
 }
 
+pub fn note_date(element: &Value) -> Option<String> {
+    let time = element["created"].as_i64()?;
+    Some(
+        chrono::DateTime::from_timestamp_millis(time)?
+            .format("%-d %b")
+            .to_string(),
+    )
+}
+
 pub fn shape(element: &Value) -> bool {
     matches!(
         element["type"].as_str(),
-        Some("rectangle" | "diamond" | "ellipse")
+        Some("rectangle" | "diamond" | "ellipse" | "stickynote")
     )
 }
 
 pub fn bindable_container(element: &Value) -> bool {
     matches!(
         element["type"].as_str(),
-        Some("rectangle" | "diamond" | "ellipse" | "text" | "image" | "frame")
+        Some("rectangle" | "diamond" | "ellipse" | "stickynote" | "text" | "image" | "frame")
     ) && (element["type"].as_str() != Some("text") || element["containerId"].is_null())
 }
 

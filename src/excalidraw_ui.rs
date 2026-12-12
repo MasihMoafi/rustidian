@@ -17,6 +17,8 @@ mod frame_actions;
 mod icons;
 #[path = "excalidraw_ui/interaction.rs"]
 mod interaction;
+#[path = "excalidraw_ui/labels.rs"]
+mod labels;
 #[path = "excalidraw_ui/library_panel.rs"]
 mod library_panel;
 #[path = "excalidraw_ui/minimap.rs"]
@@ -50,6 +52,7 @@ enum Tool {
     Line,
     Freedraw,
     Text,
+    Sticky,
     Image,
     Eraser,
     Frame,
@@ -1232,7 +1235,7 @@ fn group_member_selection(
                     && candidate["id"].as_str() == Some(container)
                     && matches!(
                         candidate["type"].as_str(),
-                        Some("rectangle" | "diamond" | "ellipse" | "arrow")
+                        Some("rectangle" | "diamond" | "ellipse" | "stickynote" | "arrow")
                     )
             })
         })
@@ -1415,7 +1418,7 @@ fn sync_container_texts(ctx: &egui::Context, elements: &mut [Value], before: &[V
         .filter(|element| {
             matches!(
                 element["type"].as_str(),
-                Some("rectangle" | "diamond" | "ellipse" | "arrow")
+                Some("rectangle" | "diamond" | "ellipse" | "stickynote" | "arrow")
             )
         })
         .filter_map(|element| {
@@ -1459,6 +1462,11 @@ fn sync_container_texts(ctx: &egui::Context, elements: &mut [Value], before: &[V
             .any(|key| old[*key] != element[*key])
         });
         let resized = old_container.is_none_or(|old| {
+            if old["type"] != container_type
+                || old_text.is_some_and(|label| label["containerId"] != element["containerId"])
+            {
+                return true;
+            }
             let previous = label_bounds(old);
             (previous.width() - container_bounds.width()).abs() > 0.01
                 || (previous.height() - container_bounds.height()).abs() > 0.01
@@ -2330,7 +2338,18 @@ fn finish_text(
             e["containerId"] = json!(container_id);
         }
     }
-    update_text_metrics(ctx, &mut e);
+    if existing.is_some() && e["containerId"].is_null() {
+        labels::fit(ctx, &mut e);
+    } else {
+        update_text_metrics(ctx, &mut e);
+    }
+    if text_id.is_none()
+        && elements
+            .iter()
+            .any(|note| note["type"] == "stickynote" && note["id"] == e["containerId"])
+    {
+        e["baseFontSize"] = e["fontSize"].clone();
+    }
     let id = e["id"].as_str().unwrap_or_default().to_owned();
     if let Some(index) = existing {
         elements[index] = e;
@@ -3154,11 +3173,12 @@ fn paint(ui: &egui::Ui, rect: Rect, state: &ExcalidrawViewState, element: &Value
     .collect();
     let fill = fill_color(element).map(|color| faded(color, element));
     match element["type"].as_str().unwrap_or("") {
-        "rectangle" => {
+        "rectangle" | "stickynote" => {
+            let note = element["type"] == "stickynote";
             let rounding = if element["roundness"].is_null() {
                 0.0
             } else {
-                (size.x.abs().min(size.y.abs()) * 0.16).min(18.0)
+                (size.x.abs().min(size.y.abs()) * 0.16).min(if note { 10. } else { 18. })
             };
             let outline_local = rounded_rectangle_points(origin, size, rounding);
             let outline: Vec<Pos2> = outline_local
@@ -3171,7 +3191,24 @@ fn paint(ui: &egui::Ui, rect: Rect, state: &ExcalidrawViewState, element: &Value
                 fill,
                 element["fillStyle"].as_str().unwrap_or("solid"),
             );
-            paint_rough_outline(painter, &outline, stroke, element, state.zoom);
+            if note {
+                if let Some(date) = xelements::note_date(element) {
+                    painter.text(
+                        screen_element_point(
+                            element,
+                            origin + size - Vec2::splat(14.),
+                            rect,
+                            state,
+                        ),
+                        egui::Align2::RIGHT_BOTTOM,
+                        date,
+                        egui::FontId::proportional(12. * state.zoom),
+                        stroke.color,
+                    );
+                }
+            } else {
+                paint_rough_outline(painter, &outline, stroke, element, state.zoom);
+            }
         }
         "diamond" => {
             let local = [
@@ -3477,6 +3514,7 @@ fn tool_button(ui: &mut egui::Ui, tool: Tool, active: bool, hint: &str, tip: &st
         Tool::Ellipse => "ellipse",
         Tool::Line => "line",
         Tool::Text => "text",
+        Tool::Sticky => "stickynote",
         Tool::Image => "image",
         Tool::Frame => "frame",
         Tool::Laser => "laser",
@@ -3555,6 +3593,7 @@ fn tool_button(ui: &mut egui::Ui, tool: Tool, active: bool, hint: &str, tip: &st
                 ));
                 painter.line_segment([p(9., 17.), p(12., 20.)], stroke);
             }
+            Tool::Sticky => {}
             Tool::Text => {
                 painter.line_segment([p(7., 23.), p(14., 6.)], stroke);
                 painter.line_segment([p(14., 6.), p(21., 23.)], stroke);
@@ -3622,6 +3661,7 @@ fn tool_button(ui: &mut egui::Ui, tool: Tool, active: bool, hint: &str, tip: &st
         Tool::Line => "line",
         Tool::Freedraw => "draw",
         Tool::Text => "text",
+        Tool::Sticky => "stickynote",
         Tool::Image => "image",
         Tool::Eraser => "eraser",
         Tool::Frame => "frame",
@@ -4283,7 +4323,8 @@ pub fn show(
                                 }
                             }
                             separator(ui);
-                            let extra_active = matches!(state.tool, Tool::Frame | Tool::Laser);
+                            let extra_active =
+                                matches!(state.tool, Tool::Frame | Tool::Laser | Tool::Sticky);
                             let extra = theme::icon_toggle(
                                 ui,
                                 theme::Icon::More,
@@ -4314,6 +4355,7 @@ pub fn show(
                         for (tool, label, shortcut) in [
                             (Tool::Frame, "Frame", "F"),
                             (Tool::Laser, "Laser pointer", "K"),
+                            (Tool::Sticky, "Sticky note", "N"),
                         ] {
                             let (row_rect, row) = ui.allocate_exact_size(
                                 egui::vec2(180.0, space::CONTROL),
@@ -4352,20 +4394,22 @@ pub fn show(
                                     label,
                                 )
                             });
-                            let name = if tool == Tool::Frame {
-                                "frame"
-                            } else {
-                                "laser"
+                            let name = match tool {
+                                Tool::Frame => "frame",
+                                Tool::Sticky => "stickynote",
+                                _ => "laser",
                             };
-                            icons::paint(
-                                ui,
-                                name,
-                                Rect::from_center_size(
-                                    egui::pos2(row.rect.left() + 12.0, row.rect.center().y),
-                                    Vec2::splat(20.0),
-                                ),
-                                ui.visuals().text_color(),
-                            );
+                            if tool != Tool::Sticky {
+                                icons::paint(
+                                    ui,
+                                    name,
+                                    Rect::from_center_size(
+                                        egui::pos2(row.rect.left() + 12.0, row.rect.center().y),
+                                        Vec2::splat(20.0),
+                                    ),
+                                    ui.visuals().text_color(),
+                                );
+                            }
                             crate::ui_probe::record(
                                 ui.ctx(),
                                 format!("drawing-tool:{name}"),
@@ -4789,11 +4833,15 @@ pub fn show(
                                         .selected_text("More fonts")
                                         .show_ui(ui, |ui| {
                                             for (label, family) in [
-                                                ("Display", 7),
-                                                ("Sans", 9),
-                                                ("Interface", 10),
-                                                ("Legacy handwritten", 1),
-                                                ("Legacy code", 3),
+                                                ("Excalifont", 5),
+                                                ("Nunito", 6),
+                                                ("Comic Shanns", 8),
+                                                ("Lilita One", 7),
+                                                ("Liberation Sans", 9),
+                                                ("Assistant", 10),
+                                                ("Virgil", 1),
+                                                ("Cascadia", 3),
+                                                ("Helvetica (Liberation Sans)", 2),
                                             ] {
                                                 let response = ui.selectable_value(
                                                     &mut state.font_family,
@@ -5109,6 +5157,11 @@ pub fn show(
             || style_before.text_align != style_after.text_align
             || style_before.text_vertical_align != style_after.text_vertical_align
         {
+            for label in elements.iter_mut().filter(|e| {
+                e["type"] == "text" && e["containerId"].is_null() && selected(e, &state.selected)
+            }) {
+                labels::fit(ui.ctx(), label);
+            }
             if !editing_text {
                 for label in elements.iter_mut().filter(|element| {
                     element["type"] == "text"
@@ -5441,6 +5494,35 @@ pub fn show(
         }
         if editing_input {
             if state.drag.is_none() && !was_editing_text {
+                let label_action = ui.input(|i| {
+                    i.events.iter().find_map(|event| {
+                        let egui::Event::Key {
+                            key,
+                            physical_key,
+                            pressed: true,
+                            modifiers,
+                            ..
+                        } = event
+                        else {
+                            return None;
+                        };
+                        match physical_key.unwrap_or(*key) {
+                            Key::Period if modifiers.command && modifiers.shift => {
+                                Some(labels::Edit::Grow)
+                            }
+                            Key::Comma if modifiers.command && modifiers.shift => {
+                                Some(labels::Edit::Shrink)
+                            }
+                            Key::W if modifiers.alt && !modifiers.command => {
+                                Some(labels::Edit::Wrap)
+                            }
+                            _ => None,
+                        }
+                    })
+                });
+                if let Some(action) = label_action {
+                    changed |= labels::edit(ui.ctx(), &mut elements, &drawing, state, action);
+                }
                 if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Q)) {
                     interaction::toggle_lock(state);
                 }
@@ -5476,6 +5558,7 @@ pub fn show(
                 (Key::X, Tool::Freedraw),
                 (Key::Num8, Tool::Text),
                 (Key::T, Tool::Text),
+                (Key::N, Tool::Sticky),
                 (Key::Num9, Tool::Image),
                 (Key::Num0, Tool::Eraser),
                 (Key::E, Tool::Eraser),
@@ -6731,7 +6814,12 @@ pub fn show(
                                     .collect();
                             } else if matches!(
                                 element_type,
-                                "text" | "rectangle" | "diamond" | "ellipse" | "arrow"
+                                "text"
+                                    | "rectangle"
+                                    | "diamond"
+                                    | "ellipse"
+                                    | "stickynote"
+                                    | "arrow"
                             ) {
                                 interaction::edit_text(&elements, state, Some(&elements[index]), p);
                             } else if element_type == "image" && state.crop_edit.is_none() {
@@ -6793,6 +6881,10 @@ pub fn show(
                     element["lastCommittedPoint"] = json!([0.0001, 0.0001]);
                     state.selected.clear();
                     elements.push(element);
+                    changed = true;
+                }
+                Tool::Sticky => {
+                    labels::sticky(&mut elements, &drawing, state, p);
                     changed = true;
                 }
                 Tool::Text => {
@@ -7274,7 +7366,11 @@ pub fn show(
             || active_stroke(state, &colors),
             |element| element_stroke(element, state.zoom, active_stroke(state, &colors)).color,
         );
-        let max_width = container.map_or(rect.width().max(8.0), |element| {
+        let default_width = existing
+            .filter(|e| e["autoResize"] == false)
+            .map(|e| number(e, "width") * state.zoom)
+            .unwrap_or(rect.width());
+        let max_width = container.map_or(default_width.max(8.0), |element| {
             (bound_text_area(
                 element["type"].as_str().unwrap_or("rectangle"),
                 unrotated_bounds(element),
