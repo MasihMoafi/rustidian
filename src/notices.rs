@@ -15,7 +15,7 @@ const ACTION_LIFETIME: Duration = Duration::from_secs(8);
 struct Notice {
     message: String,
     remaining: Duration,
-    running_since: Option<Instant>,
+    started: Instant,
 }
 
 impl Notice {
@@ -23,34 +23,16 @@ impl Notice {
         Self {
             message,
             remaining: ERROR_LIFETIME,
-            running_since: Some(Instant::now()),
+            started: Instant::now(),
         }
-    }
-
-    fn elapsed(&self) -> Duration {
-        self.running_since
-            .map(|since| since.elapsed())
-            .unwrap_or_default()
     }
 
     fn expired(&self) -> bool {
-        self.elapsed() >= self.remaining
-    }
-
-    fn pause(&mut self) {
-        if let Some(since) = self.running_since.take() {
-            self.remaining = self.remaining.saturating_sub(since.elapsed());
-        }
-    }
-
-    fn resume(&mut self) {
-        if self.running_since.is_none() && self.remaining > Duration::ZERO {
-            self.running_since = Some(Instant::now());
-        }
+        self.time_left().is_zero()
     }
 
     fn time_left(&self) -> Duration {
-        self.remaining.saturating_sub(self.elapsed())
+        self.remaining.saturating_sub(self.started.elapsed())
     }
 }
 
@@ -109,7 +91,7 @@ pub struct Action {
 /// entire area is clipped to the strip, including at narrow window widths.
 pub fn show(ctx: &egui::Context, rect: egui::Rect, fallback: Option<(&str, &str)>) -> Action {
     let rect = rect.intersect(ctx.content_rect());
-    // Hovering pauses the countdown; action notices live longer than plain errors.
+    // A pointer left over the strip must not keep a warning alive.
     let current = ctx.data_mut(|data| {
         let state = data.get_temp_mut_or_default::<State>(state_id());
         if state.current.as_ref().is_some_and(Notice::expired) {
@@ -138,11 +120,10 @@ pub fn show(ctx: &egui::Context, rect: egui::Rect, fallback: Option<(&str, &str)
     let shown = egui::Area::new(egui::Id::unique("status-warning"))
         .order(egui::Order::Tooltip)
         .constrain(false)
-        .pivot(egui::Align2::LEFT_CENTER)
-        .fixed_pos(rect.left_center())
+        .fixed_pos(egui::pos2(rect.left(), rect.center().y - 10.0))
         .show(ctx, |ui| {
             ui.set_clip_rect(rect);
-            ui.set_max_size(rect.size());
+            ui.set_max_size(egui::vec2(rect.width(), 20.0));
             ui.spacing_mut().button_padding = egui::vec2(theme::space::XS, 0.0);
             ui.spacing_mut().interact_size.y = 18.0;
             ui.horizontal(|ui| {
@@ -182,8 +163,16 @@ pub fn show(ctx: &egui::Context, rect: egui::Rect, fallback: Option<(&str, &str)
                     ui_probe::record(ctx, "voice-fallback-setup", setup.rect.intersect(rect));
                     action.setup = setup.clicked();
                 }
-                let close =
-                    crate::theme::icon_button(ui, crate::theme::Icon::Close, "Dismiss notice");
+                let close = ui
+                    .add_sized(
+                        egui::Vec2::splat(18.0),
+                        egui::Button::image(
+                            theme::icon_image(theme::Icon::Close, ui.visuals().weak_text_color())
+                                .fit_to_exact_size(egui::Vec2::splat(12.0)),
+                        )
+                        .frame(false),
+                    )
+                    .on_hover_text("Dismiss notice");
                 ui_probe::record(ctx, "error-dismiss", close.rect.intersect(rect));
                 dismiss = close.clicked();
             });
@@ -194,15 +183,8 @@ pub fn show(ctx: &egui::Context, rect: egui::Rect, fallback: Option<(&str, &str)
         if dismiss || action.hosted || action.setup {
             state.current = None;
             Some(Duration::ZERO)
-        } else if let Some(current) = &mut state.current {
-            if shown.response.hovered() {
-                current.pause();
-            } else {
-                current.resume();
-            }
-            Some(current.time_left())
         } else {
-            None
+            state.current.as_ref().map(Notice::time_left)
         }
     });
     if let Some(after) = repaint {

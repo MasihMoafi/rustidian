@@ -61,6 +61,9 @@ pub struct Painted {
     pub repaint_ms: u64,
     #[serde(default)]
     pub viewport_commands: Vec<egui::ViewportCommand>,
+    /// Forward one-shot feedback to the host's status bar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
     pub controls: BTreeMap<String, [f32; 4]>,
 }
 

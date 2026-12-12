@@ -72,6 +72,7 @@ fn serve() -> Result<(), String> {
             &mut output,
             &Painted {
                 protocol: VERSION,
+                notice: None,
                 sequence: frame.sequence,
                 text: (document.text != frame.text).then_some(document.text),
                 fallthrough: state.show_markdown,

@@ -5632,8 +5632,10 @@ impl NotesApp {
                         if self.storage.conflict_writing(*id) { ui.label("Saving…"); }
                 }
                 ui.horizontal(|ui| {
-                    if !conflict {
-                        let save = ui.button("Save & continue");
+                    // A retry still performs the normal external-change check.
+                    // Only the explicit Overwrite action can bypass that check.
+                    if !conflict || !self.storage.writing() {
+                        let save = ui.button(if conflict { "Retry save" } else { "Save & continue" });
                         crate::ui_probe::record(ctx, "pending-save", save.rect);
                         if save.clicked() { self.save_pending(pending.clone(), ctx); }
                     }
@@ -7612,7 +7614,10 @@ impl eframe::App for NotesApp {
         let status = egui::Panel::bottom("status")
             .exact_size(28.0)
             .resizable(false)
+            .frame(egui::Frame::NONE.fill(ui.visuals().panel_fill))
             .show(ui, |ui| {
+                ui.spacing_mut().interact_size.y = 20.0;
+                ui.spacing_mut().button_padding.y = 0.0;
                 ui.horizontal_centered(|ui| {
                     ui.add_space(theme::space::S);
                     let message = ui

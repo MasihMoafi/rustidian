@@ -2,8 +2,20 @@
 #![allow(dead_code)]
 #[path = "../font_assets.rs"]
 mod font_assets;
-#[path = "../notices.rs"]
-mod notices;
+mod notices {
+    use eframe::egui;
+    fn id() -> egui::Id {
+        egui::Id::unique("agent-status")
+    }
+
+    pub fn report(ctx: &egui::Context, message: impl Into<String>) {
+        ctx.data_mut(|d| d.insert_temp(id(), message.into()));
+    }
+
+    pub fn take(ctx: &egui::Context) -> Option<String> {
+        ctx.data_mut(|d| d.remove_temp(id()))
+    }
+}
 #[path = "../plugin_protocol.rs"]
 mod plugin_protocol;
 #[path = "../plugin_repaint.rs"]
@@ -84,7 +96,6 @@ fn serve() -> Result<(), String> {
                 ui.disable();
             }
             panel.show(ui, &frame.vault, &font);
-            notices::show(ui.ctx(), ui.max_rect(), None);
         });
         let meshes = context
             .tessellate(rendered.shapes, rendered.pixels_per_point)
@@ -127,6 +138,7 @@ fn serve() -> Result<(), String> {
                     .values()
                     .flat_map(|output| output.commands.iter().cloned())
                     .collect(),
+                notice: notices::take(&context),
                 controls: ui_probe::take(&context),
             },
         )?;

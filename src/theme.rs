@@ -145,7 +145,7 @@ pub fn highlight_text(ui: &egui::Ui, foreground: Color32, highlight: [u8; 4]) ->
 /// A horizontal bar of controls: shared height, inset and gap, everything centred on one line.
 pub fn control_row<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     egui::Frame::NONE
-        .inner_margin(space::margin(space::INSET, space::XS))
+        .inner_margin(space::margin(space::S, space::XS))
         .show(ui, |ui| {
             ui.allocate_ui_with_layout(
                 egui::vec2(ui.available_width(), space::CONTROL),

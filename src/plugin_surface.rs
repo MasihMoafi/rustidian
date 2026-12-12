@@ -167,6 +167,9 @@ impl Surface {
             })();
             match result {
                 Ok(mut painted) => {
+                    if let Some(message) = painted.notice.take() {
+                        crate::notices::report(ui.ctx(), message);
+                    }
                     for (id, updates) in &painted.textures {
                         for delta in updates {
                             if let Some(position) = delta.pos {

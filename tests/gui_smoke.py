@@ -10254,21 +10254,10 @@ int rename(const char *source, const char *destination) {
                             key("Escape")
                         results.append("A failed local-voice setting write warned once outside Settings and expired without closing it")
                         def fail_terminal(action):
-                            import resource
-                            limits = resource.prlimit(app.pid, resource.RLIMIT_NPROC)
-                            before = (reports / "gui-smoke.log").stat().st_size
-                            resource.prlimit(app.pid, resource.RLIMIT_NPROC, (0, limits[1]))
-                            try:
-                                action()
-                                until = time.monotonic() + 3
-                                while time.monotonic() < until:
-                                    if "Couldn’t start" in (reports / "gui-smoke.log").read_bytes()[before:].decode(errors="replace"):
-                                        break
-                                    time.sleep(.05)
-                                else:
-                                    raise AssertionError("The private app did not report the forced terminal launch failure")
-                            finally:
-                                resource.prlimit(app.pid, resource.RLIMIT_NPROC, limits)
+                            # The plugin now launches the terminal. The broken interpreters
+                            # above must fail there, while the host remains able to start it.
+                            action()
+                            control_bounds("error-notice")
                             xdo("mousemove", "--window", window, "20", "400")
                             pause()
                             small_notice()
