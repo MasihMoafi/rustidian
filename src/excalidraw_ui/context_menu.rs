@@ -315,6 +315,9 @@ pub(super) fn show(
         ) {
             state.minimap = !state.minimap;
         }
+        if item(ui, "Canvas & shape properties", "Alt+/", "properties") {
+            state.commands.open(commands::Panel::Properties);
+        }
         if item(ui, "View mode", "Alt+R", "view") {
             state.view_mode = !state.view_mode;
             state.point_edit = None;
