@@ -188,6 +188,80 @@ enum Action {
     Frame,
     AddLibrary,
     Polygon,
+    Align(xelements::Align),
+    Distribute(xelements::Distribute),
+}
+
+// Use the same actions from the palette and the drawing shortcuts. A key
+// can be released before the host delivers a frame, so read its modifiers
+// from the event, just as we do for keyboard-created connectors.
+fn layout_actions(
+    state: &ExcalidrawViewState,
+    elements: &[Value],
+) -> impl Iterator<Item = (&'static str, Action, Option<Key>)> + use<> {
+    use Action::{Align, Distribute};
+    use xelements::{Align::*, Distribute::*};
+    let count = state.selected.len();
+    let allowed = count >= 2
+        && !elements
+            .iter()
+            .any(|e| selected(e, &state.selected) && e["locked"] == true);
+    [
+        ("Align left", Align(Left), Some(Key::ArrowLeft)),
+        ("Align right", Align(Right), Some(Key::ArrowRight)),
+        ("Align top", Align(Top), Some(Key::ArrowUp)),
+        ("Align bottom", Align(Bottom), Some(Key::ArrowDown)),
+        ("Center horizontally", Align(Center), None),
+        ("Center vertically", Align(Middle), None),
+        (
+            "Distribute horizontally",
+            Distribute(Horizontally),
+            Some(Key::H),
+        ),
+        (
+            "Distribute vertically",
+            Distribute(Vertically),
+            Some(Key::V),
+        ),
+    ]
+    .into_iter()
+    .filter(move |(_, action, _)| allowed && (count >= 3 || matches!(action, Align(_))))
+}
+
+pub(super) fn layout_shortcut(
+    ui: &egui::Ui,
+    rect: Rect,
+    state: &mut ExcalidrawViewState,
+    elements: &mut Vec<Value>,
+    drawing: &Drawing,
+) -> bool {
+    if state.commands.active()
+        || state.point_edit.is_some()
+        || state.selected.len() < 2
+        || !ui.input(|i| {
+            i.events
+                .iter()
+                .any(|e| matches!(e, egui::Event::Key { pressed: true, .. }))
+        })
+    {
+        return false;
+    }
+    let selected = layout_actions(state, elements).find(|(_, action, key)| {
+        let Some(key) = key else {
+            return false;
+        };
+        let modifiers = match action {
+            Action::Align(_) => egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+            Action::Distribute(_) => egui::Modifiers::ALT,
+            _ => return false,
+        };
+        ui.input_mut(|i| i.consume_key(modifiers, *key))
+    });
+    if let Some((_, action, _)) = selected {
+        execute(ui, rect, state, elements, drawing, action)
+    } else {
+        false
+    }
 }
 
 fn actions(state: &ExcalidrawViewState, elements: &[Value]) -> Vec<(&'static str, Action)> {
@@ -226,6 +300,7 @@ fn actions(state: &ExcalidrawViewState, elements: &[Value]) -> Vec<(&'static str
             ("Keep selected tool active", LockTool),
             ("Snap to objects", Snap),
         ]);
+        list.extend(layout_actions(state, elements).map(|(title, action, _)| (title, action)));
         if let Some(action) = ink::polygon_action(elements, &state.selected) {
             list.push((action, Polygon));
         }
@@ -301,6 +376,16 @@ fn execute(
                     _ => labels::Edit::Wrap,
                 },
             );
+        }
+        Align(direction) => {
+            return mutate_selection(ui.ctx(), elements, drawing, state, |items, ids| {
+                xelements::align_elements(items, ids, direction)
+            });
+        }
+        Distribute(axis) => {
+            return mutate_selection(ui.ctx(), elements, drawing, state, |items, ids| {
+                xelements::distribute_elements(items, ids, axis)
+            });
         }
         Polygon => return ink::toggle_polygon(elements, drawing, state),
         Duplicate => return duplicate_selection(elements, drawing, state),
