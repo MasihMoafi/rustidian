@@ -7,6 +7,7 @@ pub(super) struct State {
     pub open: bool,
     pub pending: Option<Value>,
     items: Vec<Value>,
+    query: String,
     error: Option<String>,
     removed: Option<Value>,
     picker: rustidian::native_picker::Picker,
@@ -27,7 +28,21 @@ fn storage() -> Result<PathBuf, String> {
         .ok_or_else(|| "Cannot locate library storage.".to_owned())
 }
 
+fn matches_query(entry: &Value, query: &str) -> bool {
+    let matches = |s: &str| s.to_lowercase().contains(query);
+    query.is_empty()
+        || entry["name"].as_str().is_some_and(matches)
+        || entry["elements"].as_array().is_some_and(|elements| {
+            elements.iter().any(|e| {
+                ["originalText", "text", "name", "type"]
+                    .iter()
+                    .any(|key| e[*key].as_str().is_some_and(matches))
+            })
+        })
+}
+
 pub(super) fn open(state: &mut ExcalidrawViewState) {
+    state.library.query.clear();
     state.library.open = true;
     match storage().and_then(|path| library::read(&path)) {
         Ok(items) => {
@@ -67,6 +82,7 @@ pub(super) fn add(state: &mut ExcalidrawViewState, elements: &[Value], files: &V
     change(&mut state.library, |items| {
         library::merge(items, vec![entry])
     });
+    state.library.query.clear();
     state.library.open = true;
 }
 
@@ -148,10 +164,17 @@ pub(super) fn show(
                 }
                 if let Some(error) = &state.library.error { ui.colored_label(ui.visuals().error_fg_color, error); }
                 if state.library.items.is_empty() { ui.label("Select objects on the canvas and add them here, or import an Excalidraw library."); }
+                let search = ui.add(egui::TextEdit::singleline(&mut state.library.query)
+                    .hint_text("Search library").desired_width(f32::INFINITY));
+                crate::ui_probe::record(ui.ctx(), "drawing-library:search", search.rect);
+                let query = state.library.query.trim().to_lowercase();
+                let mut found = false;
                 let mut insert = None;
                 let mut remove = None;
                 egui::ScrollArea::vertical().max_height((rect.height()-240.0).max(120.0)).show(ui, |ui| {
                     for (index, entry) in state.library.items.iter().enumerate() {
+                        if !matches_query(entry, &query) { continue; }
+                        found = true;
                         ui.push_id(index, |ui| {
                             let (tile, response) = ui.allocate_exact_size(egui::vec2(248.0, 112.0), Sense::click());
                             ui.painter().rect_filled(tile, 6.0, if response.hovered() { chrome::hover_fill(ui.visuals().dark_mode) } else { Color32::WHITE });
@@ -174,6 +197,7 @@ pub(super) fn show(
                         });
                     }
                 });
+                if !found && !query.is_empty() { ui.label("No matching items"); }
                 if let Some(entry) = insert {
                     state.library.pending = Some(entry);
                     state.library.open = false;
