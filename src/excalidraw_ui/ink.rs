@@ -31,13 +31,14 @@ pub(super) fn background(
     }
     match e["fillStyle"].as_str() {
         Some("hachure" | "cross-hatch") => {
-            paint_hatch_fill(painter, points, color, e["fillStyle"] == "cross-hatch")
+            regions::hatch(painter, points, color, e["fillStyle"] == "cross-hatch")
         }
-        _ => paint_freehand(
+        _ => paint_contour(
             painter,
             points,
             color,
             &format!("{}-background", e["id"].as_str().unwrap_or("draft")),
+            false,
         ),
     }
 }

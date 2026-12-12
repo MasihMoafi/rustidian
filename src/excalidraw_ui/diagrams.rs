@@ -34,6 +34,7 @@ pub(super) struct Source {
     preview: Option<Result<Preview, String>>,
     focus: bool,
     clipped: bool,
+    replacing: Option<String>,
 }
 
 impl Source {
@@ -45,7 +46,20 @@ impl Source {
             preview: None,
             focus: true,
             clipped: false,
+            replacing: None,
         }
+    }
+    pub(super) fn edit_image(e: &Value) -> Option<Self> {
+        if e["type"] != "image" || e["locked"] == true {
+            return None;
+        }
+        let text = e["customData"]["mermaid"].as_str()?;
+        if text.len() > 32_768 {
+            return None;
+        }
+        let mut source = Self::new(Kind::Mermaid, text.to_owned(), bounds(e).center());
+        source.replacing = Some(e["id"].as_str()?.to_owned());
+        Some(source)
     }
     pub fn pasted(text: &str, center: Pos2) -> Option<Self> {
         if text.len() > 32_768 || !text.contains(['\n', '\r']) {
@@ -163,7 +177,10 @@ fn flow(ctx: &egui::Context, graph: &mermaid_rs_renderer::Graph) -> Result<Vec<V
     let mut positions = lanes.iter().map(|span| -span * 0.5).collect::<Vec<_>>();
     let mut starts = vec![0.; nodes.len()];
     for r in 1..starts.len() {
-        starts[r] = starts[r - 1] + spans[r - 1] + 70.;
+        let labelled = edges
+            .iter()
+            .any(|&(a, _, edge)| rank[a] + 1 == r && edge.label.is_some());
+        starts[r] = starts[r - 1] + spans[r - 1] + if labelled { 104. } else { 70. };
     }
     for (i, n) in nodes.iter().enumerate() {
         let r = rank[i];
@@ -222,7 +239,9 @@ fn flow(ctx: &egui::Context, graph: &mermaid_rs_renderer::Graph) -> Result<Vec<V
             EdgeStyle::Solid => {}
         }
         let (p, q) = (points[0], points[1]);
-        if (p.x - q.x).abs() > 1. && (p.y - q.y).abs() > 1. {
+        if (p.x - q.x).abs() > 5. && (p.y - q.y).abs() > 5. {
+            arrow["elbowed"] = json!(true);
+            arrow["roundness"] = Value::Null;
             // Keep the two paths of a feedback loop away from each other.
             let fraction = if rank[a] > rank[b]
                 || graph
@@ -290,7 +309,11 @@ pub(super) fn show(
         let mermaid = source.kind == Kind::Mermaid;
         if mermaid {
             ui.heading("Mermaid diagram");
-            ui.label("Simple flowcharts and sequences insert editable shapes. Other diagrams insert an image with its source.");
+            if source.replacing.is_some() {
+                ui.label("Update this image in place. Its position and size stay the same.");
+            } else {
+                ui.label("Simple flowcharts and sequences insert editable shapes. Other diagrams insert an image with its source.");
+            }
         } else {
             ui.heading("Insert chart");
             ui.label(
@@ -331,7 +354,7 @@ pub(super) fn show(
                 Err("Use a smaller input.".to_owned())
             } else if mermaid {
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    mermaid::convert(ui.ctx(), &source.text)
+                    mermaid::convert(ui.ctx(), &source.text, source.replacing.is_some())
                 })).unwrap_or_else(|_| Err("Could not render this diagram.".to_owned()))
             } else {
                 charts::table(&source.text).and_then(|table| {
@@ -374,12 +397,12 @@ pub(super) fn show(
         ui.horizontal(|ui| {
             let submit = ui.add_enabled(
                 matches!(source.preview, Some(Ok(_))),
-                egui::Button::new("Insert"),
+                egui::Button::new(if source.replacing.is_some() { "Update" } else { "Insert" }),
             );
             crate::ui_probe::record(ui.ctx(), "drawing-diagram:insert", submit.rect);
             insert = submit.clicked()
                 || ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Enter));
-            plain = ui.button("Insert as text").clicked();
+            plain = source.replacing.is_none() && ui.button("Insert as text").clicked();
             cancel = ui.button("Cancel").clicked();
         });
     });
@@ -395,6 +418,34 @@ pub(super) fn show(
         );
     }
     if insert && let Some(Ok(Preview { items, files })) = source.preview.take() {
+        if let Some(id) = source.replacing {
+            // Duplicate images can share the original file. Never replace
+            // that file, or change the identifier used by attached arrows.
+            let Some(index) = elements.iter().position(|e| {
+                visible(e)
+                    && e["id"] == id
+                    && e["locked"] != true
+                    && e["type"] == "image"
+                    && e["customData"].is_object()
+            }) else {
+                return false;
+            };
+            let Some(file) = items.first().and_then(|e| e["fileId"].as_str()) else {
+                return false;
+            };
+            if !drawing.data["files"].is_object()
+                || drawing.data["files"].get(file).is_some()
+                || files[file].is_null()
+            {
+                return false;
+            }
+            let before = snapshot(elements, drawing);
+            elements[index]["customData"]["mermaid"] = json!(source.text);
+            elements[index]["fileId"] = json!(file);
+            drawing.data["files"][file] = files[file].clone();
+            remember(state, before);
+            return true;
+        }
         interaction::choose_tool(state, Tool::Select);
         let inserted =
             insert_clipboard_elements(elements, drawing, state, items, files, source.center);
