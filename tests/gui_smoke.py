@@ -14520,6 +14520,7 @@ int rename(const char *source, const char *destination) {
                     previous = wait_elements(path, 1)["elements"][0]
                     key("ctrl+shift+period")
                     wait_for(lambda: payload(path)["elements"][0]["fontSize"] == 22, "Font size did not increase")
+                    assert payload(path)["elements"][0]["height"] == 27.5
                     capture("native-tools-larger.png")
                     key("ctrl+z")
                     wait_for(lambda: payload(path)["elements"][0] == previous, "Undo did not restore the original size")
@@ -14568,6 +14569,74 @@ int rename(const char *source, const char *destination) {
                     key("ctrl+z")
                     assert wait_elements(path, 4)["elements"] == both
                     results.append("Properties edit and Undo, command palette, case-insensitive search and Enter select the matching container")
+                    key("ctrl+a")
+                    key("Delete")
+                    wait_elements(path, 0)
+                    key("r")
+                    drag(canvas_point(420, 260), canvas_point(640, 380))
+                    box = wait_elements(path, 1)["elements"][0]
+                    key("b")
+                    control_bounds("drawing-fill:2")
+                    click_point(*canvas_point(530, 320))
+                    polygon, unchanged = wait_elements(path, 2)["elements"]
+                    assert unchanged == box and polygon["type"] == "line" and polygon["polygon"]
+                    assert polygon["strokeColor"] == "transparent" and polygon["backgroundColor"] == "#b2f2bb"
+                    assert polygon["points"][0] == polygon["points"][-1] == [0, 0]
+                    assert [polygon["width"], polygon["height"]] == [220, 120]
+                    capture("native-tools-filled.png")
+                    key("ctrl+z")
+                    assert wait_elements(path, 1)["elements"] == [box]
+                    results.append("Bucket creates a separate closed fill under the original box and undoes without changing its outline")
+
+                    def drawing_path(vertices):
+                        start = vertices[0]
+                        xdo("mousemove", "--sync", *map(str, canvas_point(*start)), "mousedown", "1")
+                        try:
+                            for end in vertices[1:]:
+                                for step in range(1, 13):
+                                    point = [a + (b-a)*step/12 for a,b in zip(start, end)]
+                                    xdo("mousemove", "--sync", *map(str, canvas_point(*point)))
+                                    time.sleep(.025)
+                                start = end
+                        finally:
+                            xdo("mouseup", "1")
+                            pause()
+
+                    key("o")
+                    drag(canvas_point(760, 260), canvas_point(920, 420))
+                    original = wait_elements(path, 2)["elements"]
+                    key("ctrl+slash")
+                    control_bounds("drawing-query")
+                    type_text("lasso")
+                    key("Return")
+                    drawing_path([(375,225),(700,210),(680,425),(390,430),(375,225)])
+                    capture("native-tools-lasso.png")
+                    key("Delete")
+                    assert wait_elements(path, 1)["elements"] == original[1:]
+                    key("ctrl+z")
+                    assert wait_elements(path, 2)["elements"] == original
+                    key("ctrl+a")
+                    key("Delete")
+                    wait_elements(path, 0)
+                    key("shift+x")
+                    drawing_path([(420,260),(640,262),(639,380),(418,378),(420,262)])
+                    shape = wait_elements(path, 1)["elements"][0]
+                    assert shape["type"] == "rectangle" and [shape["width"], shape["height"]] == [222,120], shape
+                    capture("native-tools-recognized.png")
+                    key("ctrl+z")
+                    wait_elements(path, 0)
+                    key("p")
+                    click_control("drawing-fill:2")
+                    drawing_path([(420,260),(640,260),(640,400),(420,400),(420,260)])
+                    stroke = wait_elements(path, 1)["elements"][0]
+                    assert stroke["type"] == "freedraw" and stroke["backgroundColor"] == "#b2f2bb"
+                    assert stroke["simulatePressure"] and not stroke["pressures"]
+                    capture("native-tools-pen-loop.png")
+                    key("v")
+                    click_point(*canvas_point(530,320))
+                    key("Delete")
+                    wait_elements(path, 0)
+                    results.append("Lasso excludes the neighboring ellipse, Shift+X recognizes a rough box, and the filled pen loop is selectable by its center without inventing pen pressure")
                     return
                 if args.section == "drawing-library":
                     def library_open():

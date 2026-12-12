@@ -17,6 +17,8 @@ mod flowchart;
 mod frame_actions;
 #[path = "excalidraw_ui/icons.rs"]
 mod icons;
+#[path = "excalidraw_ui/ink.rs"]
+mod ink;
 #[path = "excalidraw_ui/interaction.rs"]
 mod interaction;
 #[path = "excalidraw_ui/labels.rs"]
@@ -31,7 +33,7 @@ use chrome::{action_button, choice_button, color_swatch};
 use eframe::egui::{self, Color32, Key, Pos2, Rect, Sense, Stroke, Vec2};
 use rustidian::{
     excalidraw::{
-        Drawing, binding as xbinding, elements as xelements, export as xexport,
+        Drawing, binding as xbinding, elements as xelements, export as xexport, fonts as xfonts,
         geometry as xgeometry,
     },
     vault::Document,
@@ -55,6 +57,9 @@ enum Tool {
     Freedraw,
     Text,
     Sticky,
+    Lasso,
+    Bucket,
+    Recognize,
     Image,
     Eraser,
     Frame,
@@ -81,6 +86,7 @@ struct Drag {
     linear_point: Option<(String, usize)>,
     linear_segment: Option<(String, usize)>,
     crop_handle: Option<u8>,
+    pressures: Vec<f32>,
     eraser_ids: Vec<String>,
 }
 
@@ -520,6 +526,12 @@ fn hit(element: &Value, p: Pos2, zoom: f32) -> bool {
                 ]
             });
         let points = linear_render_points(&points, element);
+        if xelements::closed_path(element)
+            && fill_color(element).is_some_and(|c| c.a() > 0)
+            && ink::contains(&points, p)
+        {
+            return true;
+        }
         return points.windows(2).any(|pair| {
             let d = pair[1] - pair[0];
             let t = if d.length_sq() > 0.0 {
@@ -788,6 +800,9 @@ fn hex_color(raw: &str) -> Option<Color32> {
     }
 }
 fn color(element: &Value, fallback: Color32) -> Color32 {
+    if element["strokeColor"] == "transparent" {
+        return Color32::TRANSPARENT;
+    }
     element["strokeColor"]
         .as_str()
         .and_then(hex_color)
@@ -820,7 +835,7 @@ fn style_new_element(
     element["strokeStyle"] = json!(stroke_style_name(stroke_style));
     if matches!(
         element["type"].as_str(),
-        Some("rectangle" | "diamond" | "ellipse")
+        Some("rectangle" | "diamond" | "ellipse" | "freedraw" | "line")
     ) {
         element["backgroundColor"] =
             json!(fill.map(color_hex).unwrap_or_else(|| "transparent".into()));
@@ -882,6 +897,7 @@ fn apply_style_controls(
     }
     if element["type"].as_str() == Some("text") {
         element["fontFamily"] = json!(controls.font_family);
+        element["lineHeight"] = json!(xfonts::line_height(controls.font_family));
         element["fontSize"] = json!(controls.font_size);
         element["textAlign"] = json!(controls.text_align);
         if !element["containerId"].is_null() {
@@ -921,7 +937,8 @@ fn apply_style_changes(
         element["strokeStyle"] = json!(stroke_style_name(after.stroke_style));
     }
     if (before.fill != after.fill || before.custom_fill != after.custom_fill)
-        && xelements::shape(element)
+        && (xelements::shape(element)
+            || matches!(element["type"].as_str(), Some("line" | "freedraw")))
     {
         element["backgroundColor"] =
             json!(fill.map(color_hex).unwrap_or_else(|| "transparent".into()));
@@ -971,6 +988,7 @@ fn apply_text_style_changes(element: &mut Value, before: &StyleControls, after: 
         }
         if before.font_family != after.font_family {
             element["fontFamily"] = json!(after.font_family);
+            element["lineHeight"] = json!(xfonts::line_height(after.font_family));
         }
         if before.font_size != after.font_size {
             element["fontSize"] = json!(after.font_size);
@@ -1363,7 +1381,12 @@ fn update_text_metrics(ctx: &egui::Context, element: &mut Value) {
     let text = element["text"].as_str().unwrap_or("");
     let galley = text_layout(ctx, element, text, f32::INFINITY);
     element["width"] = json!(galley.size().x.max(4.0));
-    element["height"] = json!(galley.size().y);
+    let family = element["fontFamily"].as_i64().unwrap_or(5);
+    let line = element["lineHeight"]
+        .as_f64()
+        .unwrap_or_else(|| xfonts::line_height(family));
+    let height = element["fontSize"].as_f64().unwrap_or(20.) * line;
+    element["height"] = json!(height * galley.rows.len().max(1) as f64);
 }
 
 fn wrap_text_for_width(ctx: &egui::Context, element: &Value, text: &str, width: f32) -> String {
@@ -2251,6 +2274,7 @@ fn insert_pasted_text(
     element["originalText"] = json!(text);
     element["fontSize"] = json!(state.font_size);
     element["fontFamily"] = json!(state.font_family);
+    element["lineHeight"] = json!(xfonts::line_height(state.font_family));
     update_text_metrics(ctx, &mut element);
     element["x"] = json!(center.x - number(&element, "width") / 2.0);
     element["y"] = json!(center.y - number(&element, "height") / 2.0);
@@ -2338,6 +2362,7 @@ fn finish_text(
     if existing.is_none() {
         e["fontSize"] = json!(state.font_size);
         e["fontFamily"] = json!(state.font_family);
+        e["lineHeight"] = json!(xfonts::line_height(state.font_family));
         if let Some(container_id) = text_container {
             e["containerId"] = json!(container_id);
         }
@@ -3308,6 +3333,13 @@ fn paint(ui: &egui::Ui, rect: Rect, state: &ExcalidrawViewState, element: &Value
             }
         }
         "freedraw" => {
+            if fill.is_some() && xelements::closed_path(element) {
+                let loop_points = linear_absolute_points(element)
+                    .into_iter()
+                    .map(|p| screen_element_point(element, p, rect, state))
+                    .collect::<Vec<_>>();
+                ink::background(painter, element, &loop_points, fill);
+            }
             let points: Vec<Pos2> = rustidian::excalidraw::freehand::outline(element)
                 .iter()
                 .map(|p| screen_element_point(element, origin + egui::vec2(p.x, p.y), rect, state))
@@ -3353,6 +3385,10 @@ fn paint(ui: &egui::Ui, rect: Rect, state: &ExcalidrawViewState, element: &Value
                 ));
             }
             if points.len() >= 2 {
+                ink::background(painter, element, &points, fill);
+                if element["polygon"] == true && stroke.color == Color32::TRANSPARENT {
+                    return;
+                }
                 if curved {
                     let size = number(element, "width").max(number(element, "height"));
                     let roughness = number(element, "roughness");
@@ -3519,6 +3555,9 @@ fn tool_button(ui: &mut egui::Ui, tool: Tool, active: bool, hint: &str, tip: &st
         Tool::Line => "line",
         Tool::Text => "text",
         Tool::Sticky => "stickynote",
+        Tool::Lasso => "lasso",
+        Tool::Bucket => "bucket",
+        Tool::Recognize => "draw-to-shape",
         Tool::Image => "image",
         Tool::Frame => "frame",
         Tool::Laser => "laser",
@@ -3597,7 +3636,7 @@ fn tool_button(ui: &mut egui::Ui, tool: Tool, active: bool, hint: &str, tip: &st
                 ));
                 painter.line_segment([p(9., 17.), p(12., 20.)], stroke);
             }
-            Tool::Sticky => {}
+            Tool::Sticky | Tool::Lasso | Tool::Bucket | Tool::Recognize => {}
             Tool::Text => {
                 painter.line_segment([p(7., 23.), p(14., 6.)], stroke);
                 painter.line_segment([p(14., 6.), p(21., 23.)], stroke);
@@ -3666,6 +3705,9 @@ fn tool_button(ui: &mut egui::Ui, tool: Tool, active: bool, hint: &str, tip: &st
         Tool::Freedraw => "draw",
         Tool::Text => "text",
         Tool::Sticky => "stickynote",
+        Tool::Lasso => "lasso",
+        Tool::Bucket => "bucket",
+        Tool::Recognize => "draw-to-shape",
         Tool::Image => "image",
         Tool::Eraser => "eraser",
         Tool::Frame => "frame",
@@ -4333,8 +4375,15 @@ pub fn show(
                                 }
                             }
                             separator(ui);
-                            let extra_active =
-                                matches!(state.tool, Tool::Frame | Tool::Laser | Tool::Sticky);
+                            let extra_active = matches!(
+                                state.tool,
+                                Tool::Frame
+                                    | Tool::Laser
+                                    | Tool::Sticky
+                                    | Tool::Lasso
+                                    | Tool::Bucket
+                                    | Tool::Recognize
+                            );
                             let extra = theme::icon_toggle(
                                 ui,
                                 theme::Icon::More,
@@ -4366,6 +4415,9 @@ pub fn show(
                             (Tool::Frame, "Frame", "F"),
                             (Tool::Laser, "Laser pointer", "K"),
                             (Tool::Sticky, "Sticky note", "N"),
+                            (Tool::Lasso, "Lasso selection", ""),
+                            (Tool::Bucket, "Bucket fill", "B"),
+                            (Tool::Recognize, "Draw to shape", "Shift+X"),
                         ] {
                             let (row_rect, row) = ui.allocate_exact_size(
                                 egui::vec2(180.0, space::CONTROL),
@@ -4407,9 +4459,12 @@ pub fn show(
                             let name = match tool {
                                 Tool::Frame => "frame",
                                 Tool::Sticky => "stickynote",
+                                Tool::Lasso => "lasso",
+                                Tool::Bucket => "bucket",
+                                Tool::Recognize => "draw-to-shape",
                                 _ => "laser",
                             };
-                            if tool != Tool::Sticky {
+                            if matches!(tool, Tool::Frame | Tool::Laser) {
                                 icons::paint(
                                     ui,
                                     name,
@@ -4491,6 +4546,8 @@ pub fn show(
             | Tool::Line
             | Tool::Freedraw
             | Tool::Text
+            | Tool::Bucket
+            | Tool::Recognize
             | Tool::Image
             | Tool::Frame
     );
@@ -4518,32 +4575,39 @@ pub fn show(
                             .min_scrolled_height(panel_height.min(620.0))
                             .show(ui, |ui| {
                                 ui.spacing_mut().item_spacing.y = space::XS;
-                                ui.label(egui::RichText::new("Stroke").strong());
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.spacing_mut().item_spacing.x = space::XXS;
-                                    for (index, color) in colors.iter().enumerate() {
-                                        if color_swatch(
-                                            ui,
-                                            Some(*color),
-                                            state.custom_stroke.is_none() && state.color == index,
-                                            &format!("drawing-stroke:{index}"),
-                                        ) {
-                                            state.color = index;
-                                            state.custom_stroke = None;
+                                if state.tool != Tool::Bucket {
+                                    ui.label(egui::RichText::new("Stroke").strong());
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.spacing_mut().item_spacing.x = space::XXS;
+                                        for (index, color) in colors.iter().enumerate() {
+                                            if color_swatch(
+                                                ui,
+                                                Some(*color),
+                                                state.custom_stroke.is_none()
+                                                    && state.color == index,
+                                                &format!("drawing-stroke:{index}"),
+                                            ) {
+                                                state.color = index;
+                                                state.custom_stroke = None;
+                                            }
                                         }
-                                    }
-                                    let mut rgb = rgb01(active_stroke(state, &colors));
-                                    let picker = compact_color_edit_button_rgb(ui, &mut rgb);
-                                    crate::ui_probe::record(
-                                        ui.ctx(),
-                                        "drawing-stroke-custom",
-                                        picker.rect,
-                                    );
-                                    if picker.changed() {
-                                        state.custom_stroke = Some(color_from_rgb01(rgb));
-                                    }
-                                });
-                                if shape_context {
+                                        let mut rgb = rgb01(active_stroke(state, &colors));
+                                        let picker = compact_color_edit_button_rgb(ui, &mut rgb);
+                                        crate::ui_probe::record(
+                                            ui.ctx(),
+                                            "drawing-stroke-custom",
+                                            picker.rect,
+                                        );
+                                        if picker.changed() {
+                                            state.custom_stroke = Some(color_from_rgb01(rgb));
+                                        }
+                                    });
+                                }
+                                if shape_context
+                                    || freehand_context
+                                    || (line_context && !arrow_context)
+                                    || state.tool == Tool::Bucket
+                                {
                                     ui.add_space(space::XS);
                                     ui.label(egui::RichText::new("Background").strong());
                                     ui.horizontal_wrapped(|ui| {
@@ -4600,7 +4664,7 @@ pub fn show(
                                     });
                                 }
                                 ui.add_space(space::XS);
-                                if !text_only_context {
+                                if !text_only_context && state.tool != Tool::Bucket {
                                     ui.label(egui::RichText::new("Stroke width").strong());
                                     ui.horizontal(|ui| {
                                         for (label, width) in
@@ -5515,6 +5579,9 @@ pub fn show(
         }
         if editing_input {
             if state.drag.is_none() && !was_editing_text {
+                if ui.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, Key::X)) {
+                    interaction::choose_tool(state, Tool::Recognize);
+                }
                 let label_action = ui.input(|i| {
                     i.events.iter().find_map(|event| {
                         let egui::Event::Key {
@@ -5580,6 +5647,7 @@ pub fn show(
                 (Key::Num8, Tool::Text),
                 (Key::T, Tool::Text),
                 (Key::N, Tool::Sticky),
+                (Key::B, Tool::Bucket),
                 (Key::Num9, Tool::Image),
                 (Key::Num0, Tool::Eraser),
                 (Key::E, Tool::Eraser),
@@ -5997,6 +6065,7 @@ pub fn show(
                     linear_point: None,
                     linear_segment: None,
                     crop_handle: Some(handle as u8),
+                    pressures: Vec::new(),
                     eraser_ids: Vec::new(),
                 });
                 crop_intercepted = true;
@@ -6152,6 +6221,7 @@ pub fn show(
             linear_point,
             linear_segment,
             crop_handle: None,
+            pressures: Vec::new(),
             eraser_ids: Vec::new(),
         });
     }
@@ -6204,6 +6274,27 @@ pub fn show(
         {
             current = *last;
         }
+        let forces = if state.tool == Tool::Freedraw {
+            ui.input(|input| {
+                input
+                    .events
+                    .iter()
+                    .filter_map(|event| match event {
+                        egui::Event::Touch {
+                            pos,
+                            force: Some(force),
+                            phase: egui::TouchPhase::Move | egui::TouchPhase::Start,
+                            ..
+                        } if force.is_finite() => {
+                            Some((canvas_pos(*pos, rect, state), force.clamp(0., 1.)))
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            })
+        } else {
+            vec![]
+        };
         if let Some(drag) = state.drag.as_mut() {
             if drag.pan {
                 state.pan += response.drag_delta();
@@ -6315,6 +6406,8 @@ pub fn show(
                             "naturalHeight": natural_h,
                         });
                     }
+                } else if state.tool == Tool::Recognize {
+                    ink::append(drag, &pointer_samples, &[]);
                 } else if state.tool == Tool::Laser {
                     drag.points.push(current);
                     state.laser_trail.push((current, Instant::now()));
@@ -6451,8 +6544,13 @@ pub fn show(
                     );
                     xbinding::refresh_bound_arrows(&mut elements, &moved);
                     sync_container_texts(ui.ctx(), &mut elements, &drag.baseline);
-                } else if state.tool == Tool::Select {
-                    let hits = marquee_select(&elements, Rect::from_two_pos(start, current));
+                } else if matches!(state.tool, Tool::Select | Tool::Lasso) {
+                    let hits = if state.tool == Tool::Lasso {
+                        ink::append(drag, &pointer_samples, &[]);
+                        ink::lasso(&elements, &drag.points)
+                    } else {
+                        marquee_select(&elements, Rect::from_two_pos(start, current))
+                    };
                     let mut ids = Vec::new();
                     for (index, _) in elements
                         .iter()
@@ -6479,15 +6577,7 @@ pub fn show(
                         | Tool::Frame
                 ) {
                     if state.tool == Tool::Freedraw {
-                        for sample in pointer_samples.iter().copied() {
-                            if drag
-                                .points
-                                .last()
-                                .is_none_or(|last| last.distance(sample) > 0.01)
-                            {
-                                drag.points.push(sample);
-                            }
-                        }
+                        ink::append(drag, &pointer_samples, &forces);
                     }
                     let previous_draft = elements
                         .last()
@@ -6531,6 +6621,10 @@ pub fn show(
                             vec![start, end]
                         };
                         write_linear_points(&mut e, points);
+                        if !drag.pressures.is_empty() {
+                            e["pressures"] = json!(drag.pressures);
+                            e["simulatePressure"] = json!(false);
+                        }
                     } else {
                         e["width"] = json!(shape.width());
                         e["height"] = json!(shape.height());
@@ -6546,6 +6640,22 @@ pub fn show(
         && let Some(mut drag) = state.drag.take()
     {
         state.guides.clear();
+        if state.tool == Tool::Recognize && !drag.pan {
+            let style = StyleControls::from_state(state);
+            let stroke = active_stroke(state, &colors);
+            let fill = active_fill(state, &fills);
+            let shape = ink::recognize(&drag.points, &style, stroke, fill).unwrap_or_else(|| {
+                let mut e = new_element("freedraw", drag.start, stroke, style.width);
+                apply_style_controls(&mut e, &style, stroke, fill);
+                write_linear_points(&mut e, drag.points.clone());
+                e
+            });
+            elements.push(shape);
+            state.selected.clear();
+        }
+        if state.tool == Tool::Lasso && !state.tool_locked {
+            state.tool = Tool::Select;
+        }
         if state.tool == Tool::Freedraw {
             for e in elements.iter_mut().filter(|e| selected(e, &state.selected)) {
                 e["lastCommittedPoint"] = e["points"]
@@ -6626,7 +6736,9 @@ pub fn show(
                 },
             );
             changed = true;
-            if !state.tool_locked && !matches!(state.tool, Tool::Select | Tool::Freedraw) {
+            if !state.tool_locked
+                && !matches!(state.tool, Tool::Select | Tool::Freedraw | Tool::Recognize)
+            {
                 state.tool = Tool::Select;
             }
             if state.tool == Tool::Freedraw || (state.tool_locked && state.tool != Tool::Select) {
@@ -6905,6 +7017,10 @@ pub fn show(
                     elements.push(element);
                     changed = true;
                 }
+                Tool::Bucket => {
+                    let color = active_fill(state, &fills).unwrap_or(fills[1]);
+                    changed |= ink::bucket(&mut elements, &drawing, state, p, color);
+                }
                 Tool::Sticky => {
                     labels::sticky(&mut elements, &drawing, state, p);
                     changed = true;
@@ -7029,6 +7145,32 @@ pub fn show(
         } else {
             paint(ui, rect, state, element, &drawing.data["files"]);
         }
+    }
+    if state.tool == Tool::Recognize
+        && let Some(drag) = &state.drag
+        && !drag.pan
+    {
+        painter.add(egui::Shape::line(
+            drag.points
+                .iter()
+                .map(|p| screen_pos(*p, rect, state))
+                .collect(),
+            Stroke::new(state.width * state.zoom, active_stroke(state, &colors)),
+        ));
+    }
+    if state.tool == Tool::Lasso
+        && let Some(drag) = &state.drag
+        && drag.points.len() >= 2
+    {
+        let points = drag
+            .points
+            .iter()
+            .map(|&p| screen_pos(p, rect, state))
+            .collect();
+        painter.add(egui::Shape::closed_line(
+            points,
+            Stroke::new(1.5, Color32::from_rgb(105, 96, 226)),
+        ));
     }
     if let Some(flow) = &state.flow {
         for element in &flow.elements {
@@ -7416,7 +7558,7 @@ pub fn show(
         let line_height = font_size
             * existing
                 .and_then(|e| e["lineHeight"].as_f64())
-                .unwrap_or(1.25) as f32;
+                .unwrap_or_else(|| xfonts::line_height(state.font_family)) as f32;
         let mut layouter = |ui: &egui::Ui, buffer: &dyn egui::TextBuffer, _width: f32| {
             let mut job = egui::text::LayoutJob::simple(
                 buffer.as_str().to_owned(),
@@ -8766,6 +8908,7 @@ mod tests {
                 linear_point: None,
                 linear_segment: None,
                 crop_handle: None,
+                pressures: Vec::new(),
                 eraser_ids: Vec::new(),
             }),
             grid: true,

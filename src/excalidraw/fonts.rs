@@ -69,3 +69,13 @@ pub fn face(element: &Value) -> &'static Face {
         .find(|face| face.id == if id == 9 { 2 } else { id })
         .unwrap_or(&FACES[3])
 }
+
+/// Excalidraw font-metadata.ts ratios. Imported overrides remain in place
+/// until the user picks a different family.
+pub fn line_height(family: i64) -> f64 {
+    match family {
+        2 | 7 | 9 => 1.15,
+        3 => 1.2,
+        _ => 1.25,
+    }
+}
