@@ -5,7 +5,16 @@ use std::collections::BTreeMap;
 type Bindings = BTreeMap<String, String>;
 
 fn bindings(ctx: &egui::Context) -> Bindings {
-    theme::preferences::read(ctx, "hotkeys", Bindings::new())
+    let mut map = theme::preferences::read(ctx, "hotkeys", Bindings::new());
+    for (old, new) in [
+        ("Ctrl+Alt+Up", "Alt+PageUp"),
+        ("Ctrl+Alt+Down", "Alt+PageDown"),
+    ] {
+        if let Some(value) = map.remove(old) {
+            map.entry(new.into()).or_insert(value);
+        }
+    }
+    map
 }
 
 fn capture_id() -> egui::Id {
@@ -117,6 +126,8 @@ fn assign(
         || map.iter().any(|(k, v)| k != default && v == &value)
         || chord(voice) == Some((m, key))
         || [
+            "Ctrl+Alt+Up",
+            "Ctrl+Alt+Down",
             "Ctrl+C",
             "Ctrl+V",
             "Ctrl+X",

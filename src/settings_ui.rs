@@ -115,7 +115,7 @@ impl Page {
 }
 
 impl NotesApp {
-    fn load_plugin(&mut self, id: &str) -> Result<(), String> {
+    pub(super) fn load_plugin(&mut self, id: &str) -> Result<(), String> {
         let plugin = crate::plugins::built_in_plugin(id)
             .ok_or_else(|| format!("Unknown built-in plugin: {id}"))?;
         self.plugins.load_built_in(plugin)?;
@@ -714,6 +714,9 @@ impl NotesApp {
                                 }
                             }
                             Page::Plugins => {
+                                self.import_controls(ui);
+                                ui.separator();
+                                if self.importing() { ui.disable(); }
                                 for info in crate::plugins::BUILT_IN_PLUGINS {
                                     let installed = if matches!(info.id, "drawing" | "agent" | "dictation" | "read-aloud") {
                                         crate::plugin_packages::installed_version(info.id)

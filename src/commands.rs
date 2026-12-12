@@ -53,12 +53,12 @@ pub const NEXT_SECTION: &str = "Go to next heading";
 pub const ALL: &[Command] = &[
     Command {
         name: PREVIOUS_SECTION,
-        shortcut: "Ctrl+Alt+Up",
+        shortcut: "Alt+PageUp",
         scope: Scope::Document,
     },
     Command {
         name: NEXT_SECTION,
-        shortcut: "Ctrl+Alt+Down",
+        shortcut: "Alt+PageDown",
         scope: Scope::Document,
     },
     Command {

@@ -926,14 +926,37 @@ impl Vault {
 // the same delimiters, and inline code can contain brackets inside the label.
 #[cfg(target_os = "linux")]
 pub(crate) fn rename_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
-    rustix::fs::renameat_with(
-        rustix::fs::CWD,
-        from,
-        rustix::fs::CWD,
-        to,
-        rustix::fs::RenameFlags::NOREPLACE,
-    )
-    .map_err(std::io::Error::from)
+    use rustix::fs::{CWD, RenameFlags, renameat, renameat_with};
+    match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
+        Ok(()) => Ok(()),
+        // A mount can reject the no-replace flag while accepting plain rename.
+        // Reserve the name exclusively first, including on mounts without hard links.
+        Err(rustix::io::Errno::INVAL | rustix::io::Errno::NOSYS | rustix::io::Errno::OPNOTSUPP) => {
+            use std::fs;
+            use std::os::unix::fs::MetadataExt;
+            let directory = fs::symlink_metadata(from)?.is_dir();
+            let reserved = if directory {
+                fs::create_dir(to)?;
+                fs::symlink_metadata(to)?
+            } else {
+                fs::File::create_new(to)?.metadata()?
+            };
+            let result = renameat(CWD, from, CWD, to).map_err(std::io::Error::from);
+            if result.is_err()
+                && fs::symlink_metadata(to).is_ok_and(|current| {
+                    current.dev() == reserved.dev() && current.ino() == reserved.ino()
+                })
+            {
+                if directory {
+                    let _ = fs::remove_dir(to);
+                } else {
+                    let _ = fs::remove_file(to);
+                }
+            }
+            result
+        }
+        Err(error) => Err(std::io::Error::from(error)),
+    }
 }
 
 fn same_move_source(expected: &std::fs::Metadata, current: &std::fs::Metadata) -> bool {

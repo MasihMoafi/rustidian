@@ -6,7 +6,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, PartialEq)]
 pub struct Manifest {
     pub id: String,
     pub version: String,
@@ -30,7 +30,7 @@ fn root() -> Result<PathBuf, String> {
         .map(|base| base.join("rustidian/plugins"))
         .ok_or("Cannot locate plugin storage".into())
 }
-fn manifest(directory: &Path) -> Result<Manifest, String> {
+pub(crate) fn manifest(directory: &Path) -> Result<Manifest, String> {
     let path = directory.join("plugin.json");
     if fs::metadata(&path).map_err(|e| e.to_string())?.len() > 16_384 {
         return Err("Plugin manifest is too large".into());

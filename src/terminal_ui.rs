@@ -1,4 +1,6 @@
 //! The Agent tab: a coding agent's own terminal interface, live, in the vault.
+#[path = "chat_draft.rs"]
+mod draft;
 use crate::{theme, ui_probe};
 use eframe::egui::{
     self, Align2, Color32, Event, FontId, Key, Modifiers, MouseWheelUnit, Pos2, Rect, RichText,
@@ -87,6 +89,7 @@ struct Chat {
     wheel: f32,
     mouse_pressed: bool,
     selection: Option<Selection>,
+    draft: String,
 }
 
 impl Chat {
@@ -107,6 +110,7 @@ impl Chat {
             wheel: 0.0,
             mouse_pressed: false,
             selection: None,
+            draft: String::new(),
         }
     }
 
@@ -344,7 +348,11 @@ impl Panel {
     /// has focus; Ctrl+Shift+A and the chat keys stay with the app. This runs
     /// before egui reads the input, so Tab, arrows and Escape do not move focus.
     pub fn raw_input(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
-        if !ctx.memory(|memory| memory.has_focus(focus_id())) {
+        let editing = self
+            .chats
+            .get(self.active)
+            .is_some_and(|chat| ctx.memory(|m| m.has_focus(draft::id(chat.number))));
+        if !editing && !ctx.memory(|memory| memory.has_focus(focus_id())) {
             return;
         }
         let Self {
@@ -366,6 +374,9 @@ impl Panel {
         });
         if pending.len() > before {
             ctx.request_repaint();
+        }
+        if editing {
+            return;
         }
         let Some(Chat {
             session: Some(session),
@@ -671,9 +682,13 @@ impl Panel {
             ui.fonts_mut(|fonts| egui::vec2(fonts.glyph_width(font, 'M'), fonts.row_height(font)));
         // Column 0 lines up with the header's text (the backend picker and the tabs above
         // are buttons padded by `M`), and the right edge keeps the same inset.
-        let area = ui
+        let mut area = ui
             .available_rect_before_wrap()
             .shrink2(egui::vec2(crate::theme::space::M, 0.0));
+        let compose = area.height() > 90.0 && matches!(status.as_str(), "Running" | "Starting");
+        if compose {
+            area.max.y -= 38.0;
+        }
         let size = (
             (area.height() / cell.y).floor().clamp(1.0, 500.0) as u16,
             (area.width() / cell.x).floor().clamp(2.0, 1000.0) as u16,
@@ -796,6 +811,32 @@ impl Panel {
                     *used = true;
                 }
                 let screen = parser.screen();
+                response.context_menu(|ui| {
+                    theme::menu_style(ui);
+                    ui.weak("Chat output");
+                    if draft::item(ui, "Copy", "Ctrl+C", selection.is_some())
+                        && let Some(chosen) = selection.take()
+                    {
+                        ui.ctx().copy_text(chosen.text(screen));
+                        response.request_focus();
+                    }
+                    draft::item(ui, "Cut", "Draft only", false);
+                    if draft::item(ui, "Paste", "Ctrl+V", true) {
+                        response.request_focus();
+                        ui.ctx()
+                            .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                    }
+                    if draft::item(ui, "Select visible text", "", true) {
+                        *selection = Some(Selection {
+                            anchor: (0, 0),
+                            end: (
+                                screen_size.0.saturating_sub(1),
+                                screen_size.1.saturating_sub(1),
+                            ),
+                        });
+                        response.request_focus();
+                    }
+                });
                 paint(
                     &painter,
                     area.min,
@@ -869,6 +910,9 @@ impl Panel {
                 );
                 painter.galley(area.left_top(), galley, color);
             }
+        }
+        if compose {
+            draft::show(ui, &mut self.chats[active]);
         }
         ui_probe::metric(ui.ctx(), "terminal-rows", f32::from(size.0));
         ui_probe::metric(ui.ctx(), "terminal-cols", f32::from(size.1));
@@ -1057,7 +1101,7 @@ fn route(
             }
         }
         // egui turns Ctrl+C into a copy: it copies a selection, else interrupts.
-        Event::Copy if selecting => Routed::CopySelection,
+        Event::Copy | Event::Cut if selecting => Routed::CopySelection,
         // Ctrl+V with text pastes it; with an image the agent reads the clipboard itself.
         Event::Paste(text) => Routed::Send(pasted(text, bracketed)),
         Event::PasteImage(_) => Routed::Send(vec![0x16]),

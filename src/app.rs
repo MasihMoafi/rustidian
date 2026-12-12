@@ -2,6 +2,11 @@
 mod deletion_undo;
 #[path = "hotkeys.rs"]
 mod hotkeys;
+#[path = "plugin_import.rs"]
+mod plugin_import;
+#[path = "sidebar_layout.rs"]
+mod sidebar_layout;
+use sidebar_layout::Strip;
 #[path = "settings_ui.rs"]
 pub(crate) mod settings_ui;
 #[path = "standalone_html.rs"]
@@ -243,6 +248,7 @@ pub struct NotesApp {
     vault_manager: crate::vault_manager::Manager,
     pub(crate) saved_default_vault: Option<PathBuf>,
     pub(crate) env_default_vault: Option<PathBuf>,
+    plugin_import: plugin_import::Import,
     open_picker: rustidian::native_picker::Picker,
     reveal_result: Option<Receiver<Result<(), String>>>,
     html_browser: standalone_html::Browser,
@@ -386,6 +392,7 @@ impl NotesApp {
             vault_manager: Default::default(),
             saved_default_vault: rustidian::vaults::saved_default_vault(),
             env_default_vault: rustidian::vaults::env_default_vault(),
+            plugin_import: Default::default(),
             open_picker: Default::default(),
             reveal_result: None,
             html_browser: Default::default(),
@@ -2097,12 +2104,45 @@ impl NotesApp {
         if self.dialog.is_none() {
             if !ctx.memory(|m| m.has_focus(crate::plugins::agent_focus_id())) {
                 hotkeys::translate(ctx);
+                if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::F6)) {
+                    let list = crate::file_tree::note_list_id();
+                    if ctx.memory(|m| m.has_focus(list)) {
+                        ctx.memory_mut(|m| m.surrender_focus(list));
+                        self.focus_editor();
+                    } else {
+                        self.show_left = true;
+                        self.searching = false;
+                        self.show_bookmarks = false;
+                        self.editor.focus = false;
+                        ctx.memory_mut(|m| m.request_focus(list));
+                        ctx.request_repaint();
+                    }
+                }
                 let section = ctx.input_mut(|input| {
-                    let index = input.events.iter().position(|event| matches!(event,
-                        egui::Event::Key { key: Key::ArrowUp | Key::ArrowDown, modifiers, pressed: true, .. }
-                        if modifiers.matches_exact(egui::Modifiers::COMMAND | egui::Modifiers::ALT)
-                    ))?;
-                    Some(matches!(input.events.remove(index), egui::Event::Key {key: Key::ArrowDown, ..}))
+                    let index = input.events.iter().position(|event| match event {
+                        egui::Event::Key {
+                            key: Key::ArrowUp | Key::ArrowDown,
+                            modifiers,
+                            pressed: true,
+                            ..
+                        } => {
+                            modifiers.matches_exact(egui::Modifiers::COMMAND | egui::Modifiers::ALT)
+                        }
+                        egui::Event::Key {
+                            key: Key::PageUp | Key::PageDown,
+                            modifiers,
+                            pressed: true,
+                            ..
+                        } => modifiers.matches_exact(egui::Modifiers::ALT),
+                        _ => false,
+                    })?;
+                    Some(matches!(
+                        input.events.remove(index),
+                        egui::Event::Key {
+                            key: Key::ArrowDown | Key::PageDown,
+                            ..
+                        }
+                    ))
                 });
                 if let Some(forward) = section {
                     self.section(forward);
@@ -2254,30 +2294,6 @@ impl NotesApp {
         }
     }
 
-    fn sidebar_menu(&mut self, response: &egui::Response) {
-        response.context_menu(|ui| {
-            theme::menu_style(ui);
-            ui.strong("Sidebar shortcuts");
-            for (id, title) in theme::preferences::OPTIONAL_SHORTCUTS {
-                let mut visible = theme::preferences::shortcut_visible(ui.ctx(), id);
-                let toggle = ui.checkbox(&mut visible, title);
-                crate::ui_probe::record(ui.ctx(), format!("sidebar-toggle:{id}"), toggle.rect);
-                if toggle.changed() {
-                    if let Err(error) =
-                        theme::preferences::set_shortcut_visible(ui.ctx(), id, visible)
-                    {
-                        self.error = Some(error.to_string());
-                    }
-                    ui.close();
-                }
-            }
-            if self.plugins.is_loaded("drawing") && ui.button("Disable drawing plugin").clicked() {
-                self.set_plugin_enabled("drawing", false);
-                ui.close();
-            }
-        });
-    }
-
     fn ribbon(&mut self, ui: &mut egui::Ui) {
         egui::Panel::left("ribbon")
             .exact_size(theme::space::CONTROL + 2.0 * theme::space::S)
@@ -2288,113 +2304,62 @@ impl NotesApp {
                     .inner_margin(theme::space::margin(theme::space::S, theme::space::XS)),
             )
             .show(ui, |ui| {
-                if theme::preferences::shortcut_visible(ui.ctx(), "sidebar") {
-                    let sidebar = icon_button(ui, Icon::SidebarLeft, "Toggle left sidebar");
-                    crate::ui_probe::record(ui.ctx(), "ribbon-sidebar", sidebar.rect);
-                    self.sidebar_menu(&sidebar);
-                    if sidebar.clicked() {
-                        self.show_left = !self.show_left;
-                    }
+                let mut items = theme::preferences::OPTIONAL_SHORTCUTS.to_vec();
+                items.insert(4, ("home-note", "Home"));
+                items.push(("commands", "Commands"));
+                if !self.plugins.is_loaded("drawing") {
+                    items.retain(|(key, _)| *key != "drawing");
                 }
-
-                if theme::preferences::shortcut_visible(ui.ctx(), "new-note") {
-                    let new_note =
-                        theme::icon_toggle(ui, Icon::NewNote, "New note · Ctrl+N", false);
-                    crate::ui_probe::record(ui.ctx(), "ribbon-new-note", new_note.rect);
-                    self.sidebar_menu(&new_note);
-                    if new_note.clicked() {
-                        self.create_note();
-                    }
-                }
-                if theme::preferences::shortcut_visible(ui.ctx(), "graph") {
-                    let graph = ui.add_enabled_ui(self.vault.is_some(), |ui| {
-                        theme::icon_toggle(
-                            ui,
-                            Icon::Graph,
-                            "Open graph view",
-                            self.tabs
-                                .get(self.active)
-                                .is_some_and(|tab| tab.view == View::Graph),
-                        )
-                        .on_disabled_hover_text("Open a vault first.")
-                    });
-                    crate::ui_probe::record(ui.ctx(), "ribbon-graph", graph.inner.rect);
-                    self.sidebar_menu(&graph.inner);
-                    if graph.inner.clicked() {
-                        self.open_global_graph();
-                    }
-                }
-                if theme::preferences::shortcut_visible(ui.ctx(), "daily-note") {
-                    let daily = icon_button(ui, Icon::DailyNote, "Open today's daily note");
-                    crate::ui_probe::record(ui.ctx(), "ribbon-daily-note", daily.rect);
-                    self.sidebar_menu(&daily);
-                    if daily.clicked() {
-                        self.open_daily();
-                    }
-                }
-                let home = icon_button(ui, Icon::Home, "Open home note · Ctrl+Alt+H");
-                crate::ui_probe::record(ui.ctx(), "ribbon-home-note", home.rect);
-                self.sidebar_menu(&home);
-                if home.clicked() {
-                    self.open_home();
-                }
-                if theme::preferences::shortcut_visible(ui.ctx(), "history") {
-                    let history = theme::icon_toggle(
-                        ui,
-                        Icon::Recovery,
-                        "Open local history",
-                        self.recovery_manager.active(),
-                    );
-                    crate::ui_probe::record(ui.ctx(), "ribbon-history", history.rect);
-                    self.sidebar_menu(&history);
-                    if history.clicked() {
-                        self.open_recovery(true);
-                    }
-                }
-                if theme::preferences::shortcut_visible(ui.ctx(), "templates") {
-                    let templates = theme::icon_toggle(
-                        ui,
-                        Icon::Templates,
-                        "Insert template",
-                        self.dialog == Some(Dialog::InsertTemplate),
-                    );
-                    crate::ui_probe::record(ui.ctx(), "ribbon-templates", templates.rect);
-                    self.sidebar_menu(&templates);
-                    if templates.clicked() {
-                        if self.editable_note() {
-                            self.ask(Dialog::InsertTemplate);
-                        } else {
-                            self.error = Some("Open a note to insert a template.".into());
-                        }
-                    }
-                }
-                if self.plugins.is_loaded("drawing")
-                    && theme::preferences::shortcut_visible(ui.ctx(), "drawing")
-                {
-                    let drawing = icon_button(ui, Icon::Edit, "New Excalidraw drawing");
-                    crate::ui_probe::record(ui.ctx(), "ribbon-drawing", drawing.rect);
-                    if drawing.clicked() {
-                        self.create_drawing();
-                    }
-                    self.plugin_menu_action(&drawing, "drawing");
-                }
-                ui.allocate_ui_with_layout(
-                    ui.available_size(),
-                    Layout::bottom_up(Align::Center),
-                    |ui| {
-                        let commands = theme::icon_toggle(
-                            ui,
+                let strip = Strip::new(ui.ctx(), "ribbon", items);
+                for &id in &strip.visible {
+                    let (icon, tip, selected) = match id {
+                        "sidebar" => (Icon::SidebarLeft, "Toggle left sidebar", false),
+                        "new-note" => (Icon::NewNote, "New note · Ctrl+N", false),
+                        "graph" => (Icon::Graph, "Open graph view", self.view() == View::Graph),
+                        "daily-note" => (Icon::DailyNote, "Open today's daily note", false),
+                        "home-note" => (Icon::Home, "Open home note · Ctrl+Alt+H", false),
+                        "history" => (
+                            Icon::Recovery,
+                            "Open local history",
+                            self.recovery_manager.active(),
+                        ),
+                        "templates" => (
+                            Icon::Templates,
+                            "Insert template",
+                            self.dialog == Some(Dialog::InsertTemplate),
+                        ),
+                        "drawing" => (Icon::Edit, "New Excalidraw drawing", false),
+                        "commands" => (
                             Icon::Commands,
                             "Command palette · Ctrl+P",
                             self.dialog == Some(Dialog::Commands),
-                        );
-                        crate::ui_probe::record(ui.ctx(), "ribbon-commands", commands.rect);
-                        self.sidebar_menu(&commands);
-                        if commands.clicked() {
-                            self.ask(Dialog::Commands);
+                        ),
+                        _ => continue,
+                    };
+                    if id == "commands" && strip.visible.last() == Some(&id) {
+                        ui.add_space((ui.available_height() - theme::space::CONTROL).max(0.0));
+                    }
+                    let button = theme::icon_toggle(ui, icon, tip, selected);
+                    crate::ui_probe::record(ui.ctx(), format!("ribbon-{id}"), button.rect);
+                    strip.attach(self, ui, &button, id);
+                    if button.clicked() {
+                        match id {
+                            "sidebar" => self.show_left = !self.show_left,
+                            "new-note" => self.create_note(),
+                            "graph" if self.vault.is_some() => self.open_global_graph(),
+                            "daily-note" => self.open_daily(),
+                            "home-note" => self.open_home(),
+                            "history" => self.open_recovery(true),
+                            "templates" if self.editable_note() => self.ask(Dialog::InsertTemplate),
+                            "templates" => {
+                                self.error = Some("Open a note to insert a template.".into())
+                            }
+                            "drawing" => self.create_drawing(),
+                            "commands" => self.ask(Dialog::Commands),
+                            _ => {}
                         }
-                    },
-                );
+                    }
+                }
             });
     }
 
@@ -3068,48 +3033,43 @@ impl NotesApp {
                     Layout::left_to_right(Align::Center),
                     |ui| {
                         ui.set_min_height(40.0);
-                        let files = theme::icon_toggle(
-                            ui,
-                            Icon::Files,
-                            "File explorer",
-                            !self.searching && !self.show_bookmarks,
+                        let strip = Strip::new(
+                            ui.ctx(),
+                            "explorer-tabs",
+                            vec![
+                                ("files", "Files"),
+                                ("search", "Search"),
+                                ("bookmarks", "Bookmarks"),
+                            ],
                         );
-                        if files.clicked() {
-                            self.searching = false;
-                            self.show_bookmarks = false;
-                        }
-                        let search = theme::icon_toggle(
-                            ui,
-                            Icon::Search,
-                            "Search notes",
-                            self.searching && !self.show_bookmarks,
-                        );
-                        if search.clicked() {
-                            self.searching = true;
-                            self.show_bookmarks = false;
-                            self.search_focus = true;
-                        }
-                        let bookmarks = theme::icon_toggle(
-                            ui,
-                            Icon::Bookmark,
-                            "Bookmarks",
-                            self.show_bookmarks,
-                        );
-                        crate::ui_probe::record(ui.ctx(), "bookmarks-tab", bookmarks.rect);
-                        if bookmarks.clicked() {
-                            self.show_bookmarks = true;
-                        }
-                        let selected = if self.show_bookmarks {
-                            &bookmarks
+                        let current = if self.show_bookmarks {
+                            "bookmarks"
                         } else if self.searching {
-                            &search
+                            "search"
                         } else {
-                            &files
+                            "files"
                         };
-                        ui.painter().line_segment(
-                            [selected.rect.left_bottom(), selected.rect.right_bottom()],
-                            Stroke::new(1.5, theme::accent(ui)),
-                        );
+                        for &id in &strip.visible {
+                            let (icon, tip) = match id {
+                                "files" => (Icon::Files, "File explorer"),
+                                "search" => (Icon::Search, "Search notes"),
+                                _ => (Icon::Bookmark, "Bookmarks"),
+                            };
+                            let button = theme::icon_toggle(ui, icon, tip, id == current);
+                            crate::ui_probe::record(ui.ctx(), format!("{id}-tab"), button.rect);
+                            strip.attach(self, ui, &button, id);
+                            if button.clicked() {
+                                self.searching = id == "search";
+                                self.show_bookmarks = id == "bookmarks";
+                                self.search_focus = self.searching;
+                            }
+                            if id == current {
+                                ui.painter().line_segment(
+                                    [button.rect.left_bottom(), button.rect.right_bottom()],
+                                    Stroke::new(1.5, theme::accent(ui)),
+                                );
+                            }
+                        }
                     },
                 );
                 if !self.show_bookmarks {
@@ -3119,69 +3079,88 @@ impl NotesApp {
                         |ui| {
                             ui.set_min_height(40.0);
                             ui.spacing_mut().item_spacing.x = theme::space::XS;
-                            // Keep all four controls inside even the minimum-width pane.
-                            let controls_width =
-                                4.0 * theme::space::CONTROL + 3.0 * theme::space::XS;
-                            ui.add_space((ui.available_width() - controls_width).max(0.0));
-                            if theme::icon_toggle(ui, Icon::NewNote, "New note · Ctrl+N", false)
-                                .clicked()
-                            {
-                                self.create_note();
-                            }
-                            let new_folder = theme::icon_toggle(
-                                ui,
-                                Icon::NewFolder,
-                                "New folder",
-                                self.dialog == Some(Dialog::NewFolder),
+                            let strip = Strip::new(
+                                ui.ctx(),
+                                "file-tools",
+                                vec![
+                                    ("file-new-note", "New note"),
+                                    ("new-folder", "New folder"),
+                                    ("file-sort", "Sort"),
+                                    ("file-collapse", "Collapse folders"),
+                                ],
                             );
-                            crate::ui_probe::record(ui.ctx(), "new-folder", new_folder.rect);
-                            if new_folder.clicked() {
-                                self.ask(Dialog::NewFolder);
-                            }
-                            let sort = icon_button(ui, Icon::Sort, "Change sort order");
-                            crate::ui_probe::record(ui.ctx(), "file-sort", sort.rect);
-                            egui::Popup::menu(&sort).show(|ui| {
-                                theme::menu_style(ui);
-                                for (descending, label, probe) in [
-                                    (false, "File name (A to Z)", "sort-ascending"),
-                                    (true, "File name (Z to A)", "sort-descending"),
-                                ] {
-                                    let response = ui.selectable_label(
-                                        !self.custom_order && self.sort_descending == descending,
-                                        label,
-                                    );
-                                    crate::ui_probe::record(ui.ctx(), probe, response.rect);
-                                    if response.clicked() {
-                                        self.sort_descending = descending;
-                                        self.custom_order = false;
-                                        self.reset_tree_scroll = true;
-                                        self.persist_session();
-                                        ui.close();
+                            let controls_width = strip.visible.len() as f32
+                                * (theme::space::CONTROL + theme::space::XS)
+                                - theme::space::XS;
+                            ui.add_space((ui.available_width() - controls_width).max(0.0));
+                            for &id in &strip.visible {
+                                let (icon, tip) = match id {
+                                    "file-new-note" => (Icon::NewNote, "New note · Ctrl+N"),
+                                    "new-folder" => (Icon::NewFolder, "New folder"),
+                                    "file-sort" => (Icon::Sort, "Change sort order"),
+                                    _ if self.any_folder_open => {
+                                        (Icon::CollapseAll, "Collapse all folders")
+                                    }
+                                    _ => (Icon::ExpandAll, "Expand all folders"),
+                                };
+                                let button = theme::icon_toggle(
+                                    ui,
+                                    icon,
+                                    tip,
+                                    id == "new-folder" && self.dialog == Some(Dialog::NewFolder),
+                                );
+                                crate::ui_probe::record(ui.ctx(), id, button.rect);
+                                strip.attach(self, ui, &button, id);
+                                if button.clicked() {
+                                    match id {
+                                        "file-new-note" => self.create_note(),
+                                        "new-folder" => self.ask(Dialog::NewFolder),
+                                        "file-collapse" => {
+                                            self.folder_toggle.set_open(!self.any_folder_open);
+                                            self.reveal_folder = None;
+                                            ui.ctx().request_repaint();
+                                        }
+                                        _ => {}
                                     }
                                 }
-                                let custom = ui
+                                if id == "file-sort" {
+                                    egui::Popup::menu(&button).show(|ui| {
+                                        theme::menu_style(ui);
+                                        for (descending, label, probe) in [
+                                            (false, "File name (A to Z)", "sort-ascending"),
+                                            (true, "File name (Z to A)", "sort-descending"),
+                                        ] {
+                                            let response = ui.selectable_label(
+                                                !self.custom_order
+                                                    && self.sort_descending == descending,
+                                                label,
+                                            );
+                                            crate::ui_probe::record(ui.ctx(), probe, response.rect);
+                                            if response.clicked() {
+                                                self.sort_descending = descending;
+                                                self.custom_order = false;
+                                                self.reset_tree_scroll = true;
+                                                self.persist_session();
+                                                ui.close();
+                                            }
+                                        }
+                                        let custom = ui
                                     .selectable_label(self.custom_order, "Custom order")
                                     .on_hover_text(
                                         "Drag files and folders between rows to arrange them",
                                     );
-                                crate::ui_probe::record(ui.ctx(), "sort-custom", custom.rect);
-                                if custom.clicked() {
-                                    self.custom_order = true;
-                                    self.persist_session();
-                                    ui.close();
+                                        crate::ui_probe::record(
+                                            ui.ctx(),
+                                            "sort-custom",
+                                            custom.rect,
+                                        );
+                                        if custom.clicked() {
+                                            self.custom_order = true;
+                                            self.persist_session();
+                                            ui.close();
+                                        }
+                                    });
                                 }
-                            });
-                            let (icon, tooltip) = if self.any_folder_open {
-                                (Icon::CollapseAll, "Collapse all folders")
-                            } else {
-                                (Icon::ExpandAll, "Expand all folders")
-                            };
-                            let toggle = icon_button(ui, icon, tooltip);
-                            crate::ui_probe::record(ui.ctx(), "file-collapse", toggle.rect);
-                            if toggle.clicked() {
-                                self.folder_toggle.set_open(!self.any_folder_open);
-                                self.reveal_folder = None;
-                                ui.ctx().request_repaint();
                             }
                         },
                     );
@@ -3675,37 +3654,34 @@ impl NotesApp {
                 ui.set_max_width(ui.available_width());
                 ui.horizontal(|ui| {
                     let mut active_rect = None;
-                    for (tab, icon, tip, key) in [
-                        (0, Icon::Outline, "Outline", "outline"),
-                        (1, Icon::Back, "Backlinks", "backlinks"),
-                        (2, Icon::OpenLink, "Outgoing links", "outgoing"),
-                    ] {
-                        let selected = self.right_tab == tab;
+                    let mut tabs = vec![
+                        ("outline", Icon::Outline, "Outline"),
+                        ("backlinks", Icon::Back, "Backlinks"),
+                        ("outgoing", Icon::OpenLink, "Outgoing links"),
+                    ];
+                    tabs.extend(
+                        plugin_specs
+                            .iter()
+                            .map(|spec| (spec.id, spec.icon, spec.tooltip)),
+                    );
+                    let strip = Strip::new(
+                        ui.ctx(),
+                        "detail-tabs",
+                        tabs.iter().map(|&(id, _, tip)| (id, tip)).collect(),
+                    );
+                    for &key in &strip.visible {
+                        let tab = tabs.iter().position(|(id, _, _)| *id == key).unwrap();
+                        let (_, icon, tip) = tabs[tab];
+                        let selected = self.right_tab == tab as u8;
                         let response = theme::icon_toggle(ui, icon, tip, selected);
                         if response.clicked() {
-                            self.right_tab = tab;
+                            self.right_tab = tab as u8;
                         }
                         if selected {
                             active_rect = Some(response.rect);
                         }
                         crate::ui_probe::record(ui.ctx(), format!("panel:{key}"), response.rect);
-                    }
-                    for (ordinal, spec) in plugin_specs.iter().enumerate() {
-                        let tab = (crate::plugins::CORE_PANEL_COUNT + ordinal) as u8;
-                        let selected = self.right_tab == tab;
-                        let response = theme::icon_toggle(ui, spec.icon, spec.tooltip, selected);
-                        if response.clicked() {
-                            self.right_tab = tab;
-                        }
-                        if selected {
-                            active_rect = Some(response.rect);
-                        }
-                        crate::ui_probe::record(
-                            ui.ctx(),
-                            format!("panel:{}", spec.id),
-                            response.rect,
-                        );
-                        self.plugin_menu_action(&response, spec.id);
+                        strip.attach(self, ui, &response, key);
                     }
                     if let Some(rect) = active_rect {
                         ui.painter().line_segment(
@@ -7380,6 +7356,7 @@ impl eframe::App for NotesApp {
         let finished = self.autosave.finished();
         self.commit_saves(finished);
         self.poll_save_actions(ctx);
+        self.poll_import(ctx);
         self.poll_folder_copy();
         self.poll_deletions();
         let setup = ctx.data_mut(|data| {
@@ -7874,19 +7851,25 @@ fn plugin_menu(response: &egui::Response, id: &str) -> Option<PluginAction> {
     let mut action = None;
     response.context_menu(|ui| {
         theme::menu_style(ui);
-        let item = theme::compact_text_button(ui, "Disable");
-        crate::ui_probe::record(ui.ctx(), format!("plugin-disable:{id}"), item.rect);
-        if item.clicked() {
-            action = Some(PluginAction::Disable);
-            ui.close();
-        }
-        let item = theme::compact_text_button(ui, "Uninstall");
-        crate::ui_probe::record(ui.ctx(), format!("plugin-remove:{id}"), item.rect);
-        if item.clicked() {
-            action = Some(PluginAction::Remove);
-            ui.close();
-        }
+        action = plugin_items(ui, id);
     });
+    action
+}
+
+fn plugin_items(ui: &mut egui::Ui, id: &str) -> Option<PluginAction> {
+    let mut action = None;
+    let item = theme::compact_text_button(ui, "Disable");
+    crate::ui_probe::record(ui.ctx(), format!("plugin-disable:{id}"), item.rect);
+    if item.clicked() {
+        action = Some(PluginAction::Disable);
+        ui.close();
+    }
+    let item = theme::compact_text_button(ui, "Uninstall");
+    crate::ui_probe::record(ui.ctx(), format!("plugin-remove:{id}"), item.rect);
+    if item.clicked() {
+        action = Some(PluginAction::Remove);
+        ui.close();
+    }
     action
 }
 
