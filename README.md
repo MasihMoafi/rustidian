@@ -5,11 +5,11 @@
 # Rustidian
 
 **A fast Markdown notebook for Linux.**<br>
-Write, link and sketch in the same folder. Open an existing Obsidian vault without importing a thing.
+Link notes, sketch ideas and open Obsidian vaults. No import or account needed.
 
-[**Download for Ubuntu 24.04+ (.deb)**](https://github.com/MasihMoafi/rustidian/releases/latest/download/rustidian-linux-amd64.deb) · [Other Linux packages](#quick-start)
+[**Download .deb**](https://github.com/MasihMoafi/rustidian/releases/latest/download/rustidian-linux-amd64.deb) · [Install guide](#quick-start)
 
-[First note](#your-first-note) · [Drawboard](#drawboard) · [Shortcuts](#shortcuts) · [Compatibility](#compatibility)
+[First note](#your-first-note) · [Drawboard](#drawboard) · [Shortcuts](#shortcuts)
 
 </div>
 
@@ -24,11 +24,13 @@ I built Rustidian because every note editor I tried felt too slow. Your notes st
 
 You'll need 64-bit Linux on Intel or AMD, with X11 or Wayland and glibc 2.39 or newer. Run `ldd --version` to check.
 
-**Ubuntu 24.04 or newer** · Save the [package](https://github.com/MasihMoafi/rustidian/releases/latest/download/rustidian-linux-amd64.deb) and [checksums](https://github.com/MasihMoafi/rustidian/releases/latest/download/SHA256SUMS) in the same folder. Open a terminal there. This checks the download before installing and opening Rustidian.
+**Ubuntu 24.04 or newer** · Save the [package](https://github.com/MasihMoafi/rustidian/releases/latest/download/rustidian-linux-amd64.deb) and [checksums](https://github.com/MasihMoafi/rustidian/releases/latest/download/SHA256SUMS) in the same folder. Open a terminal there to verify, install and launch Rustidian.
 
 ```sh
-sha256sum --check --ignore-missing SHA256SUMS &&
-sudo apt install ./rustidian-linux-amd64.deb &&
+sha256sum -c --ignore-missing \
+  SHA256SUMS &&
+sudo apt install \
+  ./rustidian-linux-amd64.deb &&
 rustidian
 ```
 
@@ -42,8 +44,13 @@ rustidian
 - **Portable** · Download the [archive](https://github.com/MasihMoafi/rustidian/releases/latest/download/rustidian-linux-x86_64.tar.gz) and [checksums](https://github.com/MasihMoafi/rustidian/releases/latest/download/SHA256SUMS) into the same folder. The file picker needs `zenity`. After the checksum passes, extract and run the app.
 
   ```sh
-  sha256sum --check --ignore-missing SHA256SUMS
-  mkdir rustidian && tar -xzf rustidian-linux-x86_64.tar.gz -C rustidian
+  file=rustidian-linux-x86_64
+  sha256sum -c \
+    --ignore-missing \
+    SHA256SUMS &&
+  mkdir rustidian &&
+  tar -xzf "$file.tar.gz" \
+    -C rustidian &&
   cd rustidian && ./rustidian
   ```
 
@@ -54,10 +61,10 @@ rustidian
 Rustidian opens a demo notebook on first launch. Try this before you bring in your own notes.
 
 1. Press **Ctrl+O**, type **First steps** and press **Enter**.
-2. Press **Ctrl+E** to edit. Add a line like `Pick up where I left off in [[Home]].` and press **Ctrl+S**.
+2. Press **Ctrl+E** to edit. Add a line like `Back to [[Home]].` and press **Ctrl+S**.
 3. Press **Ctrl+E** again and click **Home** to follow the link.
 
-To see where else that note leads, press **Ctrl+P** and choose **Graph view: Open local graph**. Choose **Graph view: Open graph view** to see the whole notebook.
+Where does **Home** lead? Press **Ctrl+P** and search for **Open local graph** to see its neighbors. Try **Open graph view** to see the whole notebook.
 
 ![The graph reveals groups of notes and highlights the links between them](docs/images/rustidian-graph.gif)
 
@@ -179,12 +186,9 @@ Select a reply and right-click to copy it. Hold **Shift** while dragging if the 
 
 These measurements come from earlier Linux builds. The reports describe the hardware, versions and limits of each comparison.
 
-| Test | Rustidian | Compared with |
-| --- | ---: | --- |
-| [Open a note at startup](docs/performance/startup-2026-10-22/README.md) | 0.61 s | Obsidian 1.14.4 in 3.77 s |
-| [Confirm an edit and save](https://github.com/MasihMoafi/rustidian/actions/runs/39817952278) | 78.57 ms | Ferrite 0.3.0 in 439.32 ms |
-| [Memory with a note open](docs/performance/footprint-2026-11-08/README.md) | 98 MB | Obsidian 1.5.12 at 284 MB |
-| [Linux download](docs/performance/footprint-2026-11-08/README.md) | 28 MB | Obsidian 1.5.12 at 108 MB |
+- [Startup](docs/performance/startup-2026-10-22/README.md) took **0.61 seconds** in Rustidian and 3.77 in Obsidian 1.14.4.
+- [Edit and save](https://github.com/MasihMoafi/rustidian/actions/runs/39817952278) took **78.57 milliseconds** in Rustidian and 439.32 in Ferrite 0.3.0.
+- [Memory use and download size](docs/performance/footprint-2026-11-08/README.md) were **98 MB and 28 MB** for Rustidian, compared with 284 MB and 108 MB for Obsidian 1.5.12.
 
 </details>
 
