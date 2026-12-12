@@ -14556,6 +14556,7 @@ int rename(const char *source, const char *destination) {
                     type_text("Narrow III wide WWW")
                     key("Escape")
                     previous = wait_elements(path, 1)["elements"][0]
+                    assert (previous["fontFamily"], previous["fontSize"]) == (5, 20), "Undone chart changed the next text style"
                     key("ctrl+shift+period")
                     wait_for(lambda: payload(path)["elements"][0]["fontSize"] == 22, "Font size did not increase")
                     assert payload(path)["elements"][0]["height"] == 27.5
