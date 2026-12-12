@@ -74,16 +74,23 @@ def main():
         member = archive.extractfile("rustidian")
         assert member is not None and hashlib.file_digest(member, "sha256").hexdigest() == info["binary_sha256"]
     # Runtime and portable installer sources must match the checked revision.
-    # The Debian metadata correction is verified separately below.
-    subprocess.run(["git", "diff", "--exit-code", source, "HEAD", "--", "Cargo.toml", "Cargo.lock", "src", "vendor", "assets", "demo-vault", "docs/brand", "scripts/install-linux.py", "scripts/package-linux.py"], check=True)
-    # Repackage the already tested executable with corrected native runtime
-    # dependencies, then check the exact delivery artifact and installed launcher.
+    subprocess.run(["git", "diff", "--exit-code", source, "HEAD", "--", "Cargo.toml", "Cargo.lock", "src", "vendor", "assets", "demo-vault", "docs/brand", "scripts/install-linux.py", "scripts/package-linux.py", "scripts/package-deb.py", "scripts/package-plugin.py", "scripts/stage-plugins.sh"], check=True)
+    # Keep the checked installer byte-for-byte and test its installed launcher.
     bundle = Path("verified-bundle")
     with tarfile.open(assets / "rustidian-linux-x86_64.tar.gz") as archive:
         archive.extractall(bundle, filter="data")
     binary = bundle / "rustidian"
     assert digest(binary) == info["binary_sha256"]
-    subprocess.run(["python3", "scripts/package-deb.py", "--binary", str(binary), "--notices", str(assets / "THIRD_PARTY_NOTICES.txt"), "--output", str(assets / "rustidian-linux-amd64.deb")], check=True)
+    plugin_assets = []
+    for name in ("agent", "drawing", "dictation", "read-aloud"):
+        directory = bundle / "plugins" / name
+        manifest = json.loads((directory / "plugin.json").read_text())
+        assert manifest["id"] == name and manifest["executable"] == f"rustidian-{name}-plugin"
+        assert digest(directory / manifest["executable"]) == info["plugin_sha256"][name]
+        filename = f"rustidian-{name}-linux-x86_64.tar.gz"
+        subprocess.run(["tar", "--sort=name", "--mtime=@0", "--owner=0", "--group=0",
+                        "-czf", assets / filename, "-C", directory.parent, name], check=True)
+        plugin_assets.append(filename)
     subprocess.run(["sudo", "apt-get", "install", "-y", "--no-install-recommends", "./" + str(assets / "rustidian-linux-amd64.deb")], check=True)
     assert digest(Path("/usr/lib/rustidian/rustidian")) == info["binary_sha256"]
     subprocess.run(["python3", "tests/gui_smoke.py", "--binary", "/usr/bin/rustidian", "--section", "undo"], check=True)
@@ -105,7 +112,7 @@ def main():
     info["packaging_source_commit"] = os.environ["GITHUB_SHA"]
     info["depends"] = command("dpkg-deb", "--field", str(assets / "rustidian-linux-amd64.deb"), "Depends")
     (assets / "BUILDINFO.json").write_text(json.dumps(info, indent=2) + "\n")
-    (assets / "SHA256SUMS").write_text("".join(digest(assets / name) + "  " + name + "\n" for name in ("rustidian-linux-amd64.deb", "rustidian-linux-x86_64.tar.gz", "BUILDINFO.json")))
+    (assets / "SHA256SUMS").write_text("".join(digest(assets / name) + "  " + name + "\n" for name in ("rustidian-linux-amd64.deb", "rustidian-linux-x86_64.tar.gz", "BUILDINFO.json", *plugin_assets)))
     publication_source = os.environ["GITHUB_SHA"]
     tag = "v" + version
     base = "https://github.com/" + repo + "/releases/download/" + tag + "/"
@@ -115,8 +122,9 @@ def main():
         "**[Download the Debian/Ubuntu installer](" + base + "rustidian-linux-amd64.deb)** · [Portable Linux archive](" + base + "rustidian-linux-x86_64.tar.gz) · [Checksums](" + base + "SHA256SUMS)\n\n"
         "Linux x86_64, Ubuntu 22.04 or newer, glibc 2.35 or newer. Download the `.deb` and `SHA256SUMS`, then run:\n\n"
         "```sh\nsha256sum --check --ignore-missing SHA256SUMS\nsudo apt install ./rustidian-linux-amd64.deb\n```\n\n"
-        "Query code blocks now render as vault search results. Excalidraw drawing is more complete: drag and curve interactions behave more like Excalidraw, drawing stays inside its canvas, and clicking away finishes text. Tables support vertical cell navigation, full-table selection, steadier layout and safer editing at their boundaries.\n\n"
-        "Everyday editing fixes cover quote line breaks, link completion, duplicate tabs, paragraph and section selection, selection counts, rendered-link hit areas, narrow-document graph resizing, Ctrl+Home before tables and rename-dialog preselection. Read-aloud hover and floating buttons can now be hidden. Tested Syncthing synchronization is documented for keeping vault copies on several computers.\n\n"
+        "In Files, select files or folders and use Ctrl+C to copy or Ctrl+X to cut. Choose a destination and press Ctrl+V. The same shortcuts appear in the right-click menu. Reorder, hide and restore sidebar buttons from the sidebar itself. Live Preview keeps color markers hidden as you type.\n\n"
+        "Open Settings → Plugins to install Agent, Drawboard, Read aloud or Speech to text. The Linux installers include all four. For a separate download, extract the plugin archive below and choose its folder in Plugins. Install only packages you trust. Agent supports copying replies and cutting, copying and pasting text in drafts.\n\n"
+        "This release includes a fallback for Linux filesystems that reject protected renames with an invalid argument error (#55).\n\n"
         "Verified: " + str(total) + " native checks across " + str(len(checks)) + " groups; core tests; exact Debian install/upgrade/remove/purge and portable installer checks. Existing notes, recovery data and user demo edits survive. [Verification run](" + run["url"] + "). `BUILDINFO.json` binds the source and executable.\n\n"
         "Obsidian community plugins and browser-style HTML rendering remain unfinished. Full Obsidian parity is unfinished, and the startup comparison with Obsidian measures an earlier build only.\n"
     )
@@ -128,7 +136,7 @@ def main():
         assert release["targetCommitish"] == publication_source, "Existing release targets another revision"
     release = release_metadata(repo, tag)
     current = {value["name"]: value for value in release["assets"]}
-    names = ["rustidian-linux-amd64.deb", "rustidian-linux-x86_64.tar.gz", "BUILDINFO.json", "SHA256SUMS", "THIRD_PARTY_NOTICES.txt"]
+    names = ["rustidian-linux-amd64.deb", "rustidian-linux-x86_64.tar.gz", "BUILDINFO.json", "SHA256SUMS", "THIRD_PARTY_NOTICES.txt", *plugin_assets]
     for name in names:
         expected = "sha256:" + digest(assets / name)
         if name in current:

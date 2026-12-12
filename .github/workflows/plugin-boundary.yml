@@ -48,11 +48,7 @@ jobs:
           python3 scripts/language-notices.py --baseline-notices reports/baseline-notices/THIRD_PARTY_NOTICES.txt --output reports/THIRD_PARTY_NOTICES.txt
       - name: Stage independently installable package
         id: packages
-        run: |
-          python3 scripts/package-plugin.py --binary target/release/rustidian-drawing-plugin --output target/release/plugins/drawing --id drawing --version "0.1.0-${GITHUB_SHA:0:12}" --notices reports/THIRD_PARTY_NOTICES.txt
-          python3 scripts/package-plugin.py --binary target/release/rustidian-agent-plugin --output target/release/plugins/agent --id agent --version "0.1.0-${GITHUB_SHA:0:12}" --notices reports/THIRD_PARTY_NOTICES.txt
-          python3 scripts/package-plugin.py --binary target/release/rustidian-dictation-plugin --output target/release/plugins/dictation --id dictation --version "0.1.0-${GITHUB_SHA:0:12}" --notices reports/THIRD_PARTY_NOTICES.txt
-          python3 scripts/package-plugin.py --binary target/release/rustidian-read-aloud-plugin --output target/release/plugins/read-aloud --id read-aloud --version "0.1.0-${GITHUB_SHA:0:12}" --notices reports/THIRD_PARTY_NOTICES.txt
+        run: bash scripts/stage-plugins.sh target/release reports/THIRD_PARTY_NOTICES.txt
       - name: Share the exact executables for independent inspection
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

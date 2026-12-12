@@ -144,7 +144,7 @@ The first launch opens a writable demo vault. To use your own notes, try a copy 
 | Alt+Page Up / Page Down | Jump to the previous or next heading |
 | F6 | Switch between the editor and the file list |
 | Up / Down, then Enter | Browse files and return to the note |
-| Ctrl+C / X / V | Copy, cut or paste text |
+| Ctrl+C / X / V | Copy, cut or paste text. In Files, copy or cut selected files and folders, then paste into a folder or beside a file. Cut moves the originals only when you paste. |
 | Alt+Left / Right or mouse Back / Forward | Return to a previous document or go forward |
 | Ctrl+H / Ctrl+J / Ctrl+K / Ctrl+L | Move left, down, up or right between table cells |
 | Ctrl+Shift+F | Search the vault |

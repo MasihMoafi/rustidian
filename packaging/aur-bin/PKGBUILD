@@ -1,7 +1,7 @@
 # Maintainer: Masih Moafi
 pkgname=rustidian-bin
 _name=rustidian
-pkgver=0.1.10
+pkgver=0.1.11
 pkgrel=1
 pkgdesc='Native Markdown notebook for local vaults (opens Obsidian-format vaults; not affiliated with Obsidian)'
 arch=('x86_64')
@@ -16,6 +16,7 @@ sha256sums=('SKIP')
 package() {
   cd "$srcdir"
   install -Dm755 rustidian "$pkgdir/usr/lib/rustidian/rustidian"
+  cp -r plugins "$pkgdir/usr/lib/rustidian/"
   install -d "$pkgdir/usr/bin"
   ln -s /usr/lib/rustidian/rustidian "$pkgdir/usr/bin/rustidian"
   install -Dm644 rustidian.png "$pkgdir/usr/share/icons/hicolor/256x256/apps/rustidian.png"

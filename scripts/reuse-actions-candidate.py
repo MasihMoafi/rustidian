@@ -80,6 +80,10 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     shutil.copy2(binary, output / "rustidian")
     (output / "rustidian").chmod(0o755)
+    shutil.copytree(binary.parent / "plugins", output / "plugins")
+    subprocess.run(["sha256sum", "-c", "reports/plugins.sha256"], check=True)
+    for plugin in (output / "plugins").glob("*/rustidian-*-plugin"):
+        plugin.chmod(0o755)
     benchmark = reports / "editor-benchmark-candidate.tar.gz"
     if benchmark.exists():
         unchanged((reports / "benchmark-source-commit.txt").read_text().strip())

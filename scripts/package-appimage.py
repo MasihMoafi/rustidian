@@ -52,6 +52,7 @@ def main():
         for directory in ('usr/bin', 'usr/share/rustidian', 'usr/share/doc/rustidian', 'usr/share/metainfo', 'usr/share/applications'):
             (appdir / directory).mkdir(parents=True)
         shutil.copy2(binary, appdir / 'usr/bin/rustidian')
+        shutil.copytree(binary.parent / 'plugins', appdir / 'usr/bin/plugins')
         shutil.copytree(root / 'demo-vault', appdir / 'usr/share/rustidian/demo-vault')
         documents = appdir / 'usr/share/doc/rustidian'
         shutil.copy2(root / 'LICENSE', documents / 'copyright')

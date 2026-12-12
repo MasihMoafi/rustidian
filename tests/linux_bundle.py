@@ -7,6 +7,8 @@ import subprocess
 import tarfile
 import tempfile
 
+from bundled_plugins import check_plugins
+
 
 def run(*command, **kwargs):
     return subprocess.run(command, check=True, text=True, capture_output=True, **kwargs)
@@ -40,6 +42,7 @@ def main():
         environment = dict(os.environ, XDG_DATA_HOME=str(base / 'unrelated XDG data'))
         command = ['python3', str(bundle / 'install.py'), '--prefix', str(prefix), '--default-vault', str(vault)]
         run(*command, env=environment)
+        check_plugins(args.binary, prefix / 'lib/rustidian')
         launcher = prefix / 'bin/rustidian'
         assert run(str(launcher), '--version').stdout.startswith('Rustidian ')
         assert 'notes=1' in run(str(launcher), '--check-vault', str(vault)).stdout

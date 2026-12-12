@@ -52,7 +52,10 @@ parts:
       # Cargo.toml pins rust-version 1.95; the archive's rustc is older, so install it with rustup.
       curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.95.0
       . "$HOME/.cargo/env"
-      cargo build --release --locked
+      cargo build --release --locked --bins
+      bash scripts/stage-plugins.sh target/release THIRD_PARTY_NOTICES.txt
+      mkdir -p "$CRAFT_PART_INSTALL/bin"
+      cp -r target/release/plugins "$CRAFT_PART_INSTALL/bin/"
       install -Dm755 target/release/rustidian "$CRAFT_PART_INSTALL/bin/rustidian"
       install -Dm755 snap/rustidian-snap "$CRAFT_PART_INSTALL/bin/rustidian-snap"
       install -Dm755 snap/rustidian-record "$CRAFT_PART_INSTALL/bin/rustidian-record"

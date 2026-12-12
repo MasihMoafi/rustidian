@@ -3777,7 +3777,7 @@ dependencies = [
 
 [[package]]
 name = "rustidian"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "ashpd",
  "async-channel",

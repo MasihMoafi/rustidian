@@ -9,6 +9,8 @@ import subprocess
 import sys
 import tempfile
 
+from bundled_plugins import check_plugins
+
 
 def run(*command, **kwargs):
     try:
@@ -39,6 +41,7 @@ def main():
         run('dpkg-deb', '--extract', str(package), str(extracted))
         binary = extracted / 'usr/lib/rustidian/rustidian'
         assert hashlib.sha256(binary.read_bytes()).hexdigest() == original
+        check_plugins(args.binary, binary.parent)
         declared = re.search(r'libc6 \(>= ([\d.]+)\)', run('dpkg-deb', '--field', str(package), 'Depends').stdout)
         assert declared, 'The package must declare its glibc minimum'
         symbols = run('objdump', '--dynamic-syms', str(binary)).stdout
