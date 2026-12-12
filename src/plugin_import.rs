@@ -36,7 +36,7 @@ impl NotesApp {
                         .iter()
                         .find(|info| info.id == id)
                         .map_or(id.as_str(), |info| info.name);
-                    import.message = format!("Installed {name}.");
+                    self.status = format!("Installed {name}.");
                     if fresh && let Err(error) = self.load_plugin(&id) {
                         self.error = Some(error);
                     }
@@ -66,11 +66,11 @@ impl NotesApp {
             .horizontal(|ui| {
                 ui.weak(format!("{enabled} enabled"));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.button(if import.expanded {
-                        "Cancel installation"
+                    if import.expanded {
+                        theme::button(ui, "Cancel", theme::Kind::Ghost)
                     } else {
-                        "Install from folder…"
-                    })
+                        theme::button(ui, "Install from folder…", theme::Kind::Outline)
+                    }
                 })
                 .inner
             })
@@ -85,18 +85,20 @@ impl NotesApp {
         if !import.expanded {
             return;
         }
-        ui.label("Choose an extracted Rustidian package containing plugin.json.");
+        ui.add_space(theme::space::S);
+        ui.weak("Choose the plugin folder containing plugin.json.");
+        ui.add_space(theme::space::XS);
         ui.horizontal(|ui| {
             let path = ui.add(
-                egui::TextEdit::singleline(&mut import.path)
-                    .desired_width((ui.available_width() - 100.0).max(80.0))
+                theme::text_field(egui::TextEdit::singleline(&mut import.path))
+                    .desired_width((ui.available_width() - 116.0).max(60.0))
                     .hint_text("Package folder"),
             );
             crate::ui_probe::record(ui.ctx(), "plugin-import-path", path.rect);
             if path.changed() {
                 import.message.clear();
             }
-            let browse = ui.button("Browse…");
+            let browse = theme::button(ui, "Browse…", theme::Kind::Outline);
             crate::ui_probe::record(ui.ctx(), "plugin-browse", browse.rect);
             if browse.clicked()
                 && let Err(error) =
@@ -110,6 +112,7 @@ impl NotesApp {
         if import.path.trim().is_empty() {
             return;
         }
+        ui.add_space(theme::space::S);
         let path = PathBuf::from(import.path.trim());
         let meta = match plugin_packages::manifest(&path) {
             Ok(meta) => meta,
@@ -129,11 +132,10 @@ impl NotesApp {
             ui.label(format!("Disable {} below before updating it.", info.name));
             return;
         }
-        ui.label(format!(
-            "{} · {} runs with your permissions. Install only if you trust its source.",
-            info.name, meta.version
-        ));
-        let confirm = ui.button("Trust and install");
+        ui.strong(format!("{}  ·  {}", info.name, meta.version));
+        ui.weak("Plugins run with your permissions. Only install packages you trust.");
+        ui.add_space(theme::space::S);
+        let confirm = theme::button(ui, "Trust and install", theme::Kind::Primary);
         crate::ui_probe::record(ui.ctx(), "plugin-confirm", confirm.rect);
         if confirm.clicked() {
             import.message.clear();

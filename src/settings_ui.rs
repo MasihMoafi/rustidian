@@ -177,7 +177,7 @@ impl NotesApp {
                             }
                         }
                         ui.separator();
-                        let remove = ui.button("Uninstall");
+                        let remove = theme::menu_item(ui, Icon::Trash, "Uninstall");
                         crate::ui_probe::record(
                             ui.ctx(),
                             format!("settings-plugin-delete:{id}"),

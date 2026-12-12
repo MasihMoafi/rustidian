@@ -166,10 +166,8 @@ impl Strip {
         let prefix = if vertical { "sidebar" } else { self.group };
         let mut toggle = |ui: &mut egui::Ui, key: &str, title: &str| {
             let mut visible = self.visible.contains(&key);
-            let button = ui.add_sized(
-                [ui.available_width().min(190.0), theme::space::CONTROL_SM],
-                egui::Checkbox::new(&mut visible, title),
-            );
+            ui.spacing_mut().item_spacing.y = theme::space::XS;
+            let button = ui.checkbox(&mut visible, title);
             crate::ui_probe::record(&ctx, format!("{prefix}-toggle:{key}"), button.rect);
             if button.changed() {
                 let result = if vertical {

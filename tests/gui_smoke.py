@@ -12002,6 +12002,12 @@ int rename(const char *source, const char *destination) {
                     click_control("settings-page:Plugins")
                     control_bounds("settings-plugin:agent")
                     capture(f"agent-only-{'dark' if dark else 'light'}.png")
+                    if not dark:
+                        xdo("windowsize", window, "820", "640")
+                        pause()
+                        capture("plugins-compact.png")
+                        xdo("windowsize", window, "1440", "960")
+                        pause()
                     key("Escape")
                 key("ctrl+shift+a")
                 control_bounds("agent-terminal")
