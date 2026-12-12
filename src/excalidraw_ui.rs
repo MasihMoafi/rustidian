@@ -419,6 +419,23 @@ fn selection_bounds(elements: &[Value], ids: &[String]) -> Option<Rect> {
         .reduce(|a, b| a.union(b))
 }
 
+// A single two-point connector or elbow is manipulated by its points.
+// Keep the invisible corners out of hit testing as well as painting.
+fn transform_box(elements: &[Value], state: &ExcalidrawViewState) -> Option<Rect> {
+    if state.point_edit.is_some() {
+        return None;
+    }
+    if state.selected.len() == 1
+        && let Some(e) = elements.iter().find(|e| selected(e, &state.selected))
+        && matches!(e["type"].as_str(), Some("arrow" | "line"))
+        && (xelements::arrow_type(e) == xelements::ArrowType::Elbow
+            || e["points"].as_array().is_some_and(|p| p.len() <= 2))
+    {
+        return None;
+    }
+    selection_bounds(elements, &state.selected)
+}
+
 fn bulk_selectable(element: &Value) -> bool {
     visible(element)
         && !element["locked"].as_bool().unwrap_or(false)
@@ -1710,6 +1727,9 @@ fn hit_linear_control(
     state: &ExcalidrawViewState,
     at: Pos2,
 ) -> Option<(String, usize)> {
+    if state.selected.len() != 1 {
+        return None;
+    }
     let tolerance = 11.0 / state.zoom;
     for element in elements.iter().rev() {
         if !matches!(element["type"].as_str(), Some("line" | "arrow")) || !visible(element) {
@@ -1739,6 +1759,9 @@ fn hit_segment_handle(
     at: Pos2,
     elbow: bool,
 ) -> Option<(String, usize)> {
+    if state.selected.len() != 1 {
+        return None;
+    }
     for element in elements.iter().rev() {
         if !matches!(element["type"].as_str(), Some("line" | "arrow"))
             || !selected(element, &state.selected)
@@ -5946,11 +5969,7 @@ pub fn show(
         {
             state.selected_point = Some(*index);
         }
-        let mut selection = state
-            .point_edit
-            .is_none()
-            .then(|| selection_bounds(&elements, &state.selected))
-            .flatten();
+        let mut selection = transform_box(&elements, state);
         let rotate = if !pan && state.tool == Tool::Select && state.point_edit.is_none() {
             selection.and_then(|r| {
                 (rotation_handle(r, state.zoom).distance(start) <= 8.0 / state.zoom).then(|| {
@@ -6000,11 +6019,7 @@ pub fn show(
             } else if !selection.is_some_and(|r| r.contains(start)) {
                 state.selected.clear();
             }
-            selection = state
-                .point_edit
-                .is_none()
-                .then(|| selection_bounds(&elements, &state.selected))
-                .flatten();
+            selection = transform_box(&elements, state);
         }
         let original = linear_insert_original.unwrap_or_else(|| elements.clone());
         let mut baseline = elements.clone();
@@ -6923,6 +6938,7 @@ pub fn show(
     }
     for element in elements.iter().filter(|element| {
         state.text_position.is_none()
+            && state.selected.len() == 1
             && element["locked"] != true
             && matches!(element["type"].as_str(), Some("line" | "arrow"))
             && visible(element)
@@ -7000,9 +7016,8 @@ pub fn show(
     }
     if state.crop_edit.is_none()
         && state.tool != Tool::Freedraw
-        && state.point_edit.is_none()
         && state.text_position.is_none()
-        && let Some(r) = selection_bounds(&elements, &state.selected)
+        && let Some(r) = transform_box(&elements, state)
     {
         let screen = Rect::from_two_pos(
             screen_pos(r.min, rect, state),
@@ -7141,6 +7156,8 @@ pub fn show(
         && !drag.pan
         && drag.index.is_none()
         && drag.selection_bounds.is_none()
+        && drag.linear_point.is_none()
+        && drag.linear_segment.is_none()
         && state.tool == Tool::Select
         && state.crop_edit.is_none()
         && let Some(p) = pointer
@@ -7163,8 +7180,8 @@ pub fn show(
             let p = ui
                 .input(|i| i.pointer.hover_pos())
                 .map(|p| canvas_pos(p, rect, state));
-            let handle = p.filter(|_| state.point_edit.is_none()).and_then(|p| {
-                selection_bounds(&elements, &state.selected)
+            let handle = p.and_then(|p| {
+                transform_box(&elements, state)
                     .and_then(|r| selection_resize_handle(r, p, state.zoom))
             });
             match handle {
@@ -7181,7 +7198,11 @@ pub fn show(
                 Some(1 | 5) => egui::CursorIcon::ResizeVertical,
                 Some(3 | 7) => egui::CursorIcon::ResizeHorizontal,
                 _ if p.is_some_and(|p| {
-                    selection_bounds(&elements, &state.selected).is_some_and(|r| r.contains(p))
+                    transform_box(&elements, state).is_some_and(|r| r.contains(p))
+                        || elements.iter().any(|e| {
+                            selected(e, &state.selected)
+                                && hit_in_frame(&elements, e, p, state.zoom)
+                        })
                 }) =>
                 {
                     egui::CursorIcon::Move

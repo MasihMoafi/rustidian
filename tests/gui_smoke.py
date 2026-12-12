@@ -14987,7 +14987,13 @@ int rename(const char *source, const char *destination) {
                         tip=arrow["points"][-1]
                         assert abs(tip[0] + 850 - expected_x) < 1 and abs(tip[1] + 330 - expected_y) < 1, (option, arrow)
                         assert (arrow.get("endBinding") or {}).get("elementId") == (box["id"] if bound else None), arrow
-                        capture("native-drawing-" + (option or "default") + ".png")
+                        screenshot = "native-drawing-" + (option or "default") + ".png"
+                        capture(screenshot)
+                        selected_arrow = Image.open(reports / screenshot).convert("RGB")
+                        above = selected_arrow.crop((*canvas_point(727, 284), *canvas_point(765, 317)))
+                        assert sum(b > r + 40 and b > g + 40 for r,g,b in above.getdata()) < 4, "Two-point arrow shows a rotation stem"
+                        middle = selected_arrow.crop((*canvas_point(740, 318), *canvas_point(756, 335)))
+                        assert sum(b > r + 40 and b > g + 40 for r,g,b in middle.getdata()) > 8, "Arrow midpoint disappeared"
                         click_control("drawing-undo")
                         assert wait_elements(path,1)["elements"] == [box]
                         if option:
