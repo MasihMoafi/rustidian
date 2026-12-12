@@ -483,7 +483,7 @@ fn scene_box(elements: &[Value]) -> Option<super::geometry::Box2> {
             (min.x <= max.x && min.y <= max.y).then(|| super::geometry::Box2::new(min, max))
         })
         .reduce(super::geometry::Box2::union)
-        .map(|b| b.expand(24.0))
+        .map(|b| b.expand(10.0))
 }
 
 pub fn svg(elements: &[Value], files: &Value, background: &str) -> String {
@@ -591,7 +591,9 @@ pub fn png(
     let tree = resvg::usvg::Tree::from_str(&svg, &options)
         .map_err(|error| format!("Cannot parse exported SVG: {error}"))?;
     let size = tree.size();
-    let scale = scale.clamp(0.25, 4.0);
+    let scale = scale
+        .clamp(0.25, 4.0)
+        .min(8192.0 / size.width().max(size.height()));
     let width = (size.width() * scale).ceil().clamp(1.0, 8192.0) as u32;
     let height = (size.height() * scale).ceil().clamp(1.0, 8192.0) as u32;
     let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height)
@@ -762,10 +764,10 @@ mod tests {
         let pixels = image::load_from_memory(&png(&[arrow], &Value::Null, "#ffffff", 1.0).unwrap())
             .unwrap()
             .to_rgba8();
-        // The horizontal shaft is at y=24 (the export margin). An oversized
+        // The horizontal shaft is at y=10 (the export margin). An oversized
         // head extends above it; the correctly sized head occupies the turn.
-        assert!((216..233).all(|x| (0..23).all(|y| pixels.get_pixel(x, y)[0] > 200)));
-        assert!((216..233).any(|x| (25..32).any(|y| pixels.get_pixel(x, y)[0] < 150)));
+        assert!((202..219).all(|x| (0..9).all(|y| pixels.get_pixel(x, y)[0] > 200)));
+        assert!((202..219).any(|x| (11..18).any(|y| pixels.get_pixel(x, y)[0] < 150)));
     }
 
     #[test]
@@ -833,11 +835,11 @@ mod tests {
         assert!(doc.contains("<clipPath id=\"frame-clip-0\""));
         assert!(doc.contains("<g clip-path=\"url(#frame-clip-0)\">"));
         let scene = scene_box(&elements).unwrap();
-        assert!((scene.width() - 148.0).abs() < 0.001);
+        assert!((scene.width() - 120.0).abs() < 0.001);
         let bytes = png(&elements, &json!({}), "#ffffff", 1.0).unwrap();
         let pixels = image::load_from_memory(&bytes).unwrap().to_rgba8();
-        let inside = pixels.get_pixel(114, 54).0;
-        let outside = pixels.get_pixel(134, 54).0;
+        let inside = pixels.get_pixel(100, 40).0;
+        let outside = pixels.get_pixel(115, 40).0;
         assert!(
             inside[0] > 240 && inside[1] < 20 && inside[2] < 20,
             "{inside:?}"

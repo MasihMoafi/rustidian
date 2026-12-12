@@ -107,7 +107,7 @@ pub(super) fn show(
 ) {
     if let Some(result) = state.library.picker.poll() {
         match result {
-            Ok(Some(path)) => match library::read(&path) {
+            Ok(Some(path)) => match library::import(&path) {
                 Ok(items) => {
                     change(&mut state.library, |current| library::merge(current, items));
                 }
@@ -162,7 +162,10 @@ pub(super) fn show(
                     && change(&mut state.library, |items| library::merge(items, vec![removed])) {
                     state.library.removed = None;
                 }
-                if let Some(error) = &state.library.error { ui.colored_label(ui.visuals().error_fg_color, error); }
+                if let Some(error) = &state.library.error {
+                    let message=ui.colored_label(ui.visuals().error_fg_color, error);
+                    crate::ui_probe::record(ui.ctx(),"drawing-library:error",message.rect);
+                }
                 if state.library.items.is_empty() { ui.label("Select objects on the canvas and add them here, or import an Excalidraw library."); }
                 let search = ui.add(egui::TextEdit::singleline(&mut state.library.query)
                     .hint_text("Search library").desired_width(f32::INFINITY));

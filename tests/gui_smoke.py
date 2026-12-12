@@ -63,7 +63,7 @@ def main():
     parser.add_argument("--default-vault", action="store_true", help="Test an extracted executable beside its sample vault, without a vault argument")
     parser.add_argument("--open-file", choices=["md", "txt", "rs", "py", "html", "json", "toml"], help="Check opening and saving an individual document")
     parser.add_argument("--scroll-document", type=Path, help="Read-only source copied into the private scrolling fixture")
-    parser.add_argument("--section", choices=["all", "html-media", "view-modes", "narrow-html", "html-import", "system-open", "system-theme", "graph", "graph-relationships", "graph-state", "graph-animation", "sidebar-boundary", "toolbar-fill", "middle-pan", "agent-terminal", "lifecycle", "quit", "idle-cpu", "emoji", "properties", "images", "tasks", "large-search", "folders", "folder-create", "watch-limit", "instance", "speed", "explorer", "explorer-multi", "reveal", "vault-switch", "vaults", "desktop-vault", "tab-state", "file-toolbar", "folding", "typography", "font-controls", "font-families", "visual-controls", "home-note", "settings", "code", "tab-overflow", "tab-drag", "list-indent", "list-enter", "external-rename", "delimiter-pairs", "image-import", "note-dialogs", "syntax", "sidebar-keys", "tree-scroll", "context-menu", "keyboard-focus", "reading-code", "tables", "inline-styles", "table-edit", "table-links", "table-input", "table-resize", "table-edges", "table-select", "chrome-spacing", "find-navigation", "trash-options", "palettes", "callouts", "persian", "attachments", "bookmarks", "essential", "colors", "native-highlights", "page-preview", "quick-ranking", "quick-create", "navigation", "hover", "title", "scrolling", "diagrams", "math", "chrome", "note-aids", "note-creators", "tab-actions", "tab-restore", "tab-close-menu", "link-fragments", "block-completion", "note-embeds", "backlink-context", "file-copy", "folder-copy", "file-move", "drag-move", "explorer-order", "read-aloud", "dictation", "voice-account", "workspaces", "recovery", "palette-queued", "unicode-queued", "undo", "drawing", "drawing-gestures", "drawing-library"], default="all")
+    parser.add_argument("--section", choices=["all", "html-media", "view-modes", "narrow-html", "html-import", "system-open", "system-theme", "graph", "graph-relationships", "graph-state", "graph-animation", "sidebar-boundary", "toolbar-fill", "middle-pan", "agent-terminal", "lifecycle", "quit", "idle-cpu", "emoji", "properties", "images", "tasks", "large-search", "folders", "folder-create", "watch-limit", "instance", "speed", "explorer", "explorer-multi", "reveal", "vault-switch", "vaults", "desktop-vault", "tab-state", "file-toolbar", "folding", "typography", "font-controls", "font-families", "visual-controls", "home-note", "settings", "code", "tab-overflow", "tab-drag", "list-indent", "list-enter", "external-rename", "delimiter-pairs", "image-import", "note-dialogs", "syntax", "sidebar-keys", "tree-scroll", "context-menu", "keyboard-focus", "reading-code", "tables", "inline-styles", "table-edit", "table-links", "table-input", "table-resize", "table-edges", "table-select", "chrome-spacing", "find-navigation", "trash-options", "palettes", "callouts", "persian", "attachments", "bookmarks", "essential", "colors", "native-highlights", "page-preview", "quick-ranking", "quick-create", "navigation", "hover", "title", "scrolling", "diagrams", "math", "chrome", "note-aids", "note-creators", "tab-actions", "tab-restore", "tab-close-menu", "link-fragments", "block-completion", "note-embeds", "backlink-context", "file-copy", "folder-copy", "file-move", "drag-move", "explorer-order", "read-aloud", "dictation", "voice-account", "workspaces", "recovery", "palette-queued", "unicode-queued", "undo", "drawing", "drawing-gestures", "drawing-library", "drawing-tools"], default="all")
     parser.add_argument("--report-dir", type=Path, help="Retain this run in a separate evidence directory")
     parser._option_string_actions["--section"].choices += ["background-io", "quiet-warning", "html-standalone", "deletion-undo", "deletion-storage", "quiet-errors"]
     args = parser.parse_args()
@@ -97,7 +97,7 @@ def main():
         # Ctrl+O also lists files outside the vault; it searches this private home, never the real one.
         (base / "home/p").mkdir(parents=True, exist_ok=True)
         (base / "home/p/AGENTS.md").write_text("# Agent rules\n\nOUTSIDE_THE_VAULT\n")
-        if args.section in ("drawing", "drawing-gestures", "drawing-library"):
+        if args.section in ("drawing", "drawing-gestures", "drawing-library", "drawing-tools"):
             # Diagnostic geometry, not user artwork: verify installed SVG bytes
             # become visible pixels in the separate canvas process.
             icons = base / "data/rustidian/plugins/drawing/icons"
@@ -13617,6 +13617,75 @@ int rename(const char *source, const char *destination) {
                 assert payload(path)["elements"] == []
                 control_bounds("drawing-canvas")
                 control_bounds("drawing-tool:rectangle")
+                def choose_drawing_file(title, filename):
+                    def visible_chooser():
+                        found = subprocess.run(["xdotool", "search", "--onlyvisible", "--name", f"^{title}$"],
+                                               env=environment, capture_output=True, text=True)
+                        if found.returncode == 0:
+                            return found.stdout.splitlines()[-1]
+                    chooser = wait_for(visible_chooser, f"Missing file chooser for {title}")
+                    xdo("windowfocus", "--sync", chooser)
+                    modified_shortcut(xdo, "l")
+                    pause()
+                    modified_shortcut(xdo, "a")
+                    paste_text(str(filename), held=True)
+                    modified_shortcut(xdo, "o", "alt")
+                    wait_for(lambda: not visible_chooser(), f"Chooser did not accept {filename}")
+                    xdo("windowfocus", "--sync", window)
+                    pause()
+
+                if args.section == "drawing-tools":
+                    import base64
+                    import zlib
+                    key("r")
+                    drag(canvas_point(720, 420), canvas_point(880, 500))
+                    wait_elements(path, 1)
+                    key("r")
+                    drag(canvas_point(420, 260), canvas_point(640, 380))
+                    wait_elements(path, 2)
+                    key("Return")
+                    control_bounds("drawing-text-editor")
+                    type_text("Vault API")
+                    key("Escape")
+                    original = wait_elements(path, 3)["elements"]
+                    for ext in ["png", "svg", "excalidraw"]:
+                        before_exports = set(fixture.rglob("*." + ext))
+                        key("ctrl+shift+e")
+                        control_bounds("drawing-files:selected")
+                        if ext != "excalidraw":
+                            click_control("drawing-files:embed")
+                            click_control("drawing-files:background")
+                            click_control("drawing-files:scale-2")
+                        capture(f"native-tools-export-{ext}.png")
+                        click_control("drawing-files:" + ext)
+                        created = wait_for(lambda: list(set(fixture.rglob("*." + ext)) - before_exports),
+                                           f"No {ext} export appeared")[0]
+                        shutil.copyfile(created, reports / ("roundtrip." + ext))
+                        if ext == "png":
+                            with Image.open(created) as picture:
+                                assert picture.size == (480, 280), picture.size
+                                assert picture.convert("RGBA").getpixel((0, 0))[3] == 0
+                                embedded = picture.info["application/vnd.excalidraw+json"]
+                        elif ext == "svg":
+                            data = created.read_text().split("<!-- payload-start -->")[1].split("<!-- payload-end -->")[0]
+                            embedded = base64.b64decode(data).decode("latin-1")
+                        if ext != "excalidraw":
+                            scene = json.loads(zlib.decompress(json.loads(embedded)["encoded"].encode("latin-1")))
+                        else:
+                            scene = json.loads(created.read_text())
+                        assert scene["elements"] == original[1:] and not scene["files"]
+                    click_control("drawing-menu")
+                    click_control("drawing-files:insert")
+                    choose_drawing_file("Insert Excalidraw scene", created)
+                    inserted = wait_elements(path, 5)["elements"]
+                    assert inserted[:3] == original and len({e["id"] for e in inserted}) == 5
+                    assert inserted[4]["containerId"] == inserted[3]["id"]
+                    assert inserted[3]["boundElements"][0]["id"] == inserted[4]["id"]
+                    capture("native-tools-inserted.png")
+                    key("ctrl+z")
+                    assert wait_elements(path, 3)["elements"] == original
+                    results.append("Selection-only image and scene exports omit the other box, preserve the label and reopen as an independent pair with one Undo")
+                    return
                 if args.section == "drawing-library":
                     def library_open():
                         click_control("drawing-menu")
@@ -13750,20 +13819,16 @@ int rename(const char *source, const char *destination) {
                     assert library_items() == exported_items
                     click_control("drawing-library:remove:0")
                     click_control("drawing-library:import")
-                    deadline = time.monotonic()+8
-                    chooser = None
-                    while time.monotonic()<deadline:
-                        found = subprocess.run(["xdotool","search","--onlyvisible","--name","^Import Excalidraw library$"],env=environment,capture_output=True,text=True)
-                        if found.returncode==0:
-                            chooser=found.stdout.splitlines()[-1];break
-                        time.sleep(.1)
-                    assert chooser, "Import must open a real file chooser"
-                    xdo("windowfocus","--sync",chooser)
-                    modified_shortcut(xdo,"l");pause()
-                    modified_shortcut(xdo,"a");paste_text(str(exported),held=True)
-                    modified_shortcut(xdo,"o","alt");pause()
+                    choose_drawing_file("Import Excalidraw library", exported)
                     wait_for(lambda: library_items()==exported_items,"Import did not restore the exported library")
-                    xdo("windowfocus","--sync",window)
+                    damaged = fixture / "damaged.excalidrawlib"
+                    damaged.write_text('{"libraryItems": [')
+                    click_control("drawing-library:import")
+                    choose_drawing_file("Import Excalidraw library", damaged)
+                    control_bounds("drawing-library:error")
+                    assert library_items() == exported_items
+                    capture("native-drawing-library-error.png")
+                    results.append("An invalid library leaves the previous items intact and reports an error")
                     click_control("drawing-library:close")
                     key("ctrl+s")
                     saved = path.read_bytes()
@@ -13775,7 +13840,7 @@ int rename(const char *source, const char *destination) {
                     capture("native-drawing-library-reopened.png")
                     results.append("Library saved a bound-label selection, dismissed on canvas click, cancelled placement with Escape, inserted independent bound copies with individual Undo, exported/imported through a real chooser, undid removal, and survived a real restart without changing the board")
                     return
-                if args.section in ("drawing", "drawing-gestures", "drawing-library"):
+                if args.section in ("drawing", "drawing-gestures", "drawing-library", "drawing-tools"):
                     xdo("mousemove", "--sync", "600", "800")
                     pause()
                     capture("native-drawing-installed-svg.png")
@@ -17968,7 +18033,7 @@ int rename(const char *source, const char *destination) {
                 (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
                 print(json.dumps({"status": "passed", "checks": len(results), "section": "tab-actions"}))
                 return
-            if args.section in ("drawing", "drawing-gestures", "drawing-library"):
+            if args.section in ("drawing", "drawing-gestures", "drawing-library", "drawing-tools"):
                 drawing_checks()
                 (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
                 print(json.dumps({"status": "passed", "checks": len(results), "section": args.section}))

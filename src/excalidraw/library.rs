@@ -71,9 +71,19 @@ pub fn serialize(items: &[Value]) -> Result<Vec<u8>, String> {
 }
 
 pub fn read(path: &Path) -> Result<Vec<Value>, String> {
+    load(path, true)
+}
+
+pub fn import(path: &Path) -> Result<Vec<Value>, String> {
+    load(path, false)
+}
+
+fn load(path: &Path, allow_missing: bool) -> Result<Vec<Value>, String> {
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) if allow_missing && e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(Vec::new());
+        }
         Err(e) => return Err(format!("Cannot read library: {e}")),
     };
     if !metadata.is_file() || metadata.len() > LIMIT {
@@ -123,6 +133,12 @@ pub fn merge(existing: &mut Vec<Value>, incoming: Vec<Value>) {
             continue;
         }
         if existing.iter().any(|old| old["id"] == entry["id"]) {
+            if existing.iter().any(|old| {
+                entry["id"] = old["id"].clone();
+                *old == entry
+            }) {
+                continue;
+            }
             entry["id"] = json!(identifier());
         }
         existing.push(entry);
@@ -183,5 +199,15 @@ mod tests {
         assert_eq!(items[0], original);
         assert_eq!(items[1]["elements"], changed["elements"]);
         assert_ne!(items[0]["id"], items[1]["id"]);
+        merge(&mut items, vec![changed]);
+        assert_eq!(items.len(), 2);
+    }
+
+    #[test]
+    fn only_a_missing_personal_store_is_an_empty_library() {
+        let dir = tempfile::tempdir().unwrap();
+        let absent = dir.path().join("missing.excalidrawlib");
+        assert!(read(&absent).unwrap().is_empty());
+        assert!(import(&absent).is_err());
     }
 }
