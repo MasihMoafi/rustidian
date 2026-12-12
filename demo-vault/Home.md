@@ -1,25 +1,16 @@
-# A little room to think.
+![A sailboat on a mountain lake at sunrise](Images/Dawn.png)
 
-Your notes, connected. Your files, always yours.
+# A little room to think
 
-This is a working notebook built in Rust. Open a note from the sidebar, follow a link, or press **Ctrl+E** to start writing.
+Start with [[Notes/First steps|First steps]] or press **Ctrl+N** to make a note of your own.
 
-## Make yourself at home
+## Try it here
 
-- **Write freely.** Plain Markdown, saved directly to your vault.
-- **Connect ideas.** Use [[Notes/Connected thinking|wiki links]] to move between notes.
-- **Find your way.** Press **Ctrl+O** to jump to any note.
-- **Keep the familiar.** Files on the left, your writing in the middle, context on the right.
+- [x] Open your first notebook
+- [ ] Write down one idea and press **Ctrl+S**
+- [ ] Link it to [[Notes/Connected thinking|Connected thinking]] with double brackets
 
-## A calmer workspace
+> [!tip] Follow a thread
+> Press **Ctrl+P** and choose **Open local graph** to see this note’s connections.
 
-> The best tool leaves enough room for the thought.
-
-A charcoal palette and teal accents set the tone. The interface and editor run natively in Rust.
-
-Start with [[Notes/First steps]], or take a look at the [[Projects/Native notebook|project notebook]].
-
-How are you?! 
----
-
-**Your Markdown workspace.** Create or open a note, use checklists and highlights, and press Ctrl+P to find commands or settings. Switch between Live, Source, Reading and Split views as you work.
+Ready for your own notes? Choose **File → Open folder…** and select a folder of Markdown files.

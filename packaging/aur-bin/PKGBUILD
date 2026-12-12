@@ -2,7 +2,7 @@
 pkgname=rustidian-bin
 _name=rustidian
 pkgver=0.1.12
-pkgrel=2
+pkgrel=3
 # Keep the prebuilt executables intact. They have no split debug files.
 options=('!strip' '!debug')
 pkgdesc='Native Markdown notebook for local vaults (opens Obsidian-format vaults; not affiliated with Obsidian)'
@@ -17,15 +17,18 @@ sha256sums=('cbded08ded6ad339850b0013cecd81848a2d2f7c171b96324fa7cd1ad21d4792')
 
 package() {
   cd "$srcdir"
-  install -Dm755 rustidian "$pkgdir/usr/lib/rustidian/rustidian"
-  cp -r plugins "$pkgdir/usr/lib/rustidian/"
+  install -Dm755 rustidian "$pkgdir/usr/lib/rustidian/bin/rustidian"
+  cp -r plugins "$pkgdir/usr/lib/rustidian/bin/"
   install -d "$pkgdir/usr/bin"
-  ln -s /usr/lib/rustidian/rustidian "$pkgdir/usr/bin/rustidian"
+  ln -s /usr/lib/rustidian/bin/rustidian "$pkgdir/usr/bin/rustidian"
   install -Dm644 rustidian.png "$pkgdir/usr/share/icons/hicolor/256x256/apps/rustidian.png"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 THIRD_PARTY_NOTICES.txt "$pkgdir/usr/share/licenses/$pkgname/THIRD_PARTY_NOTICES.txt"
   for f in LICENSE-*.txt; do install -Dm644 "$f" "$pkgdir/usr/share/licenses/$pkgname/$f"; done
-  cp -r demo-vault "$pkgdir/usr/share/rustidian-demo-vault" 2>/dev/null || true
+  # Rustidian resolves the sample notebook relative to its real executable.
+  install -d "$pkgdir/usr/share/rustidian" "$pkgdir/usr/lib/rustidian/share"
+  cp -r demo-vault "$pkgdir/usr/share/rustidian/"
+  ln -s /usr/share/rustidian "$pkgdir/usr/lib/rustidian/share/rustidian"
   install -Dm644 /dev/stdin "$pkgdir/usr/share/applications/rustidian.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application

@@ -64,7 +64,7 @@ Both run on your own [OpenRouter](https://openrouter.ai) key, kept in your syste
 
 ### 🎨 Four palettes, logo included
 
-<img src="docs/images/rustidian-themes.gif" width="100%" alt="Switching between Rustidian's four palettes in Settings">
+<img src="docs/videos/rustidian-themes.gif" width="100%" alt="Switching between Rustidian's four palettes in Settings">
 
 <table>
   <tr>

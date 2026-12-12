@@ -16,7 +16,7 @@ jobs:
     timeout-minutes: 30
     container: archlinux:latest
     steps:
-      - run: pacman -Syu --noconfirm base-devel git sudo namcap
+      - run: pacman -Syu --noconfirm base-devel git sudo namcap xorg-server-xvfb xdotool mesa ttf-dejavu
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build the package
         run: |
@@ -32,3 +32,38 @@ jobs:
           pacman -Qlp rustidian-bin-*.pkg.tar.zst | grep -E 'bin/rustidian|rustidian.desktop|THIRD_PARTY|LICENSE'
           pacman -U --noconfirm rustidian-bin-*.pkg.tar.zst
           rustidian --version
+      - name: Check first launch and preserve edited demo notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          export HOME="$(mktemp -d)"
+          export XDG_DATA_HOME="$HOME/data" XDG_STATE_HOME="$HOME/state" XDG_CONFIG_HOME="$HOME/config"
+          unset RUSTIDIAN_DEFAULT_VAULT RUST_NOTES_DEFAULT_VAULT WAYLAND_DISPLAY
+          cd "$HOME"
+          export DISPLAY=:92 LIBGL_ALWAYS_SOFTWARE=1
+          Xvfb "$DISPLAY" -screen 0 1280x820x24 -nolisten tcp &
+          display_pid=$!
+          trap 'kill "$display_pid" || true' EXIT
+          sleep 1
+          launch() {
+            rustidian >startup.log 2>&1 &
+            local pid=$!
+            if ! timeout 30 xdotool search --sync --onlyvisible --name "$1"; then
+              cat startup.log
+              kill "$pid" || true
+              return 1
+            fi
+            kill "$pid"
+            wait "$pid" || true
+          }
+          launch 'Home .*demo-vault .*Rustidian'
+          note="$XDG_DATA_HOME/rustidian/demo-vault/Home.md"
+          test -s "$note"
+          cmp "$note" /usr/share/rustidian/demo-vault/Home.md
+          printf 'Keep this edit\n' > "$note"
+          launch 'Home .*demo-vault .*Rustidian'
+          grep -Fxq 'Keep this edit' "$note"
+          mkdir "$HOME/notes"
+          printf '# My own note\n' > "$HOME/notes/Home.md"
+          RUSTIDIAN_DEFAULT_VAULT="$HOME/notes" XDG_DATA_HOME="$HOME/other" launch 'Home .*notes .*Rustidian'
+          test ! -e "$HOME/other/rustidian/demo-vault"

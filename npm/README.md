@@ -2,7 +2,7 @@
 
 This package installs and launches the Rustidian desktop notebook with npm. Rustidian is a native Rust Markdown notebook for local vaults on Linux.
 
-The package supports Linux x86_64 only (Ubuntu 24.04 / glibc 2.39 or newer).
+The launcher supports Linux x86_64. Check the [desktop requirements](https://github.com/MasihMoafi/rustidian#quick-start) before installing.
 
 ## Quick start
 

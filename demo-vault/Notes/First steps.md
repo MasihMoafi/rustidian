@@ -2,9 +2,9 @@
 
 ## Open and write
 
-1. Press **Ctrl+E** to switch from reading to editing.
+1. Click in the note. If you’re in Reading view, press **Ctrl+E** to edit.
 2. Type a thought, then press **Ctrl+S** to save it.
-3. Press **Ctrl+E** again to see the Markdown preview.
+3. Press **Ctrl+E** to read the finished note.
 
 Use the split-view button above the note to keep source and preview side by side.
 

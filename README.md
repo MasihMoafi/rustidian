@@ -15,24 +15,33 @@ Link notes, sketch ideas and open Obsidian vaults. No import or account needed.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/images/rustidian-light.png">
-  <img src="docs/images/rustidian.png" alt="The Rustidian demo notebook with its folder tree and an open Markdown note">
+  <img src="docs/images/rustidian.png" alt="The Home note in Rustidian’s Signature palette, with a mountain sunrise, a linked note and an interactive checklist">
 </picture>
 
 I built Rustidian because every note editor I tried felt too slow. Your notes stay on your computer as plain Markdown files. You can open them in another editor at any time.
 
 ## Quick start
 
-You'll need 64-bit Linux on Intel or AMD, with X11 or Wayland and glibc 2.39 or newer. Run `ldd --version` to check.
+You'll need 64-bit Linux on Intel or AMD, with X11 or Wayland and glibc 2.35 or newer. Run `ldd --version` to check.
 
-**Ubuntu 24.04 or newer** · Save the [package](https://github.com/MasihMoafi/rustidian/releases/latest/download/rustidian-linux-amd64.deb) and [checksums](https://github.com/MasihMoafi/rustidian/releases/latest/download/SHA256SUMS) in the same folder. Open a terminal there to verify, install and launch Rustidian.
+**Ubuntu 22.04 or newer**
+
+Save the [Ubuntu package](https://github.com/MasihMoafi/rustidian/releases/latest/download/rustidian-linux-amd64.deb) and [checksums](https://github.com/MasihMoafi/rustidian/releases/latest/download/SHA256SUMS) in the same folder. Open a terminal in that folder and check the download.
 
 ```sh
-sha256sum -c --ignore-missing \
-  SHA256SUMS &&
-sudo apt install \
-  ./rustidian-linux-amd64.deb &&
-rustidian
+sha256sum -c \
+--ignore-missing \
+SHA256SUMS
 ```
+
+When the package name is followed by `OK`, open the package and click **Install**. Then launch **Rustidian** from Applications.
+
+<details>
+<summary><b>Prefer the terminal?</b></summary>
+
+After the check passes, run `sudo apt install ./rustidian-linux-amd64.deb` in the same folder. Start the app with `rustidian`.
+
+</details>
 
 <details>
 <summary><b>AppImage, Snap, Arch, npm and portable installs</b></summary>
@@ -41,18 +50,7 @@ rustidian
 - **Snap** · Run `sudo snap install rustidian`. For notes on removable drives, also run `sudo snap connect rustidian:removable-media`.
 - **Arch and Omarchy** · Clone this repository, then run `makepkg -si` in [packaging/aur-bin](packaging/aur-bin).
 - **npm** · Run `npx rustidian`. The launcher verifies the archive before opening Rustidian.
-- **Portable** · Download the [archive](https://github.com/MasihMoafi/rustidian/releases/latest/download/rustidian-linux-x86_64.tar.gz) and [checksums](https://github.com/MasihMoafi/rustidian/releases/latest/download/SHA256SUMS) into the same folder. The file picker needs `zenity`. After the checksum passes, extract and run the app.
-
-  ```sh
-  file=rustidian-linux-x86_64
-  sha256sum -c \
-    --ignore-missing \
-    SHA256SUMS &&
-  mkdir rustidian &&
-  tar -xzf "$file.tar.gz" \
-    -C rustidian &&
-  cd rustidian && ./rustidian
-  ```
+- **Portable** · Download the [archive](https://github.com/MasihMoafi/rustidian/releases/latest/download/rustidian-linux-x86_64.tar.gz) and [checksums](https://github.com/MasihMoafi/rustidian/releases/latest/download/SHA256SUMS) into the same folder. Run the same check as above. When the archive passes, extract it into a new folder. Open a terminal there and run `./rustidian`. The file picker needs `zenity`.
 
 </details>
 
@@ -61,8 +59,8 @@ rustidian
 Rustidian opens a demo notebook on first launch. Try this before you bring in your own notes.
 
 1. Press **Ctrl+O**, type **First steps** and press **Enter**.
-2. Press **Ctrl+E** to edit. Add a line like `Back to [[Home]].` and press **Ctrl+S**.
-3. Press **Ctrl+E** again and click **Home** to follow the link.
+2. Add a line like `Back to [[Home]].` and press **Ctrl+S**. If the note opens in Reading view, press **Ctrl+E** first.
+3. Press **Ctrl+E** to switch to Reading view and click **Home** to follow the link.
 
 Where does **Home** lead? Press **Ctrl+P** and search for **Open local graph** to see its neighbors. Try **Open graph view** to see the whole notebook.
 
@@ -125,15 +123,16 @@ In **Settings → Hotkeys**, click a shortcut and press the new keys. **Escape**
 
 ## Make it yours
 
-<p>
-  <img src="docs/brand/themes/signature.png" width="44" alt="Signature">
-  <img src="docs/brand/rustidian.png" width="44" alt="Original teal">
-  <img src="docs/brand/themes/love-space.png" width="44" alt="Love Space">
-  <img src="docs/brand/themes/elpis-gold.png" width="44" alt="Elpis Gold">
-  <img src="docs/brand/themes/midnight-ice.png" width="44" alt="Midnight Ice">
-</p>
+Pick a palette in **Settings → Appearance**. Use **Light** or **Dark**, or let **System** follow your desktop. Your choices stay with you when you switch notebooks.
 
-Pick a palette in **Settings → Appearance**. Set a home note, start a daily note from a template or pin the tabs you reach for most.
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/rustidian-palettes-light.png">
+  <img src="docs/images/rustidian-palettes-dark.png" alt="The palette picker with Original teal, Love Space, Elpis Gold, Signature, Kanagawa, Midnight Ice and Forest">
+</picture>
+
+The Home note above uses **Signature**. [Compare the light and dark palettes](docs/brand/themes/README.md).
+
+Set a home note, start a daily note from a template or pin the tabs you reach for most.
 
 <details>
 <summary><b>Arrange the sidebars and file tree</b></summary>

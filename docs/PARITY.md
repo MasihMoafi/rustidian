@@ -11,7 +11,7 @@ Rustidian implements selected Obsidian-style workflows in native Rust. Full pari
 | Graph | Global/local views, filters, groups/colors, node dragging, camera/preferences persistence |
 | Excalidraw drawings | Drawboard is an independent native plugin for `.excalidraw` and `.excalidraw.md`. Drawing parity is a separate goal. Compare [reference gestures](../tests/drawing_reference.py) with the native `drawing-gestures`, `drawing` and `drawing-library` checks. Full visual and interaction parity, tablet pressure and collaborative sessions remain open. |
 | Workspace | Tabs, tab dragging, focused-tab navigation, heading jumps, editable command shortcuts, saved layouts, palettes and recent vaults |
-| Appearance | Signature, Elpis Gold, Love Space and Original teal, plus three additional palettes; light/dark appearance and shared native controls |
+| Appearance | [Seven native palettes](brand/themes/README.md) with light, dark and system appearance across vaults |
 | Feature plugins | Agent, Drawboard, Read aloud and Speech to text have separate versioned native executable packages, with Settings install, bundled update, disable and uninstall controls and independent CLI update/rollback. Notes, artwork and saved configuration are preserved. The host catalog recognizes these four capabilities; arbitrary third-party capabilities and Obsidian extensions are not supported. See [native packages](NATIVE_PLUGINS.md). |
 | Native HTML and media in Markdown | Selected HTML formatting, images, video cards, disclosures, Mermaid diagrams and LaTeX mathematics; arbitrary browser-rendered HTML is not the rendering model |
 | Existing Obsidian plugins | Unsupported; requires a JavaScript/browser runtime and API adapters |
