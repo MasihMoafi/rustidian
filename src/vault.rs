@@ -187,6 +187,14 @@ impl Document {
     }
 }
 
+/// Which file lists need refreshing after a successful write.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SaveChange {
+    Content,
+    Aliases,
+    Files,
+}
+
 #[derive(Clone)]
 pub struct Vault {
     pub root: PathBuf,
@@ -596,12 +604,13 @@ impl Vault {
 
     /// Record that `text`, written by `save` or `PendingSave::write`, is now the
     /// document's saved state.
-    pub fn commit_save(&mut self, document: &mut Document, text: String) {
+    pub fn commit_save(&mut self, document: &mut Document, text: String) -> SaveChange {
         document.original = Some(text.clone());
         document.saved_revision = Document::next_revision();
-        if !self.guests.contains(&document.path) {
-            self.index_note(document.path.clone(), text);
+        if self.guests.contains(&document.path) {
+            return SaveChange::Content;
         }
+        self.index_note(document.path.clone(), text)
     }
 
     /// Where a document is on disk: inside the vault by its relative path, or
@@ -654,27 +663,36 @@ impl Vault {
         self.guests.contains(path)
     }
 
-    fn index_note(&mut self, path: PathBuf, text: String) {
+    fn index_note(&mut self, path: PathBuf, text: String) -> SaveChange {
         let legacy_text = path
             .extension()
             .is_some_and(|extension| extension.eq_ignore_ascii_case("txt"));
         if !is_markdown(&path) && !legacy_text {
-            if !self.attachments.contains(&path) {
-                self.attachments.push(path);
-                self.attachments.sort();
+            if self.attachments.contains(&path) {
+                return SaveChange::Content;
             }
-            return;
+            self.attachments.push(path);
+            self.attachments.sort();
+            return SaveChange::Files;
         }
-        self.attachments.retain(|attachment| attachment != &path);
-        let note = Note::new(path.clone(), text);
-        if let Some(existing) = self.notes.iter_mut().find(|note| note.path == path) {
-            *existing = note;
-        } else {
-            self.notes.push(note);
-            self.notes
-                .sort_by_key(|note| note.path.to_string_lossy().to_lowercase());
+        let note = Note::new(path, text);
+        if let Some(&index) = self.paths.get(&note.path) {
+            let aliases_changed = self.notes[index].aliases != note.aliases;
+            self.notes[index] = note;
+            self.content_changed();
+            return if aliases_changed {
+                SaveChange::Aliases
+            } else {
+                SaveChange::Content
+            };
         }
+        self.attachments
+            .retain(|attachment| attachment != &note.path);
+        self.notes.push(note);
+        self.notes
+            .sort_by_key(|note| note.path.to_string_lossy().to_lowercase());
         self.rebuild_lookup();
+        SaveChange::Files
     }
 
     pub fn duplicate_file(&mut self, from: &Path) -> Result<PathBuf> {
@@ -734,8 +752,13 @@ impl Vault {
         Err("Cannot find an available copy name.".into())
     }
 
-    pub(crate) fn rebuild_lookup(&mut self) {
+    fn content_changed(&mut self) {
         self.revision = next_vault_revision();
+        self.incoming.take();
+    }
+
+    pub(crate) fn rebuild_lookup(&mut self) {
+        self.content_changed();
         self.paths.clear();
         self.names.clear();
         for (index, note) in self.notes.iter().enumerate() {
@@ -744,7 +767,6 @@ impl Vault {
                 self.names.entry(name.into()).or_default().push(index);
             }
         }
-        self.incoming.take();
     }
 
     /// Save a new image without replacing an existing vault entry.

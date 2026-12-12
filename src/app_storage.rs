@@ -155,13 +155,14 @@ impl NotesApp {
         };
         match result {
             Ok(mut document) => {
-                if let Some(vault) = &mut self.vault {
-                    let text = document.text.clone();
-                    vault.commit_save(&mut document, text);
-                }
+                let Some(vault) = &mut self.vault else {
+                    return;
+                };
+                let text = document.text.clone();
+                let change = vault.commit_save(&mut document, text);
                 self.tabs[index].replace(document);
                 self.storage.errors.remove(&job.tab);
-                self.saved(index);
+                self.saved(index, change);
                 if job.continue_pending
                     && let Some(pending) = self.pending.clone()
                 {

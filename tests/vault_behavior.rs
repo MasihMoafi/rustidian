@@ -6,6 +6,47 @@ use std::{
 use tempfile::tempdir;
 
 #[test]
+fn saves_distinguish_body_alias_and_file_changes_without_losing_links() {
+    use rustidian::vault::SaveChange;
+
+    fn write(vault: &mut Vault, document: &mut Document, text: &str) -> SaveChange {
+        document.text = text.into();
+        let pending = vault.prepare_save(document).unwrap();
+        pending.write().unwrap();
+        vault.commit_save(document, pending.text)
+    }
+
+    let dir = tempdir().unwrap();
+    fs::write(dir.path().join("Home.md"), "").unwrap();
+    let mut vault = Vault::open(dir.path()).unwrap();
+    let mut note = Document::new("A.md".into());
+    let home = Path::new("Home.md");
+    assert_eq!(write(&mut vault, &mut note, "[[Home]]"), SaveChange::Files);
+    assert_eq!(vault.backlinks(home)[0].path, note.path);
+    let revision = vault.revision();
+    assert_eq!(write(&mut vault, &mut note, "سلام"), SaveChange::Content);
+    assert_ne!(vault.revision(), revision);
+    assert!(vault.backlinks(home).is_empty());
+    assert_eq!(vault.resolve(home, "A").as_ref(), Some(&note.path));
+
+    let alias = "---\naliases: [Orchid]\n---\n";
+    assert_eq!(write(&mut vault, &mut note, alias), SaveChange::Aliases);
+    let mut files = rustidian::search::FileMatcher::from_vault(&vault);
+    assert_eq!(files.rank("Orchid", 1), [note.path.clone()]);
+    assert_eq!(
+        write(&mut vault, &mut note, &format!("{alias}[[Home]]")),
+        SaveChange::Content
+    );
+    assert_eq!(vault.backlinks(home)[0].path, note.path);
+    assert_eq!(write(&mut vault, &mut note, ""), SaveChange::Aliases);
+    assert!(
+        rustidian::search::FileMatcher::from_vault(&vault)
+            .rank("Orchid", 1)
+            .is_empty()
+    );
+}
+
+#[test]
 fn outgoing_links_include_markdown_and_wiki_notes_but_not_code_or_urls() {
     let text = "[Home](Home.md) [Study Plan](../Study%20Plan.md) [[Other|Alias]]\n`[hidden](Hidden.md)`\n```md\n[hidden](Hidden.md)\n```\n[web](https://example.com) [http](http://example.com) [mail](mailto:a@example.com)";
     assert_eq!(

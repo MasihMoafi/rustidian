@@ -27,7 +27,7 @@ use eframe::egui::{
 use egui_commonmark::CommonMarkCache;
 use rustidian::commands::Scope;
 use rustidian::tab::{ClosedTab, Tab, View};
-use rustidian::vault::{Document, Vault, outgoing_links};
+use rustidian::vault::{Document, SaveChange, Vault, outgoing_links};
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -1641,8 +1641,8 @@ impl NotesApp {
             };
             match (done.result, &mut self.vault) {
                 (Ok(()), Some(vault)) => {
-                    vault.commit_save(&mut self.tabs[index].document, done.save.text);
-                    self.saved(index);
+                    let change = vault.commit_save(&mut self.tabs[index].document, done.save.text);
+                    self.saved(index, change);
                 }
                 (Ok(()), None) => {}
                 (Err(error), _) => {
@@ -1655,7 +1655,7 @@ impl NotesApp {
     }
 
     /// What follows a note's bytes reaching the disk.
-    fn saved(&mut self, index: usize) {
+    fn saved(&mut self, index: usize, change: SaveChange) {
         self.storage.generation += 1;
         let tab = &mut self.tabs[index];
         self.storage.errors.remove(&tab.id());
@@ -1668,8 +1668,12 @@ impl NotesApp {
         tab.autosave_failed = false;
         self.error = None;
         if let Some(vault) = &self.vault {
-            self.tree = Tree::from_vault(vault);
-            self.files = rustidian::search::FileMatcher::from_vault(vault);
+            if change == SaveChange::Files {
+                self.tree = Tree::from_vault(vault);
+            }
+            if change != SaveChange::Content {
+                self.files = rustidian::search::FileMatcher::from_vault(vault);
+            }
         }
         self.search_cache.invalidate();
         self.graph.invalidate();
