@@ -609,7 +609,7 @@ impl Tables {
                                     .size()
                                     .y;
                                 let key = (ordinal, row, column);
-                                let editing = self.focus == Some(key)
+                                let editing = *focus == Some(key)
                                     || self.focus_restore == Some(key)
                                     || self.owner.is_some_and(|id| {
                                         ui.memory(|memory| memory.has_focus(cell_id(id, key)))

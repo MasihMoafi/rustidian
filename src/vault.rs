@@ -678,6 +678,10 @@ impl Vault {
     }
 
     pub fn duplicate_file(&mut self, from: &Path) -> Result<PathBuf> {
+        self.copy_file_into(from, from.parent().unwrap_or(Path::new("")))
+    }
+
+    pub fn copy_file_into(&mut self, from: &Path, parent: &Path) -> Result<PathBuf> {
         if is_ignored_path(from) || !(is_text_document(from) || crate::assets::is_image(from)) {
             return Err("Choose a visible note or supported image inside this vault.".into());
         }
@@ -699,9 +703,13 @@ impl Vault {
             .extension()
             .and_then(|value| value.to_str())
             .ok_or("Add a filename extension before copying this file.")?;
-        let parent = from.parent().unwrap_or(Path::new(""));
-        for counter in 1_u64.. {
-            let path = parent.join(format!("{stem} {counter}.{extension}"));
+        self.safe_file_path(&parent.join("Untitled.md"), false)?;
+        for counter in 0_u64.. {
+            let path = if counter == 0 {
+                parent.join(from.file_name().ok_or("Invalid file name.")?)
+            } else {
+                parent.join(format!("{stem} {counter}.{extension}"))
+            };
             match fs::symlink_metadata(self.root.join(&path)) {
                 Ok(_) => continue,
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}

@@ -11798,6 +11798,48 @@ int rename(const char *source, const char *destination) {
                 sample=fixture/"Copy source.md";source=b"# Copy source\r\n\r\nExact bytes stay here.\r\n";sample.write_bytes(source)
                 collision=fixture/"Copy source 1.md";collision.write_bytes(b"KEEP_COPY_COLLISION\n")
                 command("Refresh vault");pause();open_note("Home")
+                def pasted(path, data):
+                    deadline = time.monotonic() + 5
+                    while not path.exists() and time.monotonic() < deadline:
+                        time.sleep(.05)
+                    assert path.exists() and path.read_bytes() == data, str(path)
+                left = fixture / "A clipboard"
+                right = fixture / "B clipboard"
+                left.mkdir()
+                right.mkdir()
+                (left / "Nested.md").write_bytes(source)
+                command("Refresh vault")
+                click_control("file:Copy source.md")
+                key("ctrl+c")
+                click_control("folder:B clipboard")
+                key("ctrl+v")
+                pasted(right / sample.name, source)
+                assert sample.read_bytes() == source
+                click_control("file:Copy source.md")
+                key("ctrl+x")
+                assert sample.exists()
+                click_control("folder:A clipboard")
+                key("ctrl+v")
+                pasted(left / sample.name, source)
+                assert not sample.exists()
+                control_bounds("file:A clipboard/Copy source.md")
+                click_control("file:A clipboard/Copy source.md", "3")
+                for name in ("Copy", "Cut", "Paste"):
+                    control_bounds("explorer-clipboard:" + name)
+                capture("explorer-clipboard.png")
+                click_control("explorer-clipboard:Cut")
+                click_control("file-tree-root", "3")
+                click_control("explorer-clipboard:Paste")
+                pasted(sample, source)
+                assert not (left / sample.name).exists()
+                click_control("folder:A clipboard", "3")
+                click_control("explorer-clipboard:Copy")
+                click_control("folder:B clipboard", "3")
+                click_control("explorer-clipboard:Paste")
+                pasted(right / left.name / "Nested.md", source)
+                assert (left / "Nested.md").read_bytes() == source
+                results.append("Explorer Ctrl+C/X/V copied and moved a note. Menu Cut and Paste restored the file to root and folder copy kept nested bytes.")
+                open_note("Home")
                 file_menu("Copy source.md");click_control("menu:Make a copy",hold=.15)
                 copied=fixture/"Copy source 2.md"
                 title_contains(copied.stem)

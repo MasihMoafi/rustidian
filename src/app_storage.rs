@@ -32,6 +32,7 @@ struct ConflictSave {
 }
 
 pub(super) struct Copying {
+    next: Option<Action>,
     pub receiver: Receiver<Result<(PathBuf, rustidian::vault::Vault), String>>,
     pub root: PathBuf,
     pub generation: u64,
@@ -239,7 +240,12 @@ impl NotesApp {
         (job.action)(self, result);
         None
     }
-    pub(super) fn copy_folder(&mut self, path: &std::path::Path) {
+    pub(super) fn copy_folder(
+        &mut self,
+        path: &std::path::Path,
+        parent: PathBuf,
+        next: Option<Action>,
+    ) {
         if self.storage.copying.is_some() {
             self.error = Some("A folder copy is already running.".into());
             return;
@@ -258,7 +264,7 @@ impl NotesApp {
             .spawn(move || {
                 let warnings = vault.warnings.len();
                 let result = vault
-                    .duplicate_folder_cancellable(&path, || {
+                    .copy_folder_into(&path, &parent, || {
                         cancelling.load(std::sync::atomic::Ordering::Acquire)
                     })
                     .map(|copy| {
@@ -299,6 +305,7 @@ impl NotesApp {
             }) {
             Ok(_) => {
                 self.storage.copying = Some(Copying {
+                    next,
                     receiver,
                     root,
                     generation: self.storage.generation,
@@ -321,7 +328,7 @@ impl NotesApp {
                 Err("Folder copying was interrupted. Refresh the vault before trying again.".into())
             }
         };
-        let Some(copying) = self.storage.copying.take() else {
+        let Some(mut copying) = self.storage.copying.take() else {
             return;
         };
         if self
@@ -349,6 +356,9 @@ impl NotesApp {
                 self.reveal_folder = Some(copy.clone());
                 crate::explorer_selection::select(&self.ctx, &copy);
                 self.error = None;
+                if let Some(next) = copying.next.take() {
+                    next(self);
+                }
             }
             Err(error) => self.error = Some(error),
         }

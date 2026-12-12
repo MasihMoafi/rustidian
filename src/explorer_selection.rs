@@ -1,3 +1,4 @@
+use crate::file_tree::FileAction;
 use eframe::egui::{self, Key, Modifiers};
 use std::{
     collections::BTreeSet,
@@ -6,6 +7,8 @@ use std::{
 
 #[derive(Clone, Default)]
 struct Selection {
+    root: PathBuf,
+    clipboard: Option<Clipboard>,
     paths: BTreeSet<PathBuf>,
     anchor: Option<PathBuf>,
     active: Option<PathBuf>,
@@ -145,8 +148,129 @@ pub fn row(ui: &egui::Ui, response: &egui::Response, path: &Path) -> bool {
     clicked && (modifiers.command || modifiers.shift)
 }
 
+#[derive(Clone)]
+pub struct Clipboard {
+    pub paths: Vec<PathBuf>,
+    pub cut: bool,
+}
+
+impl Clipboard {
+    fn text(&self) -> String {
+        self.paths
+            .iter()
+            .map(|p| p.to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
+pub fn vault(ctx: &egui::Context, root: &Path) {
+    update(ctx, |state| {
+        if state.root != root {
+            *state = Selection {
+                root: root.to_owned(),
+                ..Selection::default()
+            };
+        }
+    });
+}
+
+pub fn stage(ctx: &egui::Context, paths: Vec<PathBuf>, cut: bool) {
+    let clipboard = Clipboard { paths, cut };
+    ctx.copy_text(clipboard.text());
+    update(ctx, |state| state.clipboard = Some(clipboard));
+}
+
+pub fn clipboard(ctx: &egui::Context) -> Option<Clipboard> {
+    update(ctx, |state| state.clipboard.clone())
+}
+
+pub fn clear_cut(ctx: &egui::Context, sources: &[PathBuf]) {
+    update(ctx, |state| {
+        if state
+            .clipboard
+            .as_ref()
+            .is_some_and(|c| c.cut && c.paths == sources)
+        {
+            state.clipboard = None;
+        }
+    });
+}
+
+pub fn clipboard_menu(ui: &mut egui::Ui, path: &Path, action: &mut Option<FileAction>) {
+    if !path.as_os_str().is_empty() {
+        for (name, shortcut, cut) in [("Copy", "Ctrl+C", false), ("Cut", "Ctrl+X", true)] {
+            let item = ui.add(egui::Button::new(name).shortcut_text(shortcut));
+            crate::ui_probe::record(ui.ctx(), format!("explorer-clipboard:{name}"), item.rect);
+            if item.clicked() {
+                *action = Some(FileAction::Clipboard {
+                    paths: roots(ui.ctx()),
+                    cut,
+                });
+                ui.close();
+            }
+        }
+    }
+    let available = update(ui.ctx(), |state| state.clipboard.is_some());
+    let paste = ui.add_enabled(
+        available,
+        egui::Button::new("Paste").shortcut_text("Ctrl+V"),
+    );
+    crate::ui_probe::record(ui.ctx(), "explorer-clipboard:Paste", paste.rect);
+    if paste.clicked() {
+        *action = Some(FileAction::Paste(path.to_owned()));
+        ui.close();
+    }
+    ui.separator();
+}
+
+fn clipboard_keys(ui: &egui::Ui) -> Option<FileAction> {
+    let ctx = ui.ctx();
+    let mut action = None;
+    let paths = roots(ctx);
+    let clip = clipboard(ctx);
+    let mut replaced = false;
+    ui.input_mut(|input| {
+        input.events.retain(|event| {
+            let key = match event {
+                egui::Event::Copy => Key::C,
+                egui::Event::Cut => Key::X,
+                egui::Event::Paste(text) => {
+                    replaced = clip.as_ref().is_some_and(|c| c.text() != *text);
+                    Key::V
+                }
+                egui::Event::Key {
+                    key: k @ (Key::C | Key::X | Key::V),
+                    modifiers,
+                    pressed: true,
+                    repeat: false,
+                    ..
+                } if modifiers.matches_exact(Modifiers::COMMAND) => *k,
+                _ => return true,
+            };
+            if key == Key::V {
+                if clip.is_some() {
+                    action = Some(FileAction::Paste(
+                        paths.first().cloned().unwrap_or_default(),
+                    ));
+                }
+            } else if !paths.is_empty() {
+                action = Some(FileAction::Clipboard {
+                    paths: paths.clone(),
+                    cut: key == Key::X,
+                });
+            }
+            false
+        });
+    });
+    if replaced {
+        update(ctx, |state| state.clipboard = None);
+        return None;
+    }
+    action
+}
+
 pub fn menu(ui: &mut egui::Ui, action: &mut Option<crate::file_tree::FileAction>) -> bool {
-    use crate::file_tree::FileAction;
     let count = update(ui.ctx(), |state| state.paths.len());
     if count < 2 {
         return false;
@@ -176,6 +300,12 @@ pub fn finish(ui: &egui::Ui) -> Option<crate::file_tree::FileAction> {
             memory.has_focus(crate::file_tree::note_list_id())
                 || focus.is_some_and(|id| memory.has_focus(id))
         });
+    if focused
+        && !egui::Popup::is_any_open(ui.ctx())
+        && let Some(action) = clipboard_keys(ui)
+    {
+        return Some(action);
+    }
     let all = focused && ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::A));
     let trash = focused && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Delete));
     let count = update(ui.ctx(), |state| {
@@ -206,4 +336,13 @@ pub fn select(ctx: &egui::Context, path: &Path) {
 
 pub fn reset(ctx: &egui::Context) {
     update(ctx, |state| *state = Selection::default());
+}
+
+pub fn select_root(ctx: &egui::Context, id: egui::Id) {
+    update(ctx, |state| {
+        state.paths.clear();
+        state.anchor = None;
+        state.focus = Some(id);
+    });
+    ctx.memory_mut(|m| m.request_focus(id));
 }

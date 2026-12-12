@@ -3484,6 +3484,9 @@ impl NotesApp {
                 } else {
                     // The vault name and the tree outside every folder take a drop into
                     // the vault root; its highlight is painted behind both.
+                    if let Some(vault) = &self.vault {
+                        crate::explorer_selection::vault(ui.ctx(), &vault.root);
+                    }
                     let root_drop = ui.painter().add(egui::Shape::Noop);
                     let root = ui.add(
                         egui::Label::new(
@@ -3501,6 +3504,9 @@ impl NotesApp {
                     );
                     crate::ui_probe::record(ui.ctx(), "file-tree-root", root.rect);
                     let root = root.interact(egui::Sense::click());
+                    if root.clicked() {
+                        crate::explorer_selection::select_root(ui.ctx(), root.id);
+                    }
                     ui.add_space(theme::space::S);
                     let mut tree_scroll = theme::sidebar_scroll()
                         .id_salt("file-tree")
@@ -3539,6 +3545,11 @@ impl NotesApp {
                     if self.vault.is_some() {
                         root.context_menu(|ui| {
                             theme::menu_style(ui);
+                            crate::explorer_selection::clipboard_menu(
+                                ui,
+                                Path::new(""),
+                                &mut selected,
+                            );
                             crate::file_tree::creation_menu(ui, Path::new(""), &mut selected);
                             crate::file_tree::reveal_menu(ui, Path::new(""), &mut selected);
                         });
@@ -3669,6 +3680,30 @@ impl NotesApp {
                 }
                 FileAction::OpenInNewTab(path) => self.open_note_at(&path, true),
                 FileAction::EditSource(path) => self.edit_html_source(&path),
+                FileAction::Clipboard { paths, cut } => {
+                    let count = paths.len();
+                    crate::explorer_selection::stage(ui.ctx(), paths, cut);
+                    self.status = format!(
+                        "{count} selected · Ctrl+V to {}",
+                        if cut { "move" } else { "copy" }
+                    );
+                }
+                FileAction::Paste(target) => {
+                    if let Some(clip) = crate::explorer_selection::clipboard(ui.ctx())
+                        && let Some(vault) = &self.vault
+                    {
+                        let folder = if vault.folders.contains(&target) {
+                            target
+                        } else {
+                            target.parent().unwrap_or(Path::new("")).to_owned()
+                        };
+                        if clip.cut {
+                            self.move_entries(&clip.paths, &folder, false);
+                        } else {
+                            self.paste_copies(clip.paths, folder);
+                        }
+                    }
+                }
                 FileAction::Copy(path) => {
                     self.duplicate_file(&path);
                 }
@@ -6532,6 +6567,7 @@ impl NotesApp {
             .and_then(|vault| vault.begin_move_entries(sources, folder, create));
         match result {
             Ok(Some(moved)) => {
+                crate::explorer_selection::clear_cut(&self.ctx, sources);
                 let count = moved.paths.len();
                 for (from, to) in &moved.paths {
                     self.relocate_tabs(from, to);
@@ -7176,6 +7212,57 @@ impl NotesApp {
         }
     }
 
+    fn paste_copies(&mut self, mut paths: Vec<PathBuf>, folder: PathBuf) {
+        if paths.iter().any(|source| folder.starts_with(source)) {
+            self.error = Some("Choose a destination outside the copied folder.".into());
+            return;
+        }
+        let ids = self
+            .tabs
+            .iter()
+            .filter(|tab| paths.iter().any(|path| tab.document.path.starts_with(path)))
+            .map(|tab| tab.id())
+            .collect();
+        let pending = paths.clone();
+        let destination = folder.clone();
+        if self.defer_saves(ids, true, None, false, move |app| {
+            app.paste_copies(pending, destination)
+        }) {
+            return;
+        }
+        while let Some(path) = paths.pop() {
+            let Some(vault) = &mut self.vault else {
+                return;
+            };
+            if vault.folders.contains(&path) {
+                let parent = folder.clone();
+                self.copy_folder(
+                    &path,
+                    folder,
+                    Some(Box::new(move |app| {
+                        if !paths.is_empty() {
+                            app.paste_copies(paths, parent);
+                        }
+                    })),
+                );
+                return;
+            }
+            match vault.copy_file_into(&path, &folder) {
+                Ok(copy) => {
+                    self.status = format!("Copied to {}", copy.display());
+                    self.error = None;
+                    self.reveal_folder = Some(folder.clone());
+                    crate::explorer_selection::select(&self.ctx, &copy);
+                }
+                Err(error) => {
+                    self.error = Some(error);
+                    break;
+                }
+            }
+        }
+        self.refresh_file_views();
+    }
+
     fn duplicate_file(&mut self, path: &Path) {
         let folder = self
             .vault
@@ -7204,7 +7291,11 @@ impl NotesApp {
             return;
         }
         if folder {
-            self.copy_folder(path);
+            self.copy_folder(
+                path,
+                path.parent().unwrap_or(Path::new("")).to_owned(),
+                None,
+            );
             return;
         }
         let Some(vault) = &mut self.vault else {

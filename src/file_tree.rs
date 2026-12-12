@@ -15,6 +15,11 @@ pub enum FileAction {
     OpenInNewTab(PathBuf),
     EditSource(PathBuf),
     Copy(PathBuf),
+    Clipboard {
+        paths: Vec<PathBuf>,
+        cut: bool,
+    },
+    Paste(PathBuf),
     Move(PathBuf),
     MoveMany(Vec<PathBuf>),
     TrashMany(Vec<PathBuf>),
@@ -869,6 +874,7 @@ impl Tree {
             ui.visuals_mut().widgets.active.bg_stroke = pressed_stroke;
             header.header_response.context_menu(|ui| {
                 theme::menu_style(ui);
+                selection::clipboard_menu(ui, entry, &mut open);
                 if selection::menu(ui, &mut open) {
                     return;
                 }
@@ -985,6 +991,7 @@ fn file_entry(
     let response = response.on_hover_text(path.display().to_string());
     response.context_menu(|ui| {
         theme::menu_style(ui);
+        selection::clipboard_menu(ui, path, open);
         if selection::menu(ui, open) {
             return;
         }

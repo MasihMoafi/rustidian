@@ -76,6 +76,19 @@ impl Vault {
         from: &Path,
         cancelled: impl Fn() -> bool,
     ) -> Result<PathBuf> {
+        self.copy_folder_into(from, from.parent().unwrap_or(Path::new("")), cancelled)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn copy_folder_into(
+        &mut self,
+        from: &Path,
+        parent: &Path,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<PathBuf> {
+        if parent.starts_with(from) {
+            return Err("Choose a destination outside the copied folder.".into());
+        }
         let check = || {
             if cancelled() {
                 Err("Folder copying cancelled.".to_owned())
@@ -109,7 +122,6 @@ impl Vault {
                 Ok((relative.clone(), *directory, metadata))
             })
             .collect::<Result<Vec<_>>>()?;
-        let parent = from.parent().unwrap_or_else(|| Path::new(""));
         let parent_absolute = if parent.as_os_str().is_empty() {
             self.root.clone()
         } else {
@@ -163,11 +175,13 @@ impl Vault {
                         .map_err(|error| format!("Cannot copy folder permissions: {error}"))?;
                 }
             }
-            for counter in 1..u64::MAX {
+            for counter in 0..u64::MAX {
                 check()?;
                 // A directory's dots are part of its name, not a file extension.
                 let mut name = filename.to_os_string();
-                name.push(format!(" {counter}"));
+                if counter > 0 {
+                    name.push(format!(" {counter}"));
+                }
                 let destination = parent.join(name);
                 let absolute = self.folder_path(&destination)?;
                 match std::fs::symlink_metadata(&absolute) {
@@ -248,6 +262,16 @@ impl Vault {
     pub fn duplicate_folder_cancellable(
         &mut self,
         from: &Path,
+        _cancelled: impl Fn() -> bool,
+    ) -> Result<PathBuf> {
+        self.duplicate_folder(from)
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub fn copy_folder_into(
+        &mut self,
+        from: &Path,
+        _parent: &Path,
         _cancelled: impl Fn() -> bool,
     ) -> Result<PathBuf> {
         self.duplicate_folder(from)
