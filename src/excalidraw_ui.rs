@@ -3,6 +3,8 @@
 mod chrome;
 #[path = "excalidraw_ui/clipboard_export.rs"]
 mod clipboard_export;
+#[path = "excalidraw_ui/commands.rs"]
+mod commands;
 #[path = "excalidraw_ui/constraints.rs"]
 mod constraints;
 #[path = "excalidraw_ui/context_menu.rs"]
@@ -201,6 +203,7 @@ pub struct ExcalidrawViewState {
     image_picker: rustidian::native_picker::Picker,
     library: library_panel::State,
     files: files::State,
+    commands: commands::State,
     link_edit: Option<String>,
     link_text: String,
     pan: Vec2,
@@ -275,6 +278,7 @@ impl Default for ExcalidrawViewState {
             image_picker: Default::default(),
             library: Default::default(),
             files: Default::default(),
+            commands: Default::default(),
             link_edit: None,
             link_text: String::new(),
             pan: Vec2::ZERO,
@@ -4242,7 +4246,13 @@ pub fn show(
             Err(error) => crate::notices::once(ui.ctx(), "drawing-image-picker", error),
         }
     }
-    if !state.view_mode
+    if let Some(index) = pasted_text
+        .as_deref()
+        .and_then(|s| s.trim().strip_prefix("?element="))
+        .and_then(|id| elements.iter().position(|e| visible(e) && e["id"] == id))
+    {
+        commands::reveal(state, &elements, rect, index);
+    } else if !state.view_mode
         && let Some(text) = pasted_text
     {
         let stroke = active_stroke(state, &colors);
@@ -5284,6 +5294,7 @@ pub fn show(
                                 library_panel::open(state);
                                 state.menu_open = false;
                             }
+                            commands::menu(ui, state);
                             files::menu(ui, state, &drawing, root);
                             ui.separator();
                             if !state.view_mode {
@@ -5376,11 +5387,21 @@ pub fn show(
     }
     let dismissing_popup = ui.input(|i| i.key_pressed(Key::Escape))
         && (state.menu_open
+            || state.commands.active()
             || state.extras_open
             || state.help_open
             || state.link_edit.is_some()
             || response.context_menu_opened());
     if ui.is_enabled() && !ui.ctx().text_edit_focused() && !dismissing_popup && !state.files.open {
+        if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Slash)) {
+            state.commands.open(commands::Panel::Actions);
+        }
+        if ui.input_mut(|i| i.consume_key(egui::Modifiers::ALT, Key::Slash)) {
+            state.commands.open(commands::Panel::Properties);
+        }
+        if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::F)) {
+            state.commands.open(commands::Panel::Find);
+        }
         if ui
             .input_mut(|i| i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::E))
         {
@@ -5872,6 +5893,7 @@ pub fn show(
         state.extras_open = false;
         state.help_open = false;
         state.library.open = false;
+        state.commands.close();
         state.link_edit = None;
     }
     if response.secondary_clicked()
@@ -7746,6 +7768,7 @@ pub fn show(
             }
         }
     }
+    changed |= commands::show(ui, rect, state, &mut elements, &drawing);
     files::show(ui, &elements, &drawing, state, document, root);
     minimap::show(ui, rect, state, &elements);
     library_panel::show(ui, rect, state, &elements, &drawing, document, root);
