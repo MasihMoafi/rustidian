@@ -65,7 +65,7 @@ def main():
     parser.add_argument("--scroll-document", type=Path, help="Read-only source copied into the private scrolling fixture")
     parser.add_argument("--section", choices=["all", "html-media", "view-modes", "narrow-html", "html-import", "system-open", "system-theme", "graph", "graph-relationships", "graph-state", "graph-animation", "sidebar-boundary", "toolbar-fill", "middle-pan", "agent-terminal", "lifecycle", "quit", "idle-cpu", "emoji", "properties", "images", "tasks", "large-search", "folders", "folder-create", "watch-limit", "instance", "speed", "explorer", "explorer-multi", "reveal", "vault-switch", "vaults", "desktop-vault", "tab-state", "file-toolbar", "folding", "typography", "font-controls", "font-families", "visual-controls", "home-note", "settings", "code", "tab-overflow", "tab-drag", "list-indent", "list-enter", "external-rename", "delimiter-pairs", "image-import", "note-dialogs", "syntax", "sidebar-keys", "tree-scroll", "context-menu", "keyboard-focus", "reading-code", "tables", "inline-styles", "table-edit", "table-links", "table-input", "table-resize", "table-edges", "table-select", "chrome-spacing", "find-navigation", "trash-options", "palettes", "callouts", "persian", "attachments", "bookmarks", "essential", "colors", "native-highlights", "page-preview", "quick-ranking", "quick-create", "navigation", "hover", "title", "scrolling", "diagrams", "math", "chrome", "note-aids", "note-creators", "tab-actions", "tab-restore", "tab-close-menu", "link-fragments", "block-completion", "note-embeds", "backlink-context", "file-copy", "folder-copy", "file-move", "drag-move", "explorer-order", "read-aloud", "dictation", "voice-account", "workspaces", "recovery", "palette-queued", "unicode-queued", "undo", "drawing", "drawing-gestures", "drawing-library"], default="all")
     parser.add_argument("--report-dir", type=Path, help="Retain this run in a separate evidence directory")
-    parser._option_string_actions["--section"].choices += ["background-io", "quiet-warning", "html-standalone", "deletion-undo", "deletion-storage", "quiet-errors"]
+    parser._option_string_actions["--section"].choices += ["everyday", "background-io", "quiet-warning", "html-standalone", "deletion-undo", "deletion-storage", "quiet-errors"]
     args = parser.parse_args()
     reports = (args.report_dir or ROOT / "reports").resolve()
     reports.mkdir(parents=True, exist_ok=True)
@@ -11820,6 +11820,82 @@ int rename(const char *source, const char *destination) {
                 capture("native-home-note-restored.png")
                 results.append("A real restart kept the application-wide home note setting and hotkey behavior")
 
+            def everyday_checks():
+                nonlocal app, window
+                note = fixture / "Notes/Section shortcuts.md"
+                source = "# First\n\nمتن\n\n```\n# Ignored\n```\n\n## Second\n\ntext\n\n### Third\n"
+                note.write_text(source)
+                time.sleep(.6)
+                open_note(note.stem)
+                command("Source editing")
+                control_bounds("editor-focused")
+
+                def heading(shortcut, expected):
+                    key(shortcut)
+                    key("shift+End")
+                    key("ctrl+c")
+                    actual = subprocess.check_output(
+                        ["xclip", "-selection", "clipboard", "-out", "-target", "UTF8_STRING"],
+                        env=environment, timeout=3).decode()
+                    assert actual == expected, (shortcut, expected, actual)
+                    key("Left")
+
+                key("ctrl+Home")
+                heading("ctrl+alt+Down", "## Second")
+                heading("ctrl+alt+Down", "### Third")
+                heading("ctrl+alt+Up", "## Second")
+                results.append("Forward and backward section jumps ignored fenced headings and counted Unicode text correctly")
+
+                click_control("ribbon-home-note", "3")
+                click_control("sidebar-toggle:templates")
+                assert not control_bounds("ribbon-templates", required=False)
+                click_control("ribbon-home-note", "3")
+                click_control("sidebar-toggle:templates")
+                assert control_bounds("ribbon-templates")
+                results.append("Right-clicking Home hid and restored the template shortcut directly")
+
+                command("Open settings")
+                click_control("settings-page:Hotkeys")
+                click_control("hotkey:Ctrl+Alt+Down")
+                key("ctrl+s")
+                prefs = base / "state/rustidian/ui-preferences/hotkeys"
+                assert not prefs.exists()
+                key("alt+Down")
+                assert json.loads(prefs.read_text())["Ctrl+Alt+Down"] == "Alt+Down"
+                capture("native-custom-heading-key.png")
+                key("Escape")
+                confirm_quit()
+                app.wait(timeout=5)
+                app = launch_app(launch_command)
+                window = ready_window()
+                open_note(note.stem)
+                command("Source editing")
+                key("ctrl+Home")
+                heading("alt+Down", "## Second")
+                assert note.read_text() == source
+                results.append("Hotkeys rejected a Save conflict and kept the new heading shortcut across restart")
+
+                command("Open settings")
+                click_control("settings-page:Interface")
+                left, top, right, bottom = control_bounds("settings-zoom")
+                y = str(round((top+bottom)/2))
+                xdo("mousemove", str(round(left+42)), y, "mousedown", "1")
+                try:
+                    xdo("mousemove", str(round(left+76)), y)
+                    pause()
+                    assert control_bounds("settings-zoom") == [left, top, right, bottom]
+                    capture("native-zoom-drag.png")
+                finally:
+                    xdo("mouseup", "1")
+                pause()
+                saved = [json.loads(p.read_text()) for p in (base/"state/rustidian").glob("*.json")]
+                zooms = [data["ui_zoom"] for data in saved if isinstance(data, dict) and "ui_zoom" in data]
+                assert any(1.0 < z < 1.5 for z in zooms), zooms
+                capture("native-zoom-committed.png")
+                key("Escape")
+                assert note.read_text() == source
+                results.append("Zoom kept the slider stationary during a drag and saved an intermediate value on release")
+
             def settings_checks():
                 nonlocal app, window
                 note=fixture/"Notes/Settings controls.md"
@@ -17917,10 +17993,13 @@ int rename(const char *source, const char *destination) {
                 (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
                 print(json.dumps({"status":"passed","checks":len(results),"section":"home-note"}))
                 return
-            if args.section == "settings":
-                settings_checks()
+            if args.section in ("everyday", "settings"):
+                if args.section == "everyday":
+                    everyday_checks()
+                else:
+                    settings_checks()
                 (reports/"gui-results.json").write_text(json.dumps({"status":"passed","checks":results},indent=2)+"\n")
-                print(json.dumps({"status":"passed","checks":len(results),"section":"settings"}))
+                print(json.dumps({"status":"passed","checks":len(results),"section":args.section}))
                 return
             if args.section == "font-controls":
                 font_controls_checks()
