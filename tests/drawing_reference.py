@@ -16,7 +16,7 @@ def fresh_board(context):
 
 def capture_tools(browser, reports):
     """Observe optional controls on the live site before relying on source names."""
-    for task in ("text", "sticky", "find", "stats", "shapes", "pen", "export", "bucket", "recognize", "lasso"):
+    for task in ("text", "sticky", "find", "stats", "shapes", "pen", "export", "bucket", "recognize", "lasso", "table", "mermaid"):
         context = browser.new_context(viewport={"width": 1440, "height": 960}, device_scale_factor=1)
         try:
             page = fresh_board(context)
@@ -42,7 +42,33 @@ def capture_tools(browser, reports):
                 page.mouse.move(x2, y2, steps=20)
                 page.mouse.up()
 
-            if task == "bucket":
+            if task == "table":
+                context.grant_permissions(["clipboard-read", "clipboard-write"])
+                page.mouse.move(530, 320)
+                page.evaluate("s => navigator.clipboard.writeText(s)", "Week\tVisits\nMon\t3\nTue\t6\nWed\t4")
+                press("Control+v")
+                save("table")
+                press("Enter")
+                save("chart")
+            elif task == "mermaid":
+                press("Control+/")
+                page.wait_for_timeout(450)
+                page.keyboard.type("mermaid")
+                page.wait_for_timeout(350)
+                press("Enter")
+                save("mermaid")
+                if page.locator("textarea:visible").count():
+                    page.locator("textarea:visible").first.click()
+                    press("Control+a")
+                    page.keyboard.insert_text("flowchart LR\nA[Draft] --> B{Ready}\nB --> C[Send]")
+                    save("flow-source")
+                    button = page.get_by_role("button", name="Insert", exact=True)
+                    if button.count():
+                        button.first.click()
+                    else:
+                        press("Control+Enter")
+                    save("flow-inserted")
+            elif task == "bucket":
                 press("r")
                 drag(420, 260, 640, 380)
                 press("b")
