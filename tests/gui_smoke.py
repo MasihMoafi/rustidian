@@ -13637,6 +13637,35 @@ int rename(const char *source, const char *destination) {
                 if args.section == "drawing-tools":
                     import base64
                     import zlib
+                    key("ctrl+slash")
+                    control_bounds("drawing-query")
+                    type_text("mermaid")
+                    key("Return")
+                    control_bounds("drawing-diagram:source")
+                    paste_text("flowchart LR\nA[Draft] --> B{Ready}\nB --> C[Send]")
+                    capture("native-tools-flow-source.png")
+                    click_control("drawing-diagram:insert")
+                    flow = wait_elements(path, 8)["elements"]
+                    assert [e["text"] for e in flow if e["type"]=="text"] == ["Draft","Ready","Send"]
+                    for edge in [e for e in flow if e["type"]=="arrow"]:
+                        for key_name in ("startBinding","endBinding"):
+                            node = next(e for e in flow if e["id"] == edge[key_name]["elementId"])
+                            assert any(link["id"] == edge["id"] for link in node["boundElements"])
+                    capture("native-tools-flow-inserted.png")
+                    key("ctrl+z")
+                    wait_elements(path, 0)
+                    paste_text("Week\tVisits\nMon\t3\nTue\t6\nWed\t4")
+                    control_bounds("drawing-diagram:source")
+                    capture("native-tools-table.png")
+                    click_control("drawing-diagram:insert")
+                    chart = wait_elements(path,11)["elements"]
+                    bars = [e for e in chart if e["type"]=="rectangle"]
+                    assert len(bars)==3 and bars[1]["height"]==2*bars[0]["height"]
+                    assert all(e["groupIds"] == bars[0]["groupIds"] and e["groupIds"] for e in chart)
+                    capture("native-tools-chart.png")
+                    key("ctrl+z")
+                    wait_elements(path,0)
+                    results.append("Mermaid creates editable nodes and reciprocal connectors, tabular clipboard data creates grouped bars, and Undo removes each insertion as a unit")
                     key("r")
                     drag(canvas_point(720, 420), canvas_point(880, 500))
                     wait_elements(path, 1)
