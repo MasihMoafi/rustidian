@@ -11,7 +11,7 @@ depends=('glibc' 'gcc-libs' 'libxkbcommon' 'libxkbcommon-x11' 'libx11' 'libxcurs
 provides=('rustidian')
 conflicts=('rustidian')
 source=("rustidian-${pkgver}-linux-x86_64.tar.gz::${url}/releases/download/v${pkgver}/rustidian-linux-x86_64.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('cbded08ded6ad339850b0013cecd81848a2d2f7c171b96324fa7cd1ad21d4792')
 
 package() {
   cd "$srcdir"

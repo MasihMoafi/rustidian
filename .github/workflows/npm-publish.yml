@@ -1,52 +1,79 @@
 name: npm publish
-
-# Publishes the npm launcher in npm/ to the registry through trusted publishing
-# (OIDC — no tokens, nothing to rotate or expire). Runs when a GitHub release
-# is published, or by hand. Idempotent: a version the registry already serves
-# counts as success, so a retry after a partial failure is safe.
 on:
   release:
     types: [published]
   workflow_dispatch:
-
+  push:
+    branches: ['work/public-release-sync-*']
+    paths: ['.github/workflows/npm-publish.yml', 'npm/**']
+  workflow_run:
+    workflows: ['Release AppImage']
+    types: [completed]
 permissions:
-  id-token: write
   contents: read
-
+concurrency:
+  group: npm-publish
+  cancel-in-progress: false
 jobs:
-  publish:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
+  verify:
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.event != 'pull_request')
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.latest.outputs.tag }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - name: Select only the latest public stable release
+        id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ steps.latest.outputs.tag }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - name: Use an npm that speaks OIDC
-        run: npm install -g npm@11.13.0
-      - name: Wait for the release asset to answer
-        run: |
-          version=$(node -p "require('./npm/package.json').version")
-          url="https://github.com/MasihMoafi/rustidian/releases/download/v${version}/rustidian-linux-x86_64.tar.gz"
-          for i in $(seq 1 10); do
-            if curl -fsSI --max-time 20 "$url" >/dev/null; then echo "asset answers: $url"; exit 0; fi
-            echo "asset not answering yet (try $i)"; sleep 30
-          done
-          echo "release asset never answered: $url"
-          exit 1
-      - name: Publish the launcher
+      - name: Verify the launcher against the released downloads
         working-directory: npm
+        env:
+          TAG: ${{ steps.latest.outputs.tag }}
         run: |
-          set +e
-          output=$(npm publish 2>&1)
-          code=$?
-          set -e
-          printf '%s\n' "$output"
-          if [ "$code" -eq 0 ]; then
-            echo "published"
-          elif printf '%s' "$output" | grep -qiE 'cannot publish over|previously published'; then
-            echo "registry already serves this version; nothing to do"
-          else
-            exit 1
+          test "$(node -p "require('./package.json').name")" = rustidian
+          test "v$(node -p "require('./package.json').version")" = "$TAG"
+          for file in rustidian-linux-x86_64.tar.gz; do
+            curl -fsSIL --retry 3 "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$file" >/dev/null
+          done
+          npm test --if-present
+          npm pack --ignore-scripts --dry-run
+  publish:
+    needs: verify
+    if: github.event_name == 'release' || (github.ref == 'refs/heads/main' && github.event_name != 'push')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ needs.verify.outputs.tag }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm install -g npm@11.13.0
+      - name: Publish once and verify the default install
+        working-directory: npm
+        env:
+          TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          if ! npm view "rustidian@${TAG#v}" version >/dev/null 2>&1; then
+            npm publish --ignore-scripts --access public --provenance
           fi
-          echo "registry now serves: $(npm view rustidian version)"
+          for i in {1..10}; do
+            if [[ "$(npm view rustidian version --prefer-online)" == "${TAG#v}" ]]; then exit 0; fi
+            sleep 6
+          done
+          exit 1
