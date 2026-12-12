@@ -5644,6 +5644,7 @@ pub fn show(
             && state.drag.is_none()
             && ui.input(|i| i.focused)
         {
+            changed |= commands::layout_shortcut(ui, rect, state, &mut elements, &drawing);
             changed |= flowchart::keyboard(ui, &mut elements, &drawing, state);
         } else {
             state.flow = None;
