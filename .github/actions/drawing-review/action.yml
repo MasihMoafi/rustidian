@@ -22,7 +22,7 @@ runs:
         cp stage/rustidian review/
         echo '4697d4425ad8da49cd640358af2c8a56b18b8d746c5f8139f28251c92f2c0132  review/rustidian' | sha256sum -c
         echo 'f77df81161ec93344483fc9163de85d3cd081d15d365de28d6a991e0ac8c96a0  stage/plugins/drawing/rustidian-drawing-plugin' | sha256sum -c
-        sudo apt-get update -qq
+        sudo apt-get -o Dir::Etc::sourcelist=sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update -qq
         sudo apt-get install -y --no-install-recommends libx11-6 libxcursor1 libxi6 libxrandr2 libxinerama1 libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libegl1-mesa-dev libgl1-mesa-dri libsonic0 xvfb xdotool xclip x11-utils x11-xserver-utils openbox zenity python3-pil python3-xlib fontconfig fonts-dejavu-core fonts-liberation
     - if: inputs.variant == 'before'
       shell: bash
