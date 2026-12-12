@@ -94,6 +94,8 @@ def main():
         plugin_assets.append(filename)
     subprocess.run(["sudo", "apt-get", "install", "-y", "--no-install-recommends", "./" + str(assets / "rustidian-linux-amd64.deb")], check=True)
     assert digest(Path("/usr/lib/rustidian/rustidian")) == info["binary_sha256"]
+    for demo in (bundle / "demo-vault", Path("/usr/share/rustidian/demo-vault")):
+        subprocess.run(["diff", "-qr", "demo-vault", demo], check=True)
     subprocess.run(["python3", "tests/gui_smoke.py", "--binary", "/usr/bin/rustidian", "--section", "undo"], check=True)
     smoke = json.loads(Path("reports/gui-results.json").read_text())
     assert smoke["status"] == "passed"
@@ -123,8 +125,9 @@ def main():
         "**[Download the Debian/Ubuntu installer](" + base + "rustidian-linux-amd64.deb)** · [Portable Linux archive](" + base + "rustidian-linux-x86_64.tar.gz) · [Checksums](" + base + "SHA256SUMS)\n\n"
         "Linux x86_64, Ubuntu 22.04 or newer, glibc 2.35 or newer. Download the `.deb` and `SHA256SUMS`, then run these commands.\n\n"
         "```sh\nsha256sum --check --ignore-missing SHA256SUMS\nsudo apt install ./rustidian-linux-amd64.deb\n```\n\n"
-        "### Drawboard for Excalidraw drawings\n\n"
-        "Drawboard can now fill regions separated by crossing lines, convert lines to polygons and back, and turn pasted tables into multi-series bar, line or radar charts. Mermaid support includes sequence and pie diagrams. Full Excalidraw compatibility and live collaboration remain open.\n\n"
+        "### A new Home and steadier drawing\n\n"
+        "The demo notebook opens with a mountain sunrise, a checklist and links to try. Existing notebooks keep their own Home note. Find all seven palettes in **Settings → Appearance**. The screenshots use **Signature**.\n\n"
+        "Drawboard now shares a texture budget across visible fills in large drawings. If it stops, the drawing stays out of the text editor. Restart Drawboard from the message or expand the details to see what happened.\n\n"
         "Open **Settings → Plugins** and enable **Drawboard**. If you have an older package selected, save your work, turn Drawboard off, choose **… → Use bundled version**, then turn it back on. Updating Rustidian preserves your selection.\n\n"
         "Press **Ctrl+P** and choose **Excalidraw: Create new drawing**. Press **B** to fill a region or **Ctrl+/** to search drawing commands. Select shapes and use **Ctrl+Shift+Arrow** to align edges. With at least three shapes selected, **Alt+H** and **Alt+V** distribute them horizontally and vertically.\n\n"
         "All four native plugins are included. To [download Drawboard separately](" + base + "rustidian-drawing-linux-x86_64.tar.gz), extract the archive and select its folder under **Settings → Plugins → Install from folder**. Install only packages you trust.\n\n"

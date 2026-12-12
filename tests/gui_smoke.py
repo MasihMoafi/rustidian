@@ -18392,8 +18392,12 @@ int rename(const char *source, const char *destination) {
                 def choose(facet, label):
                     control = prefix + f"focus:{facet}:{label}"
                     viewport = prefix + f"focus:{facet}:viewport"
-                    # The probe can report rows outside the scroll viewport. A click there
-                    # belongs to the graph, not the picker, and dismisses the popup.
+                    # A wheel step can skip a whole row in the narrow picker.
+                    # Search by folder name so added demo folders cannot shift the click.
+                    if facet == "Folder":
+                        click_control(prefix + "focus:Folder:search", hold=.15)
+                        key("ctrl+a")
+                        type_text(label)
                     for _ in range(18):
                         left, top, right, bottom = control_bounds(viewport)
                         bounds = control_bounds(control, required=False)
@@ -18401,10 +18405,11 @@ int rename(const char *source, const char *destination) {
                             click_control(control, hold=.15)
                             assert control_bounds(prefix + f"focus:{facet}:popup"), "Choice closed a multi-select"
                             return
-                        xdo("mousemove", "--sync", str(round((left + right) / 2)), str(round((top + bottom) / 2)))
-                        xdo("click", "4" if bounds and bounds[3] <= top else "5")
+                        if facet != "Folder":
+                            xdo("mousemove", str(round((left + right) / 2)), str(round((top + bottom) / 2)))
+                            xdo("click", "4" if bounds and (bounds[1]+bounds[3])/2 <= top+1 else "5")
                         pause()
-                    raise AssertionError(("Could not scroll graph option into view", facet, label, bounds, (left, top, right, bottom)))
+                    raise AssertionError(("Graph option outside viewport", facet, label, bounds, (left, top, right, bottom)))
 
                 open_facet("Author")
                 capture("native-graph-facets-wide.png")

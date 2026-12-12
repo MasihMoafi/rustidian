@@ -3,6 +3,7 @@ name: Release AppImage
 # Builds the AppImage from the exact executable inside the published release's tarball
 # (after checking its SHA256SUMS) and attaches it to that release. The version is Cargo.toml's.
 on:
+  workflow_call:
   workflow_dispatch:
   push:
     branches: ['work/store-launch-*']
@@ -43,6 +44,7 @@ jobs:
           grep -q "^Rustidian $VERSION" v.txt
           APPIMAGE_EXTRACT_AND_RUN=1 "./Rustidian-$VERSION-x86_64.AppImage" --appimage-extract >/dev/null
           test "$(sha256sum squashfs-root/usr/bin/rustidian | cut -d' ' -f1)" = "$(sha256sum bundle/rustidian | cut -d' ' -f1)"
+          diff -qr demo-vault squashfs-root/usr/share/rustidian/demo-vault
       - name: Verify font changes in the AppImage to be published
         env:
           APPIMAGE_EXTRACT_AND_RUN: '1'

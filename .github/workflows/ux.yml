@@ -427,6 +427,7 @@ jobs:
           Path('reports/BUILDINFO.json').write_text(json.dumps(info,indent=2)+'\n')
           INFO
           (cd reports && sha256sum rustidian-linux-amd64.deb rustidian-linux-x86_64.tar.gz BUILDINFO.json > SHA256SUMS)
+          cat reports/SHA256SUMS
       - name: Retain requested package and selected evidence
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -489,3 +490,9 @@ jobs:
         run: python3 scripts/preflight-release.py "$VERIFIED_RUN"
       - name: Publish the verified installers directly from GitHub
         run: python3 scripts/publish-checked-release.py --run "$VERIFIED_RUN"
+
+  appimage:
+    needs: publish
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release-appimage.yml

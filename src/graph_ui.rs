@@ -21,7 +21,13 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+mod organize;
+
 pub enum Action {
+    Move(PathBuf),
+    Rename(PathBuf),
+    NewTab(PathBuf),
+    Reveal(PathBuf),
     Open { path: PathBuf, kind: Kind },
     CloseLocal,
 }
@@ -42,6 +48,7 @@ struct Ready {
 }
 
 struct Scene {
+    review: organize::Review,
     view: View,
     geometry: Geometry,
     degree: Vec<usize>,
@@ -168,6 +175,8 @@ struct Drag {
 }
 
 struct Pane {
+    organizing: bool,
+    file_target: Option<PathBuf>,
     preferences: Preferences,
     anchor: Option<PathBuf>,
     requested: Option<Key>,
@@ -183,6 +192,8 @@ impl Default for Pane {
     fn default() -> Self {
         Self {
             preferences: Default::default(),
+            organizing: false,
+            file_target: None,
             anchor: None,
             requested: None,
             changed: Instant::now(),
@@ -238,6 +249,8 @@ impl Manager {
 
     pub fn invalidate(&mut self) {
         self.generation = self.generation.wrapping_add(1);
+        self.global.file_target = None;
+        self.local.file_target = None;
         self.source = None;
         self.graph = None;
     }
@@ -348,6 +361,16 @@ impl Manager {
                     ui_probe::record(ui.ctx(), "settings", settings.rect);
                     if settings.clicked() {
                         pane.preferences.settings = !pane.preferences.settings;
+                        pane.organizing = false;
+                    }
+                    if !local {
+                        let organize = ui.selectable_label(pane.organizing, "Organize");
+                        ui_probe::record(ui.ctx(), "organize", organize.rect);
+                        if organize.clicked() {
+                            pane.organizing = !pane.organizing;
+                            pane.preferences.settings = false;
+                            pane.fit = true;
+                        }
                     }
                     let fit = ui.button("Fit");
                     ui_probe::record(ui.ctx(), "fit", fit.rect);
@@ -369,7 +392,7 @@ impl Manager {
         );
         ui_probe::record(ui.ctx(), "canvas", rect);
         let panel_width = 240.0_f32.min((rect.width() - 20.0).max(100.0));
-        if pane.preferences.settings && !blocked {
+        if (pane.preferences.settings || pane.organizing) && !blocked {
             let panel_height = (rect.height() - 44.0).max(40.0);
             egui::Area::new(ui.scope_id().with(("graph-settings", local)))
                 .fixed_pos(egui::pos2(
@@ -392,6 +415,17 @@ impl Manager {
                                 .id_salt("graph-settings-scroll")
                                 .max_height(panel_height)
                                 .show(ui, |ui| {
+                                    if pane.organizing {
+                                        if let Some(ready) = &pane.ready
+                                            && ready.key.generation == self.generation
+                                            && let Ok(scene) = &ready.result
+                                        {
+                                            scene.review.show(ui, &ready.graph, &mut action);
+                                        } else {
+                                            ui.weak("Updating notes…");
+                                        }
+                                        return;
+                                    }
                                     settings(
                                         ui,
                                         &mut pane,
@@ -437,6 +471,7 @@ impl Manager {
                             labels.sort_by_key(|&index| std::cmp::Reverse(degree[index]));
                             let timeline = chronology(&source, &graph, &view);
                             Scene {
+                                review: organize::Review::new(&graph),
                                 view,
                                 geometry,
                                 degree,
@@ -472,7 +507,7 @@ impl Manager {
                         }
                     }
                     if pane.fit {
-                        let reserved = if pane.preferences.settings {
+                        let reserved = if pane.preferences.settings || pane.organizing {
                             panel_width + 20.0
                         } else {
                             0.0
@@ -507,6 +542,19 @@ impl Manager {
                         &mut pane,
                         !pending && !blocked,
                     );
+                    if !pending && !blocked {
+                        if response.secondary_clicked() {
+                            pane.file_target = response
+                                .interact_pointer_pos()
+                                .and_then(|pos| node_at(&pane, &ready, scene, rect, pos))
+                                .map(|index| &ready.graph.nodes[index])
+                                .filter(|node| matches!(node.kind, Kind::Note | Kind::Attachment))
+                                .map(|node| node.path.clone());
+                        }
+                        if let Some(path) = &pane.file_target {
+                            response.context_menu(|ui| organize::file_menu(ui, path, &mut action));
+                        }
+                    }
                     let open = paint(
                         ui,
                         &painter,
@@ -1463,7 +1511,21 @@ fn paint(
                 Kind::Note => ui.visuals().weak_text_color(),
             }
         };
-        painter.circle_filled(point, size * opacity.sqrt(), color.gamma_multiply(opacity));
+        let radius = size * opacity.sqrt();
+        if hovered == Some(index) || current == Some(index) || scene.review.label(index).is_some() {
+            let ring = if hovered == Some(index) || current == Some(index) {
+                theme::accent(ui)
+            } else {
+                Color32::from_rgb(208, 142, 54)
+            };
+            painter.circle_filled(point, radius + 6.0, ring.gamma_multiply(0.13 * opacity));
+            painter.circle_stroke(
+                point,
+                radius + 3.0,
+                Stroke::new(1.5, ring.gamma_multiply(opacity)),
+            );
+        }
+        painter.circle_filled(point, radius, color.gamma_multiply(opacity));
         if ui_probe::enabled() {
             let probe = if node.kind == Kind::Author {
                 format!("author:{}", node.label)
@@ -1504,7 +1566,8 @@ fn paint(
                 .text_color()
                 .gamma_multiply(if active { opacity } else { fade * opacity });
         let font = FontId::proportional(16.0);
-        let galley = egui::WidgetText::from(RichText::new(&node.label).color(color)).into_galley(
+        let title = scene.review.label(index).unwrap_or(&node.label);
+        let galley = egui::WidgetText::from(RichText::new(title).color(color)).into_galley(
             ui,
             Some(egui::TextWrapMode::Truncate),
             (rect.width() * 0.45).clamp(30.0, 240.0),
@@ -1536,7 +1599,12 @@ fn paint(
     if let Some(index) = hovered {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         response.clone().on_hover_ui(|ui| {
-            ui.label(RichText::new(&graph.nodes[index].label).size(13.0));
+            let node = &graph.nodes[index];
+            ui.label(RichText::new(&node.label).strong());
+            if matches!(node.kind, Kind::Note | Kind::Attachment) {
+                ui.label(node.path.display().to_string());
+                ui.weak("Right-click for file actions");
+            }
         });
     }
     if pane

@@ -4072,6 +4072,10 @@ impl NotesApp {
             .as_ref()
             .and_then(|vault| self.graph.show(ui, vault, root, local, blocked));
         match action {
+            Some(crate::graph_ui::Action::Move(path)) => self.ask_move_file(path),
+            Some(crate::graph_ui::Action::Rename(path)) => self.ask_file(Dialog::RenameNote, path),
+            Some(crate::graph_ui::Action::NewTab(path)) => self.open_note_at(&path, true),
+            Some(crate::graph_ui::Action::Reveal(path)) => self.reveal_in_file_manager(path),
             Some(crate::graph_ui::Action::CloseLocal) => self.graph.local_open = false,
             Some(crate::graph_ui::Action::Open { path, kind }) => match kind {
                 rustidian::graph::Kind::Note | rustidian::graph::Kind::Attachment => {
