@@ -6587,6 +6587,22 @@ int rename(const char *source, const char *destination) {
                 results.append("Typing ** over a double-click selection wrapped the word in ** instead of replacing it")
                 bold = typed_bold  # the later reading-view checks assert the note is unchanged
 
+                alpha = caret_at(2, 2)
+                x, y = str(round(alpha[0])), str(round((alpha[1] + alpha[3]) / 2))
+                xdo("mousemove", "--sync", x, y, "click", "--repeat", "2", "--delay", "80", "1")
+                pause()
+                key("ctrl+c")
+                wait_clipboard("alpha")
+                xdo("click", "3")
+                pause()
+                menu_item("editor-menu:blue highlight")
+                key("ctrl+s")
+                wait_note(bold.replace("alpha", "==🔵alpha==", 1))
+                key("ctrl+z")
+                key("ctrl+s")
+                wait_note(bold)
+                results.append("The right-click blue swatch colored the selected word and Undo restored the exact formatted note")
+
                 # Reading view: drag selects, right-click offers Copy and Select all.
                 command("Reading view")
                 # Blocks: 0 the heading, 1 the prose line, 2 the image, 3 the second line.
