@@ -195,6 +195,8 @@ def capture_canvas_options(browser, reports):
 
 def capture_diagram(browser, reports):
     context = browser.new_context(viewport={"width": 1440, "height": 960}, device_scale_factor=1)
+    # Use the app's download fallback instead of Chromium's native save dialog.
+    context.add_init_script("delete window.showSaveFilePicker; delete window.showOpenFilePicker;")
     try:
         page = fresh_board(context)
 
@@ -250,6 +252,16 @@ def capture_diagram(browser, reports):
         assert original[0]["x"] == restored[0]["x"] == reopened[0]["x"]
         page.mouse.click(1406, 34)
         record("library-reopened")
+        page.mouse.click(1410, 102)
+        with page.expect_download() as save:
+            page.get_by_test_id("lib-dropdown--export").click()
+        exported = reports / "reference.excalidrawlib"
+        save.value.save_as(exported)
+        items = json.loads(exported.read_text())["libraryItems"]
+        assert len(items) == 1
+        box, text = items[0]["elements"]
+        assert text["originalText"] == "Vault API" and text["containerId"] == box["id"]
+        assert any(bound["id"] == text["id"] for bound in box["boundElements"])
     except Exception:
         context.pages[-1].screenshot(path=str(reports / "failed-diagram.png"))
         raise
