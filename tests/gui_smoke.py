@@ -11930,6 +11930,29 @@ int rename(const char *source, const char *destination) {
                 assert (fixture / "Home.md").read_bytes()==original
                 results.append("The app imported a separate Dictation package after confirmation, showed its control and reinstalled it after disable and uninstall")
 
+                disabled = ["dictation", "drawing", "read-aloud"]
+                for name in disabled:
+                    click_control(f"settings-plugin:{name}")
+                key("Escape")
+                confirm_quit()
+                app.wait(timeout=5)
+                app = launch_app(launch_command)
+                window = ready_window()
+                choices = json.loads((base / "state/rustidian/plugins.json").read_text())
+                assert sorted(choices["disabled"]) == disabled and not choices["removed"], choices
+                control_bounds("toggle-agent")
+                assert not control_bounds("dictation-toolbar", required=False)
+                for dark in (True, False):
+                    set_theme(dark)
+                    command("Open settings")
+                    click_control("settings-page:Plugins")
+                    control_bounds("settings-plugin:agent")
+                    capture(f"agent-only-{'dark' if dark else 'light'}.png")
+                    key("Escape")
+                key("ctrl+shift+a")
+                control_bounds("agent-terminal")
+                results.append("After restarting with only Agent enabled, Control+Shift+A opened chat")
+
             def everyday_checks():
                 nonlocal app, window
                 note = fixture / "Notes/Section shortcuts.md"
