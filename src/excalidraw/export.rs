@@ -2,6 +2,8 @@ use super::elements::{bounds, linear_points, normalized_arrowhead, number, visib
 use super::geometry::{Point, elbow_route, end_tangents, smooth_curve};
 use serde_json::Value;
 
+pub const ARROW_LABEL_PADDING: f32 = 5.0;
+
 fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -502,11 +504,15 @@ pub fn svg(elements: &[Value], files: &Value, background: &str) -> String {
     // Embed only faces used by this document, so the SVG remains portable.
     use base64::Engine;
     let mut embedded = std::collections::BTreeSet::new();
+    let mut labels = std::collections::HashMap::new();
     for element in elements
         .iter()
         .filter(|e| visible(e) && e["type"] == "text")
     {
         let face = super::fonts::face(element);
+        if let Some(id) = element["containerId"].as_str() {
+            labels.entry(id).or_insert(element);
+        }
         if embedded.insert(face.id) {
             let data = base64::engine::general_purpose::STANDARD.encode(face.bytes);
             defs.push_str(&format!("<style>@font-face{{font-family:'{}';src:url(data:font/ttf;base64,{data}) format('truetype');}}</style>", face.name));
@@ -528,7 +534,19 @@ pub fn svg(elements: &[Value], files: &Value, background: &str) -> String {
     }
     let mut body = String::new();
     for (index, element) in elements.iter().enumerate() {
-        let drawing = element_svg(element, files, index);
+        let mut drawing = element_svg(element, files, index);
+        if element["type"] == "arrow"
+            && let Some(label) = element["id"].as_str().and_then(|id| labels.get(id))
+        {
+            // Clip the arrow itself, preserving transparency, frame clipping and other layers.
+            let gap = painted_bounds(label).expand(ARROW_LABEL_PADDING);
+            defs.push_str(&format!(
+                r#"<clipPath id="label-{index}" clipPathUnits="userSpaceOnUse"><path clip-rule="evenodd" d="M{} {}H{}V{}H{}Z M{} {}V{}H{}V{}Z"/></clipPath>"#,
+                scene.min.x, scene.min.y, scene.max.x, scene.max.y, scene.min.x,
+                gap.min.x, gap.min.y, gap.max.y, gap.max.x, gap.min.y,
+            ));
+            drawing = format!(r#"<g clip-path="url(#label-{index})">{drawing}</g>"#);
+        }
         if let Some(frame) = element["frameId"].as_str().and_then(|id| frames.get(id)) {
             body.push_str(&format!(
                 "<g clip-path=\"url(#frame-clip-{frame})\">{drawing}</g>"
@@ -612,6 +630,29 @@ pub fn tangent_angles_for_test(element: &Value) -> Option<(f32, f32)> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn connector_label_clips_only_the_arrow_in_a_transparent_export() {
+        let elements = [
+            json!({"id":"a","type":"arrow","x":0,"y":10,"width":200,"height":0,
+                "points":[[0,0],[200,0]],"strokeWidth":4,"strokeColor":"#ff0000"}),
+            json!({"id":"t","type":"text","containerId":"a","x":80,"y":0,
+                "width":40,"height":20,"text":"Hi","fontSize":16,"strokeColor":"#000000"}),
+        ];
+        let bytes = png(&elements, &json!({}), "transparent", 1.0).unwrap();
+        let image = image::load_from_memory(&bytes).unwrap().to_rgba8();
+        let y = image.height() / 2;
+        let x = image.width() / 2;
+        for sign in [-1, 1] {
+            let at = |offset: i32| {
+                image
+                    .get_pixel(x.checked_add_signed(sign * offset).unwrap(), y)
+                    .0
+            };
+            assert_eq!(at(23)[3], 0);
+            assert_eq!(at(30), [255, 0, 0, 255]);
+        }
+    }
 
     #[test]
     fn translucent_png_keeps_its_color_on_a_transparent_background() {

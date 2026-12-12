@@ -6740,7 +6740,7 @@ pub fn show(
             // Clip only this arrow, leaving underlying shapes and grid visible.
             let outer = frame.unwrap_or(rect).intersect(canvas_clip);
             let gap = screen_rect(bounds(label))
-                .expand(5.0 * state.zoom)
+                .expand(xexport::ARROW_LABEL_PADDING * state.zoom)
                 .intersect(outer);
             if gap.is_positive() {
                 for (left, top, right, bottom) in [
