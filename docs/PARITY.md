@@ -8,7 +8,7 @@ Rustidian implements selected Obsidian-style workflows in native Rust. Full pari
 | Notes | Vault folders, links/backlinks, tags, properties, bookmarks, a configurable home note, daily notes, templates, recovery |
 | Search | Quick search and `query` code blocks rendered as clickable matching-note lists in Reading view; embedded query rendering in Live Preview remains missing |
 | Tables | Cell editing, directional keyboard movement, row/column operations, edge append buttons, bounded resizing and layout Undo |
-| Graph | Global/local views, filters, groups/colors, node dragging, camera/preferences persistence |
+| Graph | [Organize notes](../README.md#organize-notes), local and global views, filters, color groups, node dragging and saved camera settings |
 | Excalidraw drawings | Drawboard is an independent native plugin for `.excalidraw` and `.excalidraw.md`. Drawing parity is a separate goal. Compare [reference gestures](../tests/drawing_reference.py) with the native `drawing-gestures`, `drawing` and `drawing-library` checks. Full visual and interaction parity, tablet pressure and collaborative sessions remain open. |
 | Workspace | Tabs, tab dragging, focused-tab navigation, heading jumps, editable command shortcuts, saved layouts, palettes and recent vaults |
 | Appearance | [Seven native palettes](brand/themes/README.md) with light, dark and system appearance across vaults |

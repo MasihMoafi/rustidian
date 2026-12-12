@@ -62,11 +62,17 @@ Rustidian opens a demo notebook on first launch. Try this before you bring in yo
 2. Add a line like `Back to [[Home]].` and press **Ctrl+S**. If the note opens in Reading view, press **Ctrl+E** first.
 3. Press **Ctrl+E** to switch to Reading view and click **Home** to follow the link.
 
-Where does **Home** lead? Press **Ctrl+P** and search for **Open local graph** to see its neighbors. Try **Open graph view** to see the whole notebook.
-
-![The graph reveals groups of notes and highlights the links between them](docs/images/rustidian-graph.gif)
+Press **Ctrl+P** and choose **Open local graph** to see the notes linked to **Home**.
 
 **Ready for your notes?** Choose **File → Open folder…** or press **Ctrl+Alt+O**. Start with a copy of your notes folder, also called a *vault*.
+
+## Organize notes
+
+Choose **Open graph view** from the command palette, then **Organize**. Find notes with the same title or no links to other notes. Check the folder to tell two checklists apart.
+
+![Two checklists appear in different folders. The Sky checklist becomes Camera kit.](docs/images/rustidian-graph.gif)
+
+Click a note to open it. Right-click it to rename it, move it or show it in your file manager. Dragging a dot only moves it on the canvas.
 
 ## Drawboard
 
