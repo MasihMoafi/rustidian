@@ -15743,7 +15743,15 @@ int rename(const char *source, const char *destination) {
                         wait_for(lambda: control_bounds("drawing-plugin-restart",required=False), "Plugin crash did not offer recovery")
                         assert control_bounds("drawing-plugin-source",required=False)
                         assert not control_bounds("editor",required=False), "A crash exposed the drawing source"
+                        restart = control_bounds("drawing-plugin-restart")
+                        details = control_bounds("drawing-error-details")
+                        assert abs(sum(restart[::2]) - sum(details[::2])) < 4, (restart, details)
+                        assert not control_bounds("drawing-error-message", required=False)
                         capture("native-drawboard-recovery.png")
+                        click_control("drawing-error-details")
+                        assert control_bounds("drawing-error-message")
+                        click_control("drawing-error-details")
+                        wait_for(lambda: not control_bounds("drawing-error-message", required=False), "Details stayed visible")
                         assert path.read_bytes()==preserved, "Plugin crash changed the saved drawing"
                         click_control("drawing-plugin-restart")
                         wait_for(lambda: control_bounds("drawing-canvas",required=False), "Restart did not restore the canvas")

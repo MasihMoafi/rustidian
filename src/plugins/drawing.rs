@@ -133,9 +133,22 @@ impl DocumentRenderer for DrawingPlugin {
                         *markdown = source.clicked();
                         ui.ctx().request_repaint();
                     }
-                    ui.collapsing("Technical details", |ui| {
-                        ui.label(error);
+                    let id = ui.make_persistent_id(("drawing-error-details", key));
+                    let mut expanded = ui.data_mut(|d| d.get_temp::<bool>(id).unwrap_or_default());
+                    let details = ui.link(if expanded {
+                        "Hide technical details"
+                    } else {
+                        "Show technical details"
                     });
+                    crate::ui_probe::record(ui.ctx(), "drawing-error-details", details.rect);
+                    if details.clicked() {
+                        expanded = !expanded;
+                        ui.data_mut(|d| d.insert_temp(id, expanded));
+                    }
+                    if expanded {
+                        let message = ui.label(error);
+                        crate::ui_probe::record(ui.ctx(), "drawing-error-message", message.rect);
+                    }
                 });
                 DocumentRender::Handled { changed: false }
             }
