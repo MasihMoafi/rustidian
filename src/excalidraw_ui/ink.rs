@@ -18,6 +18,7 @@ pub(super) fn contains(points: &[Pos2], point: Pos2) -> bool {
 }
 
 pub(super) fn background(
+    batch: &mut contours::Batch,
     painter: &egui::Painter,
     e: &Value,
     points: &[Pos2],
@@ -33,7 +34,7 @@ pub(super) fn background(
         Some("hachure" | "cross-hatch") => {
             regions::hatch(painter, points, color, e["fillStyle"] == "cross-hatch")
         }
-        _ => paint_contour(
+        _ => batch.push(
             painter,
             points,
             color,

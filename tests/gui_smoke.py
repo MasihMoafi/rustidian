@@ -15741,6 +15741,9 @@ int rename(const char *source, const char *destination) {
                         for pid in owned:
                             os.kill(pid, signal.SIGKILL)
                         wait_for(lambda: control_bounds("drawing-plugin-restart",required=False), "Plugin crash did not offer recovery")
+                        assert control_bounds("drawing-plugin-source",required=False)
+                        assert not control_bounds("editor",required=False), "A crash exposed the drawing source"
+                        capture("native-drawboard-recovery.png")
                         assert path.read_bytes()==preserved, "Plugin crash changed the saved drawing"
                         click_control("drawing-plugin-restart")
                         wait_for(lambda: control_bounds("drawing-canvas",required=False), "Restart did not restore the canvas")
@@ -15762,6 +15765,24 @@ int rename(const char *source, const char *destination) {
                         wait_for(lambda: control_bounds("drawing-canvas",required=False), "Reinstall did not restore drawing")
                         assert package_binary.is_file() and path.read_bytes()==preserved
                         results.append("Drawing runs from an installed executable; crashing and restarting preserves saved bytes, disable retains its package, uninstall removes it, and reinstall restores the same drawing")
+                        # A single paste used to require more than 64 MiB of
+                        # decoded contour textures, killing the drawing process.
+                        shapes = [
+                            dict(id=f"layer-{i}", type="line", x=i, y=i, width=600, height=440,
+                                 points=[[0,0],[600,0],[600,440],[0,440],[0,0]], polygon=True,
+                                 strokeColor="transparent", backgroundColor="#127557",
+                                 fillStyle="solid", roughness=0, opacity=70, groupIds=[])
+                            for i in range(80)
+                        ]
+                        click_point(*canvas_point(660,400))
+                        paste_text(json.dumps(dict(type="excalidraw/clipboard",elements=shapes,files={})))
+                        wait_elements(path,81)
+                        assert control_bounds("drawing-canvas")
+                        capture("native-drawboard-large-fills.png")
+                        key("ctrl+z")
+                        assert wait_elements(path,1)["elements"] == json.loads(
+                            preserved.decode().split("```json",1)[1].split("```",1)[0])["elements"]
+                        results.append("A large stack of filled polygons rendered and undid in one step")
                     # Save all paired captures before reporting geometry differences on older builds.
                     for item in constraint_results:
                         assert all(abs(a-b) < 2 for a, b in zip(item["box"], item["case"]["box"])), item

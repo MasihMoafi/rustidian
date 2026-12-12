@@ -3099,125 +3099,29 @@ fn paint_shape_fill(
     }
 }
 
-#[derive(Clone)]
-struct FreehandTexture {
-    fingerprint: u64,
-    texture: egui::TextureHandle,
-}
+#[path = "excalidraw_ui/contours.rs"]
+mod contours;
 
 fn paint_freehand(painter: &egui::Painter, points: &[Pos2], color: Color32, id: &str) {
-    paint_contour(painter, points, color, id, true);
-}
-
-fn paint_contour(painter: &egui::Painter, points: &[Pos2], color: Color32, id: &str, smooth: bool) {
-    use resvg::tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Transform};
-    use std::hash::{Hash, Hasher};
-    if points.is_empty() {
-        return;
-    }
-    let bounds = Rect::from_points(points).expand(2.0);
-    if !bounds.is_finite() || !bounds.intersects(painter.clip_rect()) {
-        return;
-    }
-    // Rasterize and present the same pixel rectangle. Stretching a ceil-sized
-    // pixmap into fractional bounds bilinearly filters the antialiased edge twice.
-    let pixels = painter.ctx().pixels_per_point();
-    let min = egui::pos2(
-        (bounds.min.x * pixels).floor() / pixels,
-        (bounds.min.y * pixels).floor() / pixels,
-    );
-    let span = bounds.max - min;
-    let scale = pixels.min(2048.0 / span.x.max(span.y));
-    let width = (span.x * scale).ceil().max(1.0) as u32;
-    let height = (span.y * scale).ceil().max(1.0) as u32;
-    let bounds = Rect::from_min_size(min, egui::vec2(width as f32, height as f32) / scale);
-    let mut hash = std::collections::hash_map::DefaultHasher::new();
-    color.hash(&mut hash);
-    smooth.hash(&mut hash);
-    width.hash(&mut hash);
-    height.hash(&mut hash);
-    scale.to_bits().hash(&mut hash);
-    for p in points {
-        (p.x - bounds.min.x).to_bits().hash(&mut hash);
-        (p.y - bounds.min.y).to_bits().hash(&mut hash);
-    }
-    let fingerprint = hash.finish();
-    let cache_id = egui::Id::unique("drawing-freehand-textures");
-    let cached = painter.ctx().data_mut(|data| {
-        data.get_temp_mut_or_default::<std::collections::HashMap<String, FreehandTexture>>(cache_id)
-            .get(id)
-            .filter(|entry| entry.fingerprint == fingerprint)
-            .cloned()
-    });
-    let texture = if let Some(entry) = cached {
-        entry.texture
-    } else {
-        let mut path = PathBuilder::new();
-        let first = (points[0] - bounds.min) * scale;
-        path.move_to(first.x, first.y);
-        for (i, p) in points.iter().enumerate() {
-            let control = (*p - bounds.min) * scale;
-            if smooth {
-                let mid = p.lerp(points[(i + 1) % points.len()], 0.5);
-                let end = (mid - bounds.min) * scale;
-                path.quad_to(control.x, control.y, end.x, end.y);
-            } else {
-                // A region already follows sampled curves. Smoothing it again
-                // cuts away the corners at intersections with straight lines.
-                path.line_to(control.x, control.y);
-            }
-        }
-        path.close();
-        let Some(path) = path.finish() else {
-            return;
-        };
-        let Some(mut pixmap) = Pixmap::new(width, height) else {
-            return;
-        };
-        let mut paint = Paint::default();
-        let [r, g, b, a] = color.to_srgba_unmultiplied();
-        paint.set_color_rgba8(r, g, b, a);
-        pixmap.fill_path(
-            &path,
-            &paint,
-            FillRule::Winding,
-            Transform::identity(),
-            None,
-        );
-        let image = egui::ColorImage::from_rgba_premultiplied(
-            [width as usize, height as usize],
-            pixmap.data(),
-        );
-        let texture = painter
-            .ctx()
-            .load_texture("freehand", image, egui::TextureOptions::LINEAR);
-        painter.ctx().data_mut(|data| {
-            let cache = data
-                .get_temp_mut_or_default::<std::collections::HashMap<String, FreehandTexture>>(
-                    cache_id,
-                );
-            if cache.len() >= 128 && !cache.contains_key(id) {
-                cache.clear();
-            }
-            cache.insert(
-                id.to_owned(),
-                FreehandTexture {
-                    fingerprint,
-                    texture: texture.clone(),
-                },
-            );
-        });
-        texture
-    };
-    painter.image(
-        texture.id(),
-        bounds,
-        Rect::from_min_max(Pos2::ZERO, egui::pos2(1.0, 1.0)),
-        Color32::WHITE,
-    );
+    let mut batch = contours::Batch::default();
+    batch.push(painter, points, color, id, true);
+    batch.finish();
 }
 
 fn paint(ui: &egui::Ui, rect: Rect, state: &ExcalidrawViewState, element: &Value, files: &Value) {
+    let mut batch = contours::Batch::default();
+    paint_element(ui, rect, state, element, files, &mut batch);
+    batch.finish();
+}
+
+fn paint_element(
+    ui: &egui::Ui,
+    rect: Rect,
+    state: &ExcalidrawViewState,
+    element: &Value,
+    files: &Value,
+    batch: &mut contours::Batch,
+) {
     if !visible(element) {
         return;
     }
@@ -3376,17 +3280,18 @@ fn paint(ui: &egui::Ui, rect: Rect, state: &ExcalidrawViewState, element: &Value
                     .into_iter()
                     .map(|p| screen_element_point(element, p, rect, state))
                     .collect::<Vec<_>>();
-                ink::background(painter, element, &loop_points, fill);
+                ink::background(batch, painter, element, &loop_points, fill);
             }
             let points: Vec<Pos2> = rustidian::excalidraw::freehand::outline(element)
                 .iter()
                 .map(|p| screen_element_point(element, origin + egui::vec2(p.x, p.y), rect, state))
                 .collect();
-            paint_freehand(
+            batch.push(
                 painter,
                 &points,
                 stroke.color,
                 element["id"].as_str().unwrap_or("draft"),
+                true,
             );
         }
         "line" | "arrow" => {
@@ -3423,7 +3328,7 @@ fn paint(ui: &egui::Ui, rect: Rect, state: &ExcalidrawViewState, element: &Value
                 ));
             }
             if points.len() >= 2 {
-                ink::background(painter, element, &points, fill);
+                ink::background(batch, painter, element, &points, fill);
                 if element["polygon"] == true && stroke.color == Color32::TRANSPARENT {
                     return;
                 }
@@ -7181,6 +7086,7 @@ pub fn show(
             }
         }
     }
+    let mut contours = contours::Batch::default();
     let outer_clip = ui.clip_rect();
     ui.shrink_clip_rect(rect);
     let erasing = state
@@ -7224,7 +7130,14 @@ pub fn show(
             if clip.is_positive() {
                 ui.scope(|ui| {
                     ui.set_clip_rect(clip);
-                    paint(ui, rect, state, element, &drawing.data["files"]);
+                    paint_element(
+                        ui,
+                        rect,
+                        state,
+                        element,
+                        &drawing.data["files"],
+                        &mut contours,
+                    );
                 });
             }
         };
@@ -7252,7 +7165,14 @@ pub fn show(
         } else if let Some(frame) = frame {
             paint_clipped(frame.intersect(canvas_clip));
         } else {
-            paint(ui, rect, state, element, &drawing.data["files"]);
+            paint_element(
+                ui,
+                rect,
+                state,
+                element,
+                &drawing.data["files"],
+                &mut contours,
+            );
         }
     }
     if state.tool == Tool::Recognize
@@ -7297,9 +7217,17 @@ pub fn show(
     }
     if let Some(flow) = &state.flow {
         for element in &flow.elements {
-            paint(ui, rect, state, element, &drawing.data["files"]);
+            paint_element(
+                ui,
+                rect,
+                state,
+                element,
+                &drawing.data["files"],
+                &mut contours,
+            );
         }
     }
+    contours.finish();
     ui.set_clip_rect(outer_clip);
     state
         .laser_trail

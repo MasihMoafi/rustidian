@@ -111,15 +111,33 @@ impl DocumentRenderer for DrawingPlugin {
                 DocumentRender::Handled { changed }
             }
             Err(error) => {
-                ui.label(format!(
-                    "Drawboard stopped: {error}. Your note is preserved."
-                ));
-                let restart = ui.button("Restart Drawboard");
-                crate::ui_probe::record(ui.ctx(), "drawing-plugin-restart", restart.rect);
-                if restart.clicked() {
-                    *surface = Surface::default();
-                }
-                DocumentRender::Fallthrough
+                use crate::theme::{self, Icon, Kind, space};
+                ui.vertical_centered(|ui| {
+                    ui.add_space(((ui.available_height() - 190.0) * 0.4).max(0.0));
+                    ui.add(
+                        theme::icon_image(Icon::Edit, theme::accent(ui))
+                            .fit_to_exact_size(eframe::egui::Vec2::splat(28.0)),
+                    );
+                    ui.add_space(space::M);
+                    ui.heading("Drawboard stopped");
+                    ui.add_space(space::XS);
+                    ui.label("Your drawing is still in this note.");
+                    ui.add_space(space::L);
+                    let restart = theme::button(ui, "Restart Drawboard", Kind::Primary);
+                    crate::ui_probe::record(ui.ctx(), "drawing-plugin-restart", restart.rect);
+                    ui.add_space(space::XS);
+                    let source = theme::button(ui, "Open as Markdown", Kind::Ghost);
+                    crate::ui_probe::record(ui.ctx(), "drawing-plugin-source", source.rect);
+                    if restart.clicked() || source.clicked() {
+                        *surface = Surface::default();
+                        *markdown = source.clicked();
+                        ui.ctx().request_repaint();
+                    }
+                    ui.collapsing("Technical details", |ui| {
+                        ui.label(error);
+                    });
+                });
+                DocumentRender::Handled { changed: false }
             }
         }
     }

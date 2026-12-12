@@ -8,6 +8,7 @@ use std::{
 };
 
 pub const VERSION: u32 = 3;
+pub const MAX_TEXTURE_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_PACKET: usize = 32 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
@@ -75,7 +76,6 @@ mod textures {
     use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
     use serde::{Deserializer, Serializer};
 
-    const MAX_DECODED: usize = 64 * 1024 * 1024;
     type Updates = Vec<(egui::TextureId, Vec<egui::epaint::ImageDelta>)>;
 
     #[derive(Serialize, Deserialize)]
@@ -91,11 +91,11 @@ mod textures {
         let bytes = size[0]
             .checked_mul(size[1])
             .and_then(|pixels| pixels.checked_mul(4))
-            .filter(|bytes| *bytes > 0 && *bytes <= MAX_DECODED)
+            .filter(|bytes| *bytes > 0 && *bytes <= MAX_TEXTURE_BYTES)
             .ok_or("Plugin texture dimensions exceed the decoded limit")?;
         *used = used
             .checked_add(bytes)
-            .filter(|total| *total <= MAX_DECODED)
+            .filter(|total| *total <= MAX_TEXTURE_BYTES)
             .ok_or("Plugin texture updates exceed the decoded limit")?;
         Ok(bytes)
     }
