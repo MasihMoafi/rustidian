@@ -18347,6 +18347,12 @@ int rename(const char *source, const char *destination) {
                     "Library/Three.md": "---\nauthor: Robin Vale (@rvale)\ntype: interview\n---\n# Three\n",
                     "Workshop/Four.md": "---\nauthor: Casey\ntype: tutorial\n---\n# Four\n",
                 }
+                sources.update({
+                    "Drafts/Inbox.md": "# Inbox\n",
+                    "Library/Checklist.md": "# Books\n",
+                    "Workshop/Checklist.md": "# Tools\n",
+                    "Lists.md": "[[Library/Checklist]] and [[Workshop/Checklist]]\n",
+                })
                 # Each case stays synthetic; long and numerous values caught the original overflow.
                 sources.update({
                     f"Extras/Extra {index:02}.md": (
@@ -18463,6 +18469,24 @@ int rename(const char *source, const char *destination) {
                 assert all((fixture / file).read_text() == source for file, source in sources.items())
                 assert set(fixture.rglob("*.md")) == before_paths
                 results.append("Author, type and folder focus preserved ordinary links and cleared back to the original graph without editing its notes")
+
+                click_control(prefix + "organize", hold=.15)
+                for name in ("Library/Checklist.md", "Workshop/Checklist.md", "Drafts/Inbox.md"):
+                    control_bounds(prefix + "organize-note:" + name)
+                assert control_bounds(prefix + "organize-note:Lists.md", required=False) is None
+                click_control(prefix + "organize-menu:Workshop/Checklist.md", hold=.15)
+                click_control(prefix + "file-rename:Workshop/Checklist.md", hold=.15)
+                control_bounds("dialog-input-focused")
+                type_text("Tools")
+                key("Return")
+                control_bounds(prefix + "node:Workshop/Tools.md")
+                settled(original_count)
+                assert (fixture / "Workshop/Tools.md").read_text() == sources["Workshop/Checklist.md"]
+                assert not (fixture / "Workshop/Checklist.md").exists()
+                assert (fixture / "Library/Checklist.md").read_text() == sources["Library/Checklist.md"]
+                assert (fixture / "Lists.md").read_text() == "[[Library/Checklist]] and [[Workshop/Tools]]\n"
+                assert control_bounds(prefix + "organize-note:Library/Checklist.md", required=False) is None
+                results.append("Graph organization distinguished two checklists, renamed just one, updated its link and kept the other intact")
 
             def graph_checks():
                 nonlocal app, window
