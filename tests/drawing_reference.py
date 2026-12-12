@@ -14,6 +14,120 @@ def fresh_board(context):
     return page
 
 
+def capture_editing(browser, reports):
+    """Use a fresh board for each sequence so preferences cannot leak between cases."""
+    for name in ("keys", "text-tool", "handles", "lock", "tools", "shape-hit", "bind"):
+        context = browser.new_context(viewport={"width": 1440, "height": 960}, device_scale_factor=1)
+        try:
+            page = fresh_board(context)
+            press = page.keyboard.press
+            click = page.mouse.click
+
+            def drag(x, y, end_x, end_y):
+                page.mouse.move(x, y)
+                page.mouse.down()
+                page.mouse.move(end_x, end_y, steps=10)
+                page.mouse.up()
+
+            def save(case):
+                page.wait_for_timeout(850)
+                prefix = reports / ("interaction-" + case)
+                page.screenshot(path=str(prefix.with_suffix(".png")))
+                data = page.evaluate("""() => {
+                  const input = document.querySelector("textarea.excalidraw-wysiwyg");
+                  return {
+                    selection: input && [input.selectionStart, input.selectionEnd],
+                    elements: JSON.parse(localStorage.getItem("excalidraw") || "[]")
+                      .filter(e => !e.isDeleted),
+                    hints: document.body.innerText
+                  };
+                }""")
+                prefix.with_suffix(".json").write_text(json.dumps(data, indent=2))
+
+            if name == "handles":
+                press("a")
+                drag(420, 260, 730, 420)
+                press("Enter")
+                page.locator("textarea:visible").wait_for()
+                page.keyboard.type("Route")
+                press("Control+Enter")
+                save("arrow-label")
+                press("Control+Enter")
+                save("arrow-points")
+                drag(575, 340, 575, 440)
+                save("arrow-bend")
+            elif name == "lock":
+                press("r")
+                press("q")
+                drag(420, 260, 640, 380)
+                save("locked")
+                drag(740, 410, 940, 530)
+                press("q")
+                save("unlocked")
+            elif name == "tools":
+                press("r")
+                click(530, 320)
+                save("click-rect")
+                press("a")
+                press("a")
+                save("arrow-twice")
+                press("a")
+                save("arrow-thrice")
+                press("v")
+                press("l")
+                click(420, 260)
+                click(620, 420)
+                page.mouse.move(820, 260)
+                press("Escape")
+                save("escape-line")
+            elif name == "shape-hit":
+                press("o")
+                drag(420, 260, 640, 380)
+                click(900, 600)
+                click(424, 264)
+                save("ellipse-corner")
+                click(530, 320)
+                save("ellipse-inside")
+                click(530, 260)
+                save("ellipse-edge")
+            else:
+                press("r")
+                drag(420, 260, 640, 380)
+                if name == "keys":
+                    press("Enter")
+                    page.locator("textarea:visible").wait_for()
+                    page.keyboard.type("Draft")
+                    press("Escape")
+                    save("enter-label")
+                    press("Enter")
+                    save("enter-selection")
+                    page.keyboard.type("Next")
+                    press("Control+Enter")
+                    save("enter-replace")
+                elif name == "text-tool":
+                    press("t")
+                    save("text-active")
+                    click(530, 320)
+                    page.keyboard.type("Center")
+                    press("Escape")
+                    save("text-center")
+                    press("t")
+                    click(530, 320)
+                    page.keyboard.type("Changed")
+                    press("Escape")
+                    save("text-edit")
+                else:
+                    press("r")
+                    drag(840, 260, 1040, 380)
+                    press("a")
+                    drag(530, 320, 940, 320)
+                    save("center-arrow")
+                    drag(530, 260, 530, 420)
+                    save("center-moved")
+        finally:
+            context.close()
+
+
 def capture_interactions(browser, reports):
     # Mirror drawing_checks in gui_smoke.py at unit scale, in canvas coordinates.
     for journey in ("pen", "label", "connector", "vertices", "alt", "mid-alt", "ctrl-alt"):
@@ -276,6 +390,7 @@ def main():
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         try:
+            capture_editing(browser, reports)
             observations.extend(capture_constraints(browser, reports))
             capture_interactions(browser, reports)
             context = browser.new_context(viewport={"width": 1200, "height": 800})
