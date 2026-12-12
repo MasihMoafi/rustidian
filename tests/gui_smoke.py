@@ -13706,6 +13706,17 @@ int rename(const char *source, const char *destination) {
                     control_bounds("drawing-library:item:0")
                     assert library_items()[0]["elements"] == original
                     capture("native-drawing-library-saved.png")
+                    click_control("drawing-library:search")
+                    type_text("no such label")
+                    wait_for(lambda: control_bounds("drawing-library:item:0", required=False) is None,
+                             "Library search left an unrelated entry visible")
+                    key("ctrl+a")
+                    type_text("vAuLt")
+                    control_bounds("drawing-library:item:0")
+                    capture("native-drawing-library-search.png")
+                    assert library_items()[0]["elements"] == original
+                    wait_scene(original)
+                    results.append("Search hid unmatched tiles and recovered the bound label by case-insensitive text without editing the board or library")
                     click_point(*canvas_point(700,600))
                     assert control_bounds("drawing-library-panel",required=False) is None
                     library_open();click_control("drawing-library:item:0")
@@ -14163,6 +14174,43 @@ int rename(const char *source, const char *destination) {
                     key("ctrl+a");key("Delete");wait_elements(path,0)
                     results.append("Double-click replaces bound labels, Ctrl+Enter commits without a newline, one blank click dismisses properties and menus; object/blank context menus copy, paste, duplicate, lock/unlock and delete with exact Undo")
                 if args.section == "drawing-gestures":
+                    click_control("drawing-tool:rectangle")
+                    drag(canvas_point(420,260),canvas_point(640,380))
+                    box = wait_elements(path,1)["elements"][0]
+                    for option, expected_x, expected_y, bound in (
+                        (None,646,320.297,True), ("binding",644,326,False), ("midpoints",646,326.039,True)
+                    ):
+                        if option:
+                            context_at(*canvas_point(900,600))
+                            click_control("drawing-context:"+option)
+                        click_control("drawing-tool:arrow")
+                        click_control("drawing-line-shape:sharp")
+                        drag(canvas_point(850,330),canvas_point(644,326))
+                        arrow=wait_elements(path,2)["elements"][-1]
+                        tip=arrow["points"][-1]
+                        assert abs(tip[0] + 850 - expected_x) < 1 and abs(tip[1] + 330 - expected_y) < 1, (option, arrow)
+                        assert (arrow.get("endBinding") or {}).get("elementId") == (box["id"] if bound else None), arrow
+                        capture("native-drawing-" + (option or "default") + ".png")
+                        click_control("drawing-undo")
+                        assert wait_elements(path,1)["elements"] == [box]
+                        if option:
+                            context_at(*canvas_point(900,600))
+                            click_control("drawing-context:"+option)
+                    results.append("The same arrow drag snapped to the side midpoint, dropped free with binding off, and kept its offset with midpoint snapping off")
+                    pan = drawing_metric("pan-x")
+                    context_at(*canvas_point(900,600))
+                    click_control("drawing-context:minimap")
+                    left, top, right, bottom = control_bounds("drawing-minimap")
+                    click_point(round((left + 3*right)/4), round((top+bottom)/2))
+                    wait_for(lambda: drawing_metric("pan-x") < pan - 40, "Minimap click did not pan")
+                    capture("native-drawing-minimap.png")
+                    context_at(*canvas_point(900,600))
+                    click_control("drawing-context:minimap")
+                    assert control_bounds("drawing-minimap",required=False) is None
+                    assert payload(path)["elements"] == [box]
+                    click_control("drawing-undo")
+                    wait_elements(path,0)
+                    results.append("Minimap navigated the viewport and closed without adding scene elements")
                     # Import an externally laid-out diagram, then edit it through
                     # the canvas: moving one box must not reformat the other label.
                     imported = []

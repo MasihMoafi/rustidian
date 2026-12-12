@@ -238,6 +238,35 @@ fn updated_binding(existing: &Value, next: Option<&Value>) -> Value {
     }
 }
 
+pub fn detach_endpoint(elements: &mut [Value], arrow_id: &str, start: bool) {
+    let Some(arrow) = elements
+        .iter_mut()
+        .find(|e| e["type"] == "arrow" && id(e) == Some(arrow_id))
+    else {
+        return;
+    };
+    let (key, other) = if start {
+        ("startBinding", "endBinding")
+    } else {
+        ("endBinding", "startBinding")
+    };
+    let Some(target) = arrow[key]["elementId"].as_str().map(str::to_owned) else {
+        return;
+    };
+    arrow[key] = Value::Null;
+    if arrow[other]["elementId"] == target {
+        return;
+    }
+    if let Some(links) = elements
+        .iter_mut()
+        .find(|e| id(e) == Some(target.as_str()))
+        .and_then(|e| e.get_mut("boundElements"))
+        .and_then(Value::as_array_mut)
+    {
+        links.retain(|e| e["type"] != "arrow" || id(e) != Some(arrow_id));
+    }
+}
+
 pub fn bind_arrow_endpoints(elements: &mut [Value], arrow_id: &str, radius: f32) -> bool {
     let Some(arrow_index) = elements.iter().position(|element| {
         visible(element) && element["type"] == "arrow" && id(element) == Some(arrow_id)
