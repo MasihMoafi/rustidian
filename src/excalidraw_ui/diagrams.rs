@@ -1,20 +1,39 @@
 //! Local text and spreadsheet conversion. Only emit ordinary scene elements.
 //! Unknown syntax must leave the document untouched and keep the input editable.
 use super::*;
+#[path = "charts.rs"]
+mod charts;
+#[path = "mermaid.rs"]
+mod mermaid;
+
+struct Preview {
+    items: Vec<Value>,
+    files: Value,
+}
+impl Preview {
+    fn shapes(items: Vec<Value>) -> Self {
+        Self {
+            items,
+            files: Value::Null,
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Kind {
     Mermaid,
     Bar,
     Line,
+    Radar,
 }
 
 pub(super) struct Source {
     kind: Kind,
     text: String,
     center: Pos2,
-    preview: Option<Result<Vec<Value>, String>>,
+    preview: Option<Result<Preview, String>>,
     focus: bool,
+    clipped: bool,
 }
 
 impl Source {
@@ -25,13 +44,14 @@ impl Source {
             center,
             preview: None,
             focus: true,
+            clipped: false,
         }
     }
     pub fn pasted(text: &str, center: Pos2) -> Option<Self> {
-        if text.len() > 32_768 || !text.contains('\t') || !text.contains('\n') {
+        if text.len() > 32_768 || !text.contains(['\n', '\r']) {
             return None;
         }
-        table(text)
+        charts::table(text)
             .ok()
             .map(|_| Self::new(Kind::Bar, text.to_owned(), center))
     }
@@ -55,233 +75,42 @@ fn styled_label(ctx: &egui::Context, text: &str, center: Pos2, family: i64, size
     label
 }
 
-struct Table<'a> {
-    header: Option<&'a str>,
-    rows: Vec<(&'a str, f32)>,
-}
-fn table(text: &str) -> Result<Table<'_>, String> {
-    let mut rows = Vec::new();
-    let mut header = None;
-    let separator = if text.contains('\t') { '\t' } else { ',' };
-    for (i, line) in text.lines().filter(|l| !l.trim().is_empty()).enumerate() {
-        let (key, value) = line
-            .split_once(separator)
-            .ok_or("Use two columns separated by tabs or commas.")?;
-        if value.contains(separator) || key.trim().is_empty() {
-            return Err(format!("Check the two columns in row {}.", i + 1));
-        }
-        let value = value.trim();
-        match value.parse::<f32>() {
-            Ok(n) if n.is_finite() && n.abs() <= 1e15 => rows.push((key.trim(), n)),
-            Err(_) if i == 0 && !value.is_empty() => header = Some(value),
-            _ => return Err(format!("Row {} needs a finite number.", i + 1)),
-        }
-        if rows.len() > 200 {
-            return Err("Use up to 200 rows per chart.".into());
-        }
-    }
-    if rows.len() < 2 {
-        return Err("Provide at least two rows of data.".into());
-    }
-    Ok(Table { header, rows })
-}
-
-fn chart(ctx: &egui::Context, text: &str, kind: Kind) -> Result<Vec<Value>, String> {
-    let table = table(text)?;
-    let min = table.rows.iter().map(|(_, n)| *n).fold(0., f32::min);
-    let max = table.rows.iter().map(|(_, n)| *n).fold(0., f32::max);
-    if min == max {
-        return Err("Include at least one nonzero value.".into());
-    }
-    let height = if kind == Kind::Bar { 304. } else { 320. };
-    let slot = table
-        .rows
-        .iter()
-        .map(|(key, _)| number(&styled_label(ctx, key, Pos2::ZERO, 5, 16), "width") + 14.)
-        .fold(58., f32::max);
-    let margin = 14.;
-    let width = slot * table.rows.len() as f32 + margin;
-    let y = |v: f32| height * ((max - v) / (max - min));
-    let zero = y(0.);
-    let mut out = vec![];
-    if let Some(title) = table.header {
-        let mut heading = styled_label(ctx, title, egui::pos2(width / 2., -34.), 7, 36);
-        heading["verticalAlign"] = json!("middle");
-        out.push(heading);
-    }
-    for (i, (key, _)) in table.rows.iter().enumerate() {
-        let x = slot * (i as f32 + 0.5) + margin / 2.;
-        let mut caption = styled_label(ctx, key, egui::pos2(x, height + 31.), 5, 16);
-        caption["angle"] = json!(5.87);
-        out.push(caption);
-    }
-    for v in [min, max] {
-        let mut tick = label(ctx, &v.to_string(), egui::pos2(-24., y(v)));
-        tick["x"] = json!(-number(&tick, "width") - margin);
-        tick["textAlign"] = json!("right");
-        out.push(tick);
-    }
-    let base = zero
-        + if zero == height {
-            margin
-        } else if zero == 0. {
-            -margin
-        } else {
-            0.
-        };
-    let guide = if max == 0. { height } else { 0. };
-    for (start, end, dotted) in [
-        (egui::pos2(0., base), egui::pos2(width, base), false),
-        (
-            egui::pos2(0., height + margin),
-            egui::pos2(0., -margin),
-            false,
-        ),
-        (egui::pos2(0., guide), egui::pos2(width, guide), true),
-    ] {
-        let mut axis = new_element("line", start, Color32::from_gray(30), 1.);
-        write_linear_points(&mut axis, vec![start, end]);
-        if dotted {
-            axis["strokeStyle"] = json!("dotted");
-        }
-        out.push(axis);
-    }
-    let mut line = vec![];
-    for (i, (_, value)) in table.rows.iter().enumerate() {
-        let x = slot * (i as f32 + 0.5) + margin / 2.;
-        let top = y(*value);
-        let mark = if kind == Kind::Bar {
-            let mut bar = new_element(
-                "rectangle",
-                egui::pos2(x - 22., zero.min(top)),
-                Color32::from_gray(30),
-                1.,
-            );
-            bar["width"] = json!(44);
-            bar["height"] = json!((zero - top).abs().max(0.01));
-            bar["roundness"] = Value::Null;
-            bar
-        } else {
-            line.push(egui::pos2(x, top));
-            let mut dot = new_element(
-                "ellipse",
-                egui::pos2(x - 4., top - 4.),
-                Color32::from_gray(30),
-                1.,
-            );
-            dot["width"] = json!(8);
-            dot["height"] = json!(8);
-            dot
-        };
-        out.push(mark);
-    }
-    if kind == Kind::Line {
-        let mut path = new_element("line", line[0], Color32::from_rgb(25, 113, 194), 2.);
-        write_linear_points(&mut path, line);
-        out.push(path);
-    }
-    for e in &mut out {
-        e["backgroundColor"] = json!("#099268");
-        e["fillStyle"] = json!("hachure");
-        e["strokeWidth"] = json!(1);
-    }
-    Ok(out)
-}
-
 struct Node<'a> {
-    id: &'a str,
     title: &'a str,
     kind: &'static str,
+    shape: mermaid_rs_renderer::NodeShape,
 }
-fn node<'a>(nodes: &mut Vec<Node<'a>>, source: &'a str) -> Result<usize, String> {
-    let source = source.trim();
-    let split = source
-        .find(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '-')))
-        .unwrap_or(source.len());
-    let (id, body) = source.split_at(split);
-    if id.is_empty() {
-        return Err("Expected a node identifier.".to_owned());
-    }
-    let (kind, title) = if body.trim().is_empty() {
-        ("rectangle", id)
+fn flow(ctx: &egui::Context, graph: &mermaid_rs_renderer::Graph) -> Result<Vec<Value>, String> {
+    use mermaid_rs_renderer::{Direction, EdgeStyle, NodeShape};
+    let horizontal = matches!(graph.direction, Direction::LeftRight | Direction::RightLeft);
+    let sign = if matches!(graph.direction, Direction::RightLeft | Direction::BottomTop) {
+        -1.
     } else {
-        [
-            ('[', ']', "rectangle"),
-            ('{', '}', "diamond"),
-            ('(', ')', "ellipse"),
-        ]
-        .into_iter()
-        .find_map(|(a, b, kind)| {
-            let title = body
-                .trim()
-                .strip_prefix(a)?
-                .strip_suffix(b)?
-                .trim()
-                .trim_matches('"');
-            if title.contains(['[', ']', '(', ')', '{', '}']) || title.is_empty() {
-                return None;
-            }
-            Some((kind, title))
+        1.
+    };
+    let mut ordered: Vec<_> = graph.nodes.values().collect();
+    ordered.sort_by_key(|n| graph.node_order.get(&n.id));
+    let nodes: Vec<_> = ordered
+        .iter()
+        .map(|n| Node {
+            title: &n.label,
+            kind: match n.shape {
+                NodeShape::Diamond => "diamond",
+                NodeShape::Circle => "ellipse",
+                _ => "rectangle",
+            },
+            shape: n.shape,
         })
-        .ok_or_else(|| format!("Unsupported node near {source}."))?
+        .collect();
+    let index = |id: &str| {
+        ordered
+            .iter()
+            .position(|n| n.id == id)
+            .ok_or("Unknown flowchart node.")
     };
-    let next = Node { id, title, kind };
-    if let Some(i) = nodes.iter().position(|n| n.id == id) {
-        if !body.trim().is_empty() {
-            nodes[i] = next;
-        }
-        return Ok(i);
-    }
-    nodes.push(next);
-    Ok(nodes.len() - 1)
-}
-
-fn flow(ctx: &egui::Context, text: &str) -> Result<Vec<Value>, String> {
-    let mut lines = text
-        .split([';', '\n'])
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && !s.starts_with("%%"));
-    let head = lines
-        .next()
-        .unwrap_or("")
-        .split_whitespace()
-        .collect::<Vec<_>>();
-    let [
-        "graph" | "flowchart",
-        dir @ ("LR" | "RL" | "TB" | "TD" | "BT"),
-    ] = head.as_slice()
-    else {
-        return Err("Start with flowchart LR or flowchart TD.".into());
-    };
-    let horizontal = matches!(*dir, "LR" | "RL");
-    let sign = if matches!(*dir, "RL" | "BT") { -1. } else { 1. };
-    let mut nodes = vec![];
-    let mut edges = vec![];
-    for line in lines {
-        let mut chain = line.split("-->");
-        let mut a = node(&mut nodes, chain.next().unwrap_or(""))?;
-        for next in chain {
-            let (edge_title, next) = if let Some(source) = next.trim().strip_prefix('|') {
-                let (title, node) = source
-                    .split_once('|')
-                    .ok_or("Close the connection label with |.")?;
-                (Some(title.trim()), node)
-            } else {
-                (None, next)
-            };
-            let b = node(&mut nodes, next)?;
-            if a == b {
-                return Err("Self connections need manual routing.".into());
-            }
-            edges.push((a, b, edge_title));
-            a = b;
-            if edges.len() > 256 {
-                return Err("Use up to 256 connections.".into());
-            }
-        }
-        if nodes.len() > 128 {
-            return Err("Use up to 128 nodes.".into());
-        }
+    let mut edges = Vec::new();
+    for edge in &graph.edges {
+        edges.push((index(&edge.from)?, index(&edge.to)?, edge));
     }
     if nodes.is_empty() {
         return Err("Enter a flowchart first.".into());
@@ -310,7 +139,11 @@ fn flow(ctx: &egui::Context, text: &str) -> Result<Vec<Value>, String> {
         .map(|n| {
             let text_width = number(&label(ctx, n.title, Pos2::ZERO), "width").ceil();
             match n.kind {
-                "diamond" => egui::vec2((text_width + 11.) * 2., 89.),
+                "diamond" => {
+                    let width = (text_width + 11.) * 2.;
+                    egui::vec2(width, (width * 0.625).max(89.))
+                }
+                _ if n.shape == NodeShape::Stadium => egui::vec2(text_width + 55., 54.),
                 "ellipse" => egui::vec2((text_width + 15.) * 1.5, 72.),
                 _ => egui::vec2(text_width + 36., 54.),
             }
@@ -346,7 +179,11 @@ fn flow(ctx: &egui::Context, text: &str) -> Result<Vec<Value>, String> {
         };
         let mut shape = new_element(n.kind, center - size * 0.5, Color32::from_gray(30), 2.);
         shape["backgroundColor"] = json!("#ffffff");
-        shape["roundness"] = Value::Null;
+        shape["roundness"] = if matches!(n.shape, NodeShape::Stadium | NodeShape::RoundRect) {
+            json!({"type":3})
+        } else {
+            Value::Null
+        };
         shape["width"] = json!(size.x);
         shape["height"] = json!(size.y);
         let mut text = label(ctx, n.title, center);
@@ -355,20 +192,62 @@ fn flow(ctx: &egui::Context, text: &str) -> Result<Vec<Value>, String> {
         out.push(shape);
         labels.push(text);
     }
-    for (a, b, edge_title) in edges {
+    for (a, b, edge) in edges {
         let mut points = vec![];
         for (from, to) in [(a, b), (b, a)] {
+            let start = bounds(&out[from]).center();
+            let end = bounds(&out[to]).center();
+            let toward = if horizontal && start.x != end.x {
+                egui::pos2(end.x, start.y)
+            } else if !horizontal && start.y != end.y {
+                egui::pos2(start.x, end.y)
+            } else {
+                end
+            };
             points.push(egui_point(
-                xbinding::edge_anchor(&out[from], xbinding::box_center(&out[to]), 6.)
+                xbinding::edge_anchor(&out[from], model_point(toward), 6.)
                     .ok_or("Cannot connect the shapes.")?,
             ));
         }
         let mut arrow = new_element("arrow", points[0], Color32::from_gray(30), 2.);
-        for (i, j, key) in [(a, 0, "startBinding"), (b, 1, "endBinding")] {
+        if edge.arrow_start {
+            arrow["startArrowhead"] = json!("arrow");
+        }
+        if !edge.arrow_end {
+            arrow["endArrowhead"] = Value::Null;
+        }
+        match edge.style {
+            EdgeStyle::Dotted => arrow["strokeStyle"] = json!("dotted"),
+            EdgeStyle::Thick => arrow["strokeWidth"] = json!(4),
+            EdgeStyle::Solid => {}
+        }
+        let (p, q) = (points[0], points[1]);
+        if (p.x - q.x).abs() > 1. && (p.y - q.y).abs() > 1. {
+            // Keep the two paths of a feedback loop away from each other.
+            let fraction = if rank[a] > rank[b]
+                || graph
+                    .edges
+                    .iter()
+                    .any(|e| e.from == edge.to && e.to == edge.from)
+            {
+                0.25
+            } else {
+                0.65
+            };
+            let bend = p.lerp(q, fraction);
+            let elbows = if horizontal {
+                [egui::pos2(bend.x, p.y), egui::pos2(bend.x, q.y)]
+            } else {
+                [egui::pos2(p.x, bend.y), egui::pos2(q.x, bend.y)]
+            };
+            points.splice(1..1, elbows);
+        }
+        let end = points.len() - 1;
+        for (i, j, key) in [(a, 0, "startBinding"), (b, end, "endBinding")] {
             arrow[key] = xbinding::binding_value(
                 &out[i],
                 model_point(points[j]),
-                model_point(points[1 - j]),
+                model_point(points[if j == 0 { 1 } else { end - 1 }]),
             )
             .ok_or("Cannot bind this arrow.")?;
             out[i]["boundElements"]
@@ -376,7 +255,7 @@ fn flow(ctx: &egui::Context, text: &str) -> Result<Vec<Value>, String> {
                 .unwrap()
                 .push(json!({"type":"arrow","id":arrow["id"]}));
         }
-        if let Some(title) = edge_title {
+        if let Some(title) = &edge.label {
             let mut text = label(ctx, title, points[0].lerp(points[1], 0.5));
             text["containerId"] = arrow["id"].clone();
             arrow["boundElements"] = json!([{"id":text["id"],"type":"text"}]);
@@ -410,16 +289,22 @@ pub(super) fn show(
         let previous = source.kind;
         let mermaid = source.kind == Kind::Mermaid;
         if mermaid {
-            ui.heading("Mermaid flowchart");
-            ui.label("Use named boxes [ ], diamonds { } or ellipses ( ). Connect them with -->.");
+            ui.heading("Mermaid diagram");
+            ui.label("Simple flowcharts and sequences insert editable shapes. Other diagrams insert an image with its source.");
         } else {
             ui.heading("Insert chart");
             ui.label(
-                "Paste two columns with labels and values. The first row can contain headings.",
+                "Paste labels and one or more value columns. The first row can contain headings.",
             );
             ui.horizontal(|ui| {
-                ui.selectable_value(&mut source.kind, Kind::Bar, "Bar chart");
-                ui.selectable_value(&mut source.kind, Kind::Line, "Line chart");
+                for (kind, title, id) in [
+                    (Kind::Bar, "Bar chart", "drawing-diagram:bar"),
+                    (Kind::Line, "Line chart", "drawing-diagram:line"),
+                    (Kind::Radar, "Radar chart", "drawing-diagram:radar"),
+                ] {
+                    let choice = ui.selectable_value(&mut source.kind, kind, title);
+                    crate::ui_probe::record(ui.ctx(), id, choice.rect);
+                }
             });
         }
         let input = egui::ScrollArea::vertical()
@@ -445,14 +330,19 @@ pub(super) fn show(
             source.preview = Some(if source.text.len() > 32768 {
                 Err("Use a smaller input.".to_owned())
             } else if mermaid {
-                flow(ui.ctx(), &source.text)
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    mermaid::convert(ui.ctx(), &source.text)
+                })).unwrap_or_else(|_| Err("Could not render this diagram.".to_owned()))
             } else {
-                chart(ui.ctx(), &source.text, source.kind)
+                charts::table(&source.text).and_then(|table| {
+                    source.clipped = table.has_negative();
+                    charts::chart(ui.ctx(), &table, source.kind).map(Preview::shapes)
+                })
             });
         }
         let (tile, _) =
             ui.allocate_exact_size(egui::vec2(ui.available_width(), 184.), Sense::hover());
-        if let Some(Ok(items)) = &source.preview
+        if let Some(Ok(Preview { items, files })) = &source.preview
             && let Some(area) = items.iter().map(bounds).reduce(|a, b| a.union(b))
         {
             let zoom = ((tile.width() - 24.) / area.width().max(1.))
@@ -468,7 +358,7 @@ pub(super) fn show(
             ui.scope(|ui| {
                 ui.set_clip_rect(tile.intersect(ui.clip_rect()));
                 for item in items {
-                    paint(ui, tile, &preview, item, &Value::Null);
+                    paint(ui, tile, &preview, item, files);
                 }
             });
         } else if let Some(Err(error)) = &source.preview
@@ -477,6 +367,9 @@ pub(super) fn show(
             ui.scope_builder(egui::UiBuilder::new().max_rect(tile), |ui| {
                 ui.colored_label(ui.visuals().error_fg_color, error);
             });
+        }
+        if source.clipped && matches!(source.preview, Some(Ok(_))) {
+            ui.label("Negative values are shown as zero.");
         }
         ui.horizontal(|ui| {
             let submit = ui.add_enabled(
@@ -501,10 +394,10 @@ pub(super) fn show(
             Color32::from_gray(30),
         );
     }
-    if insert && let Some(Ok(items)) = source.preview.take() {
+    if insert && let Some(Ok(Preview { items, files })) = source.preview.take() {
         interaction::choose_tool(state, Tool::Select);
         let inserted =
-            insert_clipboard_elements(elements, drawing, state, items, Value::Null, source.center);
+            insert_clipboard_elements(elements, drawing, state, items, files, source.center);
         // Generated objects use their own presentation. Selecting the entire
         // diagram on insertion must not set the next tool to its title style.
         if inserted {
