@@ -14617,7 +14617,8 @@ int rename(const char *source, const char *destination) {
                 # Use equal character counts with very different glyph widths.
                 # Saved selection geometry must track the visible editor, not a
                 # fixed characters-times-size estimate, across the font choices.
-                for family in (5, 6, 8):
+                # Leave the reference default active for the subsequent label comparisons.
+                for family in (6, 8, 5):
                     measured = []
                     for label in ("iiiiii", "WWWWWW"):
                         click_control("drawing-tool:text")
