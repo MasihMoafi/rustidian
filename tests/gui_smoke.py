@@ -11904,6 +11904,35 @@ int rename(const char *source, const char *destination) {
                 assert note.read_text() == source
                 results.append("Hotkeys rejected a Save conflict and kept the new heading shortcut across restart")
 
+                outside = base / "home/p/AGENTS.md"
+                outside_text = "".join(f"Position {i}\n\n" for i in range(160))
+                outside.write_text(outside_text)
+                key("ctrl+o")
+                type_text("agents.md")
+                control_bounds("quick-open:" + str(outside))
+                key("Return")
+                title_contains("AGENTS")
+                command("Reading view")
+                xdo("mousemove", "805", "515", "click", "--repeat", "9", "--delay", "60", "5")
+                time.sleep(1)
+                position = control_bounds("document-scroll-y")[0]
+                assert position > 100, position
+                capture("native-outside-before-quit.png")
+                confirm_quit()
+                app.wait(timeout=5)
+                app = launch_app(launch_command)
+                window = ready_window()
+                title_contains("AGENTS")
+                control_bounds("tab-full:" + str(outside))
+                time.sleep(1)
+                restored = control_bounds("document-scroll-y")[0]
+                capture("native-outside-after-reopen.png")
+                assert abs(position - restored) < 2, (position, restored)
+                assert outside.read_text() == outside_text
+                results.append(f"Restart restored the active outside note at {restored} pixels after leaving it at {position}")
+                key("ctrl+w")
+                title_contains(note.stem)
+
                 command("Open settings")
                 click_control("settings-page:Interface")
                 left, top, right, bottom = control_bounds("settings-zoom")
