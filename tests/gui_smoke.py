@@ -14138,6 +14138,16 @@ int rename(const char *source, const char *destination) {
                     assert text["containerId"] == shape["id"] and shape["boundElements"][0]["id"] == text["id"]
                     assert abs(text["x"] + text["width"]/2 - shape["x"] - 110) < 1
                     evidence("text-center")
+                    key("t")
+                    click_point(*canvas_point(530, 320))
+                    control_bounds("drawing-text-editor")
+                    evidence("text-caret")
+                    type_text("Changed")
+                    key("Escape")
+                    wait_for(lambda: payload(path)["elements"][1]["originalText"] == "CenChangedter", "The Text tool should place the cursor between n and t")
+                    shape_after, edited = payload(path)["elements"]
+                    assert edited["id"] == text["id"] and edited["containerId"] == shape_after["id"]
+                    evidence("text-edit")
                     clear_selection_and_board()
                     results.append("Enter creates and replaces bound text, Undo restores both versions, and T at the center attaches a label")
 
@@ -14243,6 +14253,23 @@ int rename(const char *source, const char *destination) {
                     xdo("click", "1", "keyup", "Alt_L")
                     wait_for(lambda: line_is([*vertices, [480, 260]]), "Alt-click did not extend the edited line")
                     evidence("point-append")
+                    click_point(*canvas_point(580, 420))
+                    xdo("keydown", "Shift_L", "mousemove", "--sync", *map(str, canvas_point(780, 260)), "click", "1", "keyup", "Shift_L")
+                    pause()
+                    evidence("point-multiple")
+                    drag(canvas_point(580, 420), canvas_point(620, 480))
+                    moved = [[0, 0], [200, 220], [400, 60], [480, 260]]
+                    wait_for(lambda: line_is(moved), "Shift-selected bends did not move together")
+                    evidence("point-move-both")
+                    key("ctrl+d")
+                    wait_for(lambda: line_is([[0, 0], [200, 220], [300, 140], [400, 60], [440, 160], [480, 260]]), "Duplicate both bends")
+                    evidence("point-copy-both")
+                    key("Delete")
+                    wait_for(lambda: line_is(moved), "Delete both added points")
+                    evidence("point-delete-both")
+                    for _ in range(3):
+                        key("ctrl+z")
+                    wait_for(lambda: line_is([*vertices, [480, 260]]), "Undo should restore the extended line")
                     key("ctrl+z")
                     wait_for(lambda: line_is(vertices), "Undo should remove only the appended endpoint")
                     clear_selection_and_board()
@@ -14288,6 +14315,33 @@ int rename(const char *source, const char *destination) {
                     clear_selection_and_board()
                     results.append("Ctrl+arrow previews and cancels without edits, continues from the new child, and creates two bound children in one undoable step")
 
+                    key("r")
+                    drag(canvas_point(420, 260), canvas_point(640, 380))
+                    key("r")
+                    drag(canvas_point(740, 260), canvas_point(960, 380))
+                    boxes = wait_elements(path, 2)["elements"]
+                    key("e")
+                    xdo("mousemove", "--sync", *map(str, canvas_point(370, 320)), "mousedown", "1")
+                    try:
+                        for x in (420, 530, 690):
+                            xdo("mousemove", "--sync", *map(str, canvas_point(x, 320)))
+                            pause()
+                        evidence("erase-preview")
+                        assert payload(path)["elements"] == boxes
+                        xdo("keydown", "Alt_L")
+                        for x in (740, 880, 1020):
+                            xdo("mousemove", "--sync", *map(str, canvas_point(x, 320)))
+                            pause()
+                    finally:
+                        xdo("mouseup", "1", "keyup", "Alt_L")
+                    assert wait_elements(path, 1)["elements"] == boxes[1:]
+                    evidence("erase-spare")
+                    key("ctrl+z")
+                    assert wait_elements(path, 2)["elements"] == boxes
+                    evidence("erase-undo")
+                    key("v")
+                    clear_selection_and_board()
+                    results.append("The Text tool places a caret, Shift-selected points move and duplicate together, and eraser preview leaves both originals intact until release and supports Undo")
                     # Same object-edit/context-menu journey as the reference app.
                     click_control("drawing-tool:rectangle")
                     drag(canvas_point(420,260), canvas_point(660,400))
