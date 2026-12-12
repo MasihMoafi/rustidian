@@ -11,6 +11,8 @@ mod context_menu;
 mod frame_actions;
 #[path = "excalidraw_ui/icons.rs"]
 mod icons;
+#[path = "excalidraw_ui/interaction.rs"]
+mod interaction;
 #[path = "excalidraw_ui/library_panel.rs"]
 mod library_panel;
 #[path = "excalidraw_ui/minimap.rs"]
@@ -510,6 +512,9 @@ fn hit(element: &Value, p: Pos2, zoom: f32) -> bool {
             };
             p.distance(pair[0] + d * t) <= 8.0 / zoom
         });
+    }
+    if xelements::shape(element) {
+        return xbinding::contains_with_margin(element, model_point(p), 10.0 / zoom);
     }
     let local = rotate_point(p, rotation_center(element), -element_angle(element));
     unrotated_bounds(element).expand(4.0 / zoom).contains(local)
@@ -1965,7 +1970,11 @@ fn finish_linear_draft(
     if draft.arrow && state.arrow_binding {
         xbinding::bind_arrow_endpoints(elements, &id, (8.0 / state.zoom.max(0.1)).max(8.0));
     }
-    state.selected = vec![id];
+    state.selected = if state.tool_locked {
+        Vec::new()
+    } else {
+        vec![id]
+    };
     remember(state, snapshot(&before, drawing));
     if !state.tool_locked {
         state.tool = Tool::Select;
@@ -4042,7 +4051,7 @@ fn lock_button(ui: &mut egui::Ui, active: bool) -> bool {
             "Keep tool active",
         )
     });
-    response.on_hover_text("Keep tool active").clicked()
+    response.on_hover_text("Keep tool active — Q").clicked()
 }
 
 fn history_button(ui: &mut egui::Ui, redo: bool) -> bool {
@@ -4251,7 +4260,7 @@ pub fn show(
                         ui.spacing_mut().item_spacing.x = space::XS / 2.0;
                         ui.horizontal_wrapped(|ui| {
                             if lock_button(ui, state.tool_locked) {
-                                state.tool_locked = !state.tool_locked;
+                                interaction::toggle_lock(state);
                             }
                             separator(ui);
                             for (tool, hint, tip) in [
@@ -4268,7 +4277,7 @@ pub fn show(
                                 (Tool::Eraser, "E", "Eraser — E or 0"),
                             ] {
                                 if tool_button(ui, tool, state.tool == tool, hint, tip) {
-                                    state.tool = tool;
+                                    interaction::choose_tool(state, tool);
                                     if tool == Tool::Image && !state.image_picker.active() {
                                         let initial = root.join(
                                             document.path.parent().unwrap_or_else(|| Path::new("")),
@@ -4377,7 +4386,7 @@ pub fn show(
                                 row.rect,
                             );
                             if row.clicked() {
-                                state.tool = tool;
+                                interaction::choose_tool(state, tool);
                                 state.extras_open = false;
                             }
                         }
@@ -5460,13 +5469,21 @@ pub fn show(
         }
         let editing_input = !state.view_mode && !state.confirm_clear;
         if editing_input {
-            if state.linear_draft.is_some() {
-                if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
-                    state.linear_draft = None;
-                } else if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter))
-                    && finish_linear_draft(&mut elements, &drawing, state, state.width)
-                {
-                    changed = true;
+            if state.drag.is_none() && !was_editing_text {
+                if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Q)) {
+                    interaction::toggle_lock(state);
+                }
+                let command_enter =
+                    ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Enter));
+                let enter = command_enter
+                    || ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter));
+                if state.linear_draft.is_some() {
+                    if enter || ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape))
+                    {
+                        changed |= finish_linear_draft(&mut elements, &drawing, state, state.width);
+                    }
+                } else if enter && state.tool == Tool::Select {
+                    interaction::enter(&elements, state, command_enter);
                 }
             }
             for (key, tool) in [
@@ -5502,7 +5519,7 @@ pub fn show(
                         if *pressed_key == key && modifiers.is_none())
                     })
                 }) {
-                    state.tool = tool;
+                    interaction::tool_key(state, tool);
                 }
             }
             let redo = ui.input_mut(|i| {
@@ -5531,9 +5548,6 @@ pub fn show(
                 } else {
                     state.selected.clear();
                 }
-            }
-            if ui.input(|i| i.key_pressed(Key::Enter)) && state.crop_edit.is_some() {
-                state.crop_edit = None;
             }
             if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::A)) {
                 state.selected = elements
@@ -5812,7 +5826,7 @@ pub fn show(
             }
             let mut unlocked = element.clone();
             unlocked["locked"] = json!(false);
-            hit_in_frame(&elements, &unlocked, at, state.zoom)
+            interaction::selectable_at(&elements, &unlocked, state, at)
         });
         state.context_selection = index.is_some();
         state.context_position = at;
@@ -5963,7 +5977,7 @@ pub fn show(
         }
         let index = elements
             .iter()
-            .rposition(|e| visible(e) && hit_in_frame(&elements, e, start, state.zoom));
+            .rposition(|e| interaction::selectable_at(&elements, e, state, start));
         if let Some((id, index)) = &linear_point
             && state.point_edit.as_ref() == Some(id)
         {
@@ -6503,7 +6517,7 @@ pub fn show(
             if !state.tool_locked && !matches!(state.tool, Tool::Select | Tool::Freedraw) {
                 state.tool = Tool::Select;
             }
-            if state.tool == Tool::Freedraw {
+            if state.tool == Tool::Freedraw || (state.tool_locked && state.tool != Tool::Select) {
                 state.selected.clear();
             }
         }
@@ -6594,9 +6608,14 @@ pub fn show(
                 state.editing_group = None;
             }
         } else {
-            let index = elements
-                .iter()
-                .rposition(|e| visible(e) && hit_in_frame(&elements, e, p, state.zoom));
+            let index = elements.iter().rposition(|e| {
+                interaction::selectable_at(&elements, e, state, p)
+                    || (response.double_clicked()
+                        && xelements::shape(e)
+                        && visible(e)
+                        && hit_in_frame(&elements, e, p, state.zoom)
+                        && p.distance(label_bounds(e).center()) < 30.0)
+            });
             match state.tool {
                 Tool::Select => {
                     if let Some(index) = index {
@@ -6674,50 +6693,11 @@ pub fn show(
                                 state.point_edit = Some(id.clone());
                                 state.selected_point =
                                     hit_linear_control(&elements, state, p).map(|(_, index)| index);
-                            } else if element_type == "text" {
-                                state.text = elements[index]["originalText"]
-                                    .as_str()
-                                    .or_else(|| elements[index]["text"].as_str())
-                                    .unwrap_or("")
-                                    .to_owned();
-                                state.text_position = Some(point(&elements[index]));
-                                state.text_id = Some(id.to_owned());
-                                state.text_container = None;
                             } else if matches!(
                                 element_type,
-                                "rectangle" | "diamond" | "ellipse" | "arrow"
+                                "text" | "rectangle" | "diamond" | "ellipse" | "arrow"
                             ) {
-                                let bound_text = elements[index]["boundElements"]
-                                    .as_array()
-                                    .and_then(|bound| {
-                                        bound.iter().find_map(|item| {
-                                            (item["type"] == "text")
-                                                .then(|| item["id"].as_str().map(str::to_owned))
-                                                .flatten()
-                                        })
-                                    })
-                                    .and_then(|text_id| {
-                                        elements.iter().find(|element| {
-                                            element["id"].as_str() == Some(text_id.as_str())
-                                        })
-                                    })
-                                    .cloned();
-                                if let Some(text_element) = bound_text {
-                                    state.text = text_element["originalText"]
-                                        .as_str()
-                                        .or_else(|| text_element["text"].as_str())
-                                        .unwrap_or("")
-                                        .to_owned();
-                                    state.text_position = Some(point(&text_element));
-                                    state.text_id = text_element["id"].as_str().map(str::to_owned);
-                                    state.text_container = None;
-                                } else {
-                                    state.text.clear();
-                                    state.text_position =
-                                        Some(label_bounds(&elements[index]).center());
-                                    state.text_id = None;
-                                    state.text_container = Some(id.to_owned());
-                                }
+                                interaction::edit_text(&elements, state, Some(&elements[index]), p);
                             } else if element_type == "image" && state.crop_edit.is_none() {
                                 let natural = elements[index]["fileId"]
                                     .as_str()
@@ -6743,11 +6723,7 @@ pub fn show(
                         state.editing_group = None;
                         state.last_click = None;
                         if response.double_clicked() && !alt {
-                            state.text.clear();
-                            state.text_position =
-                                Some(p - egui::vec2(0.0, state.font_size * 0.625));
-                            state.text_id = None;
-                            state.text_container = None;
+                            interaction::edit_text(&elements, state, None, p);
                         }
                     }
                 }
@@ -6784,10 +6760,8 @@ pub fn show(
                     changed = true;
                 }
                 Tool::Text => {
-                    state.text.clear();
-                    state.text_position = Some(p - egui::vec2(0.0, state.font_size * 0.625));
-                    state.text_id = None;
-                    state.text_container = None;
+                    let target = interaction::text_target(&elements, state, p, modifiers.command);
+                    interaction::edit_text(&elements, state, target, p);
                 }
                 Tool::Arrow | Tool::Line => {
                     let arrow = state.tool == Tool::Arrow;
@@ -7173,6 +7147,8 @@ pub fn show(
             egui::CursorIcon::Grabbing
         } else if state.tool == Tool::Hand || ui.input(|i| i.key_down(Key::Space)) {
             egui::CursorIcon::Grab
+        } else if state.tool == Tool::Text {
+            egui::CursorIcon::Text
         } else if state.tool == Tool::Select {
             let p = ui
                 .input(|i| i.pointer.hover_pos())
@@ -7196,10 +7172,10 @@ pub fn show(
                 Some(3 | 7) => egui::CursorIcon::ResizeHorizontal,
                 _ if p.is_some_and(|p| {
                     transform_box(&elements, state).is_some_and(|r| r.contains(p))
-                        || elements.iter().any(|e| {
-                            selected(e, &state.selected)
-                                && hit_in_frame(&elements, e, p, state.zoom)
-                        })
+                        || elements
+                            .iter()
+                            .rev()
+                            .any(|e| interaction::selectable_at(&elements, e, state, p))
                 }) =>
                 {
                     egui::CursorIcon::Move

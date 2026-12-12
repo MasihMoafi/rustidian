@@ -189,8 +189,23 @@ pub fn binding_value(target: &Value, endpoint: Point, toward: Point) -> Option<V
     }))
 }
 
-fn inside_expanded(element: &Value, point: Point, radius: f32) -> bool {
-    bounds(element).expand(radius).contains(point)
+/// Test a target in its own coordinate system. Negative margins test the
+/// interior away from the stroke, positive ones include the grab tolerance.
+pub fn contains_with_margin(element: &Value, point: Point, margin: f32) -> bool {
+    let b = bounds(element);
+    let center = b.center();
+    let local = rotate_point(point, center, -angle(element));
+    let area = b.expand(margin);
+    if !area.contains(local) {
+        return false;
+    }
+    let dx = (local.x - center.x).abs() / (area.width() * 0.5).max(0.001);
+    let dy = (local.y - center.y).abs() / (area.height() * 0.5).max(0.001);
+    match element["type"].as_str() {
+        Some("ellipse") => dx * dx + dy * dy <= 1.0,
+        Some("diamond") => dx + dy <= 1.0,
+        _ => true,
+    }
 }
 
 pub fn bindable_at(elements: &[Value], point: Point, exclude: &str, radius: f32) -> Option<String> {
@@ -199,7 +214,7 @@ pub fn bindable_at(elements: &[Value], point: Point, exclude: &str, radius: f32)
         (element_id != exclude
             && visible(element)
             && bindable_container(element)
-            && inside_expanded(element, point, radius))
+            && contains_with_margin(element, point, radius))
         .then(|| element_id.to_owned())
     })
 }
@@ -294,22 +309,24 @@ pub fn bind_arrow_endpoints(elements: &mut [Value], arrow_id: &str, radius: f32)
                     let previous = &arrow[key];
                     let retained =
                         previous["elementId"] == target_id.as_str() && previous["mode"] == "inside";
-                    let multi_start = key == "startBinding"
-                        && points.len() > 2
-                        && target["type"] == "rectangle"
-                        && previous.is_null()
-                        && arrow["elbowed"] != true;
-                    if retained || multi_start {
+                    // An interior endpoint stays inside its target even on a
+                    // two-point arrow. Do not turn old edge bindings into
+                    // interior anchors just because a target moved over them.
+                    let new_target = previous["elementId"] != target_id.as_str();
+                    if (retained
+                        || (new_target
+                            && arrow["elbowed"] != true
+                            && super::elements::shape(target)))
+                        && contains_with_margin(
+                            target,
+                            endpoint,
+                            if retained { 0.0 } else { -radius },
+                        )
+                    {
                         let b = bounds(target);
                         let local = rotate_point(endpoint, b.center(), -angle(target));
-                        if local.x > b.min.x
-                            && local.x < b.max.x
-                            && local.y > b.min.y
-                            && local.y < b.max.y
-                        {
-                            return Some(json!({"elementId":target_id,"mode":"inside",
-                                "fixedPoint":normalized_fixed_point(target, local)}));
-                        }
+                        return Some(json!({"elementId":target_id,"mode":"inside",
+                            "fixedPoint":normalized_fixed_point(target, local)}));
                     }
                     let mut binding = binding_value(target, endpoint, toward)?;
                     if retained {
