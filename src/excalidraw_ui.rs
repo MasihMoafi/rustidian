@@ -9,6 +9,8 @@ mod commands;
 mod constraints;
 #[path = "excalidraw_ui/context_menu.rs"]
 mod context_menu;
+#[path = "excalidraw_ui/diagrams.rs"]
+mod diagrams;
 #[path = "excalidraw_ui/files.rs"]
 mod files;
 #[path = "excalidraw_ui/flowchart.rs"]
@@ -218,6 +220,7 @@ pub struct ExcalidrawViewState {
     library: library_panel::State,
     files: files::State,
     commands: commands::State,
+    diagram: Option<diagrams::Source>,
     link_edit: Option<String>,
     link_text: String,
     pan: Vec2,
@@ -295,6 +298,7 @@ impl Default for ExcalidrawViewState {
             library: Default::default(),
             files: Default::default(),
             commands: Default::default(),
+            diagram: None,
             link_edit: None,
             link_text: String::new(),
             pan: Vec2::ZERO,
@@ -4200,6 +4204,7 @@ pub fn show(
         state.frame_title = None;
         state.commands.close();
         state.files.open = false;
+        state.diagram = None;
     }
     state.last_text = Some(document.text.clone());
     let mut drawing = match Drawing::parse(&document.text) {
@@ -4322,6 +4327,12 @@ pub fn show(
         .and_then(|id| elements.iter().position(|e| visible(e) && e["id"] == id))
     {
         commands::reveal(state, &elements, rect, index);
+    } else if !state.view_mode
+        && let Some(source) = pasted_text
+            .as_deref()
+            .and_then(|text| diagrams::Source::pasted(text, paste_center))
+    {
+        state.diagram = Some(source);
     } else if !state.view_mode
         && let Some(text) = pasted_text
     {
@@ -5488,7 +5499,12 @@ pub fn show(
             || state.help_open
             || state.link_edit.is_some()
             || response.context_menu_opened());
-    if ui.is_enabled() && !ui.ctx().text_edit_focused() && !dismissing_popup && !state.files.open {
+    if ui.is_enabled()
+        && !ui.ctx().text_edit_focused()
+        && !dismissing_popup
+        && !state.files.open
+        && state.diagram.is_none()
+    {
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Slash)) {
             state.commands.open(commands::Panel::Actions);
         }
@@ -7969,6 +7985,7 @@ pub fn show(
     }
     changed |= frame_actions::title_editor(ui, rect, &mut elements, &drawing, state);
     changed |= commands::show(ui, rect, state, &mut elements, &drawing);
+    changed |= diagrams::show(ui, &mut elements, &mut drawing, state);
     files::show(ui, &elements, &drawing, state, document, root);
     minimap::show(ui, rect, state, &elements);
     library_panel::show(ui, rect, state, &elements, &drawing, document, root);

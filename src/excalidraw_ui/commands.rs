@@ -170,6 +170,7 @@ fn properties(
 enum Action {
     Open(Panel),
     Pick(Tool),
+    Diagram(diagrams::Kind),
     Export,
     Library,
     Minimap,
@@ -202,6 +203,8 @@ fn actions(state: &ExcalidrawViewState) -> Vec<(&'static str, Action)> {
     ];
     if !state.view_mode {
         list.extend([
+            ("Mermaid flowchart", Diagram(diagrams::Kind::Mermaid)),
+            ("Spreadsheet chart", Diagram(diagrams::Kind::Bar)),
             ("Library", Library),
             ("Selection", Pick(Tool::Select)),
             ("Hand", Pick(Tool::Hand)),
@@ -250,6 +253,13 @@ fn execute(
     match action {
         Open(panel) => state.commands.open(panel),
         Pick(tool) => interaction::choose_tool(state, tool),
+        Diagram(kind) => {
+            state.diagram = Some(diagrams::Source::new(
+                kind,
+                String::new(),
+                canvas_pos(rect.center(), rect, state),
+            ))
+        }
         Export => state.files.open_export(!state.selected.is_empty(), drawing),
         Library => library_panel::open(state),
         Minimap => state.minimap = !state.minimap,

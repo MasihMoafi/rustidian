@@ -14,6 +14,7 @@ pub(super) struct State {
     name: String,
     scale: u8,
     error: Option<String>,
+    exported: Option<(String, Instant)>,
 }
 
 impl State {
@@ -26,6 +27,7 @@ impl State {
         self.name.clear();
         self.scale = options["exportScale"].as_u64().unwrap_or(1).clamp(1, 4) as u8;
         self.error = None;
+        self.exported = None;
         self.open = true;
     }
 }
@@ -140,6 +142,25 @@ pub(super) fn show(
     root: &Path,
 ) {
     if !state.files.open {
+        if let Some((name, time)) = &state.files.exported
+            && time.elapsed().as_secs_f32() < 3.
+        {
+            let at = ui.max_rect().center_bottom() - egui::vec2(0., 76.);
+            let painter = ui.painter();
+            let text = painter.layout(
+                format!("Exported {name}"),
+                egui::FontId::proportional(14.),
+                ui.visuals().text_color(),
+                ui.max_rect().width() * 0.7,
+            );
+            let area = Rect::from_center_size(at, text.size());
+            painter.rect_filled(area.expand(8.), 6., ui.visuals().panel_fill);
+            painter.galley(area.min, text, ui.visuals().text_color());
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs_f32(
+                    (3. - time.elapsed().as_secs_f32()).max(0.),
+                ));
+        }
         return;
     }
     let mut open = true;
@@ -200,11 +221,14 @@ pub(super) fn show(
         match export(ui.ctx(), elements, drawing, state, document, root, ext) {
             Ok(None) => open = false,
             Ok(Some(path)) => {
-                crate::notices::once(
-                    ui.ctx(),
-                    "drawing-export",
-                    format!("Exported {}", path.display()),
-                );
+                state.files.exported = Some((
+                    path.file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned(),
+                    Instant::now(),
+                ));
+                ui.ctx().request_repaint();
                 open = false;
             }
             Err(error) => state.files.error = Some(error),
