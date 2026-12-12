@@ -13735,6 +13735,42 @@ int rename(const char *source, const char *destination) {
                     assert label["id"] == previous["id"] and label["text"] == previous["text"]
                     capture("native-tools-wrap.png")
                     results.append("Text enlargement, Undo, fixed width and wrapping a standalone label in a rectangle keep its identity")
+                    key("alt+slash")
+                    control_bounds("drawing-property:W")
+                    click_control("drawing-property:W")
+                    key("ctrl+a")
+                    type_text("320")
+                    click_control("drawing-property:apply")
+                    wait_for(lambda: payload(path)["elements"][0]["width"]==320,"Width edit did not commit")
+                    capture("native-tools-properties.png")
+                    key("Escape")
+                    key("ctrl+z")
+                    wait_for(lambda: payload(path)["elements"]==[shape,label],"Width Undo did not restore the label")
+                    key("ctrl+slash")
+                    control_bounds("drawing-query")
+                    type_text("sticky")
+                    control_bounds("drawing-result:0")
+                    capture("native-tools-commands.png")
+                    key("Return")
+                    click_point(*canvas_point(530, 570))
+                    control_bounds("drawing-text-editor")
+                    type_text("Narrow road")
+                    key("Escape")
+                    both = wait_elements(path, 4)["elements"]
+                    click_control("drawing-menu")
+                    click_control("drawing-menu-find")
+                    control_bounds("drawing-query")
+                    type_text("narrow")
+                    control_bounds("drawing-result:1")
+                    capture("native-tools-find.png")
+                    key("Return")
+                    capture("native-tools-find-next.png")
+                    key("Escape")
+                    key("Delete")
+                    assert wait_elements(path, 2)["elements"] == both[:2]
+                    key("ctrl+z")
+                    assert wait_elements(path, 4)["elements"] == both
+                    results.append("Properties edit and Undo, command palette, case-insensitive search and Enter select the matching container")
                     return
                 if args.section == "drawing-library":
                     def library_open():
