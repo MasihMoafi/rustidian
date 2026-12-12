@@ -12,7 +12,7 @@ The Linux bundle contains optional packages in `plugins/`. Choose **Install**
 under **Settings → Plugins** to activate a bundled package. A host with no
 installed packages does not load their contributions.
 
-When the bundled and installed versions differ, **Update** switches to the
+When the bundled and installed versions differ, **Use bundled version** switches to the
 version shipped with the app. Check the target version before switching,
 especially if you installed a newer package separately. Finish active work and disable
 the plugin first. Enable it again when ready to use the selected version.

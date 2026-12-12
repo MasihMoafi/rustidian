@@ -115,6 +115,87 @@ impl Page {
 }
 
 impl NotesApp {
+    fn plugin_row(&mut self, ui: &mut egui::Ui, info: crate::plugins::PluginInfo) {
+        use crate::plugin_packages as packages;
+        let id = info.id;
+        let installed = packages::installed_version(id)
+            .filter(|_| !self.removed_plugins.iter().any(|existing| existing == id));
+        let mut enabled = self.plugins.is_loaded(id);
+        ui.add_space(theme::space::M);
+        let heading = ui.horizontal(|ui| {
+            ui.label(RichText::new(info.name).strong());
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if installed.is_none() {
+                    let install = ui.button("Install");
+                    crate::ui_probe::record(
+                        ui.ctx(),
+                        format!("settings-plugin-install:{id}"),
+                        install.rect,
+                    );
+                    if install.clicked() {
+                        self.set_plugin_installed(id, true);
+                    }
+                } else {
+                    let toggle = switch(ui, &mut enabled);
+                    crate::ui_probe::record(ui.ctx(), format!("settings-plugin:{id}"), toggle.rect);
+                    ui.weak(if enabled { "On" } else { "Off" });
+                    if toggle.changed() {
+                        self.set_plugin_enabled(id, enabled);
+                    }
+                }
+            });
+        });
+        reveal_match(ui, info.name, heading.response.rect);
+        ui.label(RichText::new(info.description).size(13.0).weak());
+        if let Some(version) = installed {
+            ui.horizontal_wrapped(|ui| {
+                let display = match version.split_once('-') {
+                    Some((release, build))
+                        if build.len() == 12 && build.bytes().all(|b| b.is_ascii_hexdigit()) =>
+                    {
+                        format!("v{release} · {}", &build[..7])
+                    }
+                    _ => format!("v{version}"),
+                };
+                ui.label(RichText::new(display).small().weak())
+                    .on_hover_text(&version);
+                let remove = ui.small_button("Uninstall");
+                crate::ui_probe::record(
+                    ui.ctx(),
+                    format!("settings-plugin-delete:{id}"),
+                    remove.rect,
+                );
+                if remove.clicked() {
+                    self.set_plugin_installed(id, false);
+                }
+                // A different build hash gives no information about release order.
+                if let Some(available) = packages::bundled_version(id)
+                    && available != version
+                {
+                    let replace = ui
+                        .add_enabled(!enabled, egui::Button::new("Use bundled version").small())
+                        .on_disabled_hover_text("Turn this plugin off before switching versions.")
+                        .on_hover_text(format!("Switch from {version} to {available}"));
+                    crate::ui_probe::record(
+                        ui.ctx(),
+                        format!("settings-plugin-update:{id}"),
+                        replace.rect,
+                    );
+                    if replace.clicked() {
+                        match packages::activate_bundled(id) {
+                            Ok(()) => {
+                                self.status =
+                                    "Switched to the bundled version. Enable it when ready.".into()
+                            }
+                            Err(error) => self.error = Some(error),
+                        }
+                    }
+                }
+            });
+        }
+        ui.add_space(theme::space::M);
+    }
+
     pub(super) fn load_plugin(&mut self, id: &str) -> Result<(), String> {
         let plugin = crate::plugins::built_in_plugin(id)
             .ok_or_else(|| format!("Unknown built-in plugin: {id}"))?;
@@ -718,67 +799,7 @@ impl NotesApp {
                                 ui.separator();
                                 if self.importing() { ui.disable(); }
                                 for info in crate::plugins::BUILT_IN_PLUGINS {
-                                    let installed = if matches!(info.id, "drawing" | "agent" | "dictation" | "read-aloud") {
-                                        crate::plugin_packages::installed_version(info.id)
-                                    } else { Some(info.version.to_owned()) };
-                                    let removed = installed.is_none() || self.removed_plugins.iter().any(|existing| existing == info.id);
-                                    let version = installed.as_deref().unwrap_or("Not installed");
-                                    let description = format!("{} Version {}.", info.description, version);
-                                    let mut action = 0;
-                                    row(ui, info.name, &description, |ui| {
-                                        if removed {
-                                            let install = ui.button("Install");
-                                            crate::ui_probe::record(
-                                                ui.ctx(),
-                                                format!("settings-plugin-install:{}", info.id),
-                                                install.rect,
-                                            );
-                                            if install.clicked() {
-                                                action = 1;
-                                            }
-                                            false
-                                        } else {
-                                            if let Some(available) = crate::plugin_packages::bundled_version(info.id)
-                                                && available != version {
-                                                let enabled = self.plugins.is_loaded(info.id);
-                                                let update = ui.add_enabled(!enabled, egui::Button::new("Update"))
-                                                    .on_disabled_hover_text("Disable this plugin first to finish active work safely.")
-                                                    .on_hover_text(format!("Switch to bundled version {available}"));
-                                                crate::ui_probe::record(ui.ctx(), format!("settings-plugin-update:{}", info.id), update.rect);
-                                                if update.clicked() { action = 5; }
-                                            }
-                                            let delete = ui.button("Uninstall");
-                                            crate::ui_probe::record(
-                                                ui.ctx(),
-                                                format!("settings-plugin-delete:{}", info.id),
-                                                delete.rect,
-                                            );
-                                            let mut enabled = self.plugins.is_loaded(info.id);
-                                            let enabled_response = switch(ui, &mut enabled);
-                                            crate::ui_probe::record(
-                                                ui.ctx(),
-                                                format!("settings-plugin:{}", info.id),
-                                                enabled_response.rect,
-                                            );
-                                            if delete.clicked() {
-                                                action = 2;
-                                            } else if enabled_response.changed() {
-                                                action = if enabled { 3 } else { 4 };
-                                            }
-                                            false
-                                        }
-                                    });
-                                    match action {
-                                        1 => self.set_plugin_installed(info.id, true),
-                                        2 => self.set_plugin_installed(info.id, false),
-                                        3 => self.set_plugin_enabled(info.id, true),
-                                        4 => self.set_plugin_enabled(info.id, false),
-                                        5 => match crate::plugin_packages::activate_bundled(info.id) {
-                                            Ok(()) => self.status = "Plugin updated. Enable it when ready.".into(),
-                                            Err(error) => self.error = Some(error),
-                                        },
-                                        _ => {}
-                                    }
+                                    self.plugin_row(ui, info);
                                     ui.separator();
                                 }
                             }

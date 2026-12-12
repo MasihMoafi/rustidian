@@ -11918,6 +11918,11 @@ int rename(const char *source, const char *destination) {
                     control_bounds("dictation-toolbar")
                     command("Open settings")
                     click_control("settings-page:Plugins")
+                    control_bounds("settings-plugin-update:dictation")
+                    switches = [control_bounds(f"settings-plugin:{name}") for name in
+                                ("drawing", "read-aloud", "dictation", "agent")]
+                    assert max(bounds[2] for bounds in switches) - min(bounds[2] for bounds in switches) <= 1, switches
+                    capture("package-switches.png")
                     if step == 0:
                         click_control("settings-plugin:dictation")
                         click_control("settings-plugin-delete:dictation")
@@ -13195,6 +13200,7 @@ int rename(const char *source, const char *destination) {
                     title_contains("Drag " + names[0])
                     results.append("Left/Right and Home/End navigate the focused tab bar; arrows in the editor keep the same document selected")
                 def drag(name, target, after=False, outside=False, cancel=False):
+                    previous = order()
                     source = control_bounds(f"tab-full:Drag {name}.md")
                     destination = control_bounds(f"tab-full:Drag {target}.md")
                     start = (source[0] + 20, (source[1] + source[3]) / 2)
@@ -13210,6 +13216,10 @@ int rename(const char *source, const char *destination) {
                     finally:
                         xdo("mouseup", "1")
                     pause()
+                    if not outside and not cancel:
+                        deadline = time.monotonic() + 2
+                        while order() == previous and time.monotonic() < deadline:
+                            time.sleep(.05)
                 capture("native-tab-drag-before.png")
                 assert order() == list(contents), order()
                 drag("Alpha", "Gamma", after=True)
