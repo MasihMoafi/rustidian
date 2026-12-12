@@ -2094,18 +2094,23 @@ int rename(const char *source, const char *destination) {
                     "Red":lambda r,g,b:r>g+20 and r>b+20,
                     "Yellow":lambda r,g,b:r>=g and g>b+12,
                 }
+                def saved_color(expected, action):
+                    deadline = time.monotonic() + 3
+                    while note.read_text() != expected and time.monotonic() < deadline:
+                        time.sleep(.05)
+                    assert note.read_text() == expected, (color, action, note.read_text())
                 for color,marker in colors:
                     editor_end();key("ctrl+shift+Left")
                     command("Toggle "+color.lower()+" highlight");key("ctrl+s")
                     expected=original[:-6]+"=="+marker+"TARGET=="
-                    assert note.read_text()==expected,(color,note.read_text())
+                    saved_color(expected, "apply")
                     marker_pixels=pixel_data(ImageGrab.grab(xdisplay=display).crop(tuple(round(v) for v in control_bounds("editor"))).convert("RGB"))
                     assert sum(source_tints[color](*pixel) for pixel in marker_pixels)>15,(color,"Native marker must render in color rather than as a missing glyph")
                     capture("native-highlight-marker-"+color.lower()+".png")
-                    key("ctrl+z");key("ctrl+s");assert note.read_text()==original,(color,"undo")
-                    key("ctrl+y");key("ctrl+s");assert note.read_text()==expected,(color,"redo")
+                    key("ctrl+z");key("ctrl+s");saved_color(original, "undo")
+                    key("ctrl+y");key("ctrl+s");saved_color(expected, "redo")
                     command("Toggle "+color.lower()+" highlight");key("ctrl+s")
-                    assert note.read_text()==original,(color,"repeat toggle",note.read_text())
+                    saved_color(original, "repeat toggle")
                     results.append(color+" used the native emoji marker, preserved its selected text and literal-code neighbor, and reversed exactly through undo/redo and a repeated toggle")
                 editor_end();key("ctrl+shift+Left");command("Toggle blue highlight");key("ctrl+s")
                 blue=original[:-6]+"==🔵TARGET==";assert note.read_text()==blue
@@ -12005,7 +12010,15 @@ int rename(const char *source, const char *destination) {
                     if not dark:
                         xdo("windowsize", window, "820", "640")
                         pause()
+                        deadline = time.monotonic() + 3
+                        while time.monotonic() < deadline:
+                            left = control_bounds("settings-page:Plugins")[0]
+                            right = control_bounds("settings-close")[2]
+                            if 0 < left < 80 and 740 < right < 820:
+                                break
+                            time.sleep(.05)
                         capture("plugins-compact.png")
+                        assert 0 < left < 80 and 740 < right < 820, (left, right)
                         xdo("windowsize", window, "1440", "960")
                         pause()
                     key("Escape")
