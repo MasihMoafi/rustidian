@@ -211,8 +211,11 @@ jobs:
           done
           sha256sum target/release/plugins/*/* > reports/plugins.sha256
           git rev-parse HEAD > reports/source-commit.txt
-          sha256sum target/release/rustidian > reports/binary.sha256
+          sha256sum target/release/rustidian | tee reports/binary.sha256
           target/release/rustidian --version | tee reports/version.txt
+      - name: Check outgoing aliases, context and link filtering
+        if: ${{ inputs.gui_only && contains(inputs.sections, 'backlink-context') }}
+        run: cargo test --locked --test vault_behavior outgoing_
       - name: Real package and installation checks
         if: ${{ !inputs.gui_only }}
         env:
