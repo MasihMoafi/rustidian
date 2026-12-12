@@ -1,9 +1,13 @@
 //! Use the same offline Mermaid parser as notebook previews. Diagrams that
-//! cannot be expressed as native shapes retain the source and an embedded SVG.
+//! cannot be expressed as native shapes retain the source and an embedded PNG.
 use super::*;
 use mermaid_rs_renderer::{DiagramKind, EdgeStyle, Graph, NodeShape};
 
-pub(super) fn convert(ctx: &egui::Context, source: &str) -> Result<Preview, String> {
+pub(super) fn convert(
+    ctx: &egui::Context,
+    source: &str,
+    image_only: bool,
+) -> Result<Preview, String> {
     if source.trim().is_empty() {
         return Err("Enter a Mermaid diagram.".into());
     }
@@ -16,7 +20,7 @@ pub(super) fn convert(ctx: &egui::Context, source: &str) -> Result<Preview, Stri
     if g.nodes.len() > 128 || g.edges.len() > 256 || g.subgraphs.len() > 32 {
         return Err("Use at most 128 nodes, 256 connections and 32 subgraphs.".into());
     }
-    let simple = g.edges.iter().all(|edge| edge.from != edge.to);
+    let simple = !image_only && g.edges.iter().all(|edge| edge.from != edge.to);
     match g.kind {
         DiagramKind::Flowchart
             if simple
@@ -164,13 +168,21 @@ fn embedded(source: &str, graph: &Graph) -> Result<Preview, String> {
     let tree = usvg::Tree::from_str(&svg, &opts).map_err(|err| err.to_string())?;
     let size = tree.size();
     let scale = (720. / size.width()).min(540. / size.height()).min(1.);
-    let paths = tree.to_string(&usvg::WriteOptions::default());
-    if paths.len() > 2_000_000 {
-        return Err("Diagram image is too large.".into());
-    }
+    // Mermaid can emit one isolated transparency layer per slice. Generate
+    // a bounded two-density image once, independent of the canvas zoom.
+    let width = (size.width() * scale * 2.).ceil().max(1.) as u32;
+    let height = (size.height() * scale * 2.).ceil().max(1.) as u32;
+    let mut pixels =
+        resvg::tiny_skia::Pixmap::new(width, height).ok_or("Diagram image is too large.")?;
+    resvg::render(
+        &tree,
+        usvg::Transform::from_scale(width as f32 / size.width(), height as f32 / size.height()),
+        &mut pixels.as_mut(),
+    );
+    let png = pixels.encode_png().map_err(|e| e.to_string())?;
     let url = format!(
-        "data:image/svg+xml;base64,{}",
-        base64::engine::general_purpose::STANDARD.encode(paths)
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(png)
     );
     let id = format!("diagram-{:016x}", fastrand::u64(..));
     let mut image = new_element("image", Pos2::ZERO, Color32::TRANSPARENT, 2.);
@@ -181,7 +193,7 @@ fn embedded(source: &str, graph: &Graph) -> Result<Preview, String> {
     image["status"] = json!("saved");
     image["customData"] = json!({"mermaid":source});
     let now = chrono::Utc::now().timestamp_millis();
-    let files = json!({(id.clone()):{"id":id,"dataURL":url,"mimeType":"image/svg+xml","created":now,"lastRetrieved":now}});
+    let files = json!({(id.clone()):{"id":id,"dataURL":url,"mimeType":"image/png","created":now,"lastRetrieved":now}});
     Ok(Preview {
         items: vec![image],
         files,

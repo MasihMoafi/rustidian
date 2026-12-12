@@ -3106,6 +3106,10 @@ struct FreehandTexture {
 }
 
 fn paint_freehand(painter: &egui::Painter, points: &[Pos2], color: Color32, id: &str) {
+    paint_contour(painter, points, color, id, true);
+}
+
+fn paint_contour(painter: &egui::Painter, points: &[Pos2], color: Color32, id: &str, smooth: bool) {
     use resvg::tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Transform};
     use std::hash::{Hash, Hasher};
     if points.is_empty() {
@@ -3129,6 +3133,7 @@ fn paint_freehand(painter: &egui::Painter, points: &[Pos2], color: Color32, id: 
     let bounds = Rect::from_min_size(min, egui::vec2(width as f32, height as f32) / scale);
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     color.hash(&mut hash);
+    smooth.hash(&mut hash);
     width.hash(&mut hash);
     height.hash(&mut hash);
     scale.to_bits().hash(&mut hash);
@@ -3151,10 +3156,16 @@ fn paint_freehand(painter: &egui::Painter, points: &[Pos2], color: Color32, id: 
         let first = (points[0] - bounds.min) * scale;
         path.move_to(first.x, first.y);
         for (i, p) in points.iter().enumerate() {
-            let mid = p.lerp(points[(i + 1) % points.len()], 0.5);
             let control = (*p - bounds.min) * scale;
-            let end = (mid - bounds.min) * scale;
-            path.quad_to(control.x, control.y, end.x, end.y);
+            if smooth {
+                let mid = p.lerp(points[(i + 1) % points.len()], 0.5);
+                let end = (mid - bounds.min) * scale;
+                path.quad_to(control.x, control.y, end.x, end.y);
+            } else {
+                // A region already follows sampled curves. Smoothing it again
+                // cuts away the corners at intersections with straight lines.
+                path.line_to(control.x, control.y);
+            }
         }
         path.close();
         let Some(path) = path.finish() else {
