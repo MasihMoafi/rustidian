@@ -14779,8 +14779,9 @@ int rename(const char *source, const char *destination) {
                         label = next(e for e in labeled if e["type"] == "text")
                         assert label["originalText"] == "Connector label"
                         assert label["containerId"] == original["id"]
+                        # Live Excalidraw center relative to the start of this asymmetric arrow.
                         label_offset = [
-                            label[axis] + label[size] / 2 - original[axis] - original["points"][1][offset]
+                            label[axis] + label[size] / 2 - original[axis] - (210.51449, 138.37130)[offset]
                             for axis, size, offset in (("x", "width", 0), ("y", "height", 1))
                         ]
                         (reports / "native-drawing-arrow-label.json").write_text(json.dumps(labeled, indent=2))

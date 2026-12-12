@@ -217,6 +217,11 @@ pub fn segment_metrics(points: &[Point], segment: usize, curved: bool) -> Option
     let previous = points[segment.saturating_sub(1)];
     let next = points.get(segment + 2).copied().unwrap_or(b);
     let path = flatten_catmull_rom(&[previous, a, b, next]);
+    path_metrics(&path)
+}
+
+pub fn path_metrics(path: &[Point]) -> Option<(Point, f32)> {
+    let last = *path.last()?;
     let length: f32 = path.windows(2).map(|p| p[0].distance(p[1])).sum();
     let mut remaining = length * 0.5;
     for pair in path.windows(2) {
@@ -226,7 +231,7 @@ pub fn segment_metrics(points: &[Point], segment: usize, curved: bool) -> Option
         }
         remaining -= span;
     }
-    Some((a, length))
+    Some((last, length))
 }
 
 pub fn segment_midpoint(points: &[Point], segment: usize, curved: bool) -> Option<Point> {

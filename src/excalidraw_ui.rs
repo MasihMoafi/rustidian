@@ -1356,32 +1356,15 @@ fn bound_text_area(kind: &str, bounds: Rect, font_size: f32) -> Rect {
     Rect::from_min_size(bounds.min + offset, size.max(Vec2::splat(1.0)))
 }
 
-// An arrow label follows its middle vertex (odd count) or the middle
-// segment (even count). Keep the original bounds size for text wrapping.
+// Keep the wrapping width, but center the label halfway along the entire route.
 fn label_bounds(element: &Value) -> Rect {
     let bounds = unrotated_bounds(element);
     if element["type"] != "arrow" {
         return bounds;
     }
-    let mut points = linear_absolute_points(element);
-    let kind = xelements::arrow_type(element);
-    if kind == xelements::ArrowType::Elbow {
-        points = linear_render_points(&points, element);
-    }
-    if points.len() < 2 {
-        return bounds;
-    }
-    let middle = points.len() / 2;
-    let center = if points.len() % 2 == 1 {
-        points[middle]
-    } else {
-        xgeometry::segment_midpoint(
-            &model_points(&points),
-            middle - 1,
-            kind == xelements::ArrowType::Curved,
-        )
-        .map_or(bounds.center(), egui_point)
-    };
+    let points = linear_render_points(&linear_absolute_points(element), element);
+    let center = xgeometry::path_metrics(&model_points(&points))
+        .map_or(bounds.center(), |(point, _)| egui_point(point));
     Rect::from_center_size(transformed_point(element, center), bounds.size())
 }
 
@@ -6729,21 +6712,57 @@ pub fn show(
     let outer_clip = ui.clip_rect();
     ui.shrink_clip_rect(rect);
     for element in &elements {
-        if state.text_id.as_deref() != element["id"].as_str() || state.text_id.is_none() {
-            if let Some(clip) = frame_clip(&elements, element) {
-                let clip = Rect::from_min_max(
-                    screen_pos(clip.min, rect, state),
-                    screen_pos(clip.max, rect, state),
-                )
-                .intersect(rect)
-                .intersect(ui.clip_rect());
+        if state.text_id.is_some() && state.text_id.as_deref() == element["id"].as_str() {
+            continue;
+        }
+        let screen_rect = |r: Rect| {
+            Rect::from_min_max(
+                screen_pos(r.min, rect, state),
+                screen_pos(r.max, rect, state),
+            )
+        };
+        let frame = frame_clip(&elements, element).map(screen_rect);
+        let label = if element["type"] == "arrow" && element["id"].is_string() {
+            elements
+                .iter()
+                .find(|e| visible(e) && e["type"] == "text" && e["containerId"] == element["id"])
+        } else {
+            None
+        };
+        let canvas_clip = rect.intersect(ui.clip_rect());
+        let mut paint_clipped = |clip: Rect| {
+            if clip.is_positive() {
                 ui.scope(|ui| {
                     ui.set_clip_rect(clip);
                     paint(ui, rect, state, element, &drawing.data["files"]);
                 });
-            } else {
-                paint(ui, rect, state, element, &drawing.data["files"]);
             }
+        };
+        if let Some(label) = label {
+            // Clip only this arrow, leaving underlying shapes and grid visible.
+            let outer = frame.unwrap_or(rect).intersect(canvas_clip);
+            let gap = screen_rect(bounds(label))
+                .expand(5.0 * state.zoom)
+                .intersect(outer);
+            if gap.is_positive() {
+                for (left, top, right, bottom) in [
+                    (outer.left(), outer.top(), outer.right(), gap.top()),
+                    (outer.left(), gap.bottom(), outer.right(), outer.bottom()),
+                    (outer.left(), gap.top(), gap.left(), gap.bottom()),
+                    (gap.right(), gap.top(), outer.right(), gap.bottom()),
+                ] {
+                    paint_clipped(Rect::from_min_max(
+                        egui::pos2(left, top),
+                        egui::pos2(right, bottom),
+                    ));
+                }
+            } else {
+                paint_clipped(outer);
+            }
+        } else if let Some(frame) = frame {
+            paint_clipped(frame.intersect(canvas_clip));
+        } else {
+            paint(ui, rect, state, element, &drawing.data["files"]);
         }
     }
     ui.set_clip_rect(outer_clip);
@@ -8109,7 +8128,10 @@ mod tests {
             zoom: 1.0,
             ..Default::default()
         };
-        assert_eq!(label_bounds(&arrow).center(), egui::pos2(70.0, 100.0));
+        let center = label_bounds(&arrow).center();
+        let start = egui::pos2(70.0, 100.0);
+        let end = egui::pos2(260.0, 20.0);
+        assert!((100.0 + start.distance(center) - center.distance(end)).abs() < 0.001);
         let elements = [arrow];
         let mid = egui::pos2(40.0, 60.0);
         assert_eq!(hit_segment_handle(&elements, &state, mid, false), None);
