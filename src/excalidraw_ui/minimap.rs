@@ -31,7 +31,9 @@ pub(super) fn show(ui: &egui::Ui, rect: Rect, state: &mut ExcalidrawViewState, e
                         if response.is_pointer_button_down_on() {
                             *data.get_temp_mut_or_insert_with(key, || scene)
                         } else {
-                            data.remove_temp::<Rect>(key).unwrap_or(scene)
+                            let region = data.get_temp::<Rect>(key);
+                            data.remove::<Rect>(key);
+                            region.unwrap_or(scene)
                         }
                     });
                     let scale = ((tile.width() - 8.0) / region.width())
