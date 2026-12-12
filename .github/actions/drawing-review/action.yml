@@ -39,6 +39,14 @@ runs:
         chmod +x review/rustidian review/plugins/drawing/rustidian-drawing-plugin
         sha256sum review/rustidian review/plugins/drawing/rustidian-drawing-plugin | tee reports/hashes.txt
         python3 tests/gui_smoke.py --binary review/rustidian --section "$SECTION" --report-dir "reports/$SECTION"
+    - if: inputs.section == 'drawing-tools' && !cancelled()
+      shell: bash
+      run: |
+        if [ -f reports/drawing-tools/roundtrip.excalidraw ]; then
+          pip install playwright==1.58.0
+          python -m playwright install --with-deps chromium
+          python tests/drawing_reopen.py
+        fi
     - if: always()
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
