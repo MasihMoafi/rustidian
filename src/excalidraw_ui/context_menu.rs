@@ -135,6 +135,53 @@ pub(super) fn show(
                     applied
                 });
             }
+            let standalone = elements.iter().position(|e| {
+                selected(e, &state.selected) && e["type"] == "text" && e["containerId"].is_null()
+            });
+            if let Some(text) = standalone {
+                if state.selected.len() == 1 {
+                    let toggle = if elements[text]["autoResize"] == false {
+                        "Enable text auto-resizing"
+                    } else {
+                        "Disable text auto-resizing"
+                    };
+                    if item(ui, toggle, "Alt+W", "auto-resize") {
+                        changed |=
+                            labels::edit(ui.ctx(), elements, drawing, state, labels::Edit::Wrap);
+                    }
+                    if item(ui, "Wrap text in a container", "", "wrap-text") {
+                        labels::bind(ui.ctx(), elements, drawing, state, text, None);
+                        changed = true;
+                    }
+                } else if state.selected.len() == 2
+                    && let Some(shape) = elements.iter().position(|e| {
+                        selected(e, &state.selected)
+                            && (xelements::shape(e) || e["type"] == "arrow")
+                            && !elements
+                                .iter()
+                                .any(|label| visible(label) && label["containerId"] == e["id"])
+                    })
+                    && item(ui, "Bind text", "", "bind-text")
+                {
+                    labels::bind(ui.ctx(), elements, drawing, state, text, Some(shape));
+                    changed = true;
+                }
+            } else if elements.iter().any(|e| {
+                selected(e, &state.selected) && xelements::shape(e) && e["type"] != "stickynote"
+            }) {
+                ui.menu_button("        Change shape", |ui| {
+                    for (title, kind) in [
+                        ("Rectangle", "rectangle"),
+                        ("Diamond", "diamond"),
+                        ("Ellipse", "ellipse"),
+                    ] {
+                        if item(ui, title, "", kind) {
+                            changed |=
+                                labels::change_shape(ui.ctx(), elements, drawing, state, kind);
+                        }
+                    }
+                });
+            }
             if item(ui, "Add to library", "", "add-to-library") {
                 library_panel::add(state, elements, &drawing.data["files"]);
             }
@@ -201,6 +248,11 @@ pub(super) fn show(
             {
                 state.link_edit = element["id"].as_str().map(str::to_owned);
                 state.link_text = element["link"].as_str().unwrap_or_default().to_owned();
+            }
+            if let [id] = state.selected.as_slice()
+                && item(ui, "Copy link to object", "", "copy-object-link")
+            {
+                ui.ctx().copy_text(format!("?element={id}"));
             }
             if item(ui, "Duplicate", "Ctrl+D", "duplicate") {
                 changed |= duplicate_selection(elements, drawing, state);
