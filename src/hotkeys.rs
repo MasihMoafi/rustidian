@@ -139,6 +139,13 @@ fn assign(
             "Ctrl+Right",
             "Ctrl+Up",
             "Ctrl+Down",
+            "Alt+Up",
+            "Alt+Down",
+            "Ctrl+Home",
+            "Ctrl+End",
+            "Ctrl+Backspace",
+            "Ctrl+Delete",
+            "Ctrl+Enter",
             "Alt+Left",
             "Alt+Right",
         ]
@@ -203,6 +210,13 @@ pub(super) fn capture(ctx: &egui::Context, active: bool, voice: &str) -> bool {
 }
 
 pub(super) fn translate(ctx: &egui::Context) {
+    if !ctx.input(|i| {
+        i.events
+            .iter()
+            .any(|e| matches!(e, egui::Event::Key { .. }))
+    }) {
+        return;
+    }
     let map = bindings(ctx);
     if map.is_empty() {
         return;

@@ -11846,6 +11846,26 @@ int rename(const char *source, const char *destination) {
                 heading("ctrl+alt+Up", "## Second")
                 results.append("Forward and backward section jumps ignored fenced headings and counted Unicode text correctly")
 
+                reading = fixture / "Notes/Reading jumps.md"
+                gap = "Body paragraph.\n\n" * 52
+                reading_source = gap + "# Same title\n\n" + gap + "## Same title\n\n" + gap
+                reading.write_text(reading_source)
+                time.sleep(.6)
+                open_note(reading.stem)
+                command("Reading view")
+                key("ctrl+alt+Down")
+                pause()
+                first = control_bounds("document-scroll-y")[0]
+                key("ctrl+alt+Down")
+                pause()
+                second = control_bounds("document-scroll-y")[0]
+                key("ctrl+alt+Up")
+                pause()
+                back = control_bounds("document-scroll-y")[0]
+                assert first > 500 and second > first+500 and abs(back-first) < 10, (first, second, back)
+                assert reading.read_text() == reading_source
+                results.append("Reading mode stepped between duplicate heading titles in both directions")
+
                 click_control("ribbon-home-note", "3")
                 click_control("sidebar-toggle:templates")
                 assert not control_bounds("ribbon-templates", required=False)
@@ -11861,7 +11881,9 @@ int rename(const char *source, const char *destination) {
                 prefs = base / "state/rustidian/ui-preferences/hotkeys"
                 assert not prefs.exists()
                 key("alt+Down")
-                assert json.loads(prefs.read_text())["Ctrl+Alt+Down"] == "Alt+Down"
+                assert not prefs.exists()
+                key("alt+Page_Down")
+                assert json.loads(prefs.read_text())["Ctrl+Alt+Down"] == "Alt+PageDown"
                 capture("native-custom-heading-key.png")
                 key("Escape")
                 confirm_quit()
@@ -11871,7 +11893,7 @@ int rename(const char *source, const char *destination) {
                 open_note(note.stem)
                 command("Source editing")
                 key("ctrl+Home")
-                heading("alt+Down", "## Second")
+                heading("alt+Page_Down", "## Second")
                 assert note.read_text() == source
                 results.append("Hotkeys rejected a Save conflict and kept the new heading shortcut across restart")
 
@@ -11895,6 +11917,30 @@ int rename(const char *source, const char *destination) {
                 key("Escape")
                 assert note.read_text() == source
                 results.append("Zoom kept the slider stationary during a drag and saved an intermediate value on release")
+
+                # Stage an older package in the disposable profile, never the user's plugin store.
+                bundle = (ROOT / args.binary).parent / "plugins/dictation"
+                previous = base / "previous-dictation"
+                shutil.copytree(bundle, previous)
+                manifest = previous / "plugin.json"
+                metadata = json.loads(manifest.read_text())
+                bundled_version = metadata["version"]
+                metadata["version"] = "0.0.1-test"
+                manifest.write_text(json.dumps(metadata))
+                subprocess.run([str(ROOT / args.binary), "--install-plugin", str(previous)],
+                               env=environment, check=True, timeout=10)
+                pointer = base / "data/rustidian/plugins/dictation/active"
+                assert pointer.read_text().strip() == "0.0.1-test"
+                command("Open settings")
+                click_control("settings-page:Plugins")
+                click_control("settings-plugin:dictation")
+                click_control("settings-plugin-update:dictation")
+                assert pointer.read_text().strip() == bundled_version
+                assert not control_bounds("settings-plugin-update:dictation", required=False)
+                key("Escape")
+                assert not control_bounds("dictation-toolbar", required=False)
+                assert note.read_text() == source
+                results.append("Updating a disabled plugin selected the bundled version without enabling it or editing the note")
 
             def settings_checks():
                 nonlocal app, window

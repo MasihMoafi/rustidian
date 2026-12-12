@@ -2097,12 +2097,15 @@ impl NotesApp {
         if self.dialog.is_none() {
             if !ctx.memory(|m| m.has_focus(crate::plugins::agent_focus_id())) {
                 hotkeys::translate(ctx);
-                for (key, forward) in [(Key::ArrowUp, false), (Key::ArrowDown, true)] {
-                    if ctx.input_mut(|i| {
-                        i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::ALT, key)
-                    }) {
-                        self.section(forward);
-                    }
+                let section = ctx.input_mut(|input| {
+                    let index = input.events.iter().position(|event| matches!(event,
+                        egui::Event::Key { key: Key::ArrowUp | Key::ArrowDown, modifiers, pressed: true, .. }
+                        if modifiers.matches_exact(egui::Modifiers::COMMAND | egui::Modifiers::ALT)
+                    ))?;
+                    Some(matches!(input.events.remove(index), egui::Event::Key {key: Key::ArrowDown, ..}))
+                });
+                if let Some(forward) = section {
+                    self.section(forward);
                 }
             }
             crate::read_aloud_service::space_shortcut(ctx);

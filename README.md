@@ -141,9 +141,20 @@ The first launch opens a writable demo vault. To use your own notes, try a copy 
 | Ctrl+N | New note |
 | Ctrl+Alt+H | Open the configured home note |
 | Ctrl+E | Switch reading/editing |
+| Ctrl+Alt+Up / Down | Jump to the previous or next heading |
+| Ctrl+C / X / V | Copy, cut or paste text |
+| Alt+Left / Right or mouse Back / Forward | Return to a previous document or go forward |
 | Ctrl+H / Ctrl+J / Ctrl+K / Ctrl+L | Move left, down, up or right between table cells |
 | Ctrl+Shift+F | Search the vault |
 | Ctrl+S | Save |
+
+To change a key combination, open **Settings → Hotkeys**, click its shortcut
+and press the new keys. Escape cancels. Reset restores the default. If the
+desktop intercepts Ctrl+Alt+Up or Down, assign a different combination here.
+
+Right-click **Home** on the left toolbar to choose which shortcuts appear.
+Hiding a shortcut keeps its feature available. Use **Settings → Plugins** to
+disable the feature or remove its package.
 
 </details>
 

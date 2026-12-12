@@ -710,14 +710,11 @@ impl NotesApp {
                             }
                             Page::Plugins => {
                                 for info in crate::plugins::BUILT_IN_PLUGINS {
-                                    let removed = self
-                                        .removed_plugins
-                                        .iter()
-                                        .any(|existing| existing == info.id)
-                                        || (matches!(info.id, "drawing" | "agent" | "dictation" | "read-aloud") && crate::plugin_packages::installed_version(info.id).is_none());
-                                    let version = if matches!(info.id, "drawing" | "agent" | "dictation" | "read-aloud") {
-                                        crate::plugin_packages::installed_version(info.id).unwrap_or_else(|| "Not installed".into())
-                                    } else { info.version.to_owned() };
+                                    let installed = if matches!(info.id, "drawing" | "agent" | "dictation" | "read-aloud") {
+                                        crate::plugin_packages::installed_version(info.id)
+                                    } else { Some(info.version.to_owned()) };
+                                    let removed = installed.is_none() || self.removed_plugins.iter().any(|existing| existing == info.id);
+                                    let version = installed.as_deref().unwrap_or("Not installed");
                                     let description = format!("{} Version {}.", info.description, version);
                                     let mut action = 0;
                                     row(ui, info.name, &description, |ui| {
@@ -735,7 +732,10 @@ impl NotesApp {
                                         } else {
                                             if let Some(available) = crate::plugin_packages::bundled_version(info.id)
                                                 && available != version {
-                                                let update = ui.button("Update").on_hover_text(format!("Switch to bundled version {available}"));
+                                                let enabled = self.plugins.is_loaded(info.id);
+                                                let update = ui.add_enabled(!enabled, egui::Button::new("Update"))
+                                                    .on_disabled_hover_text("Disable this plugin first to finish active work safely.")
+                                                    .on_hover_text(format!("Switch to bundled version {available}"));
                                                 crate::ui_probe::record(ui.ctx(), format!("settings-plugin-update:{}", info.id), update.rect);
                                                 if update.clicked() { action = 5; }
                                             }
@@ -766,7 +766,7 @@ impl NotesApp {
                                         3 => self.set_plugin_enabled(info.id, true),
                                         4 => self.set_plugin_enabled(info.id, false),
                                         5 => match crate::plugin_packages::activate_bundled(info.id) {
-                                            Ok(()) => self.status = "Plugin updated. Restart Rustidian to use the new version.".into(),
+                                            Ok(()) => self.status = "Plugin updated. Enable it when ready.".into(),
                                             Err(error) => self.error = Some(error),
                                         },
                                         _ => {}
