@@ -16,7 +16,7 @@ def fresh_board(context):
 
 def capture_tools(browser, reports):
     """Observe optional controls on the live site before relying on source names."""
-    for task in ("text", "sticky", "find", "stats", "shapes", "pen", "export"):
+    for task in ("text", "sticky", "find", "stats", "shapes", "pen", "export", "bucket", "recognize", "lasso"):
         context = browser.new_context(viewport={"width": 1440, "height": 960}, device_scale_factor=1)
         try:
             page = fresh_board(context)
@@ -42,7 +42,43 @@ def capture_tools(browser, reports):
                 page.mouse.move(x2, y2, steps=20)
                 page.mouse.up()
 
-            if task == "sticky":
+            if task == "bucket":
+                press("r")
+                drag(420, 260, 640, 380)
+                press("b")
+                save("bucket")
+                page.mouse.click(530, 320)
+                save("filled")
+                press("Control+z")
+                save("fill-undo")
+            elif task == "recognize":
+                press("Shift+x")
+                save("recognize")
+                page.mouse.move(420, 260)
+                page.mouse.down()
+                for x,y in [(640,262),(639,380),(418,378),(420,262)]:
+                    page.mouse.move(x, y, steps=12)
+                page.mouse.up()
+                save("recognized")
+            elif task == "lasso":
+                press("r")
+                drag(420, 260, 640, 380)
+                press("o")
+                drag(760, 260, 920, 420)
+                press("Control+/")
+                page.wait_for_timeout(450)
+                page.keyboard.type("lasso")
+                page.wait_for_timeout(350)
+                press("Enter")
+                save("lasso")
+                page.mouse.move(375, 225)
+                page.mouse.down()
+                for x,y in [(700,210),(680,425),(390,430),(375,225)]:
+                    page.mouse.move(x, y, steps=12)
+                save("lasso-preview")
+                page.mouse.up()
+                save("lasso-selected")
+            elif task == "sticky":
                 press("n")
                 page.mouse.click(530, 320)
                 save("note")
