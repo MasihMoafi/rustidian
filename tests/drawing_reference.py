@@ -14,6 +14,110 @@ def fresh_board(context):
     return page
 
 
+def capture_tools(browser, reports):
+    """Observe optional controls on the live site before relying on source names."""
+    for task in ("text", "sticky", "find", "stats", "shapes", "pen", "export"):
+        context = browser.new_context(viewport={"width": 1440, "height": 960}, device_scale_factor=1)
+        try:
+            page = fresh_board(context)
+            press = page.keyboard.press
+
+            def save(case):
+                page.wait_for_timeout(900)
+                path = reports / ("tools-" + case)
+                page.screenshot(path=str(path.with_suffix(".png")))
+                data = page.evaluate("""() => ({
+                  text: document.body.innerText,
+                  controls: [...document.querySelectorAll('button, input, [role=menuitem]')]
+                    .filter(e => e.getBoundingClientRect().width)
+                    .map(e => e.title || e.ariaLabel || e.placeholder || e.innerText),
+                  elements: JSON.parse(localStorage.getItem('excalidraw') || '[]')
+                    .filter(e => !e.isDeleted),
+                })""")
+                path.with_suffix(".json").write_text(json.dumps(data, indent=2))
+
+            def drag(x, y, x2, y2):
+                page.mouse.move(x, y)
+                page.mouse.down()
+                page.mouse.move(x2, y2, steps=20)
+                page.mouse.up()
+
+            if task == "sticky":
+                press("n")
+                page.mouse.click(530, 320)
+                save("note")
+                if page.locator("textarea:visible").count():
+                    page.keyboard.type("Project plan")
+                    press("Escape")
+                save("note-edited")
+            elif task == "pen":
+                press("p")
+                save("pen")
+                page.mouse.move(420, 260)
+                page.mouse.down()
+                for x,y in [(640,260),(640,400),(420,400),(420,260)]:
+                    page.mouse.move(x,y,steps=12)
+                page.mouse.up()
+                press("v")
+                press("Control+a")
+                save("pen-loop")
+                page.mouse.click(500, 260, button="right")
+                save("pen-menu")
+            elif task == "text":
+                page.mouse.dblclick(530, 320)
+                page.locator("textarea:visible").wait_for()
+                page.keyboard.type("Narrow III wide WWW")
+                press("Escape")
+                save("text")
+                press("Control+Shift+.")
+                save("larger")
+                press("Control+Shift+,")
+                save("smaller")
+                press("Alt+w")
+                save("wrap")
+                page.mouse.click(550, 320, button="right")
+                save("text-menu")
+            elif task == "find":
+                for y in [260, 440]:
+                    page.mouse.dblclick(530, y)
+                    page.locator("textarea:visible").wait_for()
+                    page.keyboard.type("Project " + str(y))
+                    press("Escape")
+                press("Control+f")
+                page.wait_for_timeout(450)
+                page.keyboard.type("project")
+                save("find")
+                press("Enter")
+                save("find-next")
+                press("Escape")
+                press("Control+/")
+                save("commands")
+            else:
+                press("r")
+                drag(420,260,640,380)
+                if task == "stats":
+                    press("Alt+/")
+                    save("stats")
+                elif task == "export":
+                    press("Control+Shift+e")
+                    save("export")
+                else:
+                    page.mouse.click(530, 260, button="right")
+                    save("shape-menu")
+                    press("Escape")
+                    page.mouse.click(920, 600, button="right")
+                    save("blank-menu")
+                    press("Escape")
+                    press("Enter")
+                    if page.locator("textarea:visible").count():
+                        page.keyboard.type("Label")
+                        press("Escape")
+                    press("Control+Shift+.")
+                    save("label-size")
+        finally:
+            context.close()
+
+
 def capture_editing(browser, reports):
     """Use a fresh board for each sequence so preferences cannot leak between cases."""
     for name in ("keys", "text-tool", "handles", "lock", "tools", "shape-hit", "bind", "flow", "vertices", "eraser"):
@@ -459,6 +563,7 @@ def main():
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         try:
+            capture_tools(browser, reports)
             capture_editing(browser, reports)
             observations.extend(capture_constraints(browser, reports))
             capture_interactions(browser, reports)
