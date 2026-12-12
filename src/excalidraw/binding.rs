@@ -204,6 +204,21 @@ pub fn bindable_at(elements: &[Value], point: Point, exclude: &str, radius: f32)
     })
 }
 
+fn inside_anchor(target: &Value, binding: &Value) -> Option<Point> {
+    if binding["mode"] != "inside" {
+        return None;
+    }
+    let fixed = &binding["fixedPoint"];
+    let x = fixed[0].as_f64()? as f32;
+    let y = fixed[1].as_f64()? as f32;
+    if !(0.0..=1.0).contains(&x) || !(0.0..=1.0).contains(&y) {
+        return None;
+    }
+    let b = bounds(target);
+    let local = b.min + Point::new(x * b.width(), y * b.height());
+    Some(rotate_point(local, b.center(), angle(target)))
+}
+
 fn updated_binding(existing: &Value, next: Option<&Value>) -> Value {
     let Some(next) = next else {
         return Value::Null;
@@ -240,16 +255,43 @@ pub fn bind_arrow_endpoints(elements: &mut [Value], arrow_id: &str, radius: f32)
         .get(points.len().saturating_sub(2))
         .copied()
         .unwrap_or(start);
-    let binding_for = |target_id: &Option<String>, endpoint: Point, toward: Point| {
+    let binding_for = |key: &str, target_id: &Option<String>, endpoint: Point, toward: Point| {
         target_id.as_ref().and_then(|target_id| {
             elements
                 .iter()
                 .find(|element| id(element) == Some(target_id.as_str()))
-                .and_then(|target| binding_value(target, endpoint, toward))
+                .and_then(|target| {
+                    let arrow = &elements[arrow_index];
+                    let previous = &arrow[key];
+                    let retained =
+                        previous["elementId"] == target_id.as_str() && previous["mode"] == "inside";
+                    let multi_start = key == "startBinding"
+                        && points.len() > 2
+                        && target["type"] == "rectangle"
+                        && previous.is_null()
+                        && arrow["elbowed"] != true;
+                    if retained || multi_start {
+                        let b = bounds(target);
+                        let local = rotate_point(endpoint, b.center(), -angle(target));
+                        if local.x > b.min.x
+                            && local.x < b.max.x
+                            && local.y > b.min.y
+                            && local.y < b.max.y
+                        {
+                            return Some(json!({"elementId":target_id,"mode":"inside",
+                                "fixedPoint":normalized_fixed_point(target, local)}));
+                        }
+                    }
+                    let mut binding = binding_value(target, endpoint, toward)?;
+                    if retained {
+                        binding["mode"] = json!("orbit");
+                    }
+                    Some(binding)
+                })
         })
     };
-    let start_binding = binding_for(&start_target, start, start_toward);
-    let end_binding = binding_for(&end_target, end, end_toward);
+    let start_binding = binding_for("startBinding", &start_target, start, start_toward);
+    let end_binding = binding_for("endBinding", &end_target, end, end_toward);
     let mut changed = false;
     {
         let arrow = &mut elements[arrow_index];
@@ -423,7 +465,14 @@ pub fn refresh_bound_arrows(elements: &mut [Value], target_ids: &[String]) -> bo
                         .unwrap_or(points[points.len() - 1]),
                 )
             };
-            if let Some(anchor) = edge_anchor(target, toward, gap) {
+            let key = if start_endpoint {
+                "startBinding"
+            } else {
+                "endBinding"
+            };
+            if let Some(anchor) =
+                inside_anchor(target, &element[key]).or_else(|| edge_anchor(target, toward, gap))
+            {
                 points[point_index] = anchor;
             }
         }
@@ -510,6 +559,28 @@ mod tests {
                 .iter()
                 .any(|item| item["id"] == "arrow" && item["type"] == "arrow")
         );
+    }
+
+    #[test]
+    fn inside_binding_preserves_the_relative_anchor_and_stationary_bends() {
+        let shape = json!({"id":"box","type":"rectangle","x":420,"y":260,"width":220,"height":120});
+        let mut elements = vec![
+            shape,
+            arrow("a", &[(520., 332.), (520., 470.), (790., 620.)]),
+        ];
+        assert!(bind_arrow_endpoints(&mut elements, "a", 8.0));
+        assert_eq!(elements[1]["startBinding"]["mode"], "inside");
+        elements[0]["x"] = json!(500);
+        elements[0]["y"] = json!(320);
+        assert!(refresh_bound_arrows(&mut elements, &["box".into()]));
+        let points = world_linear_points(&elements[1]);
+        assert!(points[0].distance(Point::new(600., 392.)) < 0.001);
+        assert_eq!(points[1], Point::new(520., 470.));
+        assert_eq!(points[2], Point::new(790., 620.));
+        elements[0]["width"] = json!(440);
+        elements[0]["angle"] = json!(std::f32::consts::PI);
+        assert!(refresh_bound_arrows(&mut elements, &["box".into()]));
+        assert!(world_linear_points(&elements[1])[0].distance(Point::new(740., 368.)) < 0.001);
     }
 
     #[test]
