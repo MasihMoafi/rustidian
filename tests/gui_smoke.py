@@ -13779,6 +13779,29 @@ int rename(const char *source, const char *destination) {
                     assert max(abs(a - b) for a, b in zip(center, background)) < 12, "Installed SVG transparency was lost"
                     results.append("An installed SVG renders all four diagnostic edges and its transparent center in the real plugin toolbar")
 
+                if args.section == "drawing-gestures":
+                    cases = json.loads((ROOT / "tests/fixtures/excalidraw-constraints.json").read_text())
+                    assert abs(drawing_metric("zoom") - 1) < .001
+                    constraint_results = []
+                    for case in cases:
+                        tool = case["tool"]
+                        click_control("drawing-tool:" + tool)
+                        start, end = case["start"], case["end"]
+                        origin = document_point(0, 0)
+                        modifiers = tuple(name + "_L" for name in case["modifiers"])
+                        modified_drag(canvas_point(*start), canvas_point(*end), modifiers, press_step=-1)
+                        scene = wait_elements(path, 1)
+                        element = scene["elements"][0]
+                        capture(f"native-drawing-constraint-{tool}.png")
+                        assert element["type"] == tool, element
+                        x, y = canvas_point(*start)
+                        box = [element["x"] + origin[0] - x, element["y"] + origin[1] - y,
+                               element["width"], element["height"]]
+                        constraint_results.append({"case": case, "box": box, "element": element})
+                        click_control("drawing-undo")
+                        wait_elements(path, 0)
+                    (reports / "native-drawing-constraints.json").write_text(json.dumps(constraint_results, indent=2))
+
                 # User journeys: a blank-canvas double click should create one
                 # line, Escape commits it, and the pen remains active for sketches.
                 click_control("drawing-tool:select")
@@ -13840,6 +13863,7 @@ int rename(const char *source, const char *destination) {
                 dot = wait_elements(path, 3)["elements"][-1]
                 assert dot["type"] == "freedraw" and len(dot["points"]) == 2 and math.dist(*dot["points"]) < .001, dot
                 capture("native-drawing-continuous-pen.png")
+                (reports / "native-drawing-pen.json").write_text(json.dumps(payload(path)["elements"], indent=2))
                 click_control("drawing-tool:select")
                 click_point(*canvas_point(420, 380))
                 click_control("drawing-stroke-mode:variable")
@@ -13958,6 +13982,12 @@ int rename(const char *source, const char *destination) {
                         label = next(e for e in labeled if e["type"] == "text")
                         assert label["originalText"] == "Connector label"
                         assert label["containerId"] == original["id"]
+                        label_offset = [
+                            label[axis] + label[size] / 2 - original[axis] - original["points"][1][offset]
+                            for axis, size, offset in (("x", "width", 0), ("y", "height", 1))
+                        ]
+                        (reports / "native-drawing-arrow-label.json").write_text(json.dumps(labeled, indent=2))
+                        capture("native-drawing-arrow-label-center.png")
                         assert next(e for e in labeled if e["type"] == "arrow")["points"] == original["points"]
                     else:
                         assert control_bounds("drawing-text-editor", required=False) is None, "Point editing unexpectedly opened a text editor"
@@ -13996,6 +14026,8 @@ int rename(const char *source, const char *destination) {
                     key("Delete")
                     wait_elements(path, 0)
                 results.append("Arrow double-click accepts a bound label; Ctrl+double-click on an arrow and double-click on a line move only the bend point, keep endpoints fixed and Undo exactly")
+                if args.section != "drawing-gestures":
+                    assert max(map(abs, label_offset)) < 1, label_offset
                 for nested in (False,True):
                     for x in (420,700):
                         click_control("drawing-tool:rectangle")
@@ -14063,6 +14095,8 @@ int rename(const char *source, const char *destination) {
                     wait_for(lambda: control_bounds("drawing-properties",required=False) is None,
                              "One blank click did not dismiss properties after text editing")
                     original = wait_elements(path,2)["elements"]
+                    capture("native-drawing-label-dismissed.png")
+                    (reports / "native-drawing-label.json").write_text(json.dumps(original, indent=2))
                     double_click_point(*canvas_point(540,330))
                     capture("native-drawing-label-selected.png")
                     type_text("Replaced label")
@@ -14204,6 +14238,12 @@ int rename(const char *source, const char *destination) {
                         wait_for(lambda: control_bounds("drawing-canvas",required=False), "Reinstall did not restore drawing")
                         assert package_binary.is_file() and path.read_bytes()==preserved
                         results.append("Drawing runs from an installed executable; crashing and restarting preserves saved bytes, disable retains its package, uninstall removes it, and reinstall restores the same drawing")
+                    # Save all paired captures before reporting geometry differences on older builds.
+                    for item in constraint_results:
+                        assert all(abs(a-b) < 2 for a, b in zip(item["box"], item["case"]["box"])), item
+                    results.append("Shift creates proportional shapes and angled lines, Alt centers a diamond, and each drawing undoes in one step")
+
+                    assert max(map(abs, label_offset)) < 1, label_offset
                     return
                 click_control("drawing-tool:arrow")
                 click_control("drawing-line-shape:curve")
