@@ -503,14 +503,8 @@ pub(super) fn show(
     }
     if insert && let Some(Ok(items)) = source.preview.take() {
         interaction::choose_tool(state, Tool::Select);
-        let inserted = insert_clipboard_elements(
-            elements,
-            drawing,
-            state,
-            items,
-            Value::Null,
-            source.center,
-        );
+        let inserted =
+            insert_clipboard_elements(elements, drawing, state, items, Value::Null, source.center);
         // Generated objects use their own presentation. Selecting the entire
         // diagram on insertion must not set the next tool to its title style.
         if inserted {
