@@ -76,6 +76,30 @@ fn measure_note_commit_scaling() {
             samples[250], samples[475]
         );
         assert_eq!(vault.indexed_text(&note.path), note.saved_text());
+
+        // Include the first lookup after each write. Alternating destinations
+        // forces an actual edge change, with one result regardless of vault size.
+        assert_eq!(vault.backlinks(Path::new("000001.md")).len(), 1);
+        let mut linked = Vec::new();
+        for index in 0..31 {
+            let target = if index % 2 == 0 {
+                "000002.md"
+            } else {
+                "000001.md"
+            };
+            let text = format!("# Entry {index}\n\nSee [[{target}]].");
+            let started = std::time::Instant::now();
+            vault.commit_save(&mut note, text);
+            let sources = vault.backlinks(Path::new(target));
+            linked.push(started.elapsed());
+            assert_eq!(sources.len(), 1);
+            assert_eq!(sources[0].path, note.path);
+        }
+        linked.sort_unstable();
+        println!(
+            "{size} notes with backlinks, median {:?}, 95th percentile {:?}",
+            linked[15], linked[29]
+        );
     }
 }
 
