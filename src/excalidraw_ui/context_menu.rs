@@ -209,6 +209,15 @@ pub(super) fn show(
                     }
                 });
             }
+            if state.selected.len() == 1
+                && let Some(source) = elements
+                    .iter()
+                    .find(|e| selected(e, &state.selected))
+                    .and_then(diagrams::Source::edit_image)
+                && item(ui, "Edit Mermaid source…", "", "mermaid")
+            {
+                state.diagram = Some(source);
+            }
             if let Some(action) = ink::polygon_action(elements, &state.selected)
                 && item(ui, action, "", "polygon")
             {

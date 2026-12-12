@@ -13669,6 +13669,72 @@ int rename(const char *source, const char *destination) {
                     key("ctrl+z")
                     wait_elements(path,0)
                     results.append("Mermaid creates editable nodes and reciprocal connectors, tabular clipboard data creates individually editable bars and a dotted guide, and Undo removes each insertion as a unit")
+                    sheet = "Week\tEast\tWest\nMon\t3\t4\nTue\t6\t2\nWed\t4\t5\nThu\t2\t6"
+                    for kind, count in (("bar", 23), ("line", 29), ("radar", 16)):
+                        paste_text(sheet)
+                        click_control("drawing-diagram:" + kind)
+                        click_control("drawing-diagram:insert")
+                        marks = wait_elements(path, count)["elements"]
+                        assert [e["text"] for e in marks if e["type"]=="text"][-2:] == ["East", "West"]
+                        if kind == "bar":
+                            bars = [e for e in marks if e["type"]=="rectangle" and e["width"]==31]
+                            assert len(bars) == 8 and bars[0]["height"] == 152 and bars[-1]["height"] == 304
+                        elif kind == "line":
+                            assert sum(e["type"]=="ellipse" for e in marks) == 8
+                            assert sum(len(e.get("points",[]))==4 for e in marks) == 2
+                        else:
+                            polygons = [e for e in marks if e.get("polygon")]
+                            assert len(polygons)==2 and all(e["points"][0]==e["points"][-1] for e in polygons)
+                        capture("native-tools-multi-" + kind + ".png")
+                        key("ctrl+z")
+                        wait_elements(path, 0)
+                    results.append("The same two series paste as separate bars, lines with markers and closed radar polygons with a legend and one Undo")
+
+                    key("ctrl+slash")
+                    control_bounds("drawing-query")
+                    type_text("mermaid")
+                    key("Return")
+                    control_bounds("drawing-diagram:source")
+                    paste_text("sequenceDiagram\nAlice->>Bob: Hello\nBob-->>Alice: Good morning")
+                    click_control("drawing-diagram:insert")
+                    sequence = wait_elements(path, 14)["elements"]
+                    arrows = [e for e in sequence if e["type"]=="arrow"]
+                    assert [e["strokeStyle"] for e in arrows] == ["solid","dotted"]
+                    assert [e["points"][-1][0] for e in arrows] == [150,-150]
+                    assert [e["containerId"] for e in sequence if e.get("text") in ("Hello","Good morning")] == [e["id"] for e in arrows]
+                    capture("native-tools-sequence.png")
+                    key("ctrl+z")
+                    wait_elements(path, 0)
+                    results.append("Sequence messages keep their direction, reply style and attached text and undo together")
+
+                    # A correct saved polygon can still render with large white
+                    # gaps if the fill rounds the corners along the divider.
+                    key("r")
+                    drag(canvas_point(360, 240), canvas_point(680, 480))
+                    key("l")
+                    drag(canvas_point(520, 195), canvas_point(520, 525))
+                    outlines = wait_elements(path, 2)["elements"]
+                    key("b")
+                    click_point(*canvas_point(440, 350))
+                    left = wait_elements(path, 3)["elements"]
+                    click_point(*canvas_point(605, 375))
+                    split = wait_elements(path, 4)["elements"]
+                    assert split[2:] == outlines
+                    assert [(e["width"],e["height"]) for e in split[:2]] == [(160,240),(160,240)]
+                    capture("native-tools-divider.png")
+                    divider = Image.open(reports / "native-tools-divider.png").convert("RGB")
+                    for x in (511,529):
+                        for y in (250,470):
+                            assert divider.getpixel(canvas_point(x,y)) == (178,242,187)
+                    key("ctrl+z")
+                    assert wait_elements(path, 3)["elements"] == left
+                    key("ctrl+z")
+                    assert wait_elements(path, 2)["elements"] == outlines
+                    key("ctrl+z")
+                    wait_elements(path, 1)
+                    key("ctrl+z")
+                    wait_elements(path, 0)
+                    results.append("Bucket stops at a crossing line and paints up to the divider at both ends, with one Undo per region")
                     key("r")
                     drag(canvas_point(720, 420), canvas_point(880, 500))
                     wait_elements(path, 1)

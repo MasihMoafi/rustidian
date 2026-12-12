@@ -183,3 +183,38 @@ pub(super) fn find(elements: &[Value], click: Pos2) -> Option<(usize, Vec<Pos2>)
     }
     graph.face(click)
 }
+
+// A hatch can enter and leave a concave region several times. Intersect each
+// diagonal with all edges, including just one endpoint at a shared vertex.
+pub(super) fn hatch(painter: &egui::Painter, points: &[Pos2], color: Color32, both: bool) {
+    if points.len() < 3 {
+        return;
+    }
+    let area = Rect::from_points(points).intersect(painter.clip_rect());
+    if !area.is_finite() || !area.is_positive() {
+        return;
+    }
+    let mut hits = Vec::new();
+    for sign in [1., -1.].into_iter().take(if both { 2 } else { 1 }) {
+        let project = |p: Pos2| p.x + sign * p.y;
+        let lo = project(area.left_top()).min(project(area.left_bottom()));
+        let hi = project(area.right_top()).max(project(area.right_bottom()));
+        let count = ((hi - lo) / 9.).ceil().min(4096.) as usize;
+        for i in 0..count {
+            let at = ((lo / 9.).ceil() + i as f32) * 9.;
+            hits.clear();
+            let mut a = points[points.len() - 1];
+            for &b in points {
+                let (u, v) = (project(a), project(b));
+                if (u > at) != (v > at) {
+                    hits.push(a.lerp(b, (at - u) / (v - u)));
+                }
+                a = b;
+            }
+            hits.sort_by(|a, b| a.x.total_cmp(&b.x));
+            for pair in hits.chunks_exact(2) {
+                painter.line_segment([pair[0], pair[1]], Stroke::new(1., color));
+            }
+        }
+    }
+}
