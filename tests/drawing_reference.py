@@ -16,7 +16,9 @@ def fresh_board(context):
 
 def capture_tools(browser, reports):
     """Observe optional controls on the live site before relying on source names."""
-    for task in ("layout", "text", "sticky", "find", "stats", "shapes", "pen", "export", "bucket", "recognize", "lasso", "table", "mermaid"):
+    complex_cases = ("multi-bar", "multi-line", "multi-radar", "negative", "sequence",
+                     "branches", "pie", "overlap", "divider", "polygon", "mixed-layout")
+    for task in (*complex_cases, "layout", "text", "sticky", "find", "stats", "shapes", "pen", "export", "bucket", "recognize", "lasso", "table", "mermaid"):
         context = browser.new_context(viewport={"width": 1440, "height": 960}, device_scale_factor=1)
         try:
             page = fresh_board(context)
@@ -42,7 +44,54 @@ def capture_tools(browser, reports):
                 page.mouse.move(x2, y2, steps=20)
                 page.mouse.up()
 
-            if task == "layout":
+            if task in ("overlap", "divider"):
+                press("r")
+                drag(360, 240, 680, 480)
+                if task == "overlap":
+                    press("r")
+                    drag(540, 300, 840, 540)
+                else:
+                    press("l")
+                    drag(520, 195, 520, 525)
+                press("b")
+                save(task+"-before")
+                page.mouse.click(440, 350)
+                save(task+"-left")
+                page.mouse.click(605, 375)
+                save(task+"-middle")
+                press("Control+z")
+                save(task+"-undo")
+            elif task == "polygon":
+                press("l")
+                for pt in [(385,245),(680,245),(670,440),(390,430)]:
+                    page.mouse.click(*pt)
+                    page.wait_for_timeout(300)
+                press("Enter")
+                press("v")
+                press("Control+a")
+                save("polygon-line")
+                for action in ("convert", "break"):
+                    press("Control+/")
+                    page.wait_for_timeout(400)
+                    page.keyboard.type(action+" polygon" if action=="break" else "convert to polygon")
+                    save("polygon-"+action+"-palette")
+                    press("Enter")
+                    save("polygon-"+action)
+                press("Control+z")
+                save("polygon-undo")
+            elif task == "mixed-layout":
+                for box in [(334,190,554,360),(450,320,660,420),(540,370,840,560)]:
+                    press("r")
+                    drag(*box)
+                press("Control+a")
+                save("packed")
+                press("Alt+h")
+                save("packed-horizontal")
+                press("Control+z")
+                press("Control+a")
+                press("Alt+v")
+                save("packed-vertical")
+            elif task == "layout":
                 # Different widths and heights distinguish equal center spacing
                 # from equal whitespace. Start every action from the same scene.
                 for box in [(334,190,444,270), (522,361,582,411), (822,530,952,630)]:
@@ -60,33 +109,47 @@ def capture_tools(browser, reports):
                     page.wait_for_timeout(350)
                     press("Control+a")
                 save("layout-undo")
-            elif task == "table":
+            elif task in ("table","multi-bar","multi-line","multi-radar","negative"):
                 context.grant_permissions(["clipboard-read", "clipboard-write"])
                 page.mouse.move(530, 320)
-                page.evaluate("s => navigator.clipboard.writeText(s)", "Week\tVisits\nMon\t3\nTue\t6\nWed\t4")
+                source = "Week\tVisits\nMon\t3\nTue\t6\nWed\t4"
+                if task.startswith("multi-"):
+                    source = "Week\tEast\tWest\nMon\t3\t4\nTue\t6\t2\nWed\t4\t5\nThu\t2\t6"
+                if task=="negative":
+                    source = "Day\tDelta\nMon\t-3\nTue\t6\nWed\t0"
+                page.evaluate("s => navigator.clipboard.writeText(s)", source)
                 press("Control+v")
-                save("table")
-                page.get_by_text("Bar chart",exact=True).first.click()
-                save("chart")
-            elif task == "mermaid":
+                save("table" if task == "table" else task+"-paste")
+                chart = {"multi-line":"Line", "multi-radar":"Radar"}.get(task,"Bar") + " chart"
+                option = page.get_by_text(chart,exact=True)
+                if option.count():
+                    option.first.click()
+                    save("chart" if task == "table" else task)
+            elif task in ("mermaid", "sequence", "branches", "pie"):
                 press("Control+/")
                 page.wait_for_timeout(450)
                 page.keyboard.type("mermaid")
                 page.wait_for_timeout(350)
                 press("Enter")
-                save("mermaid")
+                save("mermaid" if task=="mermaid" else task+"-dialog")
                 editor = page.locator('textarea:visible, .cm-content:visible, [contenteditable="true"]:visible')
                 if editor.count():
                     editor.first.click()
                     press("Control+a")
-                    page.keyboard.insert_text("flowchart LR\nA[Draft] --> B{Ready}\nB --> C[Send]")
-                    save("flow-source")
+                    source = {
+                        "mermaid": "flowchart LR\nA[Draft] --> B{Ready}\nB --> C[Send]",
+                        "sequence": "sequenceDiagram\nAlice->>Bob: Hello\nBob-->>Alice: Good morning",
+                        "branches": "flowchart TD\nA([Begin]) --> B{Ready?}\nB -->|Yes| C[Send]\nB -->|No| D[Edit]\nD --> B",
+                        "pie": 'pie title Visits\n"Mon" : 3\n"Tue" : 6\n"Wed" : 4',
+                    }[task]
+                    page.keyboard.insert_text(source)
+                    save("flow-source" if task=="mermaid" else task+"-source")
                     button = page.get_by_role("button", name="Insert", exact=True)
-                    if button.count():
+                    if button.count() and button.first.is_enabled():
                         button.first.click()
                     else:
                         press("Control+Enter")
-                    save("flow-inserted")
+                    save("flow-inserted" if task=="mermaid" else task+"-inserted")
             elif task == "bucket":
                 press("r")
                 drag(420, 260, 640, 380)
