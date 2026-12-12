@@ -14218,6 +14218,76 @@ int rename(const char *source, const char *destination) {
                     evidence("arrow-bend")
                     clear_selection_and_board()
                     results.append("Enter labels an arrow and Ctrl+Enter exposes point editing without changing either endpoint")
+                    key("l")
+                    for vertex in ((420, 260), (580, 420), (780, 260)):
+                        click_point(*canvas_point(*vertex))
+                    key("Return")
+                    vertices = wait_elements(path, 1)["elements"][0]["points"]
+                    assert vertices == [[0, 0], [160, 160], [360, 0]]
+                    key("Return")
+                    click_point(*canvas_point(580, 420))
+                    evidence("point-selected")
+                    key("ctrl+d")
+                    def line_is(points):
+                        items = payload(path)["elements"]
+                        return len(items) == 1 and items[0]["points"] == points
+                    wait_for(lambda: line_is([*vertices[:2], [260, 80], vertices[-1]]), "Duplicate the selected bend only")
+                    evidence("point-copy")
+                    key("Delete")
+                    wait_for(lambda: line_is(vertices), "Delete should remove the new bend only")
+                    evidence("point-delete")
+                    xdo("keydown", "Alt_L", "mousemove", "--sync", *map(str, canvas_point(900, 520)))
+                    pause()
+                    evidence("point-preview")
+                    assert line_is(vertices)
+                    xdo("click", "1", "keyup", "Alt_L")
+                    wait_for(lambda: line_is([*vertices, [480, 260]]), "Alt-click did not extend the edited line")
+                    evidence("point-append")
+                    key("ctrl+z")
+                    wait_for(lambda: line_is(vertices), "Undo should remove only the appended endpoint")
+                    clear_selection_and_board()
+                    results.append("In point editing Ctrl+D duplicates a bend, Delete removes the new point and Alt-click appends an undoable endpoint")
+
+                    key("r")
+                    drag(canvas_point(420, 260), canvas_point(640, 380))
+                    parent = wait_elements(path, 1)["elements"][0]
+                    xdo("keydown", "Control_L", "key", "Right")
+                    pause()
+                    evidence("flow-preview")
+                    assert payload(path)["elements"] == [parent]
+                    xdo("key", "Escape", "keyup", "Control_L")
+                    pause()
+                    assert payload(path)["elements"] == [parent] and drawing_metric("selection-count") == 1
+                    evidence("flow-cancel")
+                    key("ctrl+Right")
+                    right = wait_elements(path, 3)["elements"]
+                    def check_link(source, child, link, dx, dy, points):
+                        assert child["type"] == source["type"] and (child["width"], child["height"]) == (source["width"], source["height"])
+                        assert (child["x"] - source["x"], child["y"] - source["y"]) == (dx, dy)
+                        assert link["elbowed"] and link["points"] == points, link
+                        for end, target in zip(("startBinding", "endBinding"), (source, child)):
+                            assert link[end]["elementId"] == target["id"] and link[end]["mode"] == "orbit"
+                            assert {"id":link["id"], "type":"arrow"} in target["boundElements"]
+                    check_link(*right, 320, 0, [[0, 0], [88, 0]])
+                    evidence("flow-right")
+                    key("ctrl+Down")
+                    down = wait_elements(path, 5)["elements"]
+                    check_link(down[1], down[3], down[4], 0, 220, [[0, 0], [0, 88]])
+                    evidence("flow-down")
+                    key("ctrl+z")
+                    assert wait_elements(path, 3)["elements"] == right
+                    evidence("flow-undo")
+                    click_point(*canvas_point(530, 260))
+                    xdo("keydown", "Control_L", "key", "Down", "key", "Down", "keyup", "Control_L")
+                    pair = wait_elements(path, 7)["elements"]
+                    for n, offset in [(3, -160), (5, 160)]:
+                        check_link(pair[0], pair[n], pair[n+1], offset, 220, [[0, 0], [0, 44], [offset, 44], [offset, 88]])
+                    evidence("flow-pair")
+                    key("ctrl+z")
+                    assert wait_elements(path, 3)["elements"] == right
+                    clear_selection_and_board()
+                    results.append("Ctrl+arrow previews and cancels without edits, continues from the new child, and creates two bound children in one undoable step")
+
                     # Same object-edit/context-menu journey as the reference app.
                     click_control("drawing-tool:rectangle")
                     drag(canvas_point(420,260), canvas_point(660,400))
