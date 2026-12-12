@@ -16,7 +16,7 @@ def fresh_board(context):
 
 def capture_editing(browser, reports):
     """Use a fresh board for each sequence so preferences cannot leak between cases."""
-    for name in ("keys", "text-tool", "handles", "lock", "tools", "shape-hit", "bind"):
+    for name in ("keys", "text-tool", "handles", "lock", "tools", "shape-hit", "bind", "flow", "vertices"):
         context = browser.new_context(viewport={"width": 1440, "height": 960}, device_scale_factor=1)
         try:
             page = fresh_board(context)
@@ -44,7 +44,46 @@ def capture_editing(browser, reports):
                 }""")
                 prefix.with_suffix(".json").write_text(json.dumps(data, indent=2))
 
-            if name == "handles":
+            if name == "flow":
+                press("r")
+                drag(420, 260, 640, 380)
+                page.keyboard.down("Control")
+                press("ArrowRight")
+                save("flow-preview")
+                press("Escape")
+                page.keyboard.up("Control")
+                save("flow-cancel")
+                press("Control+ArrowRight")
+                save("flow-right")
+                press("Control+ArrowDown")
+                save("flow-down")
+                press("Control+z")
+                save("flow-undo")
+                click(530, 260)
+                page.keyboard.down("Control")
+                press("ArrowDown")
+                press("ArrowDown")
+                page.keyboard.up("Control")
+                save("flow-pair")
+            elif name == "vertices":
+                press("l")
+                for x, y in ((420, 260), (580, 420), (780, 260)):
+                    click(x, y)
+                press("Enter")
+                press("Enter")
+                click(580, 420)
+                save("point-selected")
+                press("Control+d")
+                save("point-copy")
+                press("Delete")
+                save("point-delete")
+                page.keyboard.down("Alt")
+                page.mouse.move(900, 520)
+                save("point-preview")
+                click(900, 520)
+                page.keyboard.up("Alt")
+                save("point-append")
+            elif name == "handles":
                 press("a")
                 drag(420, 260, 730, 420)
                 press("Enter")
@@ -113,6 +152,8 @@ def capture_editing(browser, reports):
                     save("text-center")
                     press("t")
                     click(530, 320)
+                    page.locator("textarea:visible").wait_for()
+                    page.wait_for_timeout(200)
                     page.keyboard.type("Changed")
                     press("Escape")
                     save("text-edit")
