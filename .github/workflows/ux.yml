@@ -356,6 +356,12 @@ jobs:
             reports/gui-*-results.json
             reports/gui-failure.png
             reports/native-*.png
+            reports/explorer-clipboard.png
+            reports/plugins-compact.png
+            reports/agent-only-*.png
+            reports/sidebar-add.png
+            reports/chat-draft-menu.png
+            reports/color-active-line.png
             reports/native-*.json
             reports/graph-proportions-*.json
             reports/slider-*.json
@@ -442,6 +448,12 @@ jobs:
             reports/gui-*-results.json
             reports/gui-failure.png
             reports/native-*.png
+            reports/explorer-clipboard.png
+            reports/plugins-compact.png
+            reports/agent-only-*.png
+            reports/sidebar-add.png
+            reports/chat-draft-menu.png
+            reports/color-active-line.png
             reports/native-*.json
             reports/graph-proportions-*.json
             reports/slider-*.json

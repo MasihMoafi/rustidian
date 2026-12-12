@@ -7351,7 +7351,8 @@ mod tests {
         };
         let ctx = egui::Context::default();
         theme::set_fonts(&ctx, &Default::default());
-        let _ = ctx.run_ui(egui::RawInput::default(), |_| {});
+        let mut output = ctx.run_ui(egui::RawInput::default(), |_| {});
+        output.textures_delta.clear();
         assert!(finish_text(
             &ctx,
             &mut elements,
@@ -8039,7 +8040,8 @@ mod tests {
     fn text_measurement_uses_visible_glyphs_and_wraps_at_real_width() {
         let ctx = egui::Context::default();
         let _ = theme::set_fonts(&ctx, &Default::default());
-        let _ = ctx.run_ui(egui::RawInput::default(), |_| {});
+        let mut output = ctx.run_ui(egui::RawInput::default(), |_| {});
+        output.textures_delta.clear();
         for family in [1, 2, 3, 5, 6, 7, 8, 9, 10] {
             let mut narrow = json!({"text":"iiiiii", "fontFamily":family, "fontSize":20});
             let mut wide = json!({"text":"WWWWWW", "fontFamily":family, "fontSize":20});
