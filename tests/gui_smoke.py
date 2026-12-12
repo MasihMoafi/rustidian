@@ -2199,6 +2199,10 @@ int rename(const char *source, const char *destination) {
                 click_control("file:" + path, "3")
                 control_bounds("menu:Open in new tab")
 
+            def paste_in_explorer(folder=None):
+                click_control("folder:" + folder if folder else "file-tree-root", "3")
+                click_control("explorer-clipboard:Paste")
+
             def chrome_checks():
                 assert control_bounds("folder:__pycache__", required=False) is None
                 assert control_bounds("folder:.git", required=False) is None
@@ -2222,7 +2226,7 @@ int rename(const char *source, const char *destination) {
                 results.append("All three generated window controls show immediate visible hover feedback")
 
                 file_menu("Notes/First steps.md")
-                for label in ["Open in new tab", "Make a copy", "Bookmark…", "Copy path", "Rename…", "D  Delete"]:
+                for label in ["Open in new tab", "Bookmark…", "Copy path", "Rename…", "D  Delete"]:
                     left, top, right, bottom = control_bounds("menu:" + label)
                     assert 24 <= bottom-top <= 30 and 190 <= right-left <= 240, (label, right-left, bottom-top)
                 capture("native-file-context-menu.png")
@@ -2267,12 +2271,16 @@ int rename(const char *source, const char *destination) {
                     owner.wait(timeout=5)
                 title_contains("First steps")
                 file_menu("Home.md")
-                click_control("menu:Make a copy")
+                click_control("explorer-clipboard:Copy")
+                paste_in_explorer()
                 assert control_bounds("dialog-input",required=False) is None
                 created=set(str(p.relative_to(fixture)) for p in fixture.rglob("*.md"))-set(originals)
                 assert len(created)==1
                 copied=next(iter(created))
                 assert Path(copied).name.startswith("Home ")
+                title_contains("First steps")
+                file_menu(copied)
+                click_control("menu:Open in new tab")
                 title_contains(Path(copied).stem)
                 assert (fixture / copied).read_bytes() == originals["Home.md"]
                 assert control_bounds("tab-full:Notes/First steps.md")
@@ -8649,10 +8657,7 @@ int rename(const char *source, const char *destination) {
                 destination=fixture/"Move destination";destination.mkdir()
                 command("Refresh vault");pause();open_note("Home")
                 before_title=xdo("getwindowname",window)
-                file_menu(source.name)
-                assert control_bounds("menu:Open in new tab")
-                assert control_bounds("menu:Make a copy")
-                click_control("menu:Move file to...",hold=.15)
+                command("Move current file to another folder")
                 control_bounds("move-input")
                 type_text("Move destination")
                 control_bounds("move-folder:Move destination")
@@ -8663,8 +8668,10 @@ int rename(const char *source, const char *destination) {
                 assert all((fixture/name).read_bytes()==data for name,data in originals.items())
                 results.append("The separate Move picker filtered real folders and cancelled without changing navigation or any file byte")
 
-                file_menu(source.name);click_control("menu:Move file to...",hold=.15)
-                type_text("Move destination");key("Return")
+                file_menu(source.name)
+                click_control("explorer-clipboard:Cut")
+                assert source.read_bytes() == source_bytes
+                paste_in_explorer("Move destination")
                 moved=destination/source.name
                 assert not source.exists() and moved.read_bytes()==source_bytes
                 assert control_bounds("move-input",required=False) is None
@@ -8713,7 +8720,9 @@ int rename(const char *source, const char *destination) {
                 close_target.write_bytes(close_original)
                 close_reference=fixture/"Close prompt reference.md";close_links=b"[[Notes/Close prompt target]]\n";close_reference.write_bytes(close_links)
                 command("Refresh vault");pause();unchanged_title=xdo("getwindowname",window)
-                file_menu(close_target.relative_to(fixture).as_posix());click_control("menu:Move file to...",hold=.15);type_text("Move destination");key("Return")
+                file_menu(close_target.relative_to(fixture).as_posix())
+                click_control("explorer-clipboard:Cut")
+                paste_in_explorer("Move destination")
                 control_bounds("move-links-dialog");click_control("move-links-close",hold=.15)
                 assert control_bounds("move-links-dialog",required=False) is None
                 assert not close_target.exists() and (destination/close_target.name).read_bytes()==close_original
@@ -8856,8 +8865,9 @@ int rename(const char *source, const char *destination) {
                     collapse_folders()
                     relative = str(folder.relative_to(fixture))
                     click_control("folder:" + relative, button="3")
-                    control_bounds("copy:" + relative)
-                    click_control("copy:" + relative)
+                    assert not control_bounds("menu:Make a copy", required=False)
+                    click_control("explorer-clipboard:Copy")
+                    paste_in_explorer()
 
                 def wait_copy(folder, expected):
                     deadline = time.monotonic()+5
@@ -8913,7 +8923,7 @@ int rename(const char *source, const char *destination) {
                 assert (fixture / "Home.md").read_bytes() == original_home and snapshot(source) == expected
                 title_contains("Child")
                 capture("native-folder-copy-collision.png")
-                results.append("The copied note opened immediately from the updated index, its relative wiki link opened the copied sibling, and editing/saving the copy did not affect originals; repeating Make a copy kept the full dotted name, numbered the collision and left the active copy's new draft unsaved")
+                results.append("The copied note opened immediately from the updated index, its relative wiki link opened the copied sibling, and editing/saving the copy did not affect originals; repeating Copy and Paste kept the full dotted name, numbered the collision and left the active copy's new draft unsaved")
 
                 copy_folder(empty)
                 wait_copy(fixture / "Empty copy 2", snapshot(empty))
@@ -10754,7 +10764,8 @@ int rename(const char *source, const char *destination) {
                     collapse_folders()
                     block("copy")
                     click_control("folder:Slow folder", button="3")
-                    click_control("copy:Slow folder")
+                    click_control("explorer-clipboard:Copy")
+                    paste_in_explorer()
                     entered("copy")
                     ui_action_while_pending("copy")
                     assert not (fixture/"Slow folder 1").exists()
@@ -11837,21 +11848,24 @@ int rename(const char *source, const char *destination) {
                 click_control("file:A clipboard/Copy source.md", "3")
                 for name in ("Copy", "Cut", "Paste"):
                     control_bounds("explorer-clipboard:" + name)
+                for obsolete in ("Make a copy", "Move file to..."):
+                    assert not control_bounds("menu:" + obsolete, required=False)
                 capture("explorer-clipboard.png")
                 click_control("explorer-clipboard:Cut")
-                click_control("file-tree-root", "3")
-                click_control("explorer-clipboard:Paste")
+                paste_in_explorer()
                 pasted(sample, source)
                 assert not (left / sample.name).exists()
                 click_control("folder:A clipboard", "3")
                 click_control("explorer-clipboard:Copy")
-                click_control("folder:B clipboard", "3")
-                click_control("explorer-clipboard:Paste")
+                paste_in_explorer("B clipboard")
                 pasted(right / left.name / "Nested.md", source)
                 assert (left / "Nested.md").read_bytes() == source
                 results.append("Explorer Ctrl+C/X/V copied and moved a note. Menu Cut and Paste restored the file to root and folder copy kept nested bytes.")
                 open_note("Home")
-                file_menu("Copy source.md");click_control("menu:Make a copy",hold=.15)
+                file_menu("Copy source.md")
+                click_control("menu:Open in new tab")
+                title_contains("Copy source")
+                command("Make a copy of the current file")
                 copied=fixture/"Copy source 2.md"
                 title_contains(copied.stem)
                 assert control_bounds("dialog-input",required=False) is None
@@ -11859,7 +11873,7 @@ int rename(const char *source, const char *destination) {
                 assert collision.read_bytes()==b"KEEP_COPY_COLLISION\n"
                 assert control_bounds("tab-full:Home.md")
                 capture("native-file-copy.png")
-                results.append("The real Make a copy menu immediately opened the next numbered copy in a new tab, preserved CRLF/source bytes and skipped the occupied name without a filename dialog")
+                results.append("The palette immediately opened the next numbered copy in a new tab, preserved CRLF/source bytes and skipped the occupied name without a filename dialog")
 
                 command("Toggle pin")
                 command("Make a copy of the current file")
@@ -11873,8 +11887,13 @@ int rename(const char *source, const char *destination) {
                 Image.new("RGB",(24,16),(47,157,212)).save(image)
                 image_bytes=image.read_bytes()
                 command("Refresh vault");pause();key("ctrl+t")
-                file_menu(image.name);click_control("menu:Make a copy",hold=.15)
-                image_copy=fixture/"Copy image 1.png";title_contains(image_copy.stem)
+                file_menu(image.name)
+                click_control("explorer-clipboard:Copy")
+                paste_in_explorer()
+                image_copy=fixture/"Copy image 1.png"
+                pasted(image_copy, image_bytes)
+                click_control("file:" + image_copy.name)
+                title_contains(image_copy.stem)
                 assert image_copy.read_bytes()==image_bytes and image.read_bytes()==image_bytes
                 assert control_bounds("attachment-image")
                 command("Make a copy of the current file")

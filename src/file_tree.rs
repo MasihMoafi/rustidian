@@ -14,13 +14,11 @@ pub enum FileAction {
     Open(PathBuf),
     OpenInNewTab(PathBuf),
     EditSource(PathBuf),
-    Copy(PathBuf),
     Clipboard {
         paths: Vec<PathBuf>,
         cut: bool,
     },
     Paste(PathBuf),
-    Move(PathBuf),
     MoveMany(Vec<PathBuf>),
     TrashMany(Vec<PathBuf>),
     MoveManyInto {
@@ -63,15 +61,6 @@ struct Slot {
     folder: PathBuf,
     group: Vec<String>,
     line: [egui::Pos2; 2],
-}
-
-pub(crate) fn copy_menu(ui: &mut egui::Ui, path: &Path, action: &mut Option<FileAction>) {
-    let copy = theme::menu_item(ui, theme::Icon::Copy, "Make a copy");
-    crate::ui_probe::record(ui.ctx(), format!("copy:{}", path.display()), copy.rect);
-    if copy.clicked() {
-        *action = Some(FileAction::Copy(path.to_owned()));
-        ui.close();
-    }
 }
 
 pub(crate) fn reveal_menu(ui: &mut egui::Ui, path: &Path, action: &mut Option<FileAction>) {
@@ -880,7 +869,6 @@ impl Tree {
                 }
                 let path = PathBuf::from(id.trim_start_matches('/'));
                 creation_menu(ui, &path, &mut open);
-                copy_menu(ui, &path, &mut open);
                 reveal_menu(ui, &path, &mut open);
                 ui.separator();
                 let response = ui.button("Rename or move…");
@@ -1003,12 +991,6 @@ fn file_entry(
             && theme::menu_item(ui, theme::Icon::Edit, "Edit source").clicked()
         {
             *open = Some(FileAction::EditSource(path.to_path_buf()));
-            ui.close();
-        }
-        ui.separator();
-        copy_menu(ui, path, open);
-        if theme::menu_item(ui, theme::Icon::Files, "Move file to...").clicked() {
-            *open = Some(FileAction::Move(path.to_path_buf()));
             ui.close();
         }
         let bookmark = theme::menu_item(ui, theme::Icon::Bookmark, "Bookmark…");

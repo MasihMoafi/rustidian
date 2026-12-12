@@ -3704,10 +3704,6 @@ impl NotesApp {
                         }
                     }
                 }
-                FileAction::Copy(path) => {
-                    self.duplicate_file(&path);
-                }
-                FileAction::Move(path) => self.ask_move_file(path),
                 FileAction::MoveMany(paths) => {
                     if let Some(vault) = &self.vault {
                         self.file_move.open_many(vault, paths);
@@ -7264,38 +7260,14 @@ impl NotesApp {
     }
 
     fn duplicate_file(&mut self, path: &Path) {
-        let folder = self
-            .vault
-            .as_ref()
-            .is_some_and(|vault| vault.folders.iter().any(|entry| entry == path));
-        let drafts: Vec<_> = self
+        let ids = self
             .tabs
             .iter()
-            .enumerate()
-            .filter(|(_, tab)| {
-                tab.document.dirty()
-                    && if folder {
-                        tab.document.path.starts_with(path)
-                    } else {
-                        tab.document.path == path
-                    }
-            })
-            .map(|(index, _)| index)
-            .collect();
-        let ids = drafts
-            .into_iter()
-            .map(|index| self.tabs[index].id())
+            .filter(|tab| tab.document.path == path)
+            .map(|tab| tab.id())
             .collect();
         let next = path.to_owned();
         if self.defer_saves(ids, true, None, false, move |app| app.duplicate_file(&next)) {
-            return;
-        }
-        if folder {
-            self.copy_folder(
-                path,
-                path.parent().unwrap_or(Path::new("")).to_owned(),
-                None,
-            );
             return;
         }
         let Some(vault) = &mut self.vault else {
@@ -7306,13 +7278,7 @@ impl NotesApp {
             Ok(copy) => {
                 self.refresh_file_views();
                 self.error = None;
-                if folder {
-                    self.status = format!("Copied folder to {}", copy.display());
-                    self.reveal_folder = Some(copy.clone());
-                    crate::explorer_selection::select(&self.ctx, &copy);
-                } else {
-                    self.open_note_at(&copy, true);
-                }
+                self.open_note_at(&copy, true);
             }
             Err(error) => self.error = Some(error),
         }
