@@ -1,8 +1,9 @@
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     fs,
     io::Write,
     path::{Component, Path, PathBuf},
+    sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
 use tempfile::NamedTempFile;
@@ -61,6 +62,39 @@ pub struct LinkedMention {
 }
 
 impl LinkedMention {
+    fn in_line(from: &Path, text: &str, link: &ResolvedLink) -> Self {
+        let range = link.range.clone();
+        let line_start = text[..range.start].rfind('\n').map_or(0, |start| start + 1);
+        let line_end = text[range.end..]
+            .find('\n')
+            .map_or(text.len(), |end| range.end + end);
+        let prefix = &text[line_start..range.start];
+        let suffix = text[range.end..line_end].trim_end_matches('\r');
+        let mut before: String = prefix
+            .chars()
+            .rev()
+            .take(50)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        if prefix.chars().rev().nth(50).is_some() {
+            before.insert(0, '…');
+        }
+        let mut after: String = suffix.chars().take(70).collect();
+        if suffix.chars().nth(70).is_some() {
+            after.push('…');
+        }
+        Self {
+            path: from.to_owned(),
+            line: link.line,
+            link: text[range.clone()].into(),
+            range,
+            before,
+            after,
+        }
+    }
+
     /// Visible link text, while `link` and `range` retain the exact source for navigation.
     pub fn label(&self) -> String {
         let raw = self.link.strip_prefix('!').unwrap_or(&self.link);
@@ -195,6 +229,60 @@ pub enum SaveChange {
     Files,
 }
 
+// Background snapshots for graph and file operations do not need a copy of every link.
+#[derive(Default)]
+struct BacklinkCache {
+    index: OnceLock<BacklinkIndex>,
+}
+
+impl Clone for BacklinkCache {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+struct ResolvedLink {
+    target: Arc<Path>,
+    range: std::ops::Range<usize>,
+    line: usize,
+}
+
+/// Keep each source's occurrences for excerpts and the reverse lookup for navigation.
+/// Source indices remain stable until a structural change rebuilds the path lookup.
+#[derive(Default)]
+struct BacklinkIndex {
+    sources: HashMap<Arc<Path>, BTreeSet<usize>>,
+    links: HashMap<usize, Vec<ResolvedLink>>,
+}
+
+impl BacklinkIndex {
+    fn replace(&mut self, source: usize, mut links: Vec<ResolvedLink>) {
+        if let Some(old) = self.links.remove(&source) {
+            for link in old {
+                if let Some(sources) = self.sources.get_mut(&link.target) {
+                    sources.remove(&source);
+                    if sources.is_empty() {
+                        self.sources.remove(&link.target);
+                    }
+                }
+            }
+        }
+        if links.is_empty() {
+            return;
+        }
+        for link in &mut links {
+            let entry = self.sources.entry(link.target.clone());
+            link.target = entry.key().clone();
+            entry.or_default().insert(source);
+        }
+        self.links.insert(source, links);
+    }
+
+    fn sources(&self, path: &Path) -> impl Iterator<Item = usize> + '_ {
+        self.sources.get(path).into_iter().flatten().copied()
+    }
+}
+
 #[derive(Clone)]
 pub struct Vault {
     pub root: PathBuf,
@@ -213,7 +301,7 @@ pub struct Vault {
     guests: std::collections::BTreeSet<PathBuf>,
     paths: HashMap<PathBuf, usize>,
     names: HashMap<String, Vec<usize>>,
-    incoming: std::sync::OnceLock<HashMap<PathBuf, Vec<usize>>>,
+    backlinks: BacklinkCache,
     revision: u64,
 }
 
@@ -275,7 +363,7 @@ impl Vault {
             guests: std::collections::BTreeSet::new(),
             paths: HashMap::new(),
             names: HashMap::new(),
-            incoming: std::sync::OnceLock::new(),
+            backlinks: BacklinkCache::default(),
             revision: next_vault_revision(),
         };
         vault.refresh_cancellable(cancelled)?;
@@ -677,15 +765,20 @@ impl Vault {
             if self.attachments.contains(&path) {
                 return SaveChange::Content;
             }
-            self.attachments.push(path);
-            self.attachments.sort();
+            self.add_attachment(path);
             return SaveChange::Files;
         }
         let note = Note::new(path, text);
         if let Some(&index) = self.paths.get(&note.path) {
             let aliases_changed = self.notes[index].aliases != note.aliases;
+            if self.backlinks.index.get().is_some() && self.notes[index].text != note.text {
+                let links = self.resolved_links(&note.path, &note.text);
+                if let Some(backlinks) = self.backlinks.index.get_mut() {
+                    backlinks.replace(index, links);
+                }
+            }
             self.notes[index] = note;
-            self.content_changed();
+            self.revision = next_vault_revision();
             return if aliases_changed {
                 SaveChange::Aliases
             } else {
@@ -746,8 +839,7 @@ impl Vault {
                     if let Some(text) = text {
                         self.index_note(path.clone(), text);
                     } else {
-                        self.attachments.push(path.clone());
-                        self.attachments.sort();
+                        self.add_attachment(path.clone());
                     }
                     return Ok(path);
                 }
@@ -758,13 +850,16 @@ impl Vault {
         Err("Cannot find an available copy name.".into())
     }
 
-    fn content_changed(&mut self) {
-        self.revision = next_vault_revision();
-        self.incoming.take();
+    fn add_attachment(&mut self, path: PathBuf) {
+        self.attachments.push(path);
+        self.attachments.sort();
+        // An existing link may now resolve, or its filename may have become ambiguous.
+        self.backlinks.index.take();
     }
 
     pub(crate) fn rebuild_lookup(&mut self) {
-        self.content_changed();
+        self.revision = next_vault_revision();
+        self.backlinks.index.take();
         self.paths.clear();
         self.names.clear();
         for (index, note) in self.notes.iter().enumerate() {
@@ -989,61 +1084,64 @@ impl Vault {
         Ok(document)
     }
 
+    fn resolved_links(&self, from: &Path, text: &str) -> Vec<ResolvedLink> {
+        let mut previous = 0;
+        let mut line = 1;
+        reference_spans(text)
+            .into_iter()
+            .filter_map(|(range, link)| {
+                let target = self.resolve_destination(from, &link)?;
+                if target == from {
+                    return None;
+                }
+                // Spans are ordered, so each newline is counted at most once.
+                line += text[previous..range.start]
+                    .bytes()
+                    .filter(|&b| b == b'\n')
+                    .count();
+                previous = range.start;
+                Some(ResolvedLink {
+                    target: target.into(),
+                    range,
+                    line,
+                })
+            })
+            .collect()
+    }
+
+    fn backlink_index(&self) -> &BacklinkIndex {
+        self.backlinks.index.get_or_init(|| {
+            let mut index = BacklinkIndex::default();
+            for (source, note) in self.notes.iter().enumerate() {
+                index.replace(source, self.resolved_links(&note.path, &note.text));
+            }
+            index
+        })
+    }
+
     /// Each actual linked mention, using open drafts instead of their saved copies.
     pub fn backlink_mentions(&self, path: &Path, open: &[(&Path, &str)]) -> Vec<LinkedMention> {
-        let mut sources: HashMap<PathBuf, &str> = self
-            .backlinks(path)
-            .into_iter()
-            .map(|note| (note.path.clone(), note.text.as_str()))
-            .collect();
-        for &(from, text) in open {
-            if from != path && !from.as_os_str().is_empty() {
-                sources.insert(from.to_owned(), text);
+        let index = self.backlink_index();
+        let mut drafts: HashMap<_, _> = open.iter().copied().collect();
+        drafts.retain(|from, text| {
+            *from != path && !from.as_os_str().is_empty() && self.indexed_text(from) != Some(*text)
+        });
+        let mut mentions = Vec::new();
+        let mut append = |from: &Path, text: &str, links: &[ResolvedLink]| {
+            for link in links {
+                if link.target.as_ref() == path {
+                    mentions.push(LinkedMention::in_line(from, text, link));
+                }
+            }
+        };
+        for source in index.sources(path) {
+            let note = &self.notes[source];
+            if !drafts.contains_key(note.path.as_path()) {
+                append(&note.path, &note.text, &index.links[&source]);
             }
         }
-        let mut mentions = Vec::new();
-        for (from, text) in sources {
-            if from == path {
-                continue;
-            }
-            for (range, target) in reference_spans(text) {
-                if self.resolve_destination(&from, &target).as_deref() != Some(path) {
-                    continue;
-                }
-                let line_start = text[..range.start].rfind('\n').map_or(0, |start| start + 1);
-                let line_end = text[range.end..]
-                    .find('\n')
-                    .map_or(text.len(), |end| range.end + end);
-                let prefix = &text[line_start..range.start];
-                let suffix = text[range.end..line_end].trim_end_matches('\r');
-                let mut before: String = prefix
-                    .chars()
-                    .rev()
-                    .take(50)
-                    .collect::<Vec<_>>()
-                    .into_iter()
-                    .rev()
-                    .collect();
-                if prefix.chars().count() > 50 {
-                    before.insert(0, '…');
-                }
-                let mut after: String = suffix.chars().take(70).collect();
-                if suffix.chars().count() > 70 {
-                    after.push('…');
-                }
-                mentions.push(LinkedMention {
-                    path: from.clone(),
-                    line: text[..range.start]
-                        .bytes()
-                        .filter(|byte| *byte == b'\n')
-                        .count()
-                        + 1,
-                    link: text[range.clone()].into(),
-                    range,
-                    before,
-                    after,
-                });
-            }
+        for (from, text) in drafts {
+            append(from, text, &self.resolved_links(from, text));
         }
         mentions.sort_by(|a, b| {
             a.path
@@ -1054,28 +1152,9 @@ impl Vault {
     }
 
     pub fn backlinks(&self, path: &Path) -> Vec<&Note> {
-        let incoming = self.incoming.get_or_init(|| {
-            let mut incoming: HashMap<PathBuf, Vec<usize>> = HashMap::new();
-            for (index, note) in self.notes.iter().enumerate() {
-                let mut targets = std::collections::HashSet::new();
-                for (_, link) in reference_spans(&note.text) {
-                    if let Some(target) = self.resolve_destination(&note.path, &link)
-                        && target != note.path
-                    {
-                        targets.insert(target);
-                    }
-                }
-                for target in targets {
-                    incoming.entry(target).or_default().push(index);
-                }
-            }
-            incoming
-        });
-        incoming
-            .get(path)
-            .into_iter()
-            .flatten()
-            .map(|&index| &self.notes[index])
+        self.backlink_index()
+            .sources(path)
+            .map(|source| &self.notes[source])
             .collect()
     }
 }

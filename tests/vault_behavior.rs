@@ -269,6 +269,74 @@ fn plain_text_documents_open_and_save_without_bulk_indexing_or_overwriting_exter
 }
 
 #[test]
+fn saved_backlinks_match_a_fresh_scan_while_drafts_override_saved_occurrences() {
+    fn sources(vault: &Vault, target: &Path) -> Vec<PathBuf> {
+        vault
+            .backlinks(target)
+            .iter()
+            .map(|note| note.path.clone())
+            .collect()
+    }
+
+    let dir = tempdir().unwrap();
+    let home = Path::new("Home.md");
+    let other = Path::new("Other.md");
+    let from = Path::new("B.md");
+    for name in ["A.md", "B.md", "Z.md", "Home.md", "Other.md"] {
+        fs::write(dir.path().join(name), "[[Home]]").unwrap();
+    }
+    let mut vault = Vault::open(dir.path()).unwrap();
+    let mut note = vault.read(from).unwrap();
+    assert_eq!(sources(&vault, home).len(), 4);
+    for text in [
+        "[[Other]] [[Other]] [[B]]",
+        "No links",
+        "سلام 👋\r\n[[Home|first]] and [second](Home.md)\r\n![[Other]]",
+        "Moved down\n\n[[Home]] and `[[Other]]`",
+    ] {
+        note.text = text.into();
+        vault.save(&mut note).unwrap();
+        let fresh = Vault::open(dir.path()).unwrap();
+        for target in [home, other, from] {
+            assert_eq!(sources(&vault, target), sources(&fresh, target));
+            let occurrences = |v: &Vault| {
+                v.backlink_mentions(target, &[])
+                    .into_iter()
+                    .map(|m| (m.path, m.range, m.line, m.link, m.before, m.after))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(occurrences(&vault), occurrences(&fresh));
+        }
+    }
+    let draft = [(from, "یک\n[[Other]] [[Other|دو]]")];
+    assert!(
+        vault
+            .backlink_mentions(home, &draft)
+            .iter()
+            .all(|m| m.path != from)
+    );
+    let mentions = vault.backlink_mentions(other, &draft);
+    assert_eq!(mentions.len(), 2);
+    assert_eq!(mentions[1].line, 2);
+    assert_eq!(&draft[0].1[mentions[1].range.clone()], "[[Other|دو]]");
+    assert!(vault.backlink_mentions(other, &[]).is_empty());
+    assert_eq!(vault.backlink_mentions(home, &[])[1].line, 3);
+}
+
+#[test]
+fn adding_an_attachment_resolves_existing_embeds_in_a_warm_index() {
+    let dir = tempdir().unwrap();
+    fs::write(dir.path().join("Source.md"), "![[photo.png]]").unwrap();
+    let mut vault = Vault::open(dir.path()).unwrap();
+    let image = Path::new("photo.png");
+    assert!(vault.backlinks(image).is_empty());
+    vault
+        .import_attachment_from(Path::new("Source.md"), image, b"image")
+        .unwrap();
+    assert_eq!(vault.backlinks(image)[0].path, Path::new("Source.md"));
+}
+
+#[test]
 fn backlink_cache_tracks_saved_created_moved_and_externally_changed_notes() {
     let dir = tempdir().unwrap();
     fs::write(dir.path().join("Home.md"), "[[Home]]").unwrap();
