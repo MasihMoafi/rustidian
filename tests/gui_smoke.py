@@ -1832,6 +1832,14 @@ int rename(const char *source, const char *destination) {
                 time.sleep(.3)
                 assert "Properties GUI" in xdo("getwindowname", window)
                 results.append("Global search shortcut focused its input and a tag/property query opened its matching note")
+                # Search can reuse an earlier tab. Establish the three adjacent
+                # tabs explicitly before testing forward and backward traversal.
+                close_tabs()
+                open_note("Home")
+                key("ctrl+t")
+                open_note("Properties GUI")
+                assert control_bounds("tab-full:Home.md")
+                assert control_bounds("tab-full:Notes/Properties GUI.md")
                 key("ctrl+t")
                 title_contains("New tab")
                 key("ctrl+shift+Tab")
@@ -12864,7 +12872,15 @@ int rename(const char *source, const char *destination) {
                         time.sleep(.03)
                     raise AssertionError(("Rendered document font size",expected,actual))
                 def title_width():
-                    bounds=control_bounds("note-title");return bounds[2]-bounds[0]
+                    # The rename target includes blank space. Measure the painted
+                    # title instead of treating its entire hit area as text.
+                    left, top, right, bottom = map(round, control_bounds("note-title"))
+                    title = ImageGrab.grab(xdisplay=display).convert("RGB").crop((left, top, right, bottom))
+                    background = title.getpixel((title.width - 2, 1))
+                    ink = [i % title.width for i, color in enumerate(pixel_data(title))
+                           if pixel_contrast(color, background) >= 2]
+                    assert ink, "The title must be visible"
+                    return max(ink) - min(ink) + 1
                 def step_to(size):
                     actual=round(control_bounds("document-font-size")[0])
                     for _ in range(abs(size-actual)):command("Increase font size" if size>actual else "Decrease font size")
