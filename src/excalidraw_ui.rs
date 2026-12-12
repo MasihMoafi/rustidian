@@ -7,6 +7,8 @@ mod clipboard_export;
 mod constraints;
 #[path = "excalidraw_ui/context_menu.rs"]
 mod context_menu;
+#[path = "excalidraw_ui/files.rs"]
+mod files;
 #[path = "excalidraw_ui/flowchart.rs"]
 mod flowchart;
 #[path = "excalidraw_ui/frame_actions.rs"]
@@ -195,6 +197,7 @@ pub struct ExcalidrawViewState {
     laser_trail: Vec<(Pos2, Instant)>,
     image_picker: rustidian::native_picker::Picker,
     library: library_panel::State,
+    files: files::State,
     link_edit: Option<String>,
     link_text: String,
     pan: Vec2,
@@ -268,6 +271,7 @@ impl Default for ExcalidrawViewState {
             laser_trail: Vec::new(),
             image_picker: Default::default(),
             library: Default::default(),
+            files: Default::default(),
             link_edit: None,
             link_text: String::new(),
             pan: Vec2::ZERO,
@@ -3912,33 +3916,6 @@ fn unique_export_path(root: &Path, document: &Document, extension: &str) -> Path
         .join(format!("{stem}-{}.{}", fastrand::u32(..), extension))
 }
 
-fn export_scene(
-    elements: &[Value],
-    drawing: &Drawing,
-    state: &ExcalidrawViewState,
-    document: &Document,
-    root: &Path,
-    png: bool,
-) -> Result<PathBuf, String> {
-    let background = color_hex(canvas_background(state));
-    let path = unique_export_path(root, document, if png { "png" } else { "svg" });
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|error| format!("Cannot create export folder: {error}"))?;
-    }
-    if png {
-        let bytes = xexport::png(elements, &drawing.data["files"], &background, 2.0)?;
-        std::fs::write(&path, bytes)
-    } else {
-        std::fs::write(
-            &path,
-            xexport::svg(elements, &drawing.data["files"], &background),
-        )
-    }
-    .map_err(|error| format!("Cannot write export: {error}"))?;
-    Ok(path)
-}
-
 const MIN_ZOOM: f32 = 0.1;
 const MAX_ZOOM: f32 = 30.0;
 const ZOOM_STEP: f32 = 0.1;
@@ -4205,6 +4182,7 @@ pub fn show(
             Err(error) => crate::notices::once(ui.ctx(), "drawing-paste-image", error),
         }
     }
+    changed |= files::poll(ui, &mut elements, &mut drawing, state, paste_center);
     if state.image_picker.active() || state.library.picker_active() {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(100));
@@ -5253,39 +5231,7 @@ pub fn show(
                                 library_panel::open(state);
                                 state.menu_open = false;
                             }
-                            if ui.button("Export PNG").clicked() {
-                                match export_scene(&elements, &drawing, state, document, root, true)
-                                {
-                                    Ok(path) => {
-                                        crate::notices::once(
-                                            ui.ctx(),
-                                            "drawing-export",
-                                            format!("Exported {}", path.display()),
-                                        );
-                                    }
-                                    Err(error) => {
-                                        crate::notices::once(ui.ctx(), "drawing-export", error);
-                                    }
-                                }
-                                state.menu_open = false;
-                            }
-                            if ui.button("Export SVG").clicked() {
-                                match export_scene(
-                                    &elements, &drawing, state, document, root, false,
-                                ) {
-                                    Ok(path) => {
-                                        crate::notices::once(
-                                            ui.ctx(),
-                                            "drawing-export",
-                                            format!("Exported {}", path.display()),
-                                        );
-                                    }
-                                    Err(error) => {
-                                        crate::notices::once(ui.ctx(), "drawing-export", error);
-                                    }
-                                }
-                                state.menu_open = false;
-                            }
+                            files::menu(ui, state, &drawing, root);
                             ui.separator();
                             if !state.view_mode {
                                 let clear = ui.button("Reset the canvas");
@@ -5381,7 +5327,14 @@ pub fn show(
             || state.help_open
             || state.link_edit.is_some()
             || response.context_menu_opened());
-    if ui.is_enabled() && !ui.ctx().text_edit_focused() && !dismissing_popup {
+    if ui.is_enabled() && !ui.ctx().text_edit_focused() && !dismissing_popup && !state.files.open {
+        if ui
+            .input_mut(|i| i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::E))
+        {
+            state
+                .files
+                .open_export(!state.selected.is_empty(), &drawing);
+        }
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::ALT | egui::Modifiers::SHIFT, Key::C)) {
             clipboard_export::copy(
                 ui,
@@ -7697,6 +7650,7 @@ pub fn show(
             }
         }
     }
+    files::show(ui, &elements, &drawing, state, document, root);
     minimap::show(ui, rect, state, &elements);
     library_panel::show(ui, rect, state, &elements, &drawing, document, root);
     if history_restored {

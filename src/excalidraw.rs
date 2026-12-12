@@ -2,6 +2,7 @@
 pub mod arrowheads;
 pub mod binding;
 pub mod elements;
+pub mod embedded;
 pub mod export;
 pub mod fonts;
 pub mod freehand;
