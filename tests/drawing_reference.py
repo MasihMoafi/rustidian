@@ -48,7 +48,7 @@ def capture_tools(browser, reports):
                 page.evaluate("s => navigator.clipboard.writeText(s)", "Week\tVisits\nMon\t3\nTue\t6\nWed\t4")
                 press("Control+v")
                 save("table")
-                press("Enter")
+                page.get_by_text("Bar chart",exact=True).first.click()
                 save("chart")
             elif task == "mermaid":
                 press("Control+/")
@@ -57,8 +57,9 @@ def capture_tools(browser, reports):
                 page.wait_for_timeout(350)
                 press("Enter")
                 save("mermaid")
-                if page.locator("textarea:visible").count():
-                    page.locator("textarea:visible").first.click()
+                editor = page.locator('textarea:visible, .cm-content:visible, [contenteditable="true"]:visible')
+                if editor.count():
+                    editor.first.click()
                     press("Control+a")
                     page.keyboard.insert_text("flowchart LR\nA[Draft] --> B{Ready}\nB --> C[Send]")
                     save("flow-source")
