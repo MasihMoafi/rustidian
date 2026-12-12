@@ -120,8 +120,11 @@ pub(super) fn show(
                     .find(|e| selected(e, &state.selected))
                     .map(xelements::copy_style);
             }
-            if state.copied_style.is_some()
-                && item(ui, "Paste styles", "Ctrl+Alt+V", "paste-styles")
+            if ui
+                .add_enabled_ui(state.copied_style.is_some(), |ui| {
+                    item(ui, "Paste styles", "Ctrl+Alt+V", "paste-styles")
+                })
+                .inner
                 && let Some(style) = state.copied_style.clone()
             {
                 changed |= mutate_selection(ui.ctx(), elements, drawing, state, |elements, ids| {
@@ -239,8 +242,26 @@ pub(super) fn show(
         if !state.view_mode && item(ui, "Snap to objects", "Alt+S", "snap") {
             set_object_snap_mode(state, !state.snap_objects);
         }
+        if !state.view_mode {
+            for (label, name, checked) in [
+                ("Arrow binding", "binding", &mut state.arrow_binding),
+                ("Snap to midpoints", "midpoints", &mut state.snap_midpoints),
+            ] {
+                if item(ui, label, if *checked { "✓" } else { "" }, name) {
+                    *checked = !*checked;
+                }
+            }
+        }
         if item(ui, "Zen mode", "Alt+Z", "zen") {
             state.zen_mode = !state.zen_mode;
+        }
+        if item(
+            ui,
+            "Minimap",
+            if state.minimap { "✓" } else { "" },
+            "minimap",
+        ) {
+            state.minimap = !state.minimap;
         }
         if item(ui, "View mode", "Alt+R", "view") {
             state.view_mode = !state.view_mode;

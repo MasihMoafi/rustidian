@@ -13,6 +13,8 @@ mod frame_actions;
 mod icons;
 #[path = "excalidraw_ui/library_panel.rs"]
 mod library_panel;
+#[path = "excalidraw_ui/minimap.rs"]
+mod minimap;
 
 use crate::theme::{self, space};
 use chrome::{action_button, choice_button, color_swatch};
@@ -173,6 +175,9 @@ pub struct ExcalidrawViewState {
     copied_style: Option<Value>,
     grid: bool,
     snap_objects: bool,
+    minimap: bool,
+    arrow_binding: bool,
+    snap_midpoints: bool,
     zen_mode: bool,
     view_mode: bool,
     canvas_dark: bool,
@@ -241,6 +246,9 @@ impl Default for ExcalidrawViewState {
             copied_style: None,
             grid: false,
             snap_objects: false,
+            minimap: false,
+            arrow_binding: true,
+            snap_midpoints: true,
             zen_mode: false,
             view_mode: false,
             canvas_dark: false,
@@ -1875,6 +1883,46 @@ fn linear_draft_element(
     element
 }
 
+// Only move an endpoint close to a side. Interior starts must stay put.
+fn arrow_tip(elements: &[Value], at: Pos2, zoom: f32, snap: bool) -> Pos2 {
+    let radius = 8.0 / zoom.max(0.1);
+    for target in elements
+        .iter()
+        .rev()
+        .filter(|e| visible(e) && xelements::bindable_container(e))
+    {
+        let b = unrotated_bounds(target);
+        let c = b.center();
+        let p = rotate_point(at, c, -element_angle(target));
+        let gap = 5.0 + number(target, "strokeWidth") * 0.5;
+        let delta = p - c;
+        let mut tip = p;
+        if (delta.x.abs() - b.width() * 0.5).abs() <= radius && p.y >= b.top() && p.y <= b.bottom()
+        {
+            if snap && delta.y.abs() <= radius {
+                tip.y = c.y;
+            } else if matches!(target["type"].as_str(), Some("ellipse" | "diamond")) {
+                continue;
+            }
+            tip.x = c.x + (b.width() * 0.5 + gap).copysign(delta.x);
+        } else if (delta.y.abs() - b.height() * 0.5).abs() <= radius
+            && p.x >= b.left()
+            && p.x <= b.right()
+        {
+            if snap && delta.x.abs() <= radius {
+                tip.x = c.x;
+            } else if matches!(target["type"].as_str(), Some("ellipse" | "diamond")) {
+                continue;
+            }
+            tip.y = c.y + (b.height() * 0.5 + gap).copysign(delta.y);
+        } else {
+            continue;
+        }
+        return rotate_point(tip, c, element_angle(target));
+    }
+    at
+}
+
 fn finish_linear_draft(
     elements: &mut Vec<Value>,
     drawing: &Drawing,
@@ -1891,8 +1939,8 @@ fn finish_linear_draft(
     let element = linear_draft_element(&draft, draft.points.clone(), state, stroke_width);
     let id = element["id"].as_str().unwrap_or_default().to_owned();
     elements.push(element);
-    if draft.arrow {
-        xbinding::bind_arrow_endpoints(elements, &id, 8.0 / state.zoom.max(0.1));
+    if draft.arrow && state.arrow_binding {
+        xbinding::bind_arrow_endpoints(elements, &id, (8.0 / state.zoom.max(0.1)).max(8.0));
     }
     state.selected = vec![id];
     remember(state, snapshot(&before, drawing));
@@ -1951,6 +1999,9 @@ fn clear_canvas(
     state.text_vertical_align = "middle".into();
     state.opacity = 100.0;
     state.snap_objects = false;
+    state.minimap = false;
+    state.arrow_binding = true;
+    state.snap_midpoints = true;
     state.zen_mode = false;
     state.view_mode = false;
     state.canvas_dark = false;
@@ -3768,7 +3819,9 @@ fn mutate_selection(
         .collect();
     if !moved.is_empty() {
         xbinding::refresh_bound_arrows(elements, &moved);
-        xbinding::bind_selected_arrows(elements, &moved, 8.0 / state.zoom.max(0.1));
+        if state.arrow_binding {
+            xbinding::bind_selected_arrows(elements, &moved, 8.0 / state.zoom.max(0.1));
+        }
         sync_container_texts(ctx, elements, &before);
     }
     remember(state, snapshot(&before, drawing));
@@ -5562,7 +5615,13 @@ pub fn show(
                     &moved,
                 );
                 xbinding::refresh_bound_arrows(&mut elements, &moved);
-                xbinding::bind_selected_arrows(&mut elements, &moved, 8.0 / state.zoom.max(0.1));
+                if state.arrow_binding {
+                    xbinding::bind_selected_arrows(
+                        &mut elements,
+                        &moved,
+                        8.0 / state.zoom.max(0.1),
+                    );
+                }
                 sync_container_texts(ui.ctx(), &mut elements, &before);
                 if elements != before {
                     remember(state, snapshot(&before, &drawing));
@@ -5604,7 +5663,13 @@ pub fn show(
                         .as_str()
                         .unwrap_or_default()
                         .to_owned();
-                    xbinding::bind_arrow_endpoints(&mut elements, &id, 8.0 / state.zoom.max(0.1));
+                    if state.arrow_binding {
+                        xbinding::bind_arrow_endpoints(
+                            &mut elements,
+                            &id,
+                            8.0 / state.zoom.max(0.1),
+                        );
+                    }
                     state.selected_point = None;
                     sync_container_texts(ui.ctx(), &mut elements, &before);
                 } else if state.point_edit.is_none() || edited_point.is_some() {
@@ -6172,11 +6237,25 @@ pub fn show(
                     && let Some(control) = drag.linear_point.clone()
                 {
                     elements = drag.baseline.clone();
-                    if let Some(element) = elements
-                        .iter_mut()
-                        .find(|element| element["id"].as_str() == Some(control.0.as_str()))
+                    if let Some(index) = elements
+                        .iter()
+                        .position(|element| element["id"].as_str() == Some(control.0.as_str()))
                     {
-                        move_linear_control(element, control.1, current, shift_locked);
+                        let element = &elements[index];
+                        let endpoint = control.1 == 0
+                            || element["points"]
+                                .as_array()
+                                .is_some_and(|p| p.len() == control.1 + 1);
+                        let at = if endpoint
+                            && element["type"] == "arrow"
+                            && !shift_locked
+                            && state.arrow_binding
+                        {
+                            arrow_tip(&elements, current, state.zoom, state.snap_midpoints)
+                        } else {
+                            current
+                        };
+                        move_linear_control(&mut elements[index], control.1, at, shift_locked);
                         sync_container_texts(ui.ctx(), &mut elements, &drag.original);
                     }
                 } else if state.tool == Tool::Select
@@ -6321,7 +6400,12 @@ pub fn show(
                         } else if lock_segment {
                             vec![start, constraints::linear(start, current, None)]
                         } else {
-                            vec![start, current]
+                            let end = if state.arrow_binding && state.tool == Tool::Arrow {
+                                arrow_tip(&elements, current, state.zoom, state.snap_midpoints)
+                            } else {
+                                current
+                            };
+                            vec![start, end]
                         };
                         write_linear_points(&mut e, points);
                     } else {
@@ -6357,12 +6441,23 @@ pub fn show(
         if elements != drag.original {
             if state.tool == Tool::Select && drag.linear_point.is_none() {
                 let moved = xelements::selection_with_frame_children(&elements, &state.selected);
-                xbinding::bind_selected_arrows(&mut elements, &moved, 8.0 / state.zoom.max(0.1));
+                if state.arrow_binding {
+                    xbinding::bind_selected_arrows(
+                        &mut elements,
+                        &moved,
+                        8.0 / state.zoom.max(0.1),
+                    );
+                }
             }
             if state.tool == Tool::Arrow
+                && state.arrow_binding
                 && let Some(arrow_id) = state.selected.first().cloned()
             {
-                xbinding::bind_arrow_endpoints(&mut elements, &arrow_id, 8.0 / state.zoom.max(0.1));
+                xbinding::bind_arrow_endpoints(
+                    &mut elements,
+                    &arrow_id,
+                    (8.0 / state.zoom.max(0.1)).max(8.0),
+                );
             }
             if let Some((arrow_id, point_index)) = &drag.linear_point
                 && elements
@@ -6371,7 +6466,15 @@ pub fn show(
                     .and_then(|element| element["points"].as_array())
                     .is_some_and(|points| *point_index == 0 || *point_index + 1 == points.len())
             {
-                xbinding::bind_arrow_endpoints(&mut elements, arrow_id, 8.0 / state.zoom.max(0.1));
+                if state.arrow_binding {
+                    xbinding::bind_arrow_endpoints(
+                        &mut elements,
+                        arrow_id,
+                        (8.0 / state.zoom.max(0.1)).max(8.0),
+                    );
+                } else {
+                    xbinding::detach_endpoint(&mut elements, arrow_id, *point_index == 0);
+                }
                 sync_container_texts(ui.ctx(), &mut elements, &drag.original);
             }
             remember(
@@ -6678,6 +6781,8 @@ pub fn show(
                             state.linear_draft.as_ref().and_then(|d| d.points.last())
                     {
                         constraints::linear(*last, p, None)
+                    } else if arrow && state.arrow_binding && state.linear_draft.is_some() {
+                        arrow_tip(&elements, p, state.zoom, state.snap_midpoints)
                     } else {
                         p
                     };
@@ -6789,6 +6894,8 @@ pub fn show(
             let mut p = canvas_pos(p, rect, state);
             if lock_segment && let Some(last) = points.last() {
                 p = constraints::linear(*last, p, None);
+            } else if draft.arrow && state.arrow_binding {
+                p = arrow_tip(&elements, p, state.zoom, state.snap_midpoints);
             }
             if points
                 .last()
@@ -7476,6 +7583,7 @@ pub fn show(
             }
         }
     }
+    minimap::show(ui, rect, state, &elements);
     library_panel::show(ui, rect, state, &elements, &drawing, document, root);
     if history_restored {
         // The selected IDs can stay unchanged while Undo restores other styles.
