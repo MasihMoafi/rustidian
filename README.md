@@ -92,6 +92,8 @@ Some ideas are easier to sketch. Drawboard saves editable Excalidraw drawings al
 
 </details>
 
+For a larger example, see [Rustidian’s own architecture diagram](#how-rustidian-works), drawn in Drawboard.
+
 ## Shortcuts
 
 Press **Ctrl+P** to find a command by name. Here are the ones to try first.
@@ -191,6 +193,14 @@ These measurements come from earlier Linux builds. The reports describe the hard
 - [Memory use and download size](docs/performance/footprint-2026-11-08/README.md) were **98 MB and 28 MB** for Rustidian, compared with 284 MB and 108 MB for Obsidian 1.5.12.
 
 </details>
+
+## How Rustidian works
+
+Follow the pink arrows from **Workspace** to **Vault folder** to see how a note gets saved. The green arrows show how Rustidian picks up changes you make in another editor.
+
+![Rustidian system architecture. The desktop app owns the vault index and writes notes to disk. Drawboard, Agent, Read aloud and Speech to text each run in a separate process.](docs/images/rustidian-architecture.png)
+
+[View the full-size diagram](docs/images/rustidian-architecture.png) · [Explore the plugin interface](docs/NATIVE_PLUGINS.md)
 
 ## Contribute
 
