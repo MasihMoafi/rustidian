@@ -10,7 +10,7 @@ def fresh_board(context):
     page = context.new_page()
     page.goto("https://excalidraw.com", wait_until="domcontentloaded")
     page.get_by_role("button", name="Arrow", exact=True).wait_for()
-    page.locator(".reset-zoom-button", has_text="100%").wait_for()
+    page.get_by_text("100%", exact=True).first.wait_for(timeout=8000)
     return page
 
 
@@ -64,6 +64,11 @@ def capture_interactions(browser, reports):
             page.wait_for_timeout(700)
             scene = page.evaluate("JSON.parse(localStorage.getItem('excalidraw') || '[]')")
             (reports / f"reference-{journey}.json").write_text(json.dumps(scene, indent=2))
+        except Exception:
+            failed = context.pages[-1]
+            failed.screenshot(path=str(reports / "failed-board.png"))
+            print(failed.locator("body").inner_text()[:1500])
+            raise
         finally:
             context.close()
 
@@ -92,6 +97,11 @@ def capture_constraints(browser, reports):
             box = [element["x"] - x, element["y"] - y, element["width"], element["height"]]
             observed.append({"case": case, "box": box, "element": element})
             page.screenshot(path=str(reports / f"reference-constraint-{case['tool']}.png"))
+        except Exception:
+            failed = context.pages[-1]
+            failed.screenshot(path=str(reports / "failed-board.png"))
+            print(failed.locator("body").inner_text()[:1500])
+            raise
         finally:
             context.close()
     (reports / "reference-constraints.json").write_text(json.dumps(observed, indent=2))
