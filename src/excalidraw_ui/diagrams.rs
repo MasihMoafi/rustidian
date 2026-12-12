@@ -13,7 +13,7 @@ pub(super) struct Source {
     kind: Kind,
     text: String,
     center: Pos2,
-    error: Option<String>,
+    preview: Option<Result<Vec<Value>, String>>,
     focus: bool,
 }
 
@@ -23,7 +23,7 @@ impl Source {
             kind,
             text,
             center,
-            error: None,
+            preview: None,
             focus: true,
         }
     }
@@ -38,7 +38,14 @@ impl Source {
 }
 
 fn label(ctx: &egui::Context, text: &str, center: Pos2) -> Value {
+    styled_label(ctx, text, center, 5, 20)
+}
+
+fn styled_label(ctx: &egui::Context, text: &str, center: Pos2, family: i64, size: u32) -> Value {
     let mut label = new_element("text", center, Color32::from_gray(30), 2.);
+    label["fontFamily"] = json!(family);
+    label["fontSize"] = json!(size);
+    label["lineHeight"] = json!(xfonts::line_height(family));
     label["text"] = json!(text);
     label["originalText"] = json!(text);
     label["textAlign"] = json!("center");
@@ -90,33 +97,60 @@ fn chart(ctx: &egui::Context, text: &str, kind: Kind) -> Result<Vec<Value>, Stri
     let slot = table
         .rows
         .iter()
-        .map(|(key, _)| number(&label(ctx, key, Pos2::ZERO), "width") + 14.)
+        .map(|(key, _)| number(&styled_label(ctx, key, Pos2::ZERO, 5, 16), "width") + 14.)
         .fold(58., f32::max);
-    let width = slot * table.rows.len() as f32;
+    let margin = 14.;
+    let width = slot * table.rows.len() as f32 + margin;
     let y = |v: f32| height * ((max - v) / (max - min));
     let zero = y(0.);
     let mut out = vec![];
     if let Some(title) = table.header {
-        out.push(label(ctx, title, egui::pos2(width / 2., -38.)));
+        let mut heading = styled_label(ctx, title, egui::pos2(width / 2., -34.), 7, 36);
+        heading["verticalAlign"] = json!("middle");
+        out.push(heading);
+    }
+    for (i, (key, _)) in table.rows.iter().enumerate() {
+        let x = slot * (i as f32 + 0.5) + margin / 2.;
+        let mut caption = styled_label(ctx, key, egui::pos2(x, height + 31.), 5, 16);
+        caption["angle"] = json!(5.87);
+        out.push(caption);
     }
     for v in [min, max] {
         let mut tick = label(ctx, &v.to_string(), egui::pos2(-24., y(v)));
-        tick["x"] = json!(-number(&tick, "width") - 12.);
+        tick["x"] = json!(-number(&tick, "width") - margin);
+        tick["textAlign"] = json!("right");
         out.push(tick);
     }
-    for points in [
-        vec![Pos2::ZERO, egui::pos2(0., height)],
-        vec![egui::pos2(0., zero), egui::pos2(width, zero)],
+    let base = zero
+        + if zero == height {
+            margin
+        } else if zero == 0. {
+            -margin
+        } else {
+            0.
+        };
+    let guide = if max == 0. { height } else { 0. };
+    for (start, end, dotted) in [
+        (egui::pos2(0., base), egui::pos2(width, base), false),
+        (
+            egui::pos2(0., height + margin),
+            egui::pos2(0., -margin),
+            false,
+        ),
+        (egui::pos2(0., guide), egui::pos2(width, guide), true),
     ] {
-        let mut axis = new_element("line", points[0], Color32::from_gray(30), 1.);
-        write_linear_points(&mut axis, points);
+        let mut axis = new_element("line", start, Color32::from_gray(30), 1.);
+        write_linear_points(&mut axis, vec![start, end]);
+        if dotted {
+            axis["strokeStyle"] = json!("dotted");
+        }
         out.push(axis);
     }
     let mut line = vec![];
-    for (i, (key, value)) in table.rows.iter().enumerate() {
-        let x = slot * (i as f32 + 0.5);
+    for (i, (_, value)) in table.rows.iter().enumerate() {
+        let x = slot * (i as f32 + 0.5) + margin / 2.;
         let top = y(*value);
-        let mut mark = if kind == Kind::Bar {
+        let mark = if kind == Kind::Bar {
             let mut bar = new_element(
                 "rectangle",
                 egui::pos2(x - 22., zero.min(top)),
@@ -126,7 +160,6 @@ fn chart(ctx: &egui::Context, text: &str, kind: Kind) -> Result<Vec<Value>, Stri
             bar["width"] = json!(44);
             bar["height"] = json!((zero - top).abs().max(0.01));
             bar["roundness"] = Value::Null;
-            bar["fillStyle"] = json!("hachure");
             bar
         } else {
             line.push(egui::pos2(x, top));
@@ -140,18 +173,17 @@ fn chart(ctx: &egui::Context, text: &str, kind: Kind) -> Result<Vec<Value>, Stri
             dot["height"] = json!(8);
             dot
         };
-        mark["backgroundColor"] = json!("#74c0fc");
         out.push(mark);
-        out.push(label(ctx, key, egui::pos2(x, height + 28.)));
     }
     if kind == Kind::Line {
         let mut path = new_element("line", line[0], Color32::from_rgb(25, 113, 194), 2.);
         write_linear_points(&mut path, line);
         out.push(path);
     }
-    let group = format!("chart-{:016x}", fastrand::u64(..));
     for e in &mut out {
-        e["groupIds"] = json!([group]);
+        e["backgroundColor"] = json!("#099268");
+        e["fillStyle"] = json!("hachure");
+        e["strokeWidth"] = json!(1);
     }
     Ok(out)
 }
@@ -271,24 +303,50 @@ fn flow(ctx: &egui::Context, text: &str) -> Result<Vec<Value>, String> {
     }
     let mut out = Vec::new();
     let mut labels = Vec::new();
-    let mut positions = vec![0; nodes.len()];
-    let width = nodes
+    // Measure each label before laying out ranks. A long label should only
+    // expand its own rank, and diamond labels need an inscribed rectangle.
+    let sizes: Vec<_> = nodes
         .iter()
-        .map(|n| number(&label(ctx, n.title, Pos2::ZERO), "width") * 2. + 40.)
-        .fold(160., f32::max);
+        .map(|n| {
+            let text_width = number(&label(ctx, n.title, Pos2::ZERO), "width").ceil();
+            match n.kind {
+                "diamond" => egui::vec2((text_width + 11.) * 2., 89.),
+                "ellipse" => egui::vec2((text_width + 15.) * 1.5, 72.),
+                _ => egui::vec2(text_width + 36., 54.),
+            }
+        })
+        .collect();
+    let mut spans = vec![0f32; nodes.len()];
+    let mut lanes = spans.clone();
+    for (&r, size) in rank.iter().zip(&sizes) {
+        let (along, across) = if horizontal {
+            (size.x, size.y)
+        } else {
+            (size.y, size.x)
+        };
+        spans[r] = spans[r].max(along);
+        lanes[r] += across + 50.;
+    }
+    let mut positions = lanes.iter().map(|span| -span * 0.5).collect::<Vec<_>>();
+    let mut starts = vec![0.; nodes.len()];
+    for r in 1..starts.len() {
+        starts[r] = starts[r - 1] + spans[r - 1] + 70.;
+    }
     for (i, n) in nodes.iter().enumerate() {
         let r = rank[i];
-        let lane = positions[r] as f32
-            - (rank.iter().filter(|&&other| other == r).count() - 1) as f32 / 2.;
-        positions[r] += 1;
-        let along = sign * r as f32;
+        let size = sizes[i];
+        let step = if horizontal { size.y } else { size.x } + 50.;
+        let lane = positions[r] + step * 0.5;
+        positions[r] += step;
+        let along = sign * (starts[r] + spans[r] * 0.5);
         let center = if horizontal {
-            egui::pos2(along * (width + 100.), lane * 180.)
+            egui::pos2(along, lane)
         } else {
-            egui::pos2(lane * (width + 100.), along * 180.)
+            egui::pos2(lane, along)
         };
-        let size = egui::vec2(width, if n.kind == "diamond" { 100. } else { 80. });
         let mut shape = new_element(n.kind, center - size * 0.5, Color32::from_gray(30), 2.);
+        shape["backgroundColor"] = json!("#ffffff");
+        shape["roundness"] = Value::Null;
         shape["width"] = json!(size.x);
         shape["height"] = json!(size.y);
         let mut text = label(ctx, n.title, center);
@@ -349,6 +407,7 @@ pub(super) fn show(
     let mut cancel = false;
     let modal = egui::Modal::new(ui.scope_id().with("drawing-diagram")).show(ui.ctx(), |ui| {
         ui.set_width(420.);
+        let previous = source.kind;
         let mermaid = source.kind == Kind::Mermaid;
         if mermaid {
             ui.heading("Mermaid flowchart");
@@ -363,25 +422,67 @@ pub(super) fn show(
                 ui.selectable_value(&mut source.kind, Kind::Line, "Line chart");
             });
         }
-        let input = ui.add(
-            egui::TextEdit::multiline(&mut source.text)
-                .desired_rows(7)
-                .desired_width(f32::INFINITY)
-                .hint_text(if mermaid {
-                    "flowchart LR\nA[Draft] --> B{Ready}\nB --> C[Send]"
-                } else {
-                    "Week\tVisits\nMon\t3\nTue\t6\nWed\t4"
-                }),
-        );
+        let input = egui::ScrollArea::vertical()
+            .max_height(155.)
+            .show(ui, |ui| {
+                ui.add(
+                    egui::TextEdit::multiline(&mut source.text)
+                        .desired_rows(7)
+                        .desired_width(f32::INFINITY)
+                        .hint_text(if mermaid {
+                            "flowchart LR\nA[Draft] --> B{Ready}\nB --> C[Send]"
+                        } else {
+                            "Week\tVisits\nMon\t3\nTue\t6\nWed\t4"
+                        }),
+                )
+            })
+            .inner;
         if std::mem::take(&mut source.focus) {
             input.request_focus();
         }
         crate::ui_probe::record(ui.ctx(), "drawing-diagram:source", input.rect);
-        if let Some(error) = &source.error {
-            ui.colored_label(ui.visuals().error_fg_color, error);
+        if input.changed() || previous != source.kind || source.preview.is_none() {
+            source.preview = Some(if source.text.len() > 32768 {
+                Err("Use a smaller input.".to_owned())
+            } else if mermaid {
+                flow(ui.ctx(), &source.text)
+            } else {
+                chart(ui.ctx(), &source.text, source.kind)
+            });
+        }
+        let (tile, _) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 184.), Sense::hover());
+        if let Some(Ok(items)) = &source.preview
+            && let Some(area) = items.iter().map(bounds).reduce(|a, b| a.union(b))
+        {
+            let zoom = ((tile.width() - 24.) / area.width().max(1.))
+                .min((tile.height() - 24.) / area.height().max(1.))
+                .min(1.);
+            let pan = tile.size() / 2. - area.center().to_vec2() * zoom;
+            let preview = ExcalidrawViewState {
+                zoom,
+                pan,
+                ..Default::default()
+            };
+            ui.painter().rect_filled(tile, 4., Color32::WHITE);
+            ui.scope(|ui| {
+                ui.set_clip_rect(tile.intersect(ui.clip_rect()));
+                for item in items {
+                    paint(ui, tile, &preview, item, &Value::Null);
+                }
+            });
+        } else if let Some(Err(error)) = &source.preview
+            && !source.text.trim().is_empty()
+        {
+            ui.scope_builder(egui::UiBuilder::new().max_rect(tile), |ui| {
+                ui.colored_label(ui.visuals().error_fg_color, error);
+            });
         }
         ui.horizontal(|ui| {
-            let submit = ui.button("Insert");
+            let submit = ui.add_enabled(
+                matches!(source.preview, Some(Ok(_))),
+                egui::Button::new("Insert"),
+            );
             crate::ui_probe::record(ui.ctx(), "drawing-diagram:insert", submit.rect);
             insert = submit.clicked()
                 || ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Enter));
@@ -400,28 +501,16 @@ pub(super) fn show(
             Color32::from_gray(30),
         );
     }
-    if insert {
-        let result = if source.text.len() > 32768 {
-            Err("Use a smaller input.".to_owned())
-        } else if source.kind == Kind::Mermaid {
-            flow(ui.ctx(), &source.text)
-        } else {
-            chart(ui.ctx(), &source.text, source.kind)
-        };
-        match result {
-            Ok(items) => {
-                interaction::choose_tool(state, Tool::Select);
-                return insert_clipboard_elements(
-                    elements,
-                    drawing,
-                    state,
-                    items,
-                    Value::Null,
-                    source.center,
-                );
-            }
-            Err(error) => source.error = Some(error),
-        }
+    if insert && let Some(Ok(items)) = source.preview.take() {
+        interaction::choose_tool(state, Tool::Select);
+        return insert_clipboard_elements(
+            elements,
+            drawing,
+            state,
+            items,
+            Value::Null,
+            source.center,
+        );
     }
     if !cancel && !modal.should_close() {
         state.diagram = Some(source);

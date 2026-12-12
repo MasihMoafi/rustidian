@@ -14455,14 +14455,17 @@ int rename(const char *source, const char *destination) {
                     control_bounds("drawing-diagram:source")
                     capture("native-tools-table.png")
                     click_control("drawing-diagram:insert")
-                    chart = wait_elements(path,11)["elements"]
+                    chart = wait_elements(path,12)["elements"]
                     bars = [e for e in chart if e["type"]=="rectangle"]
                     assert len(bars)==3 and bars[1]["height"]==2*bars[0]["height"]
-                    assert all(e["groupIds"] == bars[0]["groupIds"] and e["groupIds"] for e in chart)
+                    assert all(not e["groupIds"] for e in chart)
+                    guide = next(e for e in chart if e["type"]=="line" and e["strokeStyle"]=="dotted")
+                    assert guide["width"] == 188 and guide["y"] == bars[1]["y"]
+                    assert [e["fontSize"] for e in chart if e["type"]=="text"] == [36,16,16,16,20,20]
                     capture("native-tools-chart.png")
                     key("ctrl+z")
                     wait_elements(path,0)
-                    results.append("Mermaid creates editable nodes and reciprocal connectors, tabular clipboard data creates grouped bars, and Undo removes each insertion as a unit")
+                    results.append("Mermaid creates editable nodes and reciprocal connectors, tabular clipboard data creates individually editable bars and a dotted guide, and Undo removes each insertion as a unit")
                     key("r")
                     drag(canvas_point(720, 420), canvas_point(880, 500))
                     wait_elements(path, 1)
@@ -14480,7 +14483,13 @@ int rename(const char *source, const char *destination) {
                         click_control("drawing-menu")
                         click_control("drawing-files:open")
                         control_bounds("drawing-files:selected")
-                        if ext != "excalidraw":
+                        if ext == "excalidraw":
+                            # The quick switcher displays .excalidraw.md and
+                            # .excalidraw with the same title. Give the export
+                            # a distinct name so reopening targets the source.
+                            click_control("drawing-files:name")
+                            type_text("Selection only")
+                        else:
                             click_control("drawing-files:embed")
                             click_control("drawing-files:background")
                             click_control("drawing-files:scale-2")
