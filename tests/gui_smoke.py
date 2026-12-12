@@ -4998,6 +4998,9 @@ int rename(const char *source, const char *destination) {
 
                 def expect_bytes(note, expected):
                     key("ctrl+s")
+                    deadline = time.monotonic() + 3
+                    while note.read_bytes() != expected.encode() and time.monotonic() < deadline:
+                        time.sleep(.05)
                     assert note.read_bytes() == expected.encode(), repr(note.read_bytes())
 
                 def normal(dark):
@@ -12971,11 +12974,16 @@ int rename(const char *source, const char *destination) {
                     return ImageGrab.grab(xdisplay=display).convert("RGB").crop((left,top,right,bottom))
                 def pick(setting,family):
                     command("Open settings");click_control("settings-page:Appearance")
-                    # The font rows end the Appearance page: scroll to its end.
-                    left,top,right,bottom=control_bounds("settings-font-size")
-                    xdo("mousemove","--sync",str(round(left)),str(round(bottom)))
-                    for _ in range(10):xdo("click","5")
-                    pause();click_control(setting)
+                    # Wheel inside the visible panel even if the font size slider is clipped.
+                    left, top, right, bottom = control_bounds("settings-viewport")
+                    xdo("mousemove", "--sync", str(round((left+right)/2)), str(round((top+bottom)/2)))
+                    for _ in range(24):
+                        bounds = control_bounds(setting, required=False)
+                        if bounds and top <= bounds[1] and bounds[3] <= bottom:
+                            break
+                        xdo("click", "5")
+                    pause()
+                    click_control(setting)
                     assert control_bounds(setting+"-search")
                     type_text(family.lower(),delay=1)
                     click_control(setting+":"+("Default" if not family else family))
