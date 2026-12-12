@@ -29,6 +29,8 @@ mod labels;
 mod library_panel;
 #[path = "excalidraw_ui/minimap.rs"]
 mod minimap;
+#[path = "excalidraw_ui/regions.rs"]
+mod regions;
 
 use crate::theme::{self, space};
 use chrome::{action_button, choice_button, color_swatch};
@@ -1898,6 +1900,10 @@ fn move_linear_control(element: &mut Value, index: usize, at: Pos2, lock: bool) 
         );
     }
     points[index] = rotate_point(target, rotation_center(element), -element_angle(element));
+    if element["polygon"] == true && (index == 0 || index + 1 == points.len()) {
+        points[0] = points[index];
+        *points.last_mut().unwrap() = points[0];
+    }
     write_linear_points(element, points);
 }
 
@@ -2023,7 +2029,13 @@ fn finish_linear_draft(
         return false;
     }
     let before = elements.clone();
-    let element = linear_draft_element(&draft, draft.points.clone(), state, stroke_width);
+    let mut element = linear_draft_element(&draft, draft.points.clone(), state, stroke_width);
+    if !draft.arrow
+        && draft.points.len() >= 4
+        && draft.points[0].distance(*draft.points.last().unwrap()) * state.zoom <= 8.
+    {
+        ink::polygon(&mut element, true);
+    }
     let id = element["id"].as_str().unwrap_or_default().to_owned();
     elements.push(element);
     if draft.arrow && state.arrow_binding {
@@ -5887,12 +5899,30 @@ pub fn show(
                     && let Some(points) = elements[index]["points"].as_array()
                     && points.len() >= 2 + state.selected_points.len()
                 {
-                    let points = linear_absolute_points(&elements[index])
-                        .into_iter()
+                    let mut points = linear_absolute_points(&elements[index]);
+                    let looped = elements[index]["polygon"] == true && points.len() >= 4;
+                    if looped {
+                        points.pop();
+                    }
+                    let mut remaining = points
+                        .iter()
                         .enumerate()
-                        .filter_map(|(i, p)| (!state.selected_points.contains(&i)).then_some(p))
-                        .collect();
-                    write_linear_points(&mut elements[index], points);
+                        .filter_map(|(i, p)| {
+                            let duplicate =
+                                looped && i == 0 && state.selected_points.contains(&points.len());
+                            (!duplicate && !state.selected_points.contains(&i)).then_some(*p)
+                        })
+                        .collect::<Vec<_>>();
+                    if looped {
+                        if remaining.len() >= 3 {
+                            remaining.push(remaining[0]);
+                        } else if remaining.len() == 2 {
+                            ink::polygon(&mut elements[index], false);
+                        }
+                    }
+                    if remaining.len() >= 2 {
+                        write_linear_points(&mut elements[index], remaining);
+                    }
                     if state.arrow_binding
                         && let Some(id) = &state.point_edit
                     {
@@ -6514,6 +6544,14 @@ pub fn show(
                             for i in &state.selected_points {
                                 if let Some(p) = points.get_mut(*i) {
                                     *p += delta;
+                                }
+                            }
+                            if element["polygon"] == true && points.len() >= 4 {
+                                let last = points.len() - 1;
+                                if state.selected_points.contains(&last) {
+                                    points[0] = points[last];
+                                } else {
+                                    points[last] = points[0];
                                 }
                             }
                             write_linear_points(&mut elements[index], points);

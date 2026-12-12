@@ -86,20 +86,17 @@ pub(super) fn lasso(elements: &[Value], points: &[Pos2]) -> Vec<String> {
             if !area.contains_rect(b) || b.width() < 0. || b.height() < 0. {
                 return None;
             }
-            let inside = if xelements::linear(e) {
-                linear_absolute_points(e)
-                    .iter()
-                    .all(|p| contains(points, transformed_point(e, *p)))
-            } else {
-                [
+            let mut path = outline(e);
+            if path.is_empty() || frame_clip(elements, e).is_some() {
+                path = vec![
                     b.left_top(),
                     b.left_bottom(),
                     b.right_bottom(),
                     b.right_top(),
-                ]
-                .iter()
-                .all(|p| contains(points, *p))
-            };
+                    b.left_top(),
+                ];
+            }
+            let inside = regions::encloses(points, &path);
             if inside {
                 e["id"].as_str().map(str::to_owned)
             } else {
@@ -111,7 +108,7 @@ pub(super) fn lasso(elements: &[Value], points: &[Pos2]) -> Vec<String> {
 
 // The bucket creates a separate filled polygon below the stroked shape.
 // Keeping the original intact allows the fill to be moved or erased alone.
-fn contour(e: &Value) -> Vec<Pos2> {
+pub(super) fn outline(e: &Value) -> Vec<Pos2> {
     let rect = unrotated_bounds(e);
     let center = rect.center();
     let mut path = match e["type"].as_str() {
@@ -152,10 +149,13 @@ fn contour(e: &Value) -> Vec<Pos2> {
             rect.center_bottom(),
             rect.left_center(),
         ],
-        _ if xelements::closed_path(e) => linear_render_points(&linear_absolute_points(e), e),
+        _ if xelements::linear(e) => linear_render_points(&linear_absolute_points(e), e),
         _ => vec![],
     };
-    if !path.is_empty() && path.first() != path.last() {
+    if (!xelements::linear(e) || xelements::closed_path(e))
+        && !path.is_empty()
+        && path.first() != path.last()
+    {
         path.push(path[0]);
     }
     for p in &mut path {
@@ -171,21 +171,7 @@ pub(super) fn bucket(
     p: Pos2,
     color: Color32,
 ) -> bool {
-    let Some((index, path)) = elements
-        .iter()
-        .enumerate()
-        .rev()
-        .filter(|(_, e)| {
-            visible(e)
-                && e["locked"] != true
-                && bounds(e).contains(p)
-                && frame_clip(elements, e).is_none_or(|clip| clip.contains(p))
-        })
-        .find_map(|(i, e)| {
-            let path = contour(e);
-            contains(&path, p).then_some((i, path))
-        })
-    else {
+    let Some((index, path)) = regions::find(elements, p) else {
         return false;
     };
     let before = snapshot(elements, drawing);
@@ -199,13 +185,17 @@ pub(super) fn bucket(
     fill["opacity"] = json!(state.opacity);
     fill["frameId"] = elements[index]["frameId"].clone();
     write_linear_points(&mut fill, path);
-    if index > 0
-        && elements[index - 1]["polygon"] == true
-        && elements[index - 1]["points"] == fill["points"]
-        && point(&elements[index - 1]) == point(&fill)
-    {
+    if let Some(previous) = elements[..index].iter_mut().rev().find(|e| {
+        visible(e)
+            && e["polygon"] == true
+            && e["locked"] != true
+            && e["strokeColor"] == "transparent"
+            && e["points"] == fill["points"]
+            && point(e) == point(&fill)
+            && e["frameId"] == fill["frameId"]
+    }) {
         for key in ["backgroundColor", "fillStyle", "opacity"] {
-            elements[index - 1][key] = fill[key].take();
+            previous[key] = fill[key].take();
         }
     } else {
         elements.insert(index, fill);
@@ -284,4 +274,61 @@ pub(super) fn recognize(
         write_linear_points(&mut shape, vec![start, line_end]);
     }
     Some(shape)
+}
+
+pub(super) fn polygon_action(elements: &[Value], ids: &[String]) -> Option<&'static str> {
+    let mut close = false;
+    let mut any = false;
+    for e in elements.iter().filter(|e| selected(e, ids)) {
+        if e["type"] != "line" || e["locked"] == true || e["points"].as_array()?.len() < 4 {
+            return None;
+        }
+        any = true;
+        close |= e["polygon"] != true;
+    }
+    any.then_some(if close {
+        "Convert to polygon"
+    } else {
+        "Break polygon"
+    })
+}
+
+pub(super) fn polygon(e: &mut Value, close: bool) {
+    if close {
+        let mut points = linear_absolute_points(e);
+        if points.len() < 4 {
+            return;
+        }
+        let last = points.len() - 1;
+        if points[last].distance(points[0]) > 20. {
+            points.push(points[0]);
+        } else {
+            points[last] = points[0];
+        }
+        write_linear_points(e, points);
+    } else {
+        e["backgroundColor"] = json!("transparent");
+    }
+    e["polygon"] = json!(close);
+}
+
+pub(super) fn toggle_polygon(
+    elements: &mut [Value],
+    drawing: &Drawing,
+    state: &mut ExcalidrawViewState,
+) -> bool {
+    if polygon_action(elements, &state.selected).is_none() {
+        return false;
+    }
+    let close = elements
+        .iter()
+        .any(|e| selected(e, &state.selected) && e["polygon"] != true);
+    let before = snapshot(elements, drawing);
+    for e in elements.iter_mut().filter(|e| selected(e, &state.selected)) {
+        polygon(e, close);
+    }
+    state.selected_points.clear();
+    state.style_selection.clear();
+    remember(state, before);
+    true
 }
