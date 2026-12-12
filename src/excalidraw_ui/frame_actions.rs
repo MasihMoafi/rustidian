@@ -170,7 +170,7 @@ pub(super) fn apply(
     }
     state.editing_group = None;
     state.point_edit = None;
-    state.selected_point = None;
+    state.selected_points.clear();
     state.frame_membership_explicit = true;
     remember(state, before);
     true

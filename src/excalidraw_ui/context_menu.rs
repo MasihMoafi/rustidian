@@ -224,7 +224,7 @@ pub(super) fn show(
             remember(state, before);
             state.selected.clear();
             state.point_edit = None;
-            state.selected_point = None;
+            state.selected_points.clear();
             changed = true;
         }
     } else {
@@ -266,7 +266,7 @@ pub(super) fn show(
         if item(ui, "View mode", "Alt+R", "view") {
             state.view_mode = !state.view_mode;
             state.point_edit = None;
-            state.selected_point = None;
+            state.selected_points.clear();
         }
     }
     changed
