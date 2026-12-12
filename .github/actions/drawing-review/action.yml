@@ -32,8 +32,6 @@ runs:
       with:
         name: drawing-review-plugin
         path: review/plugins
-        github-token: ${{ github.token }}
-        run-id: 48936600062
     - shell: bash
       env:
         SECTION: ${{ inputs.section }}
