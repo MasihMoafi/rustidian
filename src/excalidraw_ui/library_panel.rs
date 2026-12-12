@@ -53,7 +53,7 @@ fn change(state: &mut State, update: impl FnOnce(&mut Vec<Value>)) -> bool {
 }
 
 pub(super) fn add(state: &mut ExcalidrawViewState, elements: &[Value], files: &Value) {
-    let ids = deletion_ids(elements, &state.selected);
+    let ids = duplication_ids(elements, &state.selected);
     let selected: Vec<_> = elements
         .iter()
         .filter(|e| visible(e) && selected(e, &ids))
