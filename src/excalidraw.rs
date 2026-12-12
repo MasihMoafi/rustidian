@@ -48,25 +48,56 @@ impl Drawing {
                 payload: None,
             });
         }
-        let fences = [(JSON_FENCE, false), (COMPRESSED_FENCE, true)];
-        // Excalidraw embeds its data under this heading; other JSON blocks can appear earlier.
-        let start = text.find("# Drawing").unwrap_or(0);
-        for (fence, compressed) in fences {
-            if let Some(offset) = text[start..].find(fence) {
-                let begin = start + offset;
-                let content = begin + fence.len();
-                let end = text[content..]
-                    .find("```")
-                    .ok_or("Unclosed drawing block")?
-                    + content;
-                let encoded = text[content..end].trim();
-                let json = if compressed {
-                    decompress_base64(encoded)?
-                } else {
-                    encoded.to_owned()
-                };
-                let data = serde_json::from_str(&json)
-                    .map_err(|e| format!("Invalid drawing JSON: {e}"))?;
+        // Locate a complete fenced scene in document order. A compressed
+        // drawing can precede unrelated JSON, and labels can contain backticks.
+        let mut offset = 0;
+        let mut start = 0;
+        let mut fenced = false;
+        for line in text.split_inclusive('\n') {
+            offset += line.len();
+            let marker = line.trim();
+            if marker.starts_with("```") {
+                fenced = !fenced;
+            } else if !fenced
+                && marker.starts_with('#')
+                && marker.trim_start_matches('#').trim() == "Drawing"
+            {
+                start = offset;
+                break;
+            }
+        }
+        let mut lines = text[start..].split_inclusive('\n');
+        offset = start;
+        while let Some(line) = lines.next() {
+            let begin = offset;
+            offset += line.len();
+            let marker = line.trim();
+            if !marker.starts_with("```") {
+                continue;
+            }
+            let content = offset;
+            let mut end = None;
+            for body in lines.by_ref() {
+                let position = offset;
+                offset += body.len();
+                if body.trim() == "```" {
+                    end = Some(position);
+                    break;
+                }
+            }
+            if !matches!(marker, JSON_FENCE | COMPRESSED_FENCE) {
+                continue;
+            }
+            let end = end.ok_or("Unclosed drawing block")?;
+            let encoded = text[content..end].trim();
+            let json = if marker == COMPRESSED_FENCE {
+                decompress_base64(encoded)?
+            } else {
+                encoded.to_owned()
+            };
+            let data: Value =
+                serde_json::from_str(&json).map_err(|e| format!("Invalid drawing JSON: {e}"))?;
+            if data["elements"].is_array() {
                 return Ok(Self {
                     data,
                     original: text.to_owned(),
@@ -81,13 +112,19 @@ impl Drawing {
     pub fn serialize(&self) -> Result<String, String> {
         let json = serde_json::to_string_pretty(&self.data).map_err(|e| e.to_string())?;
         Ok(match &self.payload {
-            Some(range) => format!(
-                "{}{}\n{}\n{}",
-                &self.original[..range.start],
-                JSON_FENCE,
-                json,
-                &self.original[range.end..]
-            ),
+            Some(range) => {
+                let newline = if self.original[range.clone()].contains("\r\n") {
+                    "\r\n"
+                } else {
+                    "\n"
+                };
+                let json = json.replace('\n', newline);
+                format!(
+                    "{}{JSON_FENCE}{newline}{json}{newline}{}",
+                    &self.original[..range.start],
+                    &self.original[range.end..]
+                )
+            }
             None => json,
         })
     }
@@ -198,6 +235,27 @@ mod tests {
         assert_eq!(data["appState"]["future"], true);
         assert_eq!(data["files"]["f"]["custom"], 1);
     }
+    #[test]
+    fn drawing_fence_ignores_other_blocks_and_literal_backticks() {
+        let prefix =
+            "```json\r\n{\"elements\":[42]}\r\n```\r\n## Drawing\r\n```json\r\n{}\r\n```\r\n";
+        let suffix = "```\r\n%%\r\nمتن\r\n";
+        let source =
+            format!("{prefix}```json\r\n{{\"elements\":[{{\"text\":\"```json\"}}]}}\r\n{suffix}");
+        let mut drawing = Drawing::parse(&source).unwrap();
+        drawing.data["elements"][0]["x"] = 7.into();
+        let saved = drawing.serialize().unwrap();
+        assert!(saved.starts_with(prefix) && saved.ends_with(suffix));
+        assert!(!saved.replace("\r\n", "").contains('\n'));
+        assert_eq!(Drawing::parse(&saved).unwrap().data, drawing.data);
+    }
+
+    #[test]
+    fn corrupt_compressed_drawing_never_redirects_edits_to_later_json() {
+        let source = "# Drawing\n```compressed-json\n?\n```\n```json\n{\"elements\":[]}\n```\n";
+        assert!(Drawing::parse(source).is_err());
+    }
+
     #[test]
     fn detects_drawing_paths_and_frontmatter() {
         assert!(is_drawing(Path::new("test.excalidraw"), ""));

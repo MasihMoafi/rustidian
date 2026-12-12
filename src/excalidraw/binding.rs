@@ -224,10 +224,9 @@ fn updated_binding(existing: &Value, next: Option<&Value>) -> Value {
 }
 
 pub fn bind_arrow_endpoints(elements: &mut [Value], arrow_id: &str, radius: f32) -> bool {
-    let Some(arrow_index) = elements
-        .iter()
-        .position(|element| id(element) == Some(arrow_id))
-    else {
+    let Some(arrow_index) = elements.iter().position(|element| {
+        visible(element) && element["type"] == "arrow" && id(element) == Some(arrow_id)
+    }) else {
         return false;
     };
     let points = world_linear_points(&elements[arrow_index]);
@@ -273,7 +272,10 @@ pub fn bind_arrow_endpoints(elements: &mut [Value], arrow_id: &str, radius: f32)
     for element in elements.iter_mut() {
         let is_target = id(element).is_some_and(|id| targets.contains(&id));
         let mut found = false;
-        if let Some(bound) = element["boundElements"].as_array_mut() {
+        if let Some(bound) = element
+            .get_mut("boundElements")
+            .and_then(Value::as_array_mut)
+        {
             let before = bound.len();
             bound.retain(|item| {
                 if item["id"].as_str() != Some(arrow_id) || item["type"] != "arrow" {
@@ -289,7 +291,10 @@ pub fn bind_arrow_endpoints(elements: &mut [Value], arrow_id: &str, radius: f32)
             if !element["boundElements"].is_array() {
                 element["boundElements"] = json!([]);
             }
-            if let Some(bound) = element["boundElements"].as_array_mut() {
+            if let Some(bound) = element
+                .get_mut("boundElements")
+                .and_then(Value::as_array_mut)
+            {
                 bound.push(json!({"id": arrow_id, "type": "arrow"}));
                 changed = true;
             }
@@ -432,7 +437,10 @@ pub fn refresh_bound_arrows(elements: &mut [Value], target_ids: &[String]) -> bo
 
 pub fn drop_bindings_to(elements: &mut [Value], removed_ids: &[String]) {
     for element in elements.iter_mut() {
-        if let Some(bound) = element["boundElements"].as_array_mut() {
+        if let Some(bound) = element
+            .get_mut("boundElements")
+            .and_then(Value::as_array_mut)
+        {
             bound.retain(|item| {
                 !item["id"]
                     .as_str()
@@ -532,6 +540,22 @@ mod tests {
         let anchor = edge_anchor(&ellipse, Point::new(200.0, 25.0), 4.0).unwrap();
         assert!(anchor.x > 100.0, "{anchor:?}");
         assert!((anchor.y - 25.0).abs() < 5.0);
+    }
+
+    #[test]
+    fn editing_a_line_never_creates_arrow_links_or_mutates_unrelated_elements() {
+        let mut line = arrow("line", &[(104.0, 40.0), (400.0, 40.0)]);
+        line["type"] = json!("line");
+        let other = json!({"id":"other","type":"text","custom":42});
+        let mut elements = vec![rectangle("box", 0.0, 0.0), line, other.clone()];
+        let original = elements.clone();
+        assert!(!bind_arrow_endpoints(&mut elements, "line", 8.0));
+        assert_eq!(elements, original);
+        elements[1]["type"] = json!("arrow");
+        assert!(bind_arrow_endpoints(&mut elements, "line", 8.0));
+        assert_eq!(elements[2], other);
+        drop_bindings_to(&mut elements, &["line".into()]);
+        assert_eq!(elements[2], other);
     }
 
     #[test]
