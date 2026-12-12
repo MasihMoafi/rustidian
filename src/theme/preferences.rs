@@ -3,14 +3,28 @@ use eframe::egui;
 use serde::{Serialize, de::DeserializeOwned};
 use std::io::Write;
 
-pub const OPTIONAL_SHORTCUTS: [(&str, &str); 7] = [
+pub const SHORTCUTS: [(&str, &str); 9] = [
     ("sidebar", "Toggle left sidebar"),
     ("new-note", "New note"),
     ("graph", "Graph view"),
     ("daily-note", "Daily note"),
+    ("home-note", "Home"),
     ("history", "Local history"),
     ("templates", "Insert template"),
     ("drawing", "New drawing"),
+    ("commands", "Commands"),
+];
+
+pub const EXTRA_SHORTCUTS: [(&str, &str); 9] = [
+    ("files", "Files"),
+    ("search", "Search"),
+    ("bookmarks", "Bookmarks"),
+    ("new-folder", "New folder"),
+    ("outline", "Outline"),
+    ("backlinks", "Backlinks"),
+    ("outgoing", "Outgoing links"),
+    ("agent", "Agent"),
+    ("settings", "Settings"),
 ];
 
 pub(crate) fn read<T>(ctx: &egui::Context, name: &str, default: T) -> T
@@ -62,13 +76,20 @@ pub fn set_math_percent(ctx: &egui::Context, value: u16) -> std::io::Result<()> 
 }
 
 pub fn shortcut_visible(ctx: &egui::Context, name: &str) -> bool {
-    read(ctx, &format!("shortcut-{name}"), true)
+    read(
+        ctx,
+        &format!("shortcut-{name}"),
+        SHORTCUTS.iter().any(|(id, _)| *id == name),
+    )
 }
 
 pub fn set_shortcut_visible(ctx: &egui::Context, name: &str, value: bool) -> std::io::Result<()> {
-    // Home and the command palette cannot be hidden, even by an unknown caller.
-    if !OPTIONAL_SHORTCUTS.iter().any(|(id, _)| *id == name) {
-        return Err(std::io::Error::other("This shortcut must remain available"));
+    if !SHORTCUTS
+        .iter()
+        .chain(&EXTRA_SHORTCUTS)
+        .any(|(id, _)| *id == name)
+    {
+        return Err(std::io::Error::other("Unknown shortcut"));
     }
     write(ctx, &format!("shortcut-{name}"), value)
 }

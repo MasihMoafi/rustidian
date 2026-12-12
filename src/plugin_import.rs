@@ -32,7 +32,11 @@ impl NotesApp {
                     self.removed_plugins.retain(|old| old != &id);
                     import.path.clear();
                     import.expanded = false;
-                    import.message = format!("Installed {id}.");
+                    let name = crate::plugins::BUILT_IN_PLUGINS
+                        .iter()
+                        .find(|info| info.id == id)
+                        .map_or(id.as_str(), |info| info.name);
+                    import.message = format!("Installed {name}.");
                     if fresh && let Err(error) = self.load_plugin(&id) {
                         self.error = Some(error);
                     }
@@ -54,11 +58,23 @@ impl NotesApp {
         if !import.message.is_empty() {
             ui.label(&import.message);
         }
-        let button = ui.button(if import.expanded {
-            "Cancel installation"
-        } else {
-            "Install from folder…"
-        });
+        let enabled = crate::plugins::BUILT_IN_PLUGINS
+            .iter()
+            .filter(|info| self.plugins.is_loaded(info.id))
+            .count();
+        let button = ui
+            .horizontal(|ui| {
+                ui.weak(format!("{enabled} enabled"));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.button(if import.expanded {
+                        "Cancel installation"
+                    } else {
+                        "Install from folder…"
+                    })
+                })
+                .inner
+            })
+            .inner;
         crate::ui_probe::record(ui.ctx(), "plugin-import", button.rect);
         if button.clicked() {
             import.expanded = !import.expanded;

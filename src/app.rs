@@ -2304,63 +2304,138 @@ impl NotesApp {
                     .inner_margin(theme::space::margin(theme::space::S, theme::space::XS)),
             )
             .show(ui, |ui| {
-                let mut items = theme::preferences::OPTIONAL_SHORTCUTS.to_vec();
-                items.insert(4, ("home-note", "Home"));
-                items.push(("commands", "Commands"));
+                let mut items = theme::preferences::SHORTCUTS.to_vec();
+                items.extend(theme::preferences::EXTRA_SHORTCUTS);
+                if !self.plugins.is_loaded("agent") {
+                    items.retain(|(key, _)| *key != "agent");
+                }
                 if !self.plugins.is_loaded("drawing") {
                     items.retain(|(key, _)| *key != "drawing");
                 }
                 let strip = Strip::new(ui.ctx(), "ribbon", items);
-                for &id in &strip.visible {
-                    let (icon, tip, selected) = match id {
-                        "sidebar" => (Icon::SidebarLeft, "Toggle left sidebar", false),
-                        "new-note" => (Icon::NewNote, "New note · Ctrl+N", false),
-                        "graph" => (Icon::Graph, "Open graph view", self.view() == View::Graph),
-                        "daily-note" => (Icon::DailyNote, "Open today's daily note", false),
-                        "home-note" => (Icon::Home, "Open home note · Ctrl+Alt+H", false),
-                        "history" => (
-                            Icon::Recovery,
-                            "Open local history",
-                            self.recovery_manager.active(),
-                        ),
-                        "templates" => (
-                            Icon::Templates,
-                            "Insert template",
-                            self.dialog == Some(Dialog::InsertTemplate),
-                        ),
-                        "drawing" => (Icon::Edit, "New Excalidraw drawing", false),
-                        "commands" => (
-                            Icon::Commands,
-                            "Command palette · Ctrl+P",
-                            self.dialog == Some(Dialog::Commands),
-                        ),
-                        _ => continue,
-                    };
-                    if id == "commands" && strip.visible.last() == Some(&id) {
-                        ui.add_space((ui.available_height() - theme::space::CONTROL).max(0.0));
-                    }
-                    let button = theme::icon_toggle(ui, icon, tip, selected);
-                    crate::ui_probe::record(ui.ctx(), format!("ribbon-{id}"), button.rect);
-                    strip.attach(self, ui, &button, id);
-                    if button.clicked() {
-                        match id {
-                            "sidebar" => self.show_left = !self.show_left,
-                            "new-note" => self.create_note(),
-                            "graph" if self.vault.is_some() => self.open_global_graph(),
-                            "daily-note" => self.open_daily(),
-                            "home-note" => self.open_home(),
-                            "history" => self.open_recovery(true),
-                            "templates" if self.editable_note() => self.ask(Dialog::InsertTemplate),
-                            "templates" => {
-                                self.error = Some("Open a note to insert a template.".into())
+                strip.restore_if_empty(self, ui);
+                egui::ScrollArea::vertical()
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                    .show(ui, |ui| {
+                        for &id in &strip.visible {
+                            let (icon, tip, selected) = match id {
+                                "files" => (
+                                    Icon::Files,
+                                    "Files",
+                                    self.show_left && !self.searching && !self.show_bookmarks,
+                                ),
+                                "search" => {
+                                    (Icon::Search, "Search", self.show_left && self.searching)
+                                }
+                                "bookmarks" => (
+                                    Icon::Bookmark,
+                                    "Bookmarks",
+                                    self.show_left && self.show_bookmarks,
+                                ),
+                                "new-folder" => (Icon::NewFolder, "New folder", false),
+                                "outline" => (
+                                    Icon::Outline,
+                                    "Outline",
+                                    self.show_right && self.right_tab == 0,
+                                ),
+                                "backlinks" => (
+                                    Icon::Back,
+                                    "Backlinks",
+                                    self.show_right && self.right_tab == 1,
+                                ),
+                                "outgoing" => (
+                                    Icon::OpenLink,
+                                    "Outgoing links",
+                                    self.show_right && self.right_tab == 2,
+                                ),
+                                "agent" => (
+                                    Icon::Agent,
+                                    "Agent · Ctrl+Shift+A",
+                                    self.show_right
+                                        && self.plugins.panel_tab("agent") == Some(self.right_tab),
+                                ),
+                                "settings" => (
+                                    Icon::Settings,
+                                    "Settings",
+                                    self.dialog == Some(Dialog::Settings),
+                                ),
+                                "sidebar" => (Icon::SidebarLeft, "Toggle left sidebar", false),
+                                "new-note" => (Icon::NewNote, "New note · Ctrl+N", false),
+                                "graph" => {
+                                    (Icon::Graph, "Open graph view", self.view() == View::Graph)
+                                }
+                                "daily-note" => (Icon::DailyNote, "Open today's daily note", false),
+                                "home-note" => (Icon::Home, "Open home note · Ctrl+Alt+H", false),
+                                "history" => (
+                                    Icon::Recovery,
+                                    "Open local history",
+                                    self.recovery_manager.active(),
+                                ),
+                                "templates" => (
+                                    Icon::Templates,
+                                    "Insert template",
+                                    self.dialog == Some(Dialog::InsertTemplate),
+                                ),
+                                "drawing" => (Icon::Edit, "New Excalidraw drawing", false),
+                                "commands" => (
+                                    Icon::Commands,
+                                    "Command palette · Ctrl+P",
+                                    self.dialog == Some(Dialog::Commands),
+                                ),
+                                _ => continue,
+                            };
+                            if id == "commands" && strip.visible.last() == Some(&id) {
+                                ui.add_space(
+                                    (ui.available_height() - theme::space::CONTROL).max(0.0),
+                                );
                             }
-                            "drawing" => self.create_drawing(),
-                            "commands" => self.ask(Dialog::Commands),
-                            _ => {}
+                            let button = theme::icon_toggle(ui, icon, tip, selected);
+                            crate::ui_probe::record(ui.ctx(), format!("ribbon-{id}"), button.rect);
+                            strip.attach(self, ui, &button, id);
+                            if button.clicked() {
+                                match id {
+                                    "sidebar" => self.show_left = !self.show_left,
+                                    "new-note" => self.create_note(),
+                                    "graph" if self.vault.is_some() => self.open_global_graph(),
+                                    "daily-note" => self.open_daily(),
+                                    "home-note" => self.open_home(),
+                                    "history" => self.open_recovery(true),
+                                    "templates" if self.editable_note() => {
+                                        self.ask(Dialog::InsertTemplate)
+                                    }
+                                    "templates" => {
+                                        self.error =
+                                            Some("Open a note to insert a template.".into())
+                                    }
+                                    "drawing" => self.create_drawing(),
+                                    "files" | "search" | "bookmarks" => {
+                                        self.show_left = true;
+                                        self.select_explorer(id);
+                                    }
+                                    "new-folder" => self.ask(Dialog::NewFolder),
+                                    "outline" | "backlinks" | "outgoing" => {
+                                        self.show_right = true;
+                                        self.right_tab = match id {
+                                            "outline" => 0,
+                                            "backlinks" => 1,
+                                            _ => 2,
+                                        };
+                                    }
+                                    "agent" => self.open_agent(),
+                                    "settings" => self.ask(Dialog::Settings),
+                                    "commands" => self.ask(Dialog::Commands),
+                                    _ => {}
+                                }
+                            }
                         }
-                    }
-                }
+                    });
             });
+    }
+
+    fn select_explorer(&mut self, id: &str) {
+        self.searching = id == "search";
+        self.show_bookmarks = id == "bookmarks";
+        self.search_focus = self.searching;
     }
 
     fn change_vault(&mut self) {
@@ -3042,6 +3117,7 @@ impl NotesApp {
                                 ("bookmarks", "Bookmarks"),
                             ],
                         );
+                        strip.restore_if_empty(self, ui);
                         let current = if self.show_bookmarks {
                             "bookmarks"
                         } else if self.searching {
@@ -3059,9 +3135,7 @@ impl NotesApp {
                             crate::ui_probe::record(ui.ctx(), format!("{id}-tab"), button.rect);
                             strip.attach(self, ui, &button, id);
                             if button.clicked() {
-                                self.searching = id == "search";
-                                self.show_bookmarks = id == "bookmarks";
-                                self.search_focus = self.searching;
+                                self.select_explorer(id);
                             }
                             if id == current {
                                 ui.painter().line_segment(
@@ -3089,7 +3163,8 @@ impl NotesApp {
                                     ("file-collapse", "Collapse folders"),
                                 ],
                             );
-                            let controls_width = strip.visible.len() as f32
+                            strip.restore_if_empty(self, ui);
+                            let controls_width = strip.visible.len().max(1) as f32
                                 * (theme::space::CONTROL + theme::space::XS)
                                 - theme::space::XS;
                             ui.add_space((ui.available_width() - controls_width).max(0.0));
@@ -3669,6 +3744,7 @@ impl NotesApp {
                         "detail-tabs",
                         tabs.iter().map(|&(id, _, tip)| (id, tip)).collect(),
                     );
+                    strip.restore_if_empty(self, ui);
                     for &key in &strip.visible {
                         let tab = tabs.iter().position(|(id, _, _)| *id == key).unwrap();
                         let (_, icon, tip) = tabs[tab];

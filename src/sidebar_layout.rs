@@ -26,7 +26,7 @@ impl Strip {
                 .position(|name| name == id)
                 .unwrap_or(usize::MAX)
         });
-        let mut visible: Vec<_> = items
+        let visible: Vec<_> = items
             .iter()
             .filter(|(id, _)| {
                 if group == "ribbon" {
@@ -37,11 +37,6 @@ impl Strip {
             })
             .map(|(id, _)| *id)
             .collect();
-        if visible.is_empty()
-            && let Some((id, _)) = items.first()
-        {
-            visible.push(*id);
-        }
         Self {
             group,
             items,
@@ -101,8 +96,6 @@ impl Strip {
         if release && index + 1 == self.visible.len() {
             ctx.data_mut(|d| d.remove::<String>(pointer_id));
         }
-        let mut layout = self.layout.clone();
-        let mut changed = false;
         response.context_menu(|ui| {
             theme::menu_style(ui);
             if matches!(id, "agent" | "drawing") {
@@ -138,45 +131,7 @@ impl Strip {
                 }
             }
             ui.separator();
-            for &(key, title) in &self.items {
-                if vertical && matches!(key, "home-note" | "commands") {
-                    continue;
-                }
-                let mut visible = self.visible.contains(&key);
-                let toggle = ui.add_enabled(
-                    vertical || !visible || self.visible.len() > 1,
-                    egui::Checkbox::new(&mut visible, title),
-                );
-                let prefix = if vertical { "sidebar" } else { group };
-                crate::ui_probe::record(ctx, format!("{prefix}-toggle:{key}"), toggle.rect);
-                if toggle.changed() {
-                    if vertical {
-                        if let Err(e) = theme::preferences::set_shortcut_visible(ctx, key, visible)
-                        {
-                            app.error = Some(e.to_string());
-                        }
-                    } else {
-                        layout.hidden.retain(|name| name != key);
-                        if !visible {
-                            layout.hidden.push(key.to_owned());
-                        }
-                        changed = true;
-                    }
-                    ui.close();
-                }
-            }
-            if ui.button("Reset layout").clicked() {
-                layout = Layout::default();
-                if vertical {
-                    for (key, _) in theme::preferences::OPTIONAL_SHORTCUTS {
-                        if let Err(e) = theme::preferences::set_shortcut_visible(ctx, key, true) {
-                            app.error = Some(e.to_string());
-                        }
-                    }
-                }
-                changed = true;
-                ui.close();
-            }
+            self.visibility_menu(app, ui);
         });
         if let Some((from, to)) = move_item {
             let mut keys: Vec<_> = self.items.iter().map(|(key, _)| key.to_string()).collect();
@@ -184,11 +139,91 @@ impl Strip {
             let end = keys.iter().position(|v| v == self.visible[to]).unwrap();
             let item = keys.remove(start);
             keys.insert(end, item);
+            let mut layout = self.layout.clone();
             layout.order = keys;
-            changed = true;
+            if let Err(e) = write(ctx, group, layout) {
+                app.error = Some(e.to_string());
+            }
         }
-        if changed && let Err(e) = write(ctx, group, layout) {
-            app.error = Some(e.to_string());
+    }
+
+    pub fn restore_if_empty(&self, app: &mut NotesApp, ui: &mut egui::Ui) {
+        if self.visible.is_empty() {
+            let more = theme::icon_toggle(ui, Icon::More, "Show hidden items", false);
+            crate::ui_probe::record(ui.ctx(), format!("{}-restore", self.group), more.rect);
+            egui::Popup::menu(&more).show(|ui| {
+                theme::menu_style(ui);
+                self.visibility_menu(app, ui);
+            });
+        }
+    }
+
+    fn visibility_menu(&self, app: &mut NotesApp, ui: &mut egui::Ui) {
+        use theme::preferences::{EXTRA_SHORTCUTS, SHORTCUTS, set_shortcut_visible};
+        let ctx = ui.ctx().clone();
+        let vertical = self.group == "ribbon";
+        let prefix = if vertical { "sidebar" } else { self.group };
+        let mut toggle = |ui: &mut egui::Ui, key: &str, title: &str| {
+            let mut visible = self.visible.contains(&key);
+            let button = ui.checkbox(&mut visible, title);
+            crate::ui_probe::record(&ctx, format!("{prefix}-toggle:{key}"), button.rect);
+            if button.changed() {
+                let result = if vertical {
+                    set_shortcut_visible(&ctx, key, visible)
+                } else {
+                    let mut layout = self.layout.clone();
+                    layout.hidden.retain(|name| name != key);
+                    if !visible {
+                        layout.hidden.push(key.to_owned());
+                    }
+                    write(&ctx, self.group, layout)
+                };
+                if let Err(error) = result {
+                    app.error = Some(error.to_string());
+                }
+                ui.close();
+            }
+        };
+        let extra = |key| EXTRA_SHORTCUTS.iter().any(|(id, _)| *id == key);
+        for &(key, title) in &self.items {
+            if !vertical || !extra(key) || self.visible.contains(&key) {
+                toggle(ui, key, title);
+            }
+        }
+        if vertical
+            && self
+                .items
+                .iter()
+                .any(|(key, _)| extra(key) && !self.visible.contains(key))
+        {
+            let add = ui.menu_button("Add shortcut", |ui| {
+                theme::menu_style(ui);
+                for &(key, title) in &self.items {
+                    if extra(key) && !self.visible.contains(&key) {
+                        toggle(ui, key, title);
+                    }
+                }
+            });
+            crate::ui_probe::record(&ctx, "sidebar-add", add.response.rect);
+        }
+        ui.separator();
+        let reset = ui.button("Reset layout");
+        crate::ui_probe::record(&ctx, format!("{prefix}-reset"), reset.rect);
+        if reset.clicked() {
+            if vertical {
+                for (key, _) in SHORTCUTS.into_iter().chain(EXTRA_SHORTCUTS) {
+                    let default = SHORTCUTS.iter().any(|(id, _)| *id == key);
+                    if theme::preferences::shortcut_visible(&ctx, key) != default
+                        && let Err(error) = set_shortcut_visible(&ctx, key, default)
+                    {
+                        app.error = Some(error.to_string());
+                    }
+                }
+            }
+            if let Err(e) = write(&ctx, self.group, Layout::default()) {
+                app.error = Some(e.to_string());
+            }
+            ui.close();
         }
     }
 }

@@ -124,8 +124,80 @@ impl NotesApp {
         ui.add_space(theme::space::M);
         let heading = ui.horizontal(|ui| {
             ui.label(RichText::new(info.name).strong());
+            if let Some(version) = &installed
+                && ui.available_width() > 225.0
+            {
+                let release = version.split_once('-').map_or(version.as_str(), |(v, _)| v);
+                if release.len() <= 10 {
+                    ui.label(RichText::new(format!("v{release}")).small().weak())
+                        .on_hover_text(version);
+                }
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if installed.is_none() {
+                if let Some(version) = installed {
+                    let more =
+                        theme::icon_toggle(ui, Icon::More, &format!("Manage {}", info.name), false);
+                    crate::ui_probe::record(
+                        ui.ctx(),
+                        format!("settings-plugin-more:{id}"),
+                        more.rect,
+                    );
+                    egui::Popup::menu(&more).show(|ui| {
+                        theme::menu_style(ui);
+                        ui.set_max_width(300.0);
+                        ui.strong(info.name);
+                        ui.weak(format!("Installed  {version}"));
+                        // Build identifiers don't imply release order.
+                        if let Some(available) = packages::bundled_version(id)
+                            && available != version
+                        {
+                            ui.weak(format!("Bundled  {available}"));
+                            ui.separator();
+                            let replace = ui
+                                .add_enabled(!enabled, egui::Button::new("Use bundled version"))
+                                .on_disabled_hover_text(
+                                    "Turn this plugin off before switching versions.",
+                                );
+                            crate::ui_probe::record(
+                                ui.ctx(),
+                                format!("settings-plugin-update:{id}"),
+                                replace.rect,
+                            );
+                            if replace.clicked() {
+                                match packages::activate_bundled(id) {
+                                    Ok(()) => {
+                                        self.status =
+                                            "Switched to the bundled version. Enable it when ready."
+                                                .into()
+                                    }
+                                    Err(error) => self.error = Some(error),
+                                }
+                                ui.close();
+                            }
+                        }
+                        ui.separator();
+                        let remove = ui.button("Uninstall");
+                        crate::ui_probe::record(
+                            ui.ctx(),
+                            format!("settings-plugin-delete:{id}"),
+                            remove.rect,
+                        );
+                        if remove.clicked() {
+                            self.set_plugin_installed(id, false);
+                            ui.close();
+                        }
+                    });
+                    let toggle = switch(ui, &mut enabled).on_hover_text(format!(
+                        "{} {}",
+                        if enabled { "Disable" } else { "Enable" },
+                        info.name
+                    ));
+                    crate::ui_probe::record(ui.ctx(), format!("settings-plugin:{id}"), toggle.rect);
+                    ui.weak(if enabled { "On" } else { "Off" });
+                    if toggle.changed() {
+                        self.set_plugin_enabled(id, enabled);
+                    }
+                } else {
                     let install = ui.button("Install");
                     crate::ui_probe::record(
                         ui.ctx(),
@@ -135,64 +207,11 @@ impl NotesApp {
                     if install.clicked() {
                         self.set_plugin_installed(id, true);
                     }
-                } else {
-                    let toggle = switch(ui, &mut enabled);
-                    crate::ui_probe::record(ui.ctx(), format!("settings-plugin:{id}"), toggle.rect);
-                    ui.weak(if enabled { "On" } else { "Off" });
-                    if toggle.changed() {
-                        self.set_plugin_enabled(id, enabled);
-                    }
                 }
             });
         });
         reveal_match(ui, info.name, heading.response.rect);
         ui.label(RichText::new(info.description).size(13.0).weak());
-        if let Some(version) = installed {
-            ui.horizontal_wrapped(|ui| {
-                let display = match version.split_once('-') {
-                    Some((release, build))
-                        if build.len() == 12 && build.bytes().all(|b| b.is_ascii_hexdigit()) =>
-                    {
-                        format!("v{release} · {}", &build[..7])
-                    }
-                    _ => format!("v{version}"),
-                };
-                ui.label(RichText::new(display).small().weak())
-                    .on_hover_text(&version);
-                let remove = ui.small_button("Uninstall");
-                crate::ui_probe::record(
-                    ui.ctx(),
-                    format!("settings-plugin-delete:{id}"),
-                    remove.rect,
-                );
-                if remove.clicked() {
-                    self.set_plugin_installed(id, false);
-                }
-                // A different build hash gives no information about release order.
-                if let Some(available) = packages::bundled_version(id)
-                    && available != version
-                {
-                    let replace = ui
-                        .add_enabled(!enabled, egui::Button::new("Use bundled version").small())
-                        .on_disabled_hover_text("Turn this plugin off before switching versions.")
-                        .on_hover_text(format!("Switch from {version} to {available}"));
-                    crate::ui_probe::record(
-                        ui.ctx(),
-                        format!("settings-plugin-update:{id}"),
-                        replace.rect,
-                    );
-                    if replace.clicked() {
-                        match packages::activate_bundled(id) {
-                            Ok(()) => {
-                                self.status =
-                                    "Switched to the bundled version. Enable it when ready.".into()
-                            }
-                            Err(error) => self.error = Some(error),
-                        }
-                    }
-                }
-            });
-        }
         ui.add_space(theme::space::M);
     }
 
@@ -664,8 +683,8 @@ impl NotesApp {
                                 );
                                 ui.separator();
                                 ui.label("Sidebar shortcuts");
-                                ui.weak("Home and the command palette always stay available. Choose the other shortcuts below.");
-                                for (id, title) in theme::preferences::OPTIONAL_SHORTCUTS {
+                                ui.weak("Drag shortcuts to reorder them. Right-click any shortcut to customize the sidebar.");
+                                for (id, title) in theme::preferences::SHORTCUTS.into_iter().chain(theme::preferences::EXTRA_SHORTCUTS) {
                                     let mut visible = theme::preferences::shortcut_visible(ctx, id);
                                     let response = ui.checkbox(&mut visible, title);
                                     crate::ui_probe::record(ctx, format!("settings-shortcut:{id}"), response.rect);

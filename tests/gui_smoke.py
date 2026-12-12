@@ -474,6 +474,8 @@ def main():
                 pause()
 
         def click_control(name, button="1", *, hold=0, scale=1):
+            if name.startswith(("settings-plugin-delete:", "settings-plugin-update:")):
+                click_control("settings-plugin-more:" + name.split(":")[1], scale=scale)
             if name.startswith("settings-") and not name.startswith("settings-page:") and not control_bounds(name, required=False):
                 page = ("Editor" if name == "settings-autosave" else
                         "Templates" if name.startswith("settings-template-") else
@@ -6604,6 +6606,17 @@ int rename(const char *source, const char *destination) {
                 menu_item("editor-menu:blue highlight")
                 key("ctrl+s")
                 wait_note(bold.replace("alpha", "==🔵alpha==", 1))
+                xdo("mousemove", "--sync", x, y, "click", "1")
+                pause()
+                capture("color-active-line.png")
+                caret = control_bounds("editor-caret")
+                assert abs(caret[0] - int(x)) < 9, (caret, x)
+                type_text("Q")
+                key("ctrl+s")
+                wait_note(bold.replace("alpha", "==🔵alQpha==", 1))
+                key("ctrl+z")
+                key("ctrl+s")
+                wait_note(bold.replace("alpha", "==🔵alpha==", 1))
                 key("ctrl+z")
                 key("ctrl+s")
                 wait_note(bold)
@@ -11893,6 +11906,36 @@ int rename(const char *source, const char *destination) {
                 click_control("explorer-tabs-toggle:search")
                 control_bounds("search-tab")
                 results.append("Dragged the shortcut rail, left and right panel tabs and file tools. Hidden items and order survived a restart and Search was restored directly")
+                click_control("ribbon-home-note", "3")
+                click_control("sidebar-toggle:home-note")
+                assert not control_bounds("ribbon-home-note", required=False)
+                click_control("ribbon-sidebar", "3")
+                click_control("sidebar-add")
+                capture("sidebar-add.png")
+                click_control("sidebar-toggle:settings")
+                control_bounds("ribbon-settings")
+                key("Escape")
+                click_control("ribbon-settings")
+                control_bounds("settings-page:Plugins")
+                key("Escape")
+                for name in ("new-folder", "file-collapse", "file-sort", "file-new-note"):
+                    click_control(name, "3")
+                    click_control("file-tools-toggle:" + name)
+                control_bounds("file-tools-restore")
+                confirm_quit()
+                app.wait(timeout=5)
+                app = launch_app(launch_command)
+                window = ready_window()
+                control_bounds("ribbon-settings")
+                assert not control_bounds("ribbon-home-note", required=False)
+                click_control("file-tools-restore")
+                click_control("file-tools-reset")
+                control_bounds("new-folder")
+                click_control("ribbon-settings", "3")
+                click_control("sidebar-reset")
+                control_bounds("ribbon-home-note")
+                assert not control_bounds("ribbon-settings", required=False)
+                results.append("Added Settings, hid Home and emptied file tools. After restart the sidebar restored both groups directly.")
                 external = base / "External plugin"
                 shutil.copytree((ROOT / args.binary).parent / "plugins/dictation", external)
                 manifest = external / "plugin.json"
@@ -11918,11 +11961,14 @@ int rename(const char *source, const char *destination) {
                     control_bounds("dictation-toolbar")
                     command("Open settings")
                     click_control("settings-page:Plugins")
-                    control_bounds("settings-plugin-update:dictation")
                     switches = [control_bounds(f"settings-plugin:{name}") for name in
                                 ("drawing", "read-aloud", "dictation", "agent")]
                     assert max(bounds[2] for bounds in switches) - min(bounds[2] for bounds in switches) <= 1, switches
                     capture("package-switches.png")
+                    click_control("settings-plugin-more:dictation")
+                    control_bounds("settings-plugin-update:dictation")
+                    capture("plugin-management.png")
+                    click_control("settings-plugin-more:dictation")
                     if step == 0:
                         click_control("settings-plugin:dictation")
                         click_control("settings-plugin-delete:dictation")
@@ -12109,7 +12155,10 @@ int rename(const char *source, const char *destination) {
                 click_control("settings-plugin:dictation", scale=applied)
                 click_control("settings-plugin-update:dictation", scale=applied)
                 assert pointer.read_text().strip() == bundled_version
+                click_control("settings-plugin-more:dictation", scale=applied)
+                control_bounds("settings-plugin-delete:dictation")
                 assert not control_bounds("settings-plugin-update:dictation", required=False)
+                click_control("settings-plugin-more:dictation", scale=applied)
                 key("Escape")
                 assert not control_bounds("dictation-toolbar", required=False)
                 assert note.read_text() == source

@@ -67,6 +67,7 @@ pub struct Style {
     pub property: bool,
     pub image: bool,
     pub marker: bool,
+    pub color_marker: bool,
     pub quote_marker: bool,
     pub block_code: bool,
     pub fence: bool,
@@ -494,7 +495,10 @@ impl Markdown {
                         });
                         for marker in [start..marker_end, index..index + 2] {
                             styles.hide(marker.clone());
-                            styles.patch(marker, |style| style.marker = true);
+                            styles.patch(marker, |style| {
+                                style.marker = true;
+                                style.color_marker = native.is_some();
+                            });
                         }
                         highlights.push(start..index + 2);
                     } else {
@@ -518,7 +522,10 @@ impl Markdown {
             });
             for marker in [opening, closing] {
                 styles.hide(marker.clone());
-                styles.patch(marker, |style| style.marker = true);
+                styles.patch(marker, |style| {
+                    style.marker = true;
+                    style.color_marker = html.background.is_some() || html.color.is_some();
+                });
             }
         }
         for callout in &callouts {

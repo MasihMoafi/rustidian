@@ -4604,7 +4604,7 @@ fn layout(
                 && (style.html_break
                     || style.task_marker
                     || style.property
-                    || style.hidden && !active && !style.image
+                    || style.hidden && (!active || style.color_marker) && !style.image
                     || style.quote_marker && !active
                     || style.fence && !code_active
                     || style.callout_header && !active
