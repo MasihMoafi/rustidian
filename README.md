@@ -150,8 +150,11 @@ The first launch opens a writable demo vault. To use your own notes, try a copy 
 | Ctrl+Shift+F | Search the vault |
 | Ctrl+S | Save |
 
-To change a key combination, open **Settings → Hotkeys**, click its shortcut
+To change a listed command, open **Settings → Hotkeys**, click its shortcut
 and press the new keys. Escape cancels. Reset restores the default.
+Ctrl+C, Ctrl+X and Ctrl+V are reserved for the clipboard. For a numbered
+duplicate or a folder picker, use Ctrl+P and search for **Make a copy of the
+current file** or **Move current file to another folder**.
 Ctrl+Alt+Up and Ctrl+Alt+Down also jump between headings on desktops
 that leave those shortcuts available.
 

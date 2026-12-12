@@ -5549,6 +5549,12 @@ int rename(const char *source, const char *destination) {
                 note.write_text(source)
                 time.sleep(.6)
                 open_note("Visual table GUI")
+                # A delayed automatic save must never rescue a lost explicit Save.
+                if args.section == "table-edit":
+                    command("Open settings")
+                    click_control("settings-autosave")
+                    wait_autosave(base / "state", False)
+                    key("Escape")
                 command("Source editing")
                 assert control_bounds("edit-table-cell:0:1:0", required=False) is None
                 command("Live preview")
@@ -5574,6 +5580,9 @@ int rename(const char *source, const char *destination) {
                 key("shift+Tab")
                 queued_text("Queued | cell", "Tab", "ctrl+s")
                 expected = expected.replace("| Beta | 1 |", "| Queued \\| cell | 7 |")
+                deadline = time.monotonic() + 3
+                while note.read_text() != expected and time.monotonic() < deadline:
+                    time.sleep(.05)
                 assert note.read_text() == expected, repr(note.read_text())
                 results.append("Enter and Shift+Tab navigated cells; shared document undo/redo and same-frame typing/Tab/save kept exact text")
 
@@ -13005,7 +13014,9 @@ int rename(const char *source, const char *destination) {
                 note.write_text(original);open_note("Font families");command("Reading view")
                 def crop(name):
                     left,top,right,bottom=map(round,control_bounds(name))
-                    xdo("mousemove","--sync","0","0");pause()
+                    # Repeated crops keep the pointer parked. Do not wait for a move event.
+                    xdo("mousemove", "0", "0")
+                    pause()
                     return ImageGrab.grab(xdisplay=display).convert("RGB").crop((left,top,right,bottom))
                 def pick(setting,family):
                     command("Open settings");click_control("settings-page:Appearance")

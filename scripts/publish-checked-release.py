@@ -120,13 +120,15 @@ def main():
     notes = assets / "release-notes.md"
     notes.write_text(
         "**[Download the Debian/Ubuntu installer](" + base + "rustidian-linux-amd64.deb)** · [Portable Linux archive](" + base + "rustidian-linux-x86_64.tar.gz) · [Checksums](" + base + "SHA256SUMS)\n\n"
-        "Linux x86_64, Ubuntu 22.04 or newer, glibc 2.35 or newer. Download the `.deb` and `SHA256SUMS`, then run:\n\n"
+        "Linux x86_64, Ubuntu 22.04 or newer, glibc 2.35 or newer. Download the `.deb` and `SHA256SUMS`, then run these commands.\n\n"
         "```sh\nsha256sum --check --ignore-missing SHA256SUMS\nsudo apt install ./rustidian-linux-amd64.deb\n```\n\n"
         "In Files, select files or folders and use Ctrl+C to copy or Ctrl+X to cut. Choose a destination and press Ctrl+V. The same shortcuts appear in the right-click menu. Reorder, hide and restore sidebar buttons from the sidebar itself. Live Preview keeps color markers hidden as you type.\n\n"
         "Open Settings → Plugins to install Agent, Drawboard, Read aloud or Speech to text. The Linux installers include all four. For a separate download, extract the plugin archive below and choose its folder in Plugins. Install only packages you trust. Agent supports copying replies and cutting, copying and pasting text in drafts.\n\n"
+        "Drawboard now supports lasso selection, editable flowcharts and charts from two columns of pasted data. Use Ctrl+/ inside a drawing to find commands. Full Excalidraw compatibility and collaboration remain open.\n\n"
+        "Change command shortcuts in Settings → Hotkeys. Ctrl+C, Ctrl+X and Ctrl+V stay reserved for the clipboard. For one-step duplication and the move picker, open the command palette with Ctrl+P.\n\n"
         "This release includes a fallback for Linux filesystems that reject protected renames with an invalid argument error (#55).\n\n"
-        "Verified: " + str(total) + " native checks across " + str(len(checks)) + " groups; core tests; exact Debian install/upgrade/remove/purge and portable installer checks. Existing notes, recovery data and user demo edits survive. [Verification run](" + run["url"] + "). `BUILDINFO.json` binds the source and executable.\n\n"
-        "Obsidian community plugins and browser-style HTML rendering remain unfinished. Full Obsidian parity is unfinished, and the startup comparison with Obsidian measures an earlier build only.\n"
+        "The [verification run](" + run["url"] + ") covered " + str(total) + " native checks across " + str(len(checks)) + " groups, core tests, the Debian package lifecycle and the portable installer. `BUILDINFO.json` records the source revision and executable checksums.\n\n"
+        "Rustidian supports native Rustidian plugins. Obsidian community plugins remain unsupported.\n"
     )
     existing = subprocess.run(["gh", "release", "view", tag, "--repo", repo, "--json", "isDraft,targetCommitish"], capture_output=True, text=True)
     if existing.returncode:
