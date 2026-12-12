@@ -227,6 +227,12 @@ impl Vault {
         self.revision
     }
 
+    pub fn indexed_text(&self, path: &Path) -> Option<&str> {
+        self.paths
+            .get(path)
+            .map(|&index| self.notes[index].text.as_str())
+    }
+
     pub fn open(root: &Path) -> Result<Self> {
         Self::open_cancellable(root, false, || false)
     }

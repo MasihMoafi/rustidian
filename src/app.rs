@@ -1141,17 +1141,12 @@ impl NotesApp {
         if rustidian::vault::is_ignored_path(relative) {
             return true;
         }
-        let known = vault
-            .notes
-            .iter()
-            .find(|note| note.path == relative)
-            .map(|note| note.text.as_str())
-            .or_else(|| {
-                self.tabs
-                    .iter()
-                    .find(|tab| tab.document.path == relative)
-                    .and_then(|tab| tab.document.saved_text())
-            });
+        let known = vault.indexed_text(relative).or_else(|| {
+            self.tabs
+                .iter()
+                .find(|tab| tab.document.path == relative)
+                .and_then(|tab| tab.document.saved_text())
+        });
         known.is_some_and(|text| std::fs::read(path).is_ok_and(|bytes| bytes == text.as_bytes()))
     }
 

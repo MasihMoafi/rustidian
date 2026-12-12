@@ -191,7 +191,11 @@ jobs:
           cargo test --locked --bin rustidian incremental_layout_matches_full_layout_across_random_edits 2>&1 | tee reports/incremental-layout-tests.log
       - name: Check vault saves and link updates
         if: ${{ inputs.gui_only && contains(inputs.sections, 'backlink-context') && inputs.reuse_run == '' }}
-        run: CARGO_PROFILE_RELEASE_LTO=false cargo test --locked --release --no-default-features --test vault_behavior
+        env:
+          CARGO_PROFILE_RELEASE_LTO: 'false'
+        run: |
+          cargo test --locked --release --no-default-features --test vault_behavior
+          cargo test --locked --release --no-default-features --test vault_behavior measure_note_commit_scaling -- --ignored --nocapture
       - name: Build optimized Rustidian
         env:
           GUI_ONLY: ${{ inputs.gui_only }}
@@ -214,7 +218,7 @@ jobs:
           done
           sha256sum target/release/plugins/*/* > reports/plugins.sha256
           git rev-parse HEAD > reports/source-commit.txt
-          sha256sum target/release/rustidian > reports/binary.sha256
+          sha256sum target/release/rustidian | tee reports/binary.sha256
           target/release/rustidian --version | tee reports/version.txt
       - name: Real package and installation checks
         if: ${{ !inputs.gui_only }}

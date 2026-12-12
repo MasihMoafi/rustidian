@@ -26,6 +26,9 @@ fn saves_distinguish_body_alias_and_file_changes_without_losing_links() {
     let revision = vault.revision();
     assert_eq!(write(&mut vault, &mut note, "سلام"), SaveChange::Content);
     assert_ne!(vault.revision(), revision);
+    assert_eq!(vault.indexed_text(&note.path), Some("سلام"));
+    assert_eq!(vault.indexed_text(home), Some(""));
+    assert_eq!(vault.indexed_text(Path::new("Missing.md")), None);
     assert!(vault.backlinks(home).is_empty());
     assert_eq!(vault.resolve(home, "A").as_ref(), Some(&note.path));
 
@@ -44,6 +47,36 @@ fn saves_distinguish_body_alias_and_file_changes_without_losing_links() {
             .rank("Orchid", 1)
             .is_empty()
     );
+}
+
+/// Time the in-memory part of a completed save, excluding fixture setup and disk writes.
+#[test]
+#[ignore = "manual save scaling measurement"]
+fn measure_note_commit_scaling() {
+    let dir = tempdir().unwrap();
+    let mut previous = 0;
+    for size in [100, 10_000, 100_000] {
+        for index in previous..size {
+            fs::write(dir.path().join(format!("{index:06}.md")), "Original").unwrap();
+        }
+        previous = size;
+        let mut vault = Vault::open(dir.path()).unwrap();
+        assert_eq!(vault.notes.len(), size);
+        let mut note = vault.read(&vault.notes.last().unwrap().path).unwrap();
+        let mut samples = Vec::new();
+        for index in 0..501 {
+            let text = format!("# Entry {index}\n\nSee [[000001]].");
+            let started = std::time::Instant::now();
+            vault.commit_save(&mut note, text);
+            samples.push(started.elapsed());
+        }
+        samples.sort_unstable();
+        println!(
+            "{size} notes, median {:?}, 95th percentile {:?}",
+            samples[250], samples[475]
+        );
+        assert_eq!(vault.indexed_text(&note.path), note.saved_text());
+    }
 }
 
 #[test]
