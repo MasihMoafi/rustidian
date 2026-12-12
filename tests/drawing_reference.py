@@ -109,6 +109,17 @@ def capture_tools(browser, reports):
                     page.wait_for_timeout(350)
                     press("Control+a")
                 save("layout-undo")
+                save("keys-start")
+                for shortcut in ("Control+Shift+ArrowLeft", "Control+Shift+ArrowRight",
+                                 "Control+Shift+ArrowUp", "Control+Shift+ArrowDown",
+                                 "Alt+h", "Alt+v"):
+                    press(shortcut)
+                    tag = shortcut.lower().replace("control", "ctrl").replace("arrow", "").replace("+", "-")
+                    save("keys-" + tag)
+                    press("Control+z")
+                    page.wait_for_timeout(350)
+                    press("Control+a")
+                save("keys-undo")
             elif task in ("table","multi-bar","multi-line","multi-radar","negative"):
                 context.grant_permissions(["clipboard-read", "clipboard-write"])
                 page.mouse.move(530, 320)
