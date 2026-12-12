@@ -14094,6 +14094,130 @@ int rename(const char *source, const char *destination) {
                 wait_elements(path,0)
                 results.append("Single and nested groups drill down one level per double click without opening text; only the member moves, Escape restores group movement, Undo preserves siblings, and empty-canvas double click creates text")
                 if args.section == "drawing-gestures":
+                    # Paired with capture_editing in drawing_reference.py.
+                    def evidence(case):
+                        capture(f"interaction-{case}.png")
+                        (reports / f"interaction-{case}.json").write_text(json.dumps(payload(path), indent=2))
+
+                    def clear_selection_and_board():
+                        key("Escape")
+                        key("ctrl+a")
+                        key("Delete")
+                        wait_elements(path, 0)
+
+                    key("r")
+                    drag(canvas_point(420, 260), canvas_point(640, 380))
+                    box = wait_elements(path, 1)["elements"][0]
+                    key("Return")
+                    control_bounds("drawing-text-editor")
+                    type_text("Draft")
+                    key("Escape")
+                    labeled = wait_elements(path, 2)["elements"]
+                    assert labeled[1]["containerId"] == box["id"] and labeled[1]["originalText"] == "Draft"
+                    evidence("enter-label")
+                    key("Return")
+                    control_bounds("drawing-text-editor")
+                    evidence("enter-selection")
+                    type_text("Next")
+                    key("ctrl+Return")
+                    wait_for(lambda: payload(path)["elements"][1]["originalText"] == "Next", "Enter did not select the whole label")
+                    assert payload(path)["elements"][1]["id"] == labeled[1]["id"]
+                    evidence("enter-replace")
+                    key("ctrl+z")
+                    wait_for(lambda: payload(path)["elements"] == labeled, "Undo did not restore the typed label")
+                    key("ctrl+z")
+                    assert wait_elements(path, 1)["elements"] == [box]
+                    key("t")
+                    wait_for(lambda: drawing_metric("selection-count") == 0, "Text tool kept previous selection")
+                    evidence("text-active")
+                    click_point(*canvas_point(530, 320))
+                    control_bounds("drawing-text-editor")
+                    type_text("Center")
+                    key("Escape")
+                    shape, text = wait_elements(path, 2)["elements"]
+                    assert text["containerId"] == shape["id"] and shape["boundElements"][0]["id"] == text["id"]
+                    assert abs(text["x"] + text["width"]/2 - shape["x"] - 110) < 1
+                    evidence("text-center")
+                    clear_selection_and_board()
+                    results.append("Enter creates and replaces bound text, Undo restores both versions, and T at the center attaches a label")
+
+                    key("o")
+                    drag(canvas_point(420, 260), canvas_point(640, 380))
+                    wait_elements(path, 1)
+                    click_point(*canvas_point(900, 600))
+                    for case, x, y, count in (("corner", 424, 264, 0), ("inside", 530, 320, 0), ("edge", 530, 260, 1)):
+                        click_point(*canvas_point(x, y))
+                        wait_for(lambda: drawing_metric("selection-count") == count, "Hollow ellipse " + case)
+                        evidence("ellipse-" + case)
+                    clear_selection_and_board()
+                    key("r")
+                    key("q")
+                    drag(canvas_point(420, 260), canvas_point(640, 380))
+                    wait_elements(path, 1)
+                    assert drawing_metric("selection-count") == 0
+                    evidence("locked")
+                    drag(canvas_point(740, 410), canvas_point(940, 530))
+                    assert all(e["type"] == "rectangle" for e in wait_elements(path, 2)["elements"])
+                    key("q")
+                    wait_for(lambda: control_bounds("drawing-properties", required=False) is None, "Unlock left rectangle active")
+                    evidence("unlocked")
+                    clear_selection_and_board()
+                    results.append("The empty middle and outer corners of a hollow ellipse pass clicks through, its edge selects, and Q repeats the tool until unlocked")
+
+                    key("l")
+                    click_point(*canvas_point(420, 260))
+                    click_point(*canvas_point(620, 420))
+                    xdo("mousemove", "--sync", *map(str, canvas_point(820, 260)))
+                    key("Escape")
+                    line = wait_elements(path, 1)["elements"][0]
+                    assert line["type"] == "line" and line["points"] == [[0, 0], [200, 160]], line
+                    evidence("escape-line")
+                    key("ctrl+z")
+                    wait_elements(path, 0)
+                    key("r")
+                    drag(canvas_point(420, 260), canvas_point(640, 380))
+                    key("r")
+                    drag(canvas_point(840, 260), canvas_point(1040, 380))
+                    wait_elements(path, 2)
+                    key("a")
+                    click_control("drawing-line-shape:curve")
+                    drag(canvas_point(530, 320), canvas_point(940, 320))
+                    original = wait_elements(path, 3)["elements"]
+                    arrow = original[-1]
+                    for end, target in zip(("startBinding", "endBinding"), original[:2]):
+                        assert arrow[end]["mode"] == "inside" and arrow[end]["elementId"] == target["id"], arrow
+                    evidence("center-arrow")
+                    drag(canvas_point(530, 260), canvas_point(530, 420))
+                    wait_for(lambda: payload(path)["elements"][0]["y"] == original[0]["y"] + 160, "Bound box did not move")
+                    moved = payload(path)["elements"]
+                    assert moved[1] == original[1]
+                    assert moved[-1]["points"] == [[0, 0], [410, -160]], moved[-1]
+                    assert moved[-1]["x"] == arrow["x"] and moved[-1]["y"] == arrow["y"] + 160
+                    evidence("center-moved")
+                    key("ctrl+z")
+                    wait_for(lambda: payload(path)["elements"] == original, "Moving a connected box did not undo exactly")
+                    clear_selection_and_board()
+                    results.append("Escape keeps only clicked line vertices and moving one connected box preserves both interior anchors with exact Undo")
+
+                    key("a")
+                    drag(canvas_point(420, 260), canvas_point(730, 420))
+                    wait_elements(path, 1)
+                    key("Return")
+                    control_bounds("drawing-text-editor")
+                    type_text("Route")
+                    key("ctrl+Return")
+                    arrow, label = wait_elements(path, 2)["elements"]
+                    assert label["containerId"] == arrow["id"] and label["originalText"] == "Route"
+                    evidence("arrow-label")
+                    key("ctrl+Return")
+                    evidence("arrow-points")
+                    assert control_bounds("drawing-text-editor", required=False) is None
+                    drag(canvas_point(575, 340), canvas_point(575, 440))
+                    wait_for(lambda: len(payload(path)["elements"][0]["points"]) == 3, "Could not bend labeled arrow")
+                    assert payload(path)["elements"][0]["points"] == [[0, 0], [155, 180], [310, 160]]
+                    evidence("arrow-bend")
+                    clear_selection_and_board()
+                    results.append("Enter labels an arrow and Ctrl+Enter exposes point editing without changing either endpoint")
                     # Same object-edit/context-menu journey as the reference app.
                     click_control("drawing-tool:rectangle")
                     drag(canvas_point(420,260), canvas_point(660,400))
