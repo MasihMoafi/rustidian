@@ -7,6 +7,8 @@ mod clipboard_export;
 mod constraints;
 #[path = "excalidraw_ui/context_menu.rs"]
 mod context_menu;
+#[path = "excalidraw_ui/flowchart.rs"]
+mod flowchart;
 #[path = "excalidraw_ui/frame_actions.rs"]
 mod frame_actions;
 #[path = "excalidraw_ui/icons.rs"]
@@ -199,6 +201,7 @@ pub struct ExcalidrawViewState {
     zoom: f32,
     selected: Vec<String>,
     drag: Option<Drag>,
+    flow: Option<flowchart::Preview>,
     linear_draft: Option<LinearDraft>,
     text: String,
     text_position: Option<Pos2>,
@@ -270,6 +273,7 @@ impl Default for ExcalidrawViewState {
             zoom: 1.0,
             selected: Vec::new(),
             drag: None,
+            flow: None,
             linear_draft: None,
             text: String::new(),
             text_position: None,
@@ -514,7 +518,7 @@ fn hit(element: &Value, p: Pos2, zoom: f32) -> bool {
         });
     }
     if xelements::shape(element) {
-        return xbinding::contains_with_margin(element, model_point(p), 10.0 / zoom);
+        return xbinding::contains_with_margin(element, model_point(p), 4.0 / zoom);
     }
     let local = rotate_point(p, rotation_center(element), -element_angle(element));
     unrotated_bounds(element).expand(4.0 / zoom).contains(local)
@@ -2002,6 +2006,7 @@ fn clear_canvas(
     state.point_edit = None;
     state.selected_point = None;
     state.linear_draft = None;
+    state.flow = None;
     state.text_position = None;
     state.text_id = None;
     state.text_container = None;
@@ -4105,6 +4110,7 @@ pub fn show(
         state.undo.clear();
         state.redo.clear();
         state.drag = None;
+        state.flow = None;
         state.selected.clear();
         state.text_position = None;
         state.text_id = None;
@@ -5468,6 +5474,16 @@ pub fn show(
             state.help_open = !state.help_open;
         }
         let editing_input = !state.view_mode && !state.confirm_clear;
+        if editing_input
+            && state.tool == Tool::Select
+            && !was_editing_text
+            && state.drag.is_none()
+            && ui.input(|i| i.focused)
+        {
+            changed |= flowchart::keyboard(ui, &mut elements, &drawing, state);
+        } else {
+            state.flow = None;
+        }
         if editing_input {
             if state.drag.is_none() && !was_editing_text {
                 if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Q)) {
@@ -5590,9 +5606,17 @@ pub fn show(
             }
             if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::D))
                 && state.drag.is_none()
-                && duplicate_selection(&mut elements, &drawing, state)
             {
-                changed = true;
+                if state.point_edit.is_some() {
+                    let before = elements.clone();
+                    if interaction::duplicate_point(&mut elements, state) {
+                        sync_container_texts(ui.ctx(), &mut elements, &before);
+                        remember(state, snapshot(&before, &drawing));
+                        changed = true;
+                    }
+                } else {
+                    changed |= duplicate_selection(&mut elements, &drawing, state);
+                }
             }
             let z_action = if ui.input_mut(|i| {
                 i.consume_key(
@@ -6523,24 +6547,43 @@ pub fn show(
         }
     }
     let mut linear_click_consumed = false;
+    let mut extension = None;
     if editing_action_available(state)
-        && response.clicked()
         && state.tool == Tool::Select
         && state.point_edit.is_some()
-        && let Some(p) = pointer
+        && state.drag.is_none()
+        && let Some(p) = pointer.or_else(|| response.hover_pos())
     {
-        if let Some((id, index)) = hit_linear_control(&elements, state, canvas_pos(p, rect, state))
+        let at = canvas_pos(p, rect, state);
+        if let Some((id, index)) = hit_linear_control(&elements, state, at)
             && state.point_edit.as_ref() == Some(&id)
         {
-            state.selected_point = Some(index);
-            linear_click_consumed = true;
-        } else {
+            if response.clicked() {
+                state.selected_point = Some(index);
+                linear_click_consumed = true;
+            }
+        } else if alt
+            && let Some(line) = interaction::extend_line(&elements, state, at, shift_locked)
+        {
+            if response.clicked() {
+                let before = elements.clone();
+                let end = line["points"].as_array().unwrap().len() - 1;
+                interaction::replace_line(&mut elements, state, line, end, true);
+                sync_container_texts(ui.ctx(), &mut elements, &before);
+                remember(state, snapshot(&before, &drawing));
+                changed = true;
+                linear_click_consumed = true;
+            } else {
+                extension = Some(line);
+            }
+        } else if response.clicked() {
             state.selected_point = None;
         }
     }
     if editing_action_available(state)
         && response.clicked()
         && state.tool == Tool::Select
+        && state.point_edit.is_none()
         && alt
         && let Some(p) = pointer
     {
@@ -6804,6 +6847,10 @@ pub fn show(
         }
     }
     for element in &elements {
+        let element = extension
+            .as_ref()
+            .filter(|line| line["id"] == element["id"])
+            .unwrap_or(element);
         if state.text_id.is_some() && state.text_id.as_deref() == element["id"].as_str() {
             continue;
         }
@@ -6854,6 +6901,11 @@ pub fn show(
         } else if let Some(frame) = frame {
             paint_clipped(frame.intersect(canvas_clip));
         } else {
+            paint(ui, rect, state, element, &drawing.data["files"]);
+        }
+    }
+    if let Some(flow) = &state.flow {
+        for element in &flow.elements {
             paint(ui, rect, state, element, &drawing.data["files"]);
         }
     }
@@ -7583,9 +7635,23 @@ pub fn show(
     minimap::show(ui, rect, state, &elements);
     library_panel::show(ui, rect, state, &elements, &drawing, document, root);
     if history_restored {
+        state.selected_point = None;
+        state.selected.retain(|id| {
+            elements
+                .iter()
+                .any(|e| visible(e) && e["id"] == id.as_str())
+        });
         // The selected IDs can stay unchanged while Undo restores other styles.
         // Reload the controls from that restored selection on the next frame.
         state.style_selection.clear();
+    }
+    if state
+        .point_edit
+        .as_ref()
+        .is_some_and(|id| state.selected.len() != 1 || &state.selected[0] != id)
+    {
+        state.point_edit = None;
+        state.selected_point = None;
     }
     if changed && !history_restored && !state.frame_membership_explicit {
         xelements::refresh_frame_membership(&mut elements, &scene_before);

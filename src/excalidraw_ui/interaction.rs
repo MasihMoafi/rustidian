@@ -50,10 +50,16 @@ pub(super) fn selectable_at(
     state: &ExcalidrawViewState,
     p: Pos2,
 ) -> bool {
-    visible(element)
-        && hit_in_frame(elements, element, p, state.zoom)
-        && (!xelements::shape(element)
-            || selected(element, &state.selected)
+    if !visible(element) || element["locked"] == true {
+        return false;
+    }
+    if !xelements::shape(element) || state.tool == Tool::Eraser {
+        return hit_in_frame(elements, element, p, state.zoom);
+    }
+    // A generous selection edge must not enlarge the eraser footprint.
+    frame_clip(elements, element).is_none_or(|clip| clip.contains(p))
+        && xbinding::contains_with_margin(element, model_point(p), 10.0 / state.zoom)
+        && (selected(element, &state.selected)
             || fill_color(element).is_some_and(|color| color.a() > 0)
             || has_label(element)
             || !xbinding::contains_with_margin(element, model_point(p), -10.0 / state.zoom))
@@ -153,5 +159,83 @@ pub(super) fn enter(elements: &[Value], state: &mut ExcalidrawViewState, command
         && (target["type"] == "text" || target["type"] == "arrow" || xelements::shape(target))
     {
         edit_text(elements, state, Some(target), point(target));
+    }
+}
+
+fn editable_line<'a>(elements: &'a [Value], state: &ExcalidrawViewState) -> Option<&'a Value> {
+    let id = state.point_edit.as_deref()?;
+    elements.iter().find(|e| {
+        selected(e, &state.selected)
+            && e["id"] == id
+            && e["locked"] != true
+            && matches!(e["type"].as_str(), Some("line" | "arrow"))
+            && xelements::arrow_type(e) != xelements::ArrowType::Elbow
+    })
+}
+
+// Build a temporary line for Alt-hover. Document changes happen only on click.
+pub(super) fn extend_line(
+    elements: &[Value],
+    state: &ExcalidrawViewState,
+    at: Pos2,
+    shift: bool,
+) -> Option<Value> {
+    let mut line = editable_line(elements, state)?.clone();
+    let mut points = linear_absolute_points(&line);
+    let last = transformed_point(&line, *points.last()?);
+    let end = if shift {
+        constraints::linear(last, at, None)
+    } else {
+        at
+    };
+    points.push(rotate_point(
+        end,
+        rotation_center(&line),
+        -element_angle(&line),
+    ));
+    write_linear_points(&mut line, points);
+    Some(line)
+}
+
+pub(super) fn duplicate_point(elements: &mut [Value], state: &mut ExcalidrawViewState) -> bool {
+    let (Some(line), Some(index)) = (editable_line(elements, state), state.selected_point) else {
+        return false;
+    };
+    let mut points = linear_absolute_points(line);
+    let Some(&point) = points.get(index) else {
+        return false;
+    };
+    let copy = points
+        .get(index + 1)
+        .map_or(point + egui::vec2(30., 30.), |next| point.lerp(*next, 0.5));
+    let extends = points.len() == index + 1;
+    points.insert(index + 1, copy);
+    let mut line = line.clone();
+    write_linear_points(&mut line, points);
+    replace_line(elements, state, line, index + 1, extends);
+    true
+}
+
+pub(super) fn replace_line(
+    elements: &mut [Value],
+    state: &mut ExcalidrawViewState,
+    replacement: Value,
+    index: usize,
+    extends: bool,
+) {
+    let Some(line) = elements.iter_mut().find(|e| e["id"] == replacement["id"]) else {
+        return;
+    };
+    *line = replacement;
+    state.selected_point = Some(index);
+    if extends
+        && line["type"] == "arrow"
+        && let Some(id) = &state.point_edit
+    {
+        if state.arrow_binding {
+            xbinding::bind_arrow_endpoints(elements, id, 8.0 / state.zoom.max(0.1));
+        } else {
+            xbinding::detach_endpoint(elements, id, false);
+        }
     }
 }
