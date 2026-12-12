@@ -230,52 +230,44 @@ pub fn align_elements(elements: &mut [Value], ids: &[String], align: Align) -> b
 }
 
 pub fn distribute_elements(elements: &mut [Value], ids: &[String], mode: Distribute) -> bool {
-    let mut entries: Vec<(String, Box2)> = elements
-        .iter()
+    let (key, axis): (&str, fn(Point) -> f32) = match mode {
+        Distribute::Horizontally => ("x", |p| p.x),
+        Distribute::Vertically => ("y", |p| p.y),
+    };
+    let mut entries: Vec<_> = elements
+        .iter_mut()
         .filter(|element| selected(element, ids))
-        .filter_map(|element| Some((id(element)?.to_owned(), bounds(element))))
+        .map(|element| {
+            let b = bounds(element);
+            (axis(b.center()), axis(b.max) - axis(b.min), element)
+        })
         .collect();
     if entries.len() < 3 {
         return false;
     }
-    entries.sort_by(|a, b| {
-        let key = match mode {
-            Distribute::Horizontally => a.1.center().x.partial_cmp(&b.1.center().x),
-            Distribute::Vertically => a.1.center().y.partial_cmp(&b.1.center().y),
-        };
-        key.unwrap_or(std::cmp::Ordering::Equal)
-    });
-    let first = entries[0].1.center();
-    let last = entries[entries.len() - 1].1.center();
-    let count = entries.len() - 1;
-    let mut targets = std::collections::HashMap::new();
-    for (index, (element_id, b)) in entries.iter().enumerate() {
-        let target = match mode {
-            Distribute::Horizontally => first.x + (last.x - first.x) * index as f32 / count as f32,
-            Distribute::Vertically => first.y + (last.y - first.y) * index as f32 / count as f32,
-        };
-        let current = match mode {
-            Distribute::Horizontally => b.center().x,
-            Distribute::Vertically => b.center().y,
-        };
-        targets.insert(element_id.clone(), target - current);
-    }
+    entries.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let end = entries.len() - 1;
+    let first = entries[0].0;
+    let last = entries[end].0;
+    let span = last - first + (entries[0].1 + entries[end].1) * 0.5;
+    let occupied = entries.iter().map(|entry| entry.1).sum::<f32>();
+    let gap = (span - occupied) / end as f32;
+    let mut cursor = first + entries[0].1 * 0.5 + gap;
     let mut changed = false;
-    for element in elements.iter_mut().filter(|element| selected(element, ids)) {
-        let Some(element_id) = id(element).map(str::to_owned) else {
-            continue;
+    for (i, (center, size, element)) in entries[1..end].iter_mut().enumerate() {
+        // Equal edge gaps match the live app for unequal objects. When the
+        // objects cannot fit, keep the center-spacing fallback for overlaps.
+        let target = if gap < 0. {
+            first + (last - first) * (i + 1) as f32 / end as f32
+        } else {
+            cursor + *size * 0.5
         };
-        let Some(delta) = targets.get(&element_id).copied() else {
-            continue;
-        };
-        if delta.abs() <= f32::EPSILON {
-            continue;
+        cursor += *size + gap;
+        let delta = target - *center;
+        if delta.abs() > f32::EPSILON {
+            element[key] = json!(number(element, key) + delta);
+            changed = true;
         }
-        match mode {
-            Distribute::Horizontally => element["x"] = json!(number(element, "x") + delta),
-            Distribute::Vertically => element["y"] = json!(number(element, "y") + delta),
-        }
-        changed = true;
     }
     changed
 }
@@ -576,6 +568,28 @@ mod tests {
     }
 
     #[test]
+    fn distribute_unequal_boxes_like_the_live_layout_capture() {
+        let original = [
+            rect("middle", 522., 361., 60., 50.),
+            rect("end", 822., 530., 130., 100.),
+            rect("start", 334., 190., 110., 80.),
+            rect("outside", 460., 290., 35., 30.),
+        ];
+        let ids = ["start".into(), "middle".into(), "end".into()];
+        for (mode, key, expected) in [
+            (Distribute::Horizontally, "x", 603.),
+            (Distribute::Vertically, "y", 375.),
+        ] {
+            let mut elements = original.clone();
+            assert!(distribute_elements(&mut elements, &ids, mode));
+            let mut updated = original.clone();
+            updated[0][key] = json!(expected);
+            assert_eq!(elements, updated);
+            assert!(!distribute_elements(&mut elements, &ids, mode));
+        }
+    }
+
+    #[test]
     fn align_and_distribute_use_selection_bounds() {
         let mut elements = vec![
             rect("a", 0.0, 0.0, 10.0, 10.0),
@@ -592,11 +606,7 @@ mod tests {
             &ids,
             Distribute::Vertically
         ));
-        let centers: Vec<f32> = elements
-            .iter()
-            .map(|element| bounds(element).center().y)
-            .collect();
-        assert!((centers[1] - centers[0] - (centers[2] - centers[1])).abs() < 0.01);
+        assert_eq!(number(&elements[1], "y"), 25.);
         assert!(!distribute_elements(
             &mut elements,
             &["a".into(), "b".into()],
