@@ -159,6 +159,40 @@ def capture_constraints(browser, reports):
 
 
 
+def capture_canvas_options(browser, reports):
+    for option in ("default", "Arrow binding", "Snap to midpoints"):
+        context = browser.new_context(viewport={"width": 1440, "height": 960}, device_scale_factor=1)
+        try:
+            page = fresh_board(context)
+            page.keyboard.press("r")
+            page.mouse.move(420, 260)
+            page.mouse.down()
+            page.mouse.move(640, 380, steps=8)
+            page.mouse.up()
+            page.mouse.click(960, 650)
+            if option != "default":
+                page.mouse.click(900, 600, button="right")
+                page.get_by_text(option, exact=True).first.click()
+            page.keyboard.press("a")
+            page.get_by_test_id("sharp-arrow").locator("..").click()
+            page.mouse.move(850, 330)
+            page.mouse.down()
+            page.mouse.move(644, 326, steps=12)
+            page.mouse.up()
+            page.wait_for_timeout(1000)
+            name = option.lower().replace(" ", "-")
+            scene = page.evaluate("JSON.parse(localStorage.getItem('excalidraw') || '[]')")
+            (reports / f"reference-{name}.json").write_text(json.dumps(scene, indent=2))
+            page.screenshot(path=str(reports / f"reference-{name}.png"))
+            if option == "default":
+                page.mouse.click(900, 600, button="right")
+                page.get_by_text("Minimap", exact=True).first.click()
+                page.wait_for_timeout(500)
+                page.screenshot(path=str(reports / "reference-minimap.png"))
+        finally:
+            context.close()
+
+
 def capture_diagram(browser, reports):
     context = browser.new_context(viewport={"width": 1440, "height": 960}, device_scale_factor=1)
     try:
@@ -371,6 +405,7 @@ def main():
                 finally:
                     context.close()
             capture_diagram(browser, reports)
+            capture_canvas_options(browser, reports)
         finally:
             browser.close()
     (reports / "observations.json").write_text(json.dumps(observations, indent=2) + "\n")
