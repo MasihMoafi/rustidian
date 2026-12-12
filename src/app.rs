@@ -5892,8 +5892,9 @@ impl NotesApp {
         let mut run_command = None;
         let mut recovery_action = None;
         let mut configure_templates = false;
-        let mut modal =
-            egui::Modal::new(egui::Id::unique("main-dialog")).frame(theme::dialog_frame(ctx));
+        let modal_id = egui::Id::unique("main-dialog");
+        let previous_size = egui::AreaState::load(ctx, modal_id).and_then(|state| state.size);
+        let mut modal = egui::Modal::new(modal_id).frame(theme::dialog_frame(ctx));
         if dialog == Dialog::Settings {
             modal = modal.frame(theme::dialog_frame(ctx).inner_margin(0));
         }
@@ -6242,6 +6243,11 @@ impl NotesApp {
                 }
             }
         });
+        // egui centers the dialog using the previous size. After resizing the
+        // window, draw once more with the measured size even if input stops.
+        if previous_size.is_some_and(|size| (size - response.response.rect.size()).length() > 0.5) {
+            ctx.request_repaint();
+        }
         crate::ui_probe::record(ctx, "dialog-bounds", response.response.rect);
         if response.should_close() {
             close = true;
