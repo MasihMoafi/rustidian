@@ -14447,7 +14447,9 @@ int rename(const char *source, const char *destination) {
                     original = wait_elements(path, 3)["elements"]
                     for ext in ["png", "svg", "excalidraw"]:
                         before_exports = set(fixture.rglob("*." + ext))
-                        key("ctrl+shift+e")
+                        # The host currently consumes Ctrl+Shift+E as Ctrl+E.
+                        click_control("drawing-menu")
+                        click_control("drawing-files:open")
                         control_bounds("drawing-files:selected")
                         if ext != "excalidraw":
                             click_control("drawing-files:embed")
@@ -14482,6 +14484,54 @@ int rename(const char *source, const char *destination) {
                     key("ctrl+z")
                     assert wait_elements(path, 3)["elements"] == original
                     results.append("Selection-only image and scene exports omit the other box, preserve the label and reopen as an independent pair with one Undo")
+                    key("Escape")
+                    key("ctrl+a")
+                    key("Delete")
+                    wait_elements(path, 0)
+                    key("n")
+                    click_point(*canvas_point(530, 320))
+                    control_bounds("drawing-text-editor")
+                    type_text("Project plan")
+                    key("Escape")
+                    note, label = wait_elements(path, 2)["elements"]
+                    assert note["type"] == "stickynote" and note["backgroundColor"] == "#ffdf6b"
+                    assert note["width"] == note["height"] == 250
+                    assert label["containerId"] == note["id"] and label["text"] == "Project plan"
+                    assert note["boundElements"][0]["id"] == label["id"]
+                    for axis, span in [("x", "width"), ("y", "height")]:
+                        assert abs(label[axis] + label[span]/2 - note[axis] - 125) < 1
+                    capture("native-tools-note.png")
+                    double_click_point(*canvas_point(530, 320))
+                    control_bounds("drawing-text-editor")
+                    type_text("Review")
+                    key("Escape")
+                    wait_for(lambda: payload(path)["elements"][1]["text"] == "Review", "Double-click missed the note label")
+                    key("ctrl+z")
+                    wait_for(lambda: payload(path)["elements"] == [note, label], "Undo lost the note or its label")
+                    results.append("N creates a 250 pixel yellow sticky note, centers its label and restores the edited text on Undo")
+                    key("Escape")
+                    key("ctrl+a")
+                    key("Delete")
+                    wait_elements(path, 0)
+                    double_click_point(*canvas_point(530, 320))
+                    control_bounds("drawing-text-editor")
+                    type_text("Narrow III wide WWW")
+                    key("Escape")
+                    previous = wait_elements(path, 1)["elements"][0]
+                    key("ctrl+shift+period")
+                    wait_for(lambda: payload(path)["elements"][0]["fontSize"] == 22, "Font size did not increase")
+                    capture("native-tools-larger.png")
+                    key("ctrl+z")
+                    wait_for(lambda: payload(path)["elements"][0] == previous, "Undo did not restore the original size")
+                    key("alt+w")
+                    wait_for(lambda: payload(path)["elements"][0]["autoResize"] is False, "Text auto-sizing did not switch off")
+                    xdo("mousemove", "--sync", *map(str, canvas_point(550, 320)), "click", "3")
+                    click_control("drawing-context:wrap-text")
+                    shape, label = wait_elements(path, 2)["elements"]
+                    assert shape["type"] == "rectangle" and label["containerId"] == shape["id"]
+                    assert label["id"] == previous["id"] and label["text"] == previous["text"]
+                    capture("native-tools-wrap.png")
+                    results.append("Text enlargement, Undo, fixed width and wrapping a standalone label in a rectangle keep its identity")
                     return
                 if args.section == "drawing-library":
                     def library_open():
