@@ -13840,6 +13840,63 @@ int rename(const char *source, const char *destination) {
                     key("Delete")
                     wait_elements(path, 0)
                     results.append("Lasso excludes the neighboring ellipse, Shift+X recognizes a rough box, and the filled pen loop is selectable by its center without inventing pen pressure")
+                    key("f")
+                    drag(canvas_point(360,220),canvas_point(795,550))
+                    wait_elements(path,1)
+                    double_click_point(*canvas_point(378,190))
+                    control_bounds("drawing-frame-title")
+                    type_text("Phase one")
+                    key("Return")
+                    wait_for(lambda: payload(path)["elements"][0]["name"]=="Phase one", "Edited frame lost its title")
+                    key("r")
+                    drag(canvas_point(425,265),canvas_point(610,420))
+                    scene = wait_elements(path, 2)["elements"]
+                    assert scene[1]["frameId"] == scene[0]["id"]
+                    xdo("mousemove", "--sync", *map(str, canvas_point(680,220)), "click", "3")
+                    click_control("drawing-context:select-children")
+                    key("Delete")
+                    assert wait_elements(path,1)["elements"] == scene[:1]
+                    key("ctrl+z")
+                    assert wait_elements(path,2)["elements"] == scene
+                    xdo("mousemove", "--sync", *map(str, canvas_point(680,220)), "click", "3")
+                    click_control("drawing-context:remove-children")
+                    wait_for(lambda: payload(path)["elements"][1]["frameId"] is None, "Frame retained detached child")
+                    key("ctrl+z")
+                    wait_for(lambda: payload(path)["elements"]==scene, "Undo did not put the child back")
+                    results.append("Double-click editing of frame titles, selecting only children, detaching from a frame and Undo preserve object identity")
+                    click_point(*canvas_point(920,650))
+                    background = payload(path).get("appState")
+                    click_control("drawing-menu")
+                    click_control("drawing-canvas-bg:3")
+                    click_point(*canvas_point(920,650))
+                    wait_for(lambda: payload(path)["appState"].get("viewBackgroundColor")=="#fffce8","Background choice did not persist")
+                    key("ctrl+z")
+                    wait_for(lambda: payload(path).get("appState")==background, "Undo did not restore existing canvas preferences")
+                    key("ctrl+shift+z")
+                    wait_for(lambda: payload(path)["appState"].get("viewBackgroundColor")=="#fffce8","Redo lost the canvas background")
+                    click_control("drawing-menu")
+                    click_control("drawing-files:open")
+                    click_control("drawing-files:name")
+                    type_text("Dark frame")
+                    click_control("drawing-files:dark")
+                    click_control("drawing-files:png")
+                    dark = wait_for(lambda: list(fixture.rglob("Dark frame.png")), "The custom export name was lost")[0]
+                    with Image.open(dark) as picture:
+                        assert max(picture.convert("RGB").getpixel((0,0))) < 70
+                    assert payload(path)["elements"] == scene
+                    key("ctrl+s")
+                    saved = path.read_bytes()
+                    confirm_quit()
+                    app.wait(timeout=5)
+                    app=launch_app(launch_command)
+                    window=ready_window()
+                    open_note(path.stem)
+                    control_bounds("drawing-canvas")
+                    capture("native-tools-reopened.png")
+                    picture = Image.open(reports / "native-tools-reopened.png").convert("RGB")
+                    assert picture.getpixel(canvas_point(910,650)) == (255,252,232)
+                    assert saved == path.read_bytes()
+                    results.append("Canvas color survives Undo, Redo and a restart, while named dark export leaves the source untouched")
                     return
                 if args.section == "drawing-library":
                     def library_open():
