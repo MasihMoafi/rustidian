@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   rust:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && 'ubuntu-22.04' || 'ubuntu-24.04' }}
     timeout-minutes: 35
     env:
       CARGO_TERM_COLOR: always
@@ -35,9 +35,17 @@ jobs:
           RUSTUP_TOOLCHAIN: '1.95.0'
         with:
           cache-on-failure: true
+      - name: Measure original note commit scaling
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          CARGO_PROFILE_RELEASE_LTO: 'false'
+        run: cargo test --locked --release --no-default-features --test vault_behavior measure_note_commit_scaling -- --ignored --nocapture
       - name: Check every target (the same command as the full run)
+        if: github.event_name != 'workflow_dispatch'
         run: cargo +1.95.0 clippy --locked --all-targets -- -D warnings
       - name: Run core and integration tests
+        if: github.event_name != 'workflow_dispatch'
         run: cargo +1.95.0 test --locked --no-default-features --lib --tests --no-fail-fast
       - name: Run desktop binary unit tests
+        if: github.event_name != 'workflow_dispatch'
         run: cargo +1.95.0 test --locked --bin rustidian --no-fail-fast
