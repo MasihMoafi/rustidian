@@ -48,7 +48,19 @@ impl AsRef<str> for Command {
     }
 }
 
+pub const PREVIOUS_SECTION: &str = "Go to previous heading";
+pub const NEXT_SECTION: &str = "Go to next heading";
 pub const ALL: &[Command] = &[
+    Command {
+        name: PREVIOUS_SECTION,
+        shortcut: "Ctrl+Alt+Up",
+        scope: Scope::Document,
+    },
+    Command {
+        name: NEXT_SECTION,
+        shortcut: "Ctrl+Alt+Down",
+        scope: Scope::Document,
+    },
     Command {
         name: "Read aloud: read selection",
         shortcut: "Ctrl+Shift+R",

@@ -99,7 +99,11 @@ impl Palette {
 
     pub fn logo(self) -> (&'static str, &'static [u8]) {
         match self {
-            Self::Teal | Self::Forest => (
+            Self::Forest => (
+                "bytes://rustidian/forest.png",
+                include_bytes!("../assets/brand/forest.png"),
+            ),
+            Self::Teal => (
                 "bytes://rustidian/original.png",
                 include_bytes!("../assets/brand/rustidian.png"),
             ),

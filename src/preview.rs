@@ -1002,6 +1002,12 @@ pub fn show(
     show_with_find(ui, cache, tab, anchor, vault, None)
 }
 
+pub fn step_heading(ctx: &egui::Context, tab: &rustidian::tab::Tab, forward: bool) {
+    let id = egui::Id::unique((tab.id(), tab.editor_path()));
+    ctx.data_mut(|d| d.insert_temp(id.with("step-heading"), forward));
+    ctx.request_repaint();
+}
+
 pub fn show_with_find(
     ui: &mut egui::Ui,
     cache: &mut CommonMarkCache,
@@ -1644,6 +1650,10 @@ fn show_blocks(
             }
         }
     }
+    let step = ui
+        .ctx()
+        .data_mut(|d| d.remove_temp::<bool>(document_id.with("step-heading")));
+    let mut target = None;
     let mut folded_level = None;
     let mut speech = Speech::default();
     let heard = embedding.is_none().then(|| {
@@ -2301,6 +2311,14 @@ fn show_blocks(
                 folded_level = Some(block.heading);
             }
         }
+        if block.heading > 0
+            && let Some(forward) = step
+        {
+            let offset = response.rect.top() - ui.clip_rect().top();
+            if (forward && target.is_none() && offset > 5.0) || (!forward && offset < -5.0) {
+                target = Some(response.rect);
+            }
+        }
         if anchor.is_some_and(|anchor| matches_anchor(block, anchor)) {
             ui.scroll_to_rect(response.rect, Some(egui::Align::Min));
         }
@@ -2376,6 +2394,9 @@ fn show_blocks(
     if embedding.is_none() {
         ui.ctx()
             .data_mut(|data| data.insert_temp(document_id.with("read-aloud"), Arc::new(speech)));
+    }
+    if let Some(rect) = target {
+        ui.scroll_to_rect(rect, Some(egui::Align::Min));
     }
     clicked
 }

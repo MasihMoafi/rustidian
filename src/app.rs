@@ -1,5 +1,7 @@
 #[path = "deletion_undo.rs"]
 mod deletion_undo;
+#[path = "hotkeys.rs"]
+mod hotkeys;
 #[path = "settings_ui.rs"]
 pub(crate) mod settings_ui;
 #[path = "standalone_html.rs"]
@@ -2042,7 +2044,44 @@ impl NotesApp {
         crate::read_aloud_service::speak(ctx, rustidian::speech_text::chunks(&text));
     }
 
+    fn section(&mut self, forward: bool) {
+        let Some(tab) = self.tabs.get(self.active) else {
+            return;
+        };
+        if tab.document.is_image() || tab.view == View::Graph {
+            return;
+        }
+        if tab.view == View::Read {
+            preview::step_heading(&self.ctx, tab, forward);
+            return;
+        }
+        let at = self
+            .editor
+            .dictation_selection(tab)
+            .map_or(0, |r| r.primary.index.0);
+        let mut headings = rustidian::structure::outline(&tab.document.text)
+            .into_iter()
+            .map(|h| h.character);
+        let target = if forward {
+            headings.find(|&i| i > at)
+        } else {
+            headings.rfind(|&i| i < at)
+        };
+        if let Some(target) = target {
+            self.editor.jump = Some(target);
+            self.focus_editor();
+        }
+    }
+
     fn shortcuts(&mut self, ctx: &egui::Context) {
+        if hotkeys::capture(
+            ctx,
+            self.dialog == Some(Dialog::Settings)
+                && self.settings_page == settings_ui::Page::Hotkeys,
+            &self.voice.toggle_floating_button_shortcut,
+        ) {
+            return;
+        }
         if self.pending.is_some() {
             return;
         }
@@ -2056,6 +2095,16 @@ impl NotesApp {
             return;
         }
         if self.dialog.is_none() {
+            if !ctx.memory(|m| m.has_focus(crate::plugins::agent_focus_id())) {
+                hotkeys::translate(ctx);
+                for (key, forward) in [(Key::ArrowUp, false), (Key::ArrowDown, true)] {
+                    if ctx.input_mut(|i| {
+                        i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::ALT, key)
+                    }) {
+                        self.section(forward);
+                    }
+                }
+            }
             crate::read_aloud_service::space_shortcut(ctx);
             self.deletion_shortcut(ctx);
             if self.plugins.is_loaded("read-aloud")
@@ -2202,6 +2251,30 @@ impl NotesApp {
         }
     }
 
+    fn sidebar_menu(&mut self, response: &egui::Response) {
+        response.context_menu(|ui| {
+            theme::menu_style(ui);
+            ui.strong("Sidebar shortcuts");
+            for (id, title) in theme::preferences::OPTIONAL_SHORTCUTS {
+                let mut visible = theme::preferences::shortcut_visible(ui.ctx(), id);
+                let toggle = ui.checkbox(&mut visible, title);
+                crate::ui_probe::record(ui.ctx(), format!("sidebar-toggle:{id}"), toggle.rect);
+                if toggle.changed() {
+                    if let Err(error) =
+                        theme::preferences::set_shortcut_visible(ui.ctx(), id, visible)
+                    {
+                        self.error = Some(error.to_string());
+                    }
+                    ui.close();
+                }
+            }
+            if self.plugins.is_loaded("drawing") && ui.button("Disable drawing plugin").clicked() {
+                self.set_plugin_enabled("drawing", false);
+                ui.close();
+            }
+        });
+    }
+
     fn ribbon(&mut self, ui: &mut egui::Ui) {
         egui::Panel::left("ribbon")
             .exact_size(theme::space::CONTROL + 2.0 * theme::space::S)
@@ -2215,6 +2288,7 @@ impl NotesApp {
                 if theme::preferences::shortcut_visible(ui.ctx(), "sidebar") {
                     let sidebar = icon_button(ui, Icon::SidebarLeft, "Toggle left sidebar");
                     crate::ui_probe::record(ui.ctx(), "ribbon-sidebar", sidebar.rect);
+                    self.sidebar_menu(&sidebar);
                     if sidebar.clicked() {
                         self.show_left = !self.show_left;
                     }
@@ -2224,6 +2298,7 @@ impl NotesApp {
                     let new_note =
                         theme::icon_toggle(ui, Icon::NewNote, "New note · Ctrl+N", false);
                     crate::ui_probe::record(ui.ctx(), "ribbon-new-note", new_note.rect);
+                    self.sidebar_menu(&new_note);
                     if new_note.clicked() {
                         self.create_note();
                     }
@@ -2241,6 +2316,7 @@ impl NotesApp {
                         .on_disabled_hover_text("Open a vault first.")
                     });
                     crate::ui_probe::record(ui.ctx(), "ribbon-graph", graph.inner.rect);
+                    self.sidebar_menu(&graph.inner);
                     if graph.inner.clicked() {
                         self.open_global_graph();
                     }
@@ -2248,12 +2324,14 @@ impl NotesApp {
                 if theme::preferences::shortcut_visible(ui.ctx(), "daily-note") {
                     let daily = icon_button(ui, Icon::DailyNote, "Open today's daily note");
                     crate::ui_probe::record(ui.ctx(), "ribbon-daily-note", daily.rect);
+                    self.sidebar_menu(&daily);
                     if daily.clicked() {
                         self.open_daily();
                     }
                 }
                 let home = icon_button(ui, Icon::Home, "Open home note · Ctrl+Alt+H");
                 crate::ui_probe::record(ui.ctx(), "ribbon-home-note", home.rect);
+                self.sidebar_menu(&home);
                 if home.clicked() {
                     self.open_home();
                 }
@@ -2265,6 +2343,7 @@ impl NotesApp {
                         self.recovery_manager.active(),
                     );
                     crate::ui_probe::record(ui.ctx(), "ribbon-history", history.rect);
+                    self.sidebar_menu(&history);
                     if history.clicked() {
                         self.open_recovery(true);
                     }
@@ -2277,6 +2356,7 @@ impl NotesApp {
                         self.dialog == Some(Dialog::InsertTemplate),
                     );
                     crate::ui_probe::record(ui.ctx(), "ribbon-templates", templates.rect);
+                    self.sidebar_menu(&templates);
                     if templates.clicked() {
                         if self.editable_note() {
                             self.ask(Dialog::InsertTemplate);
@@ -2306,6 +2386,7 @@ impl NotesApp {
                             self.dialog == Some(Dialog::Commands),
                         );
                         crate::ui_probe::record(ui.ctx(), "ribbon-commands", commands.rect);
+                        self.sidebar_menu(&commands);
                         if commands.clicked() {
                             self.ask(Dialog::Commands);
                         }
@@ -6028,7 +6109,7 @@ impl NotesApp {
                             let is_selected = index == self.dialog_selected;
                             let row = ui.add(
                                 egui::Button::new(command.name)
-                                    .shortcut_text(command.shortcut)
+                                    .shortcut_text(hotkeys::label(ui.ctx(),command))
                                     .selected(is_selected)
                                     .frame_when_inactive(is_selected)
                                     .min_size(egui::vec2(ui.available_width(), theme::space::CONTROL)),
@@ -6759,6 +6840,8 @@ impl NotesApp {
             return;
         }
         match command {
+            rustidian::commands::PREVIOUS_SECTION => self.section(false),
+            rustidian::commands::NEXT_SECTION => self.section(true),
             "Read aloud: read selection" => self.read_aloud(ctx, true),
             "Read aloud: read note" => self.read_aloud(ctx, false),
             "Read aloud: stop" => crate::read_aloud_service::stop(ctx),

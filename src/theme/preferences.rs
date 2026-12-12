@@ -13,7 +13,7 @@ pub const OPTIONAL_SHORTCUTS: [(&str, &str); 7] = [
     ("drawing", "New drawing"),
 ];
 
-fn read<T>(ctx: &egui::Context, name: &str, default: T) -> T
+pub(crate) fn read<T>(ctx: &egui::Context, name: &str, default: T) -> T
 where
     T: Clone + Send + Sync + DeserializeOwned + 'static,
 {
@@ -37,7 +37,7 @@ fn path(name: &str) -> Option<std::path::PathBuf> {
     })
 }
 
-fn write<T>(ctx: &egui::Context, name: &str, value: T) -> std::io::Result<()>
+pub(crate) fn write<T>(ctx: &egui::Context, name: &str, value: T) -> std::io::Result<()>
 where
     T: Clone + Send + Sync + Serialize + 'static,
 {

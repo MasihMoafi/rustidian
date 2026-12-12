@@ -196,15 +196,29 @@ pub fn install_available(id: &str) -> Result<(), String> {
     if executable(id).is_ok() {
         return Ok(());
     }
+    activate_bundled(id)
+}
+
+pub fn bundled_version(id: &str) -> Option<String> {
+    bundled(id).ok().map(|(_, m)| m.version)
+}
+
+fn bundled(id: &str) -> Result<(PathBuf, Manifest), String> {
     let app = std::env::current_exe().map_err(|e| e.to_string())?;
     let directory = app
         .parent()
         .ok_or("Cannot locate application packages")?
         .join("plugins")
         .join(id);
-    if manifest(&directory)?.id != id {
+    let metadata = manifest(&directory)?;
+    if metadata.id != id {
         return Err("The package has a different identity".into());
     }
+    Ok((directory, metadata))
+}
+
+pub fn activate_bundled(id: &str) -> Result<(), String> {
+    let (directory, _) = bundled(id)?;
     let installed = install(&directory)?;
     if installed != id {
         return Err("The package has a different identity".into());

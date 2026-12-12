@@ -558,17 +558,22 @@ impl NotesApp {
                                     "Zoom level",
                                     "Scale the interface and document together.",
                                     |ui| {
-                                        let response = theme::slider(
-                                            ui,
-                                            egui::Slider::new(&mut self.ui_zoom, 0.75..=1.5)
-                                                .step_by(0.05),
-                                        );
-                                        crate::ui_probe::record(
-                                            ctx,
-                                            "settings-zoom",
-                                            response.rect,
-                                        );
-                                        response.changed()
+                                        let id = egui::Id::unique("zoom-draft");
+                                        let mut percent = ctx.data(|d| d.get_temp::<f32>(id))
+                                            .unwrap_or(self.ui_zoom * 100.0);
+                                        let response = theme::slider(ui,
+                                            egui::Slider::new(&mut percent, 75.0..=150.0)
+                                                .step_by(5.0).suffix("%"));
+                                        crate::ui_probe::record(ctx, "settings-zoom", response.rect);
+                                        if response.is_pointer_button_down_on() {
+                                            ctx.data_mut(|d| d.insert_temp(id, percent));
+                                            false
+                                        } else {
+                                            let draft = ctx.data_mut(|d| d.remove_temp::<f32>(id));
+                                            let commit = response.changed() || draft.is_some();
+                                            if commit { self.ui_zoom = percent / 100.0; }
+                                            commit
+                                        }
                                     },
                                 );
                                 ui.separator();
@@ -682,7 +687,11 @@ impl NotesApp {
                                         ui.separator();
                                     } else if !command.shortcut.is_empty() {
                                         row(ui, command.name, "", |ui| {
-                                            ui.weak(command.shortcut);
+                                            if command.shortcut == "Delete" {
+                                                ui.weak("Delete");
+                                            } else {
+                                                hotkeys::edit(ui, command);
+                                            }
                                             false
                                         });
                                         ui.separator();
@@ -724,6 +733,12 @@ impl NotesApp {
                                             }
                                             false
                                         } else {
+                                            if let Some(available) = crate::plugin_packages::bundled_version(info.id)
+                                                && available != version {
+                                                let update = ui.button("Update").on_hover_text(format!("Switch to bundled version {available}"));
+                                                crate::ui_probe::record(ui.ctx(), format!("settings-plugin-update:{}", info.id), update.rect);
+                                                if update.clicked() { action = 5; }
+                                            }
                                             let delete = ui.button("Uninstall");
                                             crate::ui_probe::record(
                                                 ui.ctx(),
@@ -750,6 +765,10 @@ impl NotesApp {
                                         2 => self.set_plugin_installed(info.id, false),
                                         3 => self.set_plugin_enabled(info.id, true),
                                         4 => self.set_plugin_enabled(info.id, false),
+                                        5 => match crate::plugin_packages::activate_bundled(info.id) {
+                                            Ok(()) => self.status = "Plugin updated. Restart Rustidian to use the new version.".into(),
+                                            Err(error) => self.error = Some(error),
+                                        },
                                         _ => {}
                                     }
                                     ui.separator();
@@ -927,7 +946,7 @@ impl NotesApp {
                         });
                         if self.settings_page == Page::Hotkeys {
                             ui.add_space(crate::theme::space::M);
-                            ui.weak("Additional shortcut customization is coming soon.");
+                            ui.weak("Click a shortcut and press a new combination. Escape cancels.");
                         }
                     });
                 crate::ui_probe::record(ctx, "settings-viewport", content.inner_rect);
