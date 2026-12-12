@@ -16,7 +16,7 @@ def fresh_board(context):
 
 def capture_tools(browser, reports):
     """Observe optional controls on the live site before relying on source names."""
-    for task in ("text", "sticky", "find", "stats", "shapes", "pen", "export", "bucket", "recognize", "lasso", "table", "mermaid"):
+    for task in ("layout", "text", "sticky", "find", "stats", "shapes", "pen", "export", "bucket", "recognize", "lasso", "table", "mermaid"):
         context = browser.new_context(viewport={"width": 1440, "height": 960}, device_scale_factor=1)
         try:
             page = fresh_board(context)
@@ -42,7 +42,25 @@ def capture_tools(browser, reports):
                 page.mouse.move(x2, y2, steps=20)
                 page.mouse.up()
 
-            if task == "table":
+            if task == "layout":
+                # Different widths and heights distinguish equal center spacing
+                # from equal whitespace. Start every action from the same scene.
+                for box in [(334,190,444,270), (522,361,582,411), (822,530,952,630)]:
+                    press("r")
+                    drag(*box)
+                press("Control+a")
+                save("layout-start")
+                for name in ("Align left", "Center horizontally", "Align right", "Align top",
+                             "Center vertically", "Align bottom", "Distribute horizontally",
+                             "Distribute vertically"):
+                    button = page.locator(f'button[title^="{name}"], button[aria-label^="{name}"]').first
+                    button.click(timeout=4000)
+                    save("layout-" + name.lower().replace(" ", "-"))
+                    press("Control+z")
+                    page.wait_for_timeout(350)
+                    press("Control+a")
+                save("layout-undo")
+            elif task == "table":
                 context.grant_permissions(["clipboard-read", "clipboard-write"])
                 page.mouse.move(530, 320)
                 page.evaluate("s => navigator.clipboard.writeText(s)", "Week\tVisits\nMon\t3\nTue\t6\nWed\t4")
