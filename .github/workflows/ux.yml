@@ -32,7 +32,7 @@ on:
       sections:
         description: 'Space-separated native GUI sections'
         type: string
-        default: 'palette-queued table-resize table-edges table-edit undo graph graph-state graph-relationships visual-controls note-dialogs workspaces recovery page-preview font-controls font-families palettes file-move vaults scrolling properties'
+        default: 'palette-queued table-resize table-edges table-edit undo graph graph-state graph-relationships visual-controls note-dialogs workspaces recovery page-preview font-controls font-families palettes file-move vaults scrolling properties drawing-tools drawing-gestures drawing-library drawing'
 
 permissions:
   contents: read

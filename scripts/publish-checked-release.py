@@ -64,6 +64,7 @@ def main():
     assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version), version
     checks = info["gui_checks"]
     required = {"table-resize", "undo", "palette-queued", "recovery", "graph-relationships", "font-families"}
+    required.update({"drawing", "drawing-tools", "drawing-gestures", "drawing-library"})
     assert len(checks) >= 16 and required <= checks.keys(), f"Missing required GUI checks: {sorted(required - checks.keys())}"
     assert all(check["status"] == "passed" for check in checks.values())
     package = info["debian_verification"]
@@ -122,11 +123,11 @@ def main():
         "**[Download the Debian/Ubuntu installer](" + base + "rustidian-linux-amd64.deb)** · [Portable Linux archive](" + base + "rustidian-linux-x86_64.tar.gz) · [Checksums](" + base + "SHA256SUMS)\n\n"
         "Linux x86_64, Ubuntu 22.04 or newer, glibc 2.35 or newer. Download the `.deb` and `SHA256SUMS`, then run these commands.\n\n"
         "```sh\nsha256sum --check --ignore-missing SHA256SUMS\nsudo apt install ./rustidian-linux-amd64.deb\n```\n\n"
-        "In Files, select files or folders and use Ctrl+C to copy or Ctrl+X to cut. Choose a destination and press Ctrl+V. The same shortcuts appear in the right-click menu. Reorder, hide and restore sidebar buttons from the sidebar itself. Live Preview keeps color markers hidden as you type.\n\n"
-        "Open Settings → Plugins to install Agent, Drawboard, Read aloud or Speech to text. The Linux installers include all four. For a separate download, extract the plugin archive below and choose its folder in Plugins. Install only packages you trust. Agent supports copying replies and cutting, copying and pasting text in drafts.\n\n"
-        "Drawboard now supports lasso selection, editable flowcharts and charts from two columns of pasted data. Use Ctrl+/ inside a drawing to find commands. Full Excalidraw compatibility and collaboration remain open.\n\n"
-        "Change command shortcuts in Settings → Hotkeys. Ctrl+C, Ctrl+X and Ctrl+V stay reserved for the clipboard. For one-step duplication and the move picker, open the command palette with Ctrl+P.\n\n"
-        "This release includes a fallback for Linux filesystems that reject protected renames with an invalid argument error (#55).\n\n"
+        "### Drawboard for Excalidraw drawings\n\n"
+        "Drawboard can now fill regions separated by crossing lines, convert lines to polygons and back, and turn pasted tables into multi-series bar, line or radar charts. Mermaid support includes sequence and pie diagrams. Full Excalidraw compatibility and live collaboration remain open.\n\n"
+        "Open **Settings → Plugins** and enable **Drawboard**. If you have an older package selected, save your work, turn Drawboard off, choose **… → Use bundled version**, then turn it back on. Updating Rustidian preserves your selection.\n\n"
+        "Press **Ctrl+P** and choose **Excalidraw: Create new drawing**. Press **B** to fill a region or **Ctrl+/** to search drawing commands. Select shapes and use **Ctrl+Shift+Arrow** to align edges. With at least three shapes selected, **Alt+H** and **Alt+V** distribute them horizontally and vertically.\n\n"
+        "All four native plugins are included. To [download Drawboard separately](" + base + "rustidian-drawing-linux-x86_64.tar.gz), extract the archive and select its folder under **Settings → Plugins → Install from folder**. Install only packages you trust.\n\n"
         "The [verification run](" + run["url"] + ") covered " + str(total) + " native checks across " + str(len(checks)) + " groups, core tests, the Debian package lifecycle and the portable installer. `BUILDINFO.json` records the source revision and executable checksums.\n\n"
         "Rustidian supports native Rustidian plugins. Obsidian community plugins remain unsupported.\n"
     )

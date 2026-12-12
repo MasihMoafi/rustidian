@@ -14520,6 +14520,31 @@ int rename(const char *source, const char *destination) {
                     wait_elements(path, 0)
                     results.append("Sequence messages keep their direction, reply style and attached text and undo together")
 
+                    # Drive shortcuts through the host, including notebook modifiers.
+                    for x, y, w, h in [(334, 160, 110, 80), (510, 290, 60, 50), (720, 475, 130, 100)]:
+                        key("r")
+                        drag(canvas_point(x, y), canvas_point(x + w, y + h))
+                    boxes = wait_elements(path, 3)["elements"]
+                    for shortcut, axis, size in (("ctrl+shift+Left", "x", None),
+                                                 ("alt+h", "x", "width"), ("alt+v", "y", "height")):
+                        key("ctrl+a")
+                        key(shortcut)
+                        changed = wait_for(lambda: (scene if (scene := payload(path)["elements"]) != boxes else None),
+                                           f"{shortcut} did not reach the canvas")
+                        assert len(changed) == 3
+                        if size:
+                            a, b, c = sorted(changed, key=lambda e: e[axis])
+                            gap = b[axis] - a[axis] - a[size]
+                            assert abs(gap - (c[axis] - b[axis] - b[size])) < 1, (shortcut, changed)
+                        else:
+                            assert len({e[axis] for e in changed}) == 1, changed
+                        key("ctrl+z")
+                        wait_for(lambda: payload(path)["elements"] == boxes, f"Undo failed after {shortcut}")
+                    for remaining in (2, 1, 0):
+                        key("ctrl+z")
+                        wait_elements(path, remaining)
+                    results.append("The host passed Ctrl+Shift+Left, Alt+H and Alt+V to the canvas. Three unequal boxes aligned or acquired equal gaps and each Undo restored the exact scene")
+
                     # A correct saved polygon can still render with large white
                     # gaps if the fill rounds the corners along the divider.
                     key("r")

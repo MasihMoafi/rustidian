@@ -181,9 +181,26 @@ to add a package or update it independently.
 </details>
 
 <details>
+<summary><b>Drawboard</b> · Edit Excalidraw drawings</summary>
+
+Open **Settings → Plugins** and enable **Drawboard**. If an earlier
+package is selected, save your work, turn Drawboard off and open **…**.
+Choose **Use bundled version** and turn Drawboard back on. You can also
+[install Drawboard separately](docs/NATIVE_PLUGINS.md#install-update-and-roll-back).
+
+Press **Ctrl+P** and choose **Excalidraw: Create new drawing**. Try these controls on the canvas.
+
+- Draw a rectangle and a line across it. Press **B** and click either region to fill it.
+- Select several shapes. **Ctrl+Shift+Arrow** aligns their edges. With three or more selected, **Alt+H** and **Alt+V** even out the gaps.
+- Paste a table with labels in the first column and numbers in the others to create a bar, line or radar chart.
+- Press **Ctrl+/** to find drawing commands, including polygon conversion and Mermaid diagrams.
+
+</details>
+
+<details>
 <summary><b>Coming from Obsidian?</b> Why plugins don't run, and how saving works</summary>
 
-Rustidian reads ordinary Markdown files and selected Obsidian settings. Its interface is native Rust (egui/eframe); Obsidian plugins need Obsidian's JavaScript API and often its browser DOM, so they do not run. Excalidraw-format drawings can be edited natively as a best-effort feature, but exact Excalidraw compatibility is not a goal. Obsidian Canvas, Bases and other plugin workflows are still missing; keep Obsidian for those.
+Rustidian reads ordinary Markdown files and selected Obsidian settings. Its interface is native Rust (egui/eframe); Obsidian plugins need Obsidian's JavaScript API and often its browser DOM, so they do not run. Drawboard edits Excalidraw-format drawings locally. Some Excalidraw features and live collaboration remain unsupported. Obsidian Canvas, Bases and other plugin workflows are still missing; keep Obsidian for those.
 
 Edits autosave after 600 ms of inactivity; **Ctrl+S** saves at once. If another program changes a note, Rustidian keeps your buffer and refuses to overwrite the outside change; **Save a copy** keeps your version.
 
@@ -213,7 +230,7 @@ A work in progress toward full support for Obsidian-format vaults.
 | Markdown editing, links, tasks, tables, Mermaid, LaTeX math | ✅ Works; parity work continues |
 | Vaults, daily notes, templates, workspaces, recovery | ✅ Works, with gaps |
 | Global and local graph | ✅ Works; parity work continues |
-| Excalidraw-format drawings | ✅ Best-effort native editing; exact compatibility is not a goal |
+| Excalidraw-format drawings | ✅ Native editing with Drawboard. Compatibility is partial. |
 | Canvas, Bases, full settings and hotkeys | 🚧 Missing or incomplete |
 | Obsidian community plugins | ❌ Unsupported |
 
