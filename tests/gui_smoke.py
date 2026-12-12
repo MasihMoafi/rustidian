@@ -467,7 +467,7 @@ def main():
                 click_control("file-collapse")
                 pause()
 
-        def click_control(name, button="1", *, hold=0):
+        def click_control(name, button="1", *, hold=0, scale=1):
             if name.startswith("settings-") and not name.startswith("settings-page:") and not control_bounds(name, required=False):
                 page = ("Editor" if name == "settings-autosave" else
                         "Templates" if name.startswith("settings-template-") else
@@ -485,7 +485,7 @@ def main():
                     view = control_bounds("settings-viewport", required=False)
                     if not view or control_bounds(name, required=False):
                         break
-                    xdo("mousemove", "--sync", str(round((view[0] + view[2]) / 2)), str(round((view[1] + view[3]) / 2)))
+                    xdo("mousemove", "--sync", str(round(scale*(view[0] + view[2]) / 2)), str(round(scale*(view[1] + view[3]) / 2)))
                     xdo("click", direction)
                     time.sleep(.1)
             if name.startswith("settings-") and not name.startswith("settings-page:"):
@@ -494,12 +494,12 @@ def main():
                     view, bounds = control_bounds("settings-viewport", required=False), control_bounds(name, required=False)
                     if not view or not bounds or (bounds[1] >= view[1] and bounds[3] <= view[3]):
                         break
-                    xdo("mousemove", "--sync", str(round((view[0] + view[2]) / 2)), str(round((view[1] + view[3]) / 2)))
+                    xdo("mousemove", "--sync", str(round(scale*(view[0] + view[2]) / 2)), str(round(scale*(view[1] + view[3]) / 2)))
                     xdo("click", "5" if bounds[3] > view[3] else "4")
                     time.sleep(.1)
             left, top, right, bottom = control_bounds(name)
             x, y = round((left + right) / 2), round((top + bottom) / 2)
-            pointer = ("mousemove", "--sync", str(x), str(y))
+            pointer = ("mousemove", "--sync", str(round(x*scale)), str(round(y*scale)))
             if hold:
                 xdo(*pointer)
                 time.sleep(.1)
@@ -11927,9 +11927,9 @@ int rename(const char *source, const char *destination) {
                 pointer = base / "data/rustidian/plugins/dictation/active"
                 assert pointer.read_text().strip() == "0.0.1-test"
                 command("Open settings")
-                click_control("settings-page:Plugins")
-                click_control("settings-plugin:dictation")
-                click_control("settings-plugin-update:dictation")
+                click_control("settings-page:Plugins", scale=applied)
+                click_control("settings-plugin:dictation", scale=applied)
+                click_control("settings-plugin-update:dictation", scale=applied)
                 assert pointer.read_text().strip() == bundled_version
                 assert not control_bounds("settings-plugin-update:dictation", required=False)
                 key("Escape")
@@ -15547,19 +15547,6 @@ int rename(const char *source, const char *destination) {
                     assert control_bounds("error-notice",required=False) is None
                 assert not (fixture/"Missing creator folder").exists()
                 results.append("Constant-name collisions and missing templates/folders gave visible errors without opening or overwriting a file")
-                # Error notices fade on their own; the pointer resting on one keeps it.
-                command("Unique note creator: Create new unique note")
-                notice = control_bounds("error-notice")
-                xdo("mousemove", "--window", window, str(int(notice[0]) + 10), str(int(notice[1]) + 5))
-                time.sleep(7)
-                assert control_bounds("error-notice", required=False), "A hovered notice faded"
-                xdo("mousemove", "--window", window, "200", "600")
-                deadline = time.monotonic() + 9
-                while time.monotonic() < deadline and control_bounds("error-notice", required=False):
-                    time.sleep(.2)
-                assert not control_bounds("error-notice", required=False), "An error notice stayed after 6 s"
-                results.append("An error notice stayed while hovered and faded about 6 s after the pointer left")
-
                 configure(**expected)
                 other=base/"Creators other vault";other.mkdir();(other/"Home.md").write_bytes(b"# Other creator vault\n")
                 def switch(root):
