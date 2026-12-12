@@ -457,6 +457,11 @@ impl NotesApp {
             && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         {
             self.cancel_save_actions();
+            // The modal cannot see the Escape consumed here. Cancel the move
+            // and close its picker together, leaving the write in progress.
+            if self.file_move.dismiss_picker() {
+                self.focus_editor();
+            }
         }
         let requests: Vec<_> = self.storage.requests.iter().copied().collect();
         for id in requests {

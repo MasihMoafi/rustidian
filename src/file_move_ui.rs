@@ -71,6 +71,15 @@ impl Manager {
         self.error = None;
     }
 
+    pub fn dismiss_picker(&mut self) -> bool {
+        if self.picker.take().is_none() {
+            return false;
+        }
+        self.revision += 1;
+        self.error = None;
+        true
+    }
+
     pub fn moved(&mut self, updates: Option<LinkUpdates>) {
         self.revision += 1;
         self.picker = None;
@@ -382,7 +391,7 @@ impl Manager {
                 ui_probe::record(ctx, "move-picker", ui.max_rect());
             });
         if close || response.should_close() {
-            self.picker = None;
+            self.dismiss_picker();
         }
         action
     }
