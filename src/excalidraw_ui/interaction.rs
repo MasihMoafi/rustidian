@@ -10,7 +10,7 @@ pub(super) fn choose_tool(state: &mut ExcalidrawViewState, tool: Tool) {
     if tool != Tool::Select {
         state.selected.clear();
         state.point_edit = None;
-        state.selected_point = None;
+        state.selected_points.clear();
         state.editing_group = None;
         state.crop_edit = None;
     }
@@ -103,9 +103,10 @@ pub(super) fn edit_text(
     at: Pos2,
 ) {
     state.point_edit = None;
-    state.selected_point = None;
+    state.selected_points.clear();
     state.last_click = None;
     state.text.clear();
+    state.text_click = None;
     state.text_id = None;
     state.text_container = None;
     if !state.tool_locked {
@@ -138,7 +139,7 @@ pub(super) fn edit_text(
 
 pub(super) fn enter(elements: &[Value], state: &mut ExcalidrawViewState, command: bool) {
     if state.crop_edit.take().is_some() || state.point_edit.take().is_some() {
-        state.selected_point = None;
+        state.selected_points.clear();
         return;
     }
     let [id] = state.selected.as_slice() else {
@@ -153,7 +154,7 @@ pub(super) fn enter(elements: &[Value], state: &mut ExcalidrawViewState, command
     if target["type"] == "line" || (command && target["type"] == "arrow") {
         if xelements::arrow_type(target) != xelements::ArrowType::Elbow {
             state.point_edit = Some(id.clone());
-            state.selected_point = None;
+            state.selected_points.clear();
         }
     } else if !command
         && (target["type"] == "text" || target["type"] == "arrow" || xelements::shape(target))
@@ -197,22 +198,31 @@ pub(super) fn extend_line(
     Some(line)
 }
 
-pub(super) fn duplicate_point(elements: &mut [Value], state: &mut ExcalidrawViewState) -> bool {
-    let (Some(line), Some(index)) = (editable_line(elements, state), state.selected_point) else {
+pub(super) fn duplicate_points(elements: &mut [Value], state: &mut ExcalidrawViewState) -> bool {
+    let Some(line) = editable_line(elements, state) else {
         return false;
     };
-    let mut points = linear_absolute_points(line);
-    let Some(&point) = points.get(index) else {
+    let points = linear_absolute_points(line);
+    let mut next = Vec::new();
+    let mut inserted = Vec::new();
+    for (i, &point) in points.iter().enumerate() {
+        next.push(point);
+        if state.selected_points.contains(&i) {
+            inserted.push(next.len());
+            next.push(
+                points
+                    .get(i + 1)
+                    .map_or(point + egui::vec2(30., 30.), |p| point.lerp(*p, 0.5)),
+            );
+        }
+    }
+    if inserted.is_empty() {
         return false;
-    };
-    let copy = points
-        .get(index + 1)
-        .map_or(point + egui::vec2(30., 30.), |next| point.lerp(*next, 0.5));
-    let extends = points.len() == index + 1;
-    points.insert(index + 1, copy);
+    }
+    let extends = inserted.last() == Some(&(next.len() - 1));
     let mut line = line.clone();
-    write_linear_points(&mut line, points);
-    replace_line(elements, state, line, index + 1, extends);
+    write_linear_points(&mut line, next);
+    replace_line(elements, state, line, inserted, extends);
     true
 }
 
@@ -220,14 +230,14 @@ pub(super) fn replace_line(
     elements: &mut [Value],
     state: &mut ExcalidrawViewState,
     replacement: Value,
-    index: usize,
+    indices: Vec<usize>,
     extends: bool,
 ) {
     let Some(line) = elements.iter_mut().find(|e| e["id"] == replacement["id"]) else {
         return;
     };
     *line = replacement;
-    state.selected_point = Some(index);
+    state.selected_points = indices;
     if extends
         && line["type"] == "arrow"
         && let Some(id) = &state.point_edit

@@ -172,7 +172,7 @@ pub struct ExcalidrawViewState {
     opacity: f32,
     style_selection: Vec<String>,
     point_edit: Option<String>,
-    selected_point: Option<usize>,
+    selected_points: Vec<usize>,
     editing_group: Option<String>,
     frame_membership_explicit: bool,
     crop_edit: Option<(String, f32, f32)>,
@@ -205,6 +205,7 @@ pub struct ExcalidrawViewState {
     linear_draft: Option<LinearDraft>,
     text: String,
     text_position: Option<Pos2>,
+    text_click: Option<Pos2>,
     text_id: Option<String>,
     text_container: Option<String>,
     last_click: Option<(String, Instant)>,
@@ -244,7 +245,7 @@ impl Default for ExcalidrawViewState {
             opacity: 100.0,
             style_selection: Vec::new(),
             point_edit: None,
-            selected_point: None,
+            selected_points: Vec::new(),
             editing_group: None,
             frame_membership_explicit: false,
             crop_edit: None,
@@ -277,6 +278,7 @@ impl Default for ExcalidrawViewState {
             linear_draft: None,
             text: String::new(),
             text_position: None,
+            text_click: None,
             text_id: None,
             text_container: None,
             last_click: None,
@@ -1295,7 +1297,7 @@ fn copy_selection(
     xbinding::drop_bindings_to(elements, &ids);
     state.selected.clear();
     state.point_edit = None;
-    state.selected_point = None;
+    state.selected_points.clear();
     remember(state, before);
     true
 }
@@ -2004,7 +2006,7 @@ fn clear_canvas(
     state.selected.clear();
     state.editing_group = None;
     state.point_edit = None;
-    state.selected_point = None;
+    state.selected_points.clear();
     state.linear_draft = None;
     state.flow = None;
     state.text_position = None;
@@ -3666,7 +3668,7 @@ fn delete_selection(
     xbinding::drop_bindings_to(elements, &removal);
     state.selected.clear();
     state.point_edit = None;
-    state.selected_point = None;
+    state.selected_points.clear();
     if *elements == before {
         return false;
     }
@@ -5098,7 +5100,7 @@ pub fn show(
                                             .clicked()
                                         {
                                             state.point_edit = Some(id);
-                                            state.selected_point = None;
+                                            state.selected_points.clear();
                                         }
                                     });
                                 }
@@ -5467,7 +5469,7 @@ pub fn show(
                 state.link_edit = None;
                 state.linear_draft = None;
                 state.point_edit = None;
-                state.selected_point = None;
+                state.selected_points.clear();
             }
         }
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Questionmark)) {
@@ -5558,7 +5560,7 @@ pub fn show(
             if ui.input(|i| i.key_pressed(Key::Escape)) {
                 if state.crop_edit.take().is_some() {
                 } else if state.point_edit.take().is_some() {
-                    state.selected_point = None;
+                    state.selected_points.clear();
                 } else if state.editing_group.take().is_some() {
                     state.selected = ids_with_group_members(&elements, &state.selected);
                 } else {
@@ -5609,7 +5611,7 @@ pub fn show(
             {
                 if state.point_edit.is_some() {
                     let before = elements.clone();
-                    if interaction::duplicate_point(&mut elements, state) {
+                    if interaction::duplicate_points(&mut elements, state) {
                         sync_container_texts(ui.ctx(), &mut elements, &before);
                         remember(state, snapshot(&before, &drawing));
                         changed = true;
@@ -5702,44 +5704,42 @@ pub fn show(
             }) && !state.selected.is_empty()
             {
                 let before = elements.clone();
-                let edited_point = state
-                    .point_edit
-                    .as_deref()
-                    .zip(state.selected_point)
-                    .and_then(|(id, point_index)| {
-                        elements
-                            .iter()
-                            .position(|e| e["id"].as_str() == Some(id))
-                            .map(|index| (index, point_index))
-                    });
-                if let Some((index, point_index)) = edited_point
+                let editing = state.point_edit.as_deref().and_then(|id| {
+                    elements.iter().position(|e| {
+                        e["id"] == id && selected(e, &state.selected) && e["locked"] != true
+                    })
+                });
+                if let Some(index) = editing
+                    && !state.selected_points.is_empty()
                     && let Some(points) = elements[index]["points"].as_array()
-                    && points.len() > 2
-                    && point_index < points.len()
+                    && points.len() >= 2 + state.selected_points.len()
                 {
-                    let mut points = linear_absolute_points(&elements[index]);
-                    points.remove(point_index);
+                    let points = linear_absolute_points(&elements[index])
+                        .into_iter()
+                        .enumerate()
+                        .filter_map(|(i, p)| (!state.selected_points.contains(&i)).then_some(p))
+                        .collect();
                     write_linear_points(&mut elements[index], points);
-                    let id = elements[index]["id"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .to_owned();
-                    if state.arrow_binding {
+                    if state.arrow_binding
+                        && let Some(id) = &state.point_edit
+                    {
                         xbinding::bind_arrow_endpoints(
                             &mut elements,
-                            &id,
+                            id,
                             8.0 / state.zoom.max(0.1),
                         );
                     }
-                    state.selected_point = None;
+                    state.selected_points.clear();
                     sync_container_texts(ui.ctx(), &mut elements, &before);
-                } else if state.point_edit.is_none() || edited_point.is_some() {
+                } else if state.point_edit.is_none()
+                    || (editing.is_some() && !state.selected_points.is_empty())
+                {
                     let removal = deletion_ids(&elements, &state.selected);
                     elements.retain(|e| !selected(e, &removal));
                     xbinding::drop_bindings_to(&mut elements, &removal);
                     state.selected.clear();
                     state.point_edit = None;
-                    state.selected_point = None;
+                    state.selected_points.clear();
                 }
                 if elements != before {
                     remember(state, snapshot(&before, &drawing));
@@ -5976,7 +5976,7 @@ pub fn show(
             && state.tool == Tool::Select
             && let Some((id, segment)) = hit_segment_handle(&elements, state, start, true)
         {
-            state.selected_point = None;
+            state.selected_points.clear();
             state.selected = vec![id.clone()];
             linear_segment = Some((id, segment));
         }
@@ -5994,7 +5994,7 @@ pub fn show(
             if let Some(point_index) = inserted {
                 linear_insert_original = Some(before_insert);
                 state.point_edit = Some(id.clone());
-                state.selected_point = Some(point_index);
+                state.selected_points = vec![point_index];
                 state.selected = vec![id.clone()];
                 linear_point = Some((id, point_index));
             }
@@ -6004,8 +6004,9 @@ pub fn show(
             .rposition(|e| interaction::selectable_at(&elements, e, state, start));
         if let Some((id, index)) = &linear_point
             && state.point_edit.as_ref() == Some(id)
+            && !state.selected_points.contains(index)
         {
-            state.selected_point = Some(*index);
+            state.selected_points = vec![*index];
         }
         let mut selection = transform_box(&elements, state);
         let rotate = if !pan && state.tool == Tool::Select && state.point_edit.is_none() {
@@ -6308,7 +6309,18 @@ pub fn show(
                         } else {
                             current
                         };
-                        move_linear_control(&mut elements[index], control.1, at, shift_locked);
+                        if state.selected_points.len() > 1 {
+                            let delta = rotate_delta(at - start, -element_angle(element));
+                            let mut points = linear_absolute_points(element);
+                            for i in &state.selected_points {
+                                if let Some(p) = points.get_mut(*i) {
+                                    *p += delta;
+                                }
+                            }
+                            write_linear_points(&mut elements[index], points);
+                        } else {
+                            move_linear_control(&mut elements[index], control.1, at, shift_locked);
+                        }
                         sync_container_texts(ui.ctx(), &mut elements, &drag.original);
                     }
                 } else if state.tool == Tool::Select
@@ -6517,7 +6529,14 @@ pub fn show(
                     .iter()
                     .find(|element| element["id"].as_str() == Some(arrow_id.as_str()))
                     .and_then(|element| element["points"].as_array())
-                    .is_some_and(|points| *point_index == 0 || *point_index + 1 == points.len())
+                    .is_some_and(|points| {
+                        *point_index == 0
+                            || *point_index + 1 == points.len()
+                            || state
+                                .selected_points
+                                .iter()
+                                .any(|i| *i == 0 || *i + 1 == points.len())
+                    })
             {
                 if state.arrow_binding {
                     xbinding::bind_arrow_endpoints(
@@ -6526,7 +6545,18 @@ pub fn show(
                         (8.0 / state.zoom.max(0.1)).max(8.0),
                     );
                 } else {
-                    xbinding::detach_endpoint(&mut elements, arrow_id, *point_index == 0);
+                    if *point_index == 0 || state.selected_points.contains(&0) {
+                        xbinding::detach_endpoint(&mut elements, arrow_id, true);
+                    }
+                    if let Some(last) = elements
+                        .iter()
+                        .find(|e| e["id"] == arrow_id.as_str())
+                        .and_then(|e| e["points"].as_array())
+                        .and_then(|p| p.len().checked_sub(1))
+                        && (*point_index == last || state.selected_points.contains(&last))
+                    {
+                        xbinding::detach_endpoint(&mut elements, arrow_id, false);
+                    }
                 }
                 sync_container_texts(ui.ctx(), &mut elements, &drag.original);
             }
@@ -6559,7 +6589,15 @@ pub fn show(
             && state.point_edit.as_ref() == Some(&id)
         {
             if response.clicked() {
-                state.selected_point = Some(index);
+                if shift_locked {
+                    if state.selected_points.contains(&index) {
+                        state.selected_points.retain(|i| *i != index);
+                    } else {
+                        state.selected_points.push(index);
+                    }
+                } else {
+                    state.selected_points = vec![index];
+                }
                 linear_click_consumed = true;
             }
         } else if alt
@@ -6568,7 +6606,7 @@ pub fn show(
             if response.clicked() {
                 let before = elements.clone();
                 let end = line["points"].as_array().unwrap().len() - 1;
-                interaction::replace_line(&mut elements, state, line, end, true);
+                interaction::replace_line(&mut elements, state, line, vec![end], true);
                 sync_container_texts(ui.ctx(), &mut elements, &before);
                 remember(state, snapshot(&before, &drawing));
                 changed = true;
@@ -6577,7 +6615,7 @@ pub fn show(
                 extension = Some(line);
             }
         } else if response.clicked() {
-            state.selected_point = None;
+            state.selected_points.clear();
         }
     }
     if editing_action_available(state)
@@ -6596,7 +6634,7 @@ pub fn show(
                 && let Some(index) = insert_linear_midpoint(element, segment)
             {
                 state.point_edit = Some(id.clone());
-                state.selected_point = Some(index);
+                state.selected_points = vec![index];
                 state.selected = vec![id];
                 sync_container_texts(ui.ctx(), &mut elements, &before);
                 remember(state, snapshot(&before, &drawing));
@@ -6647,7 +6685,7 @@ pub fn show(
             {
                 state.selected.clear();
                 state.point_edit = None;
-                state.selected_point = None;
+                state.selected_points.clear();
                 state.editing_group = None;
             }
         } else {
@@ -6705,7 +6743,7 @@ pub fn show(
                         if double_click && !alt {
                             let element_type = elements[index]["type"].as_str().unwrap_or("");
                             state.point_edit = None;
-                            state.selected_point = None;
+                            state.selected_points.clear();
                             let groups = elements[index]["groupIds"]
                                 .as_array()
                                 .cloned()
@@ -6734,8 +6772,10 @@ pub fn show(
                                             != xelements::ArrowType::Elbow))
                             {
                                 state.point_edit = Some(id.clone());
-                                state.selected_point =
-                                    hit_linear_control(&elements, state, p).map(|(_, index)| index);
+                                state.selected_points = hit_linear_control(&elements, state, p)
+                                    .map(|(_, index)| index)
+                                    .into_iter()
+                                    .collect();
                             } else if matches!(
                                 element_type,
                                 "text" | "rectangle" | "diamond" | "ellipse" | "arrow"
@@ -6762,7 +6802,7 @@ pub fn show(
                     } else {
                         state.selected.clear();
                         state.point_edit = None;
-                        state.selected_point = None;
+                        state.selected_points.clear();
                         state.editing_group = None;
                         state.last_click = None;
                         if response.double_clicked() && !alt {
@@ -6805,6 +6845,9 @@ pub fn show(
                 Tool::Text => {
                     let target = interaction::text_target(&elements, state, p, modifiers.command);
                     interaction::edit_text(&elements, state, target, p);
+                    if state.text_id.is_some() {
+                        state.text_click = Some(p);
+                    }
                 }
                 Tool::Arrow | Tool::Line => {
                     let arrow = state.tool == Tool::Arrow;
@@ -6848,10 +6891,24 @@ pub fn show(
     }
     let outer_clip = ui.clip_rect();
     ui.shrink_clip_rect(rect);
+    let erasing = state
+        .drag
+        .as_ref()
+        .filter(|drag| !drag.eraser_ids.is_empty())
+        .map(|drag| deletion_ids(&elements, &drag.eraser_ids));
     for element in &elements {
+        let faded = erasing
+            .as_ref()
+            .filter(|ids| selected(element, ids))
+            .map(|_| {
+                let mut preview = element.clone();
+                preview["opacity"] = json!(opacity_factor(element) * 20.0);
+                preview
+            });
         let element = extension
             .as_ref()
             .filter(|line| line["id"] == element["id"])
+            .or(faded.as_ref())
             .unwrap_or(element);
         if state.text_id.is_some() && state.text_id.as_deref() == element["id"].as_str() {
             continue;
@@ -6980,7 +7037,7 @@ pub fn show(
                 continue;
             }
             let screen = screen_pos(transformed_point(element, *point), rect, state);
-            let chosen = editing && state.selected_point == Some(index);
+            let chosen = editing && state.selected_points.contains(&index);
             painter.circle_filled(
                 screen,
                 if editing { 10.0 } else { 5.0 },
@@ -7349,11 +7406,16 @@ pub fn show(
         if !was_editing_text {
             response.request_focus();
             if let Some(mut edit) = egui::TextEdit::load_state(ui.ctx(), response.id) {
-                edit.cursor
-                    .set_char_range(Some(egui::text::CCursorRange::two(
+                let range = if let Some(at) = state.text_click.take() {
+                    let offset = screen_pos(at, rect, state) - pos + galley.rect.min.to_vec2();
+                    egui::text::CCursorRange::one(galley.cursor_from_pos(offset))
+                } else {
+                    egui::text::CCursorRange::two(
                         egui::text::CCursor::new(0),
                         egui::text::CCursor::new(state.text.chars().count()),
-                    )));
+                    )
+                };
+                edit.cursor.set_char_range(Some(range));
                 edit.store(ui.ctx(), response.id);
             }
         }
@@ -7638,7 +7700,7 @@ pub fn show(
     minimap::show(ui, rect, state, &elements);
     library_panel::show(ui, rect, state, &elements, &drawing, document, root);
     if history_restored {
-        state.selected_point = None;
+        state.selected_points.clear();
         state.selected.retain(|id| {
             elements
                 .iter()
@@ -7654,7 +7716,7 @@ pub fn show(
         .is_some_and(|id| state.selected.len() != 1 || &state.selected[0] != id)
     {
         state.point_edit = None;
-        state.selected_point = None;
+        state.selected_points.clear();
     }
     if changed && !history_restored && !state.frame_membership_explicit {
         xelements::refresh_frame_membership(&mut elements, &scene_before);
