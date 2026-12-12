@@ -3199,7 +3199,10 @@ impl NotesApp {
                                     }
                                 }
                                 if id == "file-sort" {
-                                    egui::Popup::menu(&button).show(|ui| {
+                                    // The secondary click opens the toolbar layout menu.
+                                    let sort_menu =
+                                        egui::Popup::menu(&button).id(button.id.with("sort-order"));
+                                    sort_menu.show(|ui| {
                                         theme::menu_style(ui);
                                         for (descending, label, probe) in [
                                             (false, "File name (A to Z)", "sort-ascending"),

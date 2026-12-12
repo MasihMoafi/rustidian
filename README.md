@@ -157,8 +157,15 @@ that leave those shortcuts available.
 
 Drag an icon within the left shortcut strip, either sidebar tab row or
 the file toolbar to move it. Right-click a button in that group to hide,
-restore or move items, or reset the layout. Drag a file or folder to a
-row boundary to reorder siblings. Drop it on a folder to move it inside.
+restore or move items, or reset the layout. Choose **Add shortcut** on the
+left strip for quick access to Agent, Settings or a sidebar panel. If you
+hide a whole group, use its **…** button to bring items back.
+
+In Live Preview, a colored word keeps its formatting while you edit it.
+Switch to Source editing to see the underlying color markers.
+
+Drag a file or folder to a row boundary to reorder siblings. Drop it on a
+folder to move it inside.
 
 In Agent, select a reply and right-click to copy it. Use Shift while
 dragging if the terminal application handles mouse input. Each chat has

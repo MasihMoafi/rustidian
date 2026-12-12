@@ -98,6 +98,7 @@ impl Strip {
         }
         response.context_menu(|ui| {
             theme::menu_style(ui);
+            ui.set_min_width(166.0);
             if matches!(id, "agent" | "drawing") {
                 match plugin_items(ui, id) {
                     Some(PluginAction::Disable) => app.set_plugin_enabled(id, false),
@@ -165,7 +166,10 @@ impl Strip {
         let prefix = if vertical { "sidebar" } else { self.group };
         let mut toggle = |ui: &mut egui::Ui, key: &str, title: &str| {
             let mut visible = self.visible.contains(&key);
-            let button = ui.checkbox(&mut visible, title);
+            let button = ui.add_sized(
+                [ui.available_width().min(190.0), theme::space::CONTROL_SM],
+                egui::Checkbox::new(&mut visible, title),
+            );
             crate::ui_probe::record(&ctx, format!("{prefix}-toggle:{key}"), button.rect);
             if button.changed() {
                 let result = if vertical {
@@ -198,6 +202,7 @@ impl Strip {
         {
             let add = ui.menu_button("Add shortcut", |ui| {
                 theme::menu_style(ui);
+                ui.set_min_width(140.0);
                 for &(key, title) in &self.items {
                     if extra(key) && !self.visible.contains(&key) {
                         toggle(ui, key, title);

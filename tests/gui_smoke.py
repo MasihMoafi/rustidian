@@ -11918,8 +11918,16 @@ int rename(const char *source, const char *destination) {
                 click_control("ribbon-settings")
                 control_bounds("settings-page:Plugins")
                 key("Escape")
+                click_control("file-sort")
+                control_bounds("sort-custom")
+                assert not control_bounds("file-tools-toggle:file-sort", required=False)
+                click_control("sort-custom")
                 for name in ("new-folder", "file-collapse", "file-sort", "file-new-note"):
                     click_control(name, "3")
+                    if name == "file-sort":
+                        control_bounds("file-tools-toggle:file-sort")
+                        assert not control_bounds("sort-custom", required=False)
+                        capture("customize-sort.png")
                     click_control("file-tools-toggle:" + name)
                 control_bounds("file-tools-restore")
                 confirm_quit()
@@ -12282,7 +12290,7 @@ int rename(const char *source, const char *destination) {
                 confirm_quit();app.wait(timeout=5)
                 app=launch_app(launch_command);window=ready_window()
                 assert all(control_bounds("ribbon-"+shortcut, required=False) is None for shortcut in optional)
-                # With everything optional hidden, the mandatory palette must still reach Settings.
+                # With only Home and Commands visible, the palette must still reach Settings.
                 click_control("ribbon-commands");type_text("Open settings");key("Return")
                 click_control("settings-page:Interface")
                 hidden_path=base/"state/rustidian/ui-preferences/shortcut-templates"
@@ -12297,7 +12305,7 @@ int rename(const char *source, const char *destination) {
                 key("Escape")
                 assert all(control_bounds("ribbon-"+shortcut) for shortcut in optional)
                 assert note.read_text() == original
-                results.append("Sidebar shortcuts hide individually or all together, survive restart and can be restored through the mandatory command palette; failed writes retain the previous choice without editing the note")
+                results.append("Sidebar shortcuts hide individually or all together, survive restart and can be restored through the command palette; failed writes retain the previous choice without editing the note")
 
                 assert control_bounds("toggle-agent", required=False)
                 command("Open settings");click_control("settings-page:Plugins")

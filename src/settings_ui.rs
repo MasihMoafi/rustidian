@@ -92,7 +92,7 @@ impl Page {
             Self::Appearance => {
                 "appearance base color scheme theme palette system dark light button outlines borders font text size interface monospace family"
             }
-            Self::Interface => "interface zoom",
+            Self::Interface => "interface zoom sidebar shortcuts toolbar",
             Self::Editor => {
                 "editor editing files save autosave default view source live preview inline title readable line length status mode"
             }
@@ -144,7 +144,8 @@ impl NotesApp {
                     );
                     egui::Popup::menu(&more).show(|ui| {
                         theme::menu_style(ui);
-                        ui.set_max_width(300.0);
+                        ui.set_width(230.0);
+                        ui.spacing_mut().item_spacing.y = theme::space::XS;
                         ui.strong(info.name);
                         ui.weak(format!("Installed  {version}"));
                         // Build identifiers don't imply release order.
