@@ -302,6 +302,11 @@ def main():
         if args.default_vault:
             bundled_binary = base / "rustidian"
             shutil.copy2(ROOT / args.binary, bundled_binary)
+            # Reinstalling a plugin resolves the package beside the running host.
+            # Reproduce the portable layout, including packages removed mid-test.
+            bundled_plugins = (ROOT / args.binary).parent / "plugins"
+            if bundled_plugins.is_dir():
+                shutil.copytree(bundled_plugins, base / "plugins")
             launch_command = [str(bundled_binary)]
         watch_folders = 1 + sum(path.is_dir() and not any(part.startswith(".") for part in path.relative_to(fixture).parts)
                                 for path in fixture.rglob("*"))
