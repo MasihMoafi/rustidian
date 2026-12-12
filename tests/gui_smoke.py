@@ -3054,6 +3054,12 @@ int rename(const char *source, const char *destination) {
                         font(18)
                         if mode == "live": key("ctrl+Home")
                         xdo("windowsize",window,"900","960");pause()
+                        # The probe updates before the resized frame reaches the display.
+                        deadline = time.monotonic() + 4
+                        while control_bounds("document-viewport")[2] > 900:
+                            assert time.monotonic() < deadline, "Document did not resize"
+                            time.sleep(.05)
+                        pause()
                         sample(mode, appearance, "narrow")
                         xdo("windowsize",window,"1440","960");pause()
                     results.append(f"Real {appearance} math glyphs painted in Reading/Split/Live, followed font changes and fit a narrow native window without changing source bytes")
@@ -5129,6 +5135,9 @@ int rename(const char *source, const char *destination) {
                 key("ctrl+End")
                 type_text("PROSE")
                 key("ctrl+s")
+                deadline = time.monotonic() + 2
+                while note.read_text() == expected and time.monotonic() < deadline:
+                    time.sleep(.02)
                 assert note.read_text() == expected + "PROSE", repr(note.read_text())
                 results.append("One-frame text/Tab/text/Enter/text/save reached three intended cells and Escape restored immediate prose input")
 
@@ -10200,17 +10209,15 @@ int rename(const char *source, const char *destination) {
                     held = base / "quiet-held-history"
                     history.rename(held)
                     history.write_text("blocked history directory")
-                    previous = {name: environment.get(name) for name in ("RUSTIDIAN_KOKORO_PYTHON", "RUSTIDIAN_KOKORO_MODEL", "RUSTIDIAN_KOKORO_VOICES", "RUSTIDIAN_READ_ALOUD_PLAYER")}
+                    previous = {name: environment.get(name) for name in ("PATH", "RUSTIDIAN_KOKORO_PYTHON", "RUSTIDIAN_KOKORO_MODEL", "RUSTIDIAN_KOKORO_VOICES", "RUSTIDIAN_READ_ALOUD_PLAYER")}
                     model, voices = base / "quiet-model.onnx", base / "quiet-voices.bin"
                     model.touch()
                     voices.touch()
                     bin_dir = base / "quiet-bin"
                     bin_dir.mkdir()
-                    # Fail Rustidian's terminal spawn itself, before a CLI can run.
-                    for name in ("elpis", "setpriv"):
-                        agent = bin_dir / name
-                        agent.write_text("#!/no/such/quiet-interpreter\n")
-                        agent.chmod(0o755)
+                    agent = bin_dir / "elpis"
+                    agent.write_text("#!/bin/sh\nexec sleep 90\n")
+                    agent.chmod(0o755)
                     environment.update(RUSTIDIAN_KOKORO_PYTHON="/usr/bin/false", RUSTIDIAN_KOKORO_MODEL=str(model),
                                        RUSTIDIAN_KOKORO_VOICES=str(voices), RUSTIDIAN_READ_ALOUD_PLAYER=str(base / "no-quiet-player"),
                                        PATH=str(bin_dir) + ":/usr/bin:/bin")
@@ -10253,20 +10260,31 @@ int rename(const char *source, const char *destination) {
                                 voice_path.write_bytes(voice_bytes)
                             key("Escape")
                         results.append("A failed local-voice setting write warned once outside Settings and expired without closing it")
-                        def fail_terminal(action):
-                            # The plugin now launches the terminal. The broken interpreters
-                            # above must fail there, while the host remains able to start it.
-                            action()
-                            control_bounds("error-notice")
+                        # Start the external plugin normally. Limit only its ability to
+                        # create a second terminal, leaving the host and first chat intact.
+                        import resource
+                        key("ctrl+shift+a")
+                        child = int(control_bounds("terminal-pid")[0])
+                        plugin = int(Path(f"/proc/{child}/stat").read_text().rsplit(")", 1)[1].split()[1])
+                        assert Path(f"/proc/{plugin}/exe").resolve().name == "rustidian-agent-plugin"
+                        assert int(Path(f"/proc/{plugin}/stat").read_text().rsplit(")", 1)[1].split()[1]) == app.pid
+                        def fail_terminal():
+                            limits = resource.prlimit(plugin, resource.RLIMIT_NPROC)
+                            resource.prlimit(plugin, resource.RLIMIT_NPROC, (0, limits[1]))
+                            try:
+                                key("ctrl+shift+t")
+                                control_bounds("error-notice")
+                            finally:
+                                resource.prlimit(plugin, resource.RLIMIT_NPROC, limits)
                             xdo("mousemove", "--window", window, "20", "400")
                             pause()
                             small_notice()
                             assert "Couldn’t start" in message(), message()
 
-                        fail_terminal(lambda: xdo("key", "--clearmodifiers", "ctrl+shift+a"))
+                        fail_terminal()
                         capture("native-quiet-errors-terminal.png")
                         faded()
-                        fail_terminal(lambda: key("ctrl+shift+w"))
+                        fail_terminal()
                         faded()
                         key("ctrl+shift+a")
                         results.append("A terminal launch failure warned once outside the terminal; opening a fresh chat gave fresh feedback and both notices expired")
