@@ -10,6 +10,8 @@ pub(super) struct State {
     selection: bool,
     background: bool,
     embed: bool,
+    dark: bool,
+    name: String,
     scale: u8,
     error: Option<String>,
 }
@@ -20,6 +22,8 @@ impl State {
         self.selection = selected;
         self.background = options["exportBackground"] != false;
         self.embed = options["exportEmbedScene"] == true;
+        self.dark = options["exportWithDarkMode"] == true;
+        self.name.clear();
         self.scale = options["exportScale"].as_u64().unwrap_or(1).clamp(1, 4) as u8;
         self.error = None;
         self.open = true;
@@ -145,12 +149,19 @@ pub(super) fn show(
             ui.heading("Export drawing");
             ui.set_width(296.);
             let settings = &mut state.files;
+            let name = ui.add(
+                egui::TextEdit::singleline(&mut settings.name)
+                    .hint_text(export_stem(&document.path)),
+            );
+            crate::ui_probe::record(ui.ctx(), "drawing-files:name", name.rect);
             if !state.selected.is_empty() {
                 let select = ui.checkbox(&mut settings.selection, "Only selected objects");
                 crate::ui_probe::record(ui.ctx(), "drawing-files:selected", select.rect);
             }
             let background = ui.checkbox(&mut settings.background, "Background");
             crate::ui_probe::record(ui.ctx(), "drawing-files:background", background.rect);
+            let dark = ui.checkbox(&mut settings.dark, "Dark mode");
+            crate::ui_probe::record(ui.ctx(), "drawing-files:dark", dark.rect);
             let embed = ui.checkbox(&mut settings.embed, "Embed scene");
             crate::ui_probe::record(ui.ctx(), "drawing-files:embed", embed.rect);
             if settings.embed {
@@ -175,6 +186,9 @@ pub(super) fn show(
                     }
                 }
             });
+            if action(ui, "Copy image to clipboard", "clipboard") {
+                format = Some("clipboard");
+            }
             if action(ui, "Cancel", "cancel") {
                 open = false;
             }
@@ -183,8 +197,9 @@ pub(super) fn show(
             }
         });
     if let Some(ext) = format {
-        match export(elements, drawing, state, document, root, ext) {
-            Ok(path) => {
+        match export(ui.ctx(), elements, drawing, state, document, root, ext) {
+            Ok(None) => open = false,
+            Ok(Some(path)) => {
                 crate::notices::once(
                     ui.ctx(),
                     "drawing-export",
@@ -199,16 +214,20 @@ pub(super) fn show(
 }
 
 fn export(
+    ctx: &egui::Context,
     elements: &[Value],
     drawing: &Drawing,
     state: &ExcalidrawViewState,
     document: &Document,
     root: &Path,
     ext: &str,
-) -> Result<PathBuf, String> {
+) -> Result<Option<PathBuf>, String> {
     let settings = &state.files;
     let subset = settings.selection && !state.selected.is_empty();
-    let ids = duplication_ids(elements, &state.selected);
+    let ids = duplication_ids(
+        elements,
+        &xelements::selection_with_frame_children(elements, &state.selected),
+    );
     let mut items: Vec<_> = elements
         .iter()
         .filter(|e| visible(e) && (!subset || selected(e, &ids)))
@@ -239,13 +258,38 @@ fn export(
     let items = scene["elements"].as_array().unwrap();
     let files = &scene["files"];
     let background = if settings.background {
-        color_hex(canvas_background(state))
+        drawing.data["appState"]["viewBackgroundColor"]
+            .as_str()
+            .filter(|s| hex_color(s).is_some())
+            .unwrap_or("#ffffff")
+            .to_owned()
     } else {
         "transparent".to_owned()
     };
+    let mut rendered;
+    let (render, background) = if settings.dark && ext != "excalidraw" {
+        rendered = items.clone();
+        for element in &mut rendered {
+            for key in ["strokeColor", "backgroundColor"] {
+                if let Some(color) = element[key].as_str().and_then(hex_color) {
+                    element[key] = json!(color_hex(dark_color(color)));
+                }
+            }
+        }
+        let bg = hex_color(&background)
+            .map(|c| color_hex(dark_color(c)))
+            .unwrap_or(background);
+        (&rendered, bg)
+    } else {
+        (items, background)
+    };
     let data = match ext {
-        "png" => {
-            let image = xexport::png(items, files, &background, settings.scale as f32)?;
+        "png" | "clipboard" => {
+            let image = xexport::png(render, files, &background, settings.scale as f32)?;
+            if ext == "clipboard" {
+                clipboard_export::copy_png(ctx, &image)?;
+                return Ok(None);
+            }
             if settings.embed {
                 embedded::png(image, &scene)?
             } else {
@@ -253,7 +297,7 @@ fn export(
             }
         }
         "svg" => {
-            let image = xexport::svg(items, files, &background);
+            let image = xexport::svg(render, files, &background);
             if settings.embed {
                 embedded::svg(image, &scene)?
             } else {
@@ -263,12 +307,30 @@ fn export(
         }
         _ => serde_json::to_vec_pretty(&scene).map_err(|e| e.to_string())?,
     };
-    let path = unique_export_path(root, document, ext);
+    let name = settings.name.trim();
+    if !name.is_empty()
+        && (name.contains(['/', '\\'])
+            || matches!(name, "." | "..")
+            || name.chars().any(char::is_control))
+    {
+        return Err("Use a file name without folder separators.".into());
+    }
+    let path = unique_export_path(root, document, ext, name);
     let parent = path.parent().ok_or("Missing destination folder.")?;
     std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     let mut tmp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
     tmp.write_all(&data).map_err(|e| e.to_string())?;
     tmp.persist_noclobber(&path)
         .map_err(|e| e.error.to_string())?;
-    Ok(path)
+    Ok(Some(path))
+}
+
+// Excalidraw applies invert(93%) and a 180 degree hue rotation. Apply
+// the matrix to paint colors only so embedded pictures keep their colors.
+fn dark_color(color: Color32) -> Color32 {
+    let [red, green, blue] =
+        [color.r(), color.g(), color.b()].map(|c| 255. * 0.93 - 0.86 * f32::from(c));
+    let twice_luma = 2. * (0.213 * red + 0.715 * green + 0.072 * blue);
+    let [r, g, b] = [red, green, blue].map(|v| (twice_luma - v).round().clamp(0., 255.) as u8);
+    Color32::from_rgb(r, g, b)
 }

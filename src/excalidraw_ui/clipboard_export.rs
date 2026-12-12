@@ -58,20 +58,22 @@ pub(super) fn copy(
             let scale = drawing.data["appState"]["exportScale"]
                 .as_f64()
                 .unwrap_or(1.0) as f32;
-            xexport::png(&exported, &drawing.data["files"], &background, scale).and_then(|bytes| {
-                let image = image::load_from_memory(&bytes)
-                    .map_err(|error| error.to_string())?
-                    .to_rgba8();
-                ui.ctx()
-                    .copy_image(egui::ColorImage::from_rgba_unmultiplied(
-                        [image.width() as usize, image.height() as usize],
-                        image.as_raw(),
-                    ));
-                Ok(())
-            })
+            xexport::png(&exported, &drawing.data["files"], &background, scale)
+                .and_then(|bytes| copy_png(ui.ctx(), &bytes))
         }
     };
     if let Err(error) = result {
         crate::notices::report(ui.ctx(), format!("Cannot copy drawing: {error}"));
     }
+}
+
+pub(super) fn copy_png(ctx: &egui::Context, bytes: &[u8]) -> Result<(), String> {
+    let image = image::load_from_memory(bytes)
+        .map_err(|error| error.to_string())?
+        .to_rgba8();
+    ctx.copy_image(egui::ColorImage::from_rgba_unmultiplied(
+        [image.width() as usize, image.height() as usize],
+        image.as_raw(),
+    ));
+    Ok(())
 }

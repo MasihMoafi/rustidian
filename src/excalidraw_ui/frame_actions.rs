@@ -175,3 +175,104 @@ pub(super) fn apply(
     remember(state, before);
     true
 }
+
+pub(super) fn title_at(elements: &[Value], at: Pos2, zoom: f32) -> Option<usize> {
+    elements.iter().rposition(|e| {
+        if !is_frame(e) || !visible(e) || e["locked"] == true {
+            return false;
+        }
+        let offset = (at - point(e)) * zoom;
+        let width = (e["name"].as_str().unwrap_or("Frame").chars().count() as f32 * 8.).max(46.);
+        (0.0..=width).contains(&offset.x) && (-43.0..=-18.0).contains(&offset.y)
+    })
+}
+
+pub(super) fn title_editor(
+    ui: &egui::Ui,
+    rect: Rect,
+    elements: &mut [Value],
+    drawing: &Drawing,
+    state: &mut ExcalidrawViewState,
+) -> bool {
+    let Some((id, mut title, focus)) = state.frame_title.take() else {
+        return false;
+    };
+    let Some(index) = elements
+        .iter()
+        .position(|e| e["id"] == id && visible(e) && is_frame(e) && e["locked"] != true)
+    else {
+        return false;
+    };
+    if state.view_mode || ui.input(|i| i.key_pressed(Key::Escape)) {
+        return false;
+    }
+    let at = screen_pos(point(&elements[index]), rect, state) - egui::vec2(0., 43.);
+    let field = egui::Area::new(ui.scope_id().with("drawing-frame-title"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(at)
+        .show(ui.ctx(), |ui| {
+            let mut field = egui::TextEdit::singleline(&mut title)
+                .desired_width(200.)
+                .show(ui);
+            if focus {
+                field.response.request_focus();
+                field
+                    .state
+                    .cursor
+                    .set_char_range(Some(egui::text::CCursorRange::two(
+                        egui::text::CCursor::new(0),
+                        egui::text::CCursor::new(title.chars().count()),
+                    )));
+                field.state.store(ui.ctx(), field.response.id);
+            }
+            field.response
+        })
+        .inner;
+    crate::ui_probe::record(ui.ctx(), "drawing-frame-title", field.rect);
+    if focus || !(field.lost_focus() || ui.input(|i| i.key_pressed(Key::Enter))) {
+        state.frame_title = Some((id, title, false));
+        return false;
+    }
+    let value = if title.trim().is_empty() {
+        Value::Null
+    } else {
+        json!(title)
+    };
+    if elements[index]["name"] == value {
+        return false;
+    }
+    remember(state, snapshot(elements, drawing));
+    elements[index]["name"] = value;
+    true
+}
+
+pub(super) fn children(
+    elements: &mut [Value],
+    drawing: &Drawing,
+    state: &mut ExcalidrawViewState,
+    frame: &str,
+    detach: bool,
+) -> bool {
+    let before = snapshot(elements, drawing);
+    let mut ids = Vec::new();
+    for e in elements
+        .iter_mut()
+        .filter(|e| visible(e) && e["frameId"] == frame && e["locked"] != true)
+    {
+        if detach {
+            e["frameId"] = Value::Null;
+        }
+        if bulk_selectable(e)
+            && let Some(id) = e["id"].as_str()
+        {
+            ids.push(id.to_owned());
+        }
+    }
+    state.selected = ids;
+    if !detach || before.elements == elements {
+        return false;
+    }
+    state.frame_membership_explicit = true;
+    remember(state, before);
+    true
+}

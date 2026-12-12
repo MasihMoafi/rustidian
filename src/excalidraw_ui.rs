@@ -148,10 +148,16 @@ impl StyleControls {
 struct Snapshot {
     elements: Vec<Value>,
     files: Option<Value>,
+    app_state: Option<Value>,
 }
 
 impl Snapshot {
     fn restore(self, drawing: &mut Drawing) -> Vec<Value> {
+        if let Some(app) = self.app_state {
+            drawing.data["appState"] = app;
+        } else if let Some(scene) = drawing.data.as_object_mut() {
+            scene.remove("appState");
+        }
         if let Some(files) = self.files {
             drawing.data["files"] = files;
         } else if let Some(scene) = drawing.data.as_object_mut() {
@@ -188,6 +194,7 @@ pub struct ExcalidrawViewState {
     selected_points: Vec<usize>,
     editing_group: Option<String>,
     frame_membership_explicit: bool,
+    frame_title: Option<(String, String, bool)>,
     crop_edit: Option<(String, f32, f32)>,
     copied_style: Option<Value>,
     grid: bool,
@@ -199,6 +206,7 @@ pub struct ExcalidrawViewState {
     view_mode: bool,
     canvas_dark: bool,
     canvas_background: usize,
+    custom_background: Option<Color32>,
     help_open: bool,
     menu_open: bool,
     extras_open: bool,
@@ -263,6 +271,7 @@ impl Default for ExcalidrawViewState {
             selected_points: Vec::new(),
             editing_group: None,
             frame_membership_explicit: false,
+            frame_title: None,
             crop_edit: None,
             copied_style: None,
             grid: false,
@@ -274,6 +283,7 @@ impl Default for ExcalidrawViewState {
             view_mode: false,
             canvas_dark: false,
             canvas_background: 0,
+            custom_background: None,
             help_open: false,
             menu_open: false,
             extras_open: false,
@@ -2304,6 +2314,7 @@ fn snapshot(elements: &[Value], drawing: &Drawing) -> Snapshot {
     Snapshot {
         elements: elements.to_vec(),
         files: drawing.data.get("files").cloned(),
+        app_state: drawing.data.get("appState").cloned(),
     }
 }
 fn remember(state: &mut ExcalidrawViewState, before: Snapshot) {
@@ -3957,17 +3968,20 @@ fn mutate_selection(
     true
 }
 
+const CANVAS_COLORS: [Color32; 5] = [
+    Color32::from_rgb(255, 255, 255),
+    Color32::from_rgb(248, 249, 250),
+    Color32::from_rgb(245, 250, 255),
+    Color32::from_rgb(255, 252, 232),
+    Color32::from_rgb(253, 248, 246),
+];
 fn canvas_background(state: &ExcalidrawViewState) -> Color32 {
     if state.canvas_dark {
         Color32::from_rgb(18, 18, 18)
     } else {
-        [
-            Color32::from_rgb(255, 255, 255),
-            Color32::from_rgb(248, 249, 250),
-            Color32::from_rgb(245, 250, 255),
-            Color32::from_rgb(255, 252, 232),
-            Color32::from_rgb(253, 248, 246),
-        ][state.canvas_background.min(4)]
+        state
+            .custom_background
+            .unwrap_or(CANVAS_COLORS[state.canvas_background.min(4)])
     }
 }
 
@@ -3982,9 +3996,13 @@ fn export_stem(path: &Path) -> String {
         .to_owned()
 }
 
-fn unique_export_path(root: &Path, document: &Document, extension: &str) -> PathBuf {
+fn unique_export_path(root: &Path, document: &Document, extension: &str, name: &str) -> PathBuf {
     let folder = document.path.parent().unwrap_or_else(|| Path::new(""));
-    let stem = export_stem(&document.path);
+    let stem = if name.is_empty() {
+        export_stem(&document.path)
+    } else {
+        name.to_owned()
+    };
     for index in 0..1000 {
         let suffix = if index == 0 {
             String::new()
@@ -4179,6 +4197,9 @@ pub fn show(
         state.selected.clear();
         state.text_position = None;
         state.text_id = None;
+        state.frame_title = None;
+        state.commands.close();
+        state.files.open = false;
     }
     state.last_text = Some(document.text.clone());
     let mut drawing = match Drawing::parse(&document.text) {
@@ -4207,6 +4228,13 @@ pub fn show(
     {
         state.crop_edit = None;
     }
+    let saved_background = drawing.data["appState"]["viewBackgroundColor"]
+        .as_str()
+        .and_then(hex_color)
+        .unwrap_or(CANVAS_COLORS[0]);
+    state.canvas_background = color_index(saved_background, &CANVAS_COLORS).unwrap_or(0);
+    state.custom_background =
+        (!CANVAS_COLORS.contains(&saved_background)).then_some(saved_background);
     let was_editing_text = state.text_position.is_some();
     let scene_before = elements.clone();
     state.frame_membership_explicit = false;
@@ -5320,23 +5348,27 @@ pub fn show(
                             }
                             ui.horizontal(|ui| {
                                 ui.label("Background");
-                                for (index, color) in [
-                                    Color32::from_rgb(255, 255, 255),
-                                    Color32::from_rgb(248, 249, 250),
-                                    Color32::from_rgb(245, 250, 255),
-                                    Color32::from_rgb(255, 252, 232),
-                                    Color32::from_rgb(253, 248, 246),
-                                ]
-                                .into_iter()
-                                .enumerate()
-                                {
+                                for (index, color) in CANVAS_COLORS.into_iter().enumerate() {
                                     if color_swatch(
                                         ui,
                                         Some(color),
-                                        !state.canvas_dark && state.canvas_background == index,
+                                        !state.canvas_dark
+                                            && state.custom_background.is_none()
+                                            && state.canvas_background == index,
                                         &format!("drawing-canvas-bg:{index}"),
                                     ) {
-                                        state.canvas_background = index;
+                                        if color != saved_background
+                                            && !state.view_mode
+                                            && (drawing.data["appState"].is_null()
+                                                || drawing.data["appState"].is_object())
+                                        {
+                                            remember(state, snapshot(&elements, &drawing));
+                                            drawing.data["appState"]["viewBackgroundColor"] =
+                                                json!(color_hex(color));
+                                            state.canvas_background = index;
+                                            state.custom_background = None;
+                                            changed = true;
+                                        }
                                         state.canvas_dark = false;
                                     }
                                 }
@@ -6733,6 +6765,7 @@ pub fn show(
                 Snapshot {
                     elements: drag.original,
                     files: drawing.data.get("files").cloned(),
+                    app_state: drawing.data.get("appState").cloned(),
                 },
             );
             changed = true;
@@ -6844,7 +6877,17 @@ pub fn show(
                 state.crop_edit = None;
             }
         }
-        if state.text_position.is_some() {
+        if state.tool == Tool::Select
+            && response.double_clicked()
+            && let Some(index) = frame_actions::title_at(&elements, p, state.zoom)
+        {
+            let frame = &elements[index];
+            state.frame_title = Some((
+                frame["id"].as_str().unwrap_or_default().into(),
+                frame["name"].as_str().unwrap_or("Frame").into(),
+                true,
+            ));
+        } else if state.text_position.is_some() {
             let stroke = active_stroke(state, &colors);
             if finish_text(ui.ctx(), &mut elements, &drawing, state, stroke) {
                 changed = true;
@@ -7162,15 +7205,29 @@ pub fn show(
         && let Some(drag) = &state.drag
         && drag.points.len() >= 2
     {
-        let points = drag
-            .points
-            .iter()
-            .map(|&p| screen_pos(p, rect, state))
-            .collect();
-        painter.add(egui::Shape::closed_line(
-            points,
-            Stroke::new(1.5, Color32::from_rgb(105, 96, 226)),
-        ));
+        let line = Stroke::new(1.5, Color32::from_rgb(105, 96, 226));
+        // The first drag sample can be a two-point path. The preview also
+        // returns to its first coordinate before mouse-up. Neither case
+        // should send a degenerate closed stroke to the renderer.
+        for pair in drag.points.windows(2) {
+            painter.line_segment(
+                [
+                    screen_pos(pair[0], rect, state),
+                    screen_pos(pair[1], rect, state),
+                ],
+                line,
+            );
+        }
+        let last = drag.points[drag.points.len() - 1];
+        if drag.points.len() > 2 && last.distance(drag.start) > 0.01 {
+            painter.line_segment(
+                [
+                    screen_pos(last, rect, state),
+                    screen_pos(drag.start, rect, state),
+                ],
+                line,
+            );
+        }
     }
     if let Some(flow) = &state.flow {
         for element in &flow.elements {
@@ -7910,6 +7967,7 @@ pub fn show(
             }
         }
     }
+    changed |= frame_actions::title_editor(ui, rect, &mut elements, &drawing, state);
     changed |= commands::show(ui, rect, state, &mut elements, &drawing);
     files::show(ui, &elements, &drawing, state, document, root);
     minimap::show(ui, rect, state, &elements);
