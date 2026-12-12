@@ -63,7 +63,7 @@ def main():
     parser.add_argument("--default-vault", action="store_true", help="Test an extracted executable beside its sample vault, without a vault argument")
     parser.add_argument("--open-file", choices=["md", "txt", "rs", "py", "html", "json", "toml"], help="Check opening and saving an individual document")
     parser.add_argument("--scroll-document", type=Path, help="Read-only source copied into the private scrolling fixture")
-    parser.add_argument("--section", choices=["all", "html-media", "view-modes", "narrow-html", "html-import", "system-open", "system-theme", "graph", "graph-relationships", "graph-state", "graph-animation", "sidebar-boundary", "toolbar-fill", "middle-pan", "agent-terminal", "chat-clipboard", "lifecycle", "quit", "idle-cpu", "emoji", "properties", "images", "tasks", "large-search", "folders", "folder-create", "watch-limit", "instance", "speed", "explorer", "explorer-multi", "reveal", "vault-switch", "vaults", "desktop-vault", "tab-state", "file-toolbar", "folding", "typography", "font-controls", "font-families", "visual-controls", "home-note", "settings", "code", "tab-overflow", "tab-drag", "list-indent", "list-enter", "external-rename", "rename-unsupported", "delimiter-pairs", "image-import", "note-dialogs", "syntax", "sidebar-keys", "tree-scroll", "context-menu", "keyboard-focus", "reading-code", "tables", "inline-styles", "table-edit", "table-links", "table-input", "table-resize", "table-edges", "table-select", "chrome-spacing", "find-navigation", "trash-options", "palettes", "callouts", "persian", "attachments", "bookmarks", "essential", "colors", "native-highlights", "page-preview", "quick-ranking", "quick-create", "navigation", "hover", "title", "scrolling", "diagrams", "math", "chrome", "note-aids", "note-creators", "tab-actions", "tab-restore", "tab-close-menu", "link-fragments", "block-completion", "note-embeds", "backlink-context", "file-copy", "folder-copy", "file-move", "drag-move", "explorer-order", "read-aloud", "dictation", "voice-account", "workspaces", "recovery", "palette-queued", "unicode-queued", "undo", "drawing", "drawing-gestures", "drawing-library"], default="all")
+    parser.add_argument("--section", choices=["all", "html-media", "view-modes", "narrow-html", "html-import", "system-open", "system-theme", "graph", "graph-relationships", "graph-state", "graph-animation", "sidebar-boundary", "toolbar-fill", "middle-pan", "agent-terminal", "chat-clipboard", "lifecycle", "quit", "idle-cpu", "emoji", "properties", "images", "tasks", "large-search", "folders", "folder-create", "watch-limit", "instance", "speed", "explorer", "explorer-multi", "reveal", "vault-switch", "vaults", "desktop-vault", "tab-state", "file-toolbar", "folding", "typography", "font-controls", "font-families", "visual-controls", "home-note", "settings", "code", "tab-overflow", "tab-drag", "list-indent", "list-enter", "external-rename", "customize", "rename-unsupported", "delimiter-pairs", "image-import", "note-dialogs", "syntax", "sidebar-keys", "tree-scroll", "context-menu", "keyboard-focus", "reading-code", "tables", "inline-styles", "table-edit", "table-links", "table-input", "table-resize", "table-edges", "table-select", "chrome-spacing", "find-navigation", "trash-options", "palettes", "callouts", "persian", "attachments", "bookmarks", "essential", "colors", "native-highlights", "page-preview", "quick-ranking", "quick-create", "navigation", "hover", "title", "scrolling", "diagrams", "math", "chrome", "note-aids", "note-creators", "tab-actions", "tab-restore", "tab-close-menu", "link-fragments", "block-completion", "note-embeds", "backlink-context", "file-copy", "folder-copy", "file-move", "drag-move", "explorer-order", "read-aloud", "dictation", "voice-account", "workspaces", "recovery", "palette-queued", "unicode-queued", "undo", "drawing", "drawing-gestures", "drawing-library"], default="all")
     parser.add_argument("--report-dir", type=Path, help="Retain this run in a separate evidence directory")
     parser._option_string_actions["--section"].choices += ["everyday", "background-io", "quiet-warning", "html-standalone", "deletion-undo", "deletion-storage", "quiet-errors"]
     args = parser.parse_args()
@@ -11849,6 +11849,82 @@ int rename(const char *source, const char *destination) {
                 capture("native-home-note-restored.png")
                 results.append("A real restart kept the application-wide home note setting and hotkey behavior")
 
+            def customization_checks():
+                nonlocal app, window
+                open_note("Home")
+                original = (fixture / "Home.md").read_bytes()
+                if not control_bounds("panel:outline", required=False):
+                    command("Toggle right sidebar")
+                def drag(name, target, axis):
+                    def center(name):
+                        x,y,right,bottom = control_bounds(name)
+                        return round((x+right)/2),round((y+bottom)/2)
+                    x,y = center(name)
+                    end_x,end_y = center(target)
+                    assert (x,y)[axis] > (end_x,end_y)[axis], (name,target)
+                    xdo("mousemove",str(x),str(y),"mousedown","1")
+                    pause()
+                    for fraction in (.3, .7, 1):
+                        xdo("mousemove",str(round(x+(end_x-x)*fraction)),str(round(y+(end_y-y)*fraction)))
+                        pause()
+                    xdo("mouseup","1")
+                    pause()
+                    assert center(name)[axis] < center(target)[axis], (name,center(name),target,center(target))
+                pairs = [("ribbon-home-note","ribbon-sidebar",1),("bookmarks-tab","files-tab",0),
+                         ("file-sort","new-folder",0),("panel:backlinks","panel:outline",0)]
+                for pair in pairs:
+                    drag(*pair)
+                capture("sidebar-moved.png")
+                click_control("bookmarks-tab","3")
+                click_control("explorer-tabs-toggle:search")
+                assert not control_bounds("search-tab", required=False)
+                click_control("ribbon-home-note","3")
+                click_control("sidebar-toggle:graph")
+                assert not control_bounds("ribbon-graph", required=False)
+                confirm_quit()
+                app.wait(timeout=5)
+                app=launch_app(launch_command)
+                window=ready_window()
+                for name,target,axis in pairs:
+                    assert control_bounds(name)[axis] < control_bounds(target)[axis], name
+                assert not control_bounds("search-tab", required=False)
+                assert not control_bounds("ribbon-graph", required=False)
+                click_control("files-tab","3")
+                click_control("explorer-tabs-toggle:search")
+                control_bounds("search-tab")
+                results.append("Dragged the shortcut rail, left and right panel tabs and file tools. Hidden items and order survived a restart and Search was restored directly")
+                external = base / "External plugin"
+                shutil.copytree((ROOT / args.binary).parent / "plugins/dictation", external)
+                manifest = external / "plugin.json"
+                metadata = json.loads(manifest.read_text())
+                metadata["version"]="1.0.0-external"
+                manifest.write_text(json.dumps(metadata))
+                command("Open settings")
+                click_control("settings-page:Plugins")
+                click_control("settings-plugin-delete:dictation")
+                pointer=base / "data/rustidian/plugins/dictation/active"
+                assert not pointer.exists()
+                for step in range(2):
+                    click_control("plugin-import")
+                    click_control("plugin-import-path")
+                    paste_text(str(external))
+                    control_bounds("plugin-confirm")
+                    assert not pointer.exists()
+                    capture("package-review.png")
+                    click_control("plugin-confirm")
+                    control_bounds("settings-plugin:dictation")
+                    assert pointer.read_text().strip()==metadata["version"]
+                    key("Escape")
+                    control_bounds("dictation-toolbar")
+                    command("Open settings")
+                    click_control("settings-page:Plugins")
+                    if step == 0:
+                        click_control("settings-plugin:dictation")
+                        click_control("settings-plugin-delete:dictation")
+                        assert not pointer.exists()
+                assert (fixture / "Home.md").read_bytes()==original
+                results.append("The app imported a separate Dictation package after confirmation, showed its control and reinstalled it after disable and uninstall")
+
             def everyday_checks():
                 nonlocal app, window
                 note = fixture / "Notes/Section shortcuts.md"
@@ -17913,8 +17989,8 @@ int rename(const char *source, const char *destination) {
                 (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2) + "\n")
                 print(json.dumps({"status": "passed", "checks": len(results), "section": args.section}))
                 return
-            if args.section == "rename-unsupported":
-                rename_unsupported_checks()
+            if args.section in ("rename-unsupported", "customize"):
+                (customization_checks if args.section == "customize" else rename_unsupported_checks)()
                 (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2) + "\n")
                 print(json.dumps({"status": "passed", "checks": len(results), "section": args.section}))
                 return
