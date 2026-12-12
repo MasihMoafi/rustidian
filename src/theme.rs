@@ -616,9 +616,9 @@ fn apply_style(ctx: &egui::Context, dark: bool) {
             dormant_background_opacity: 0.08,
             active_background_opacity: 0.12,
             interact_background_opacity: 0.20,
-            dormant_handle_opacity: if dark { 0.50 } else { 0.20 },
-            active_handle_opacity: if dark { 0.52 } else { 0.28 },
-            interact_handle_opacity: if dark { 0.62 } else { 0.40 },
+            dormant_handle_opacity: if dark { 0.50 } else { 0.31 },
+            active_handle_opacity: if dark { 0.52 } else { 0.35 },
+            interact_handle_opacity: if dark { 0.62 } else { 0.48 },
             ..egui::style::ScrollStyle::thin()
         };
         style.visuals.window_corner_radius = egui::CornerRadius::same(radius::DIALOG);

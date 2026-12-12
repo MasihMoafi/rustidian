@@ -81,9 +81,9 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      max-parallel: 8
+      max-parallel: 12
       matrix:
-        section: [math, table-input, properties, settings, quick-ranking, navigation, table-resize, drawing-gestures, drawing-library, drawing, agent-terminal, dictation, read-aloud, tables, reading-code, deletion-undo, sidebar-keys, system-open, table-edges, table-edit, file-toolbar, title, find-navigation, everyday, context-menu, inline-styles, undo, explorer-order, home-note, quiet-errors, palettes, table-select, table-links, trash-options, tab-restore, chrome-spacing]
+        section: [everyday, home-note, palettes, settings, agent-terminal, table-edit, context-menu, drawing, drawing-gestures, table-select, table-links, chrome-spacing, math, table-input, properties, quick-ranking, navigation, table-resize, drawing-library, dictation, read-aloud, tables, reading-code, deletion-undo, sidebar-keys, system-open, table-edges, file-toolbar, title, find-navigation, inline-styles, undo, explorer-order, quiet-errors, trash-options, tab-restore]
     env:
       LIBGL_ALWAYS_SOFTWARE: '1'
       SECTION: ${{ matrix.section }}

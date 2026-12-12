@@ -559,17 +559,22 @@ impl NotesApp {
                                     "Scale the interface and document together.",
                                     |ui| {
                                         let id = egui::Id::unique("zoom-draft");
-                                        let mut percent = ctx.data(|d| d.get_temp::<f32>(id))
-                                            .unwrap_or(self.ui_zoom * 100.0);
+                                        let draft = ctx.data(|d| d.get_temp::<f32>(id));
+                                        let mut percent = draft.unwrap_or(self.ui_zoom * 100.0);
                                         let response = theme::slider(ui,
                                             egui::Slider::new(&mut percent, 75.0..=150.0)
-                                                .step_by(5.0).suffix("%"));
-                                        crate::ui_probe::record(ctx, "settings-zoom", response.rect);
-                                        if response.is_pointer_button_down_on() {
+                                                .step_by(5.0).fixed_decimals(0).suffix("%"));
+                                        // Right-to-left settings rows put the value field to the left of the rail.
+                                        let mut rail = response.rect;
+                                        rail.min.x = rail.max.x - ui.spacing().slider_width;
+                                        crate::ui_probe::record(ctx, "settings-zoom", rail);
+                                        crate::ui_probe::metric(ctx, "interface-zoom", ctx.zoom_factor());
+                                        if ctx.input(|i| i.pointer.primary_down())
+                                            && (draft.is_some() || response.changed() || response.is_pointer_button_down_on()) {
                                             ctx.data_mut(|d| d.insert_temp(id, percent));
                                             false
                                         } else {
-                                            let draft = ctx.data_mut(|d| d.remove_temp::<f32>(id));
+                                            if draft.is_some() { ctx.data_mut(|d| d.remove::<f32>(id)); }
                                             let commit = response.changed() || draft.is_some();
                                             if commit { self.ui_zoom = percent / 100.0; }
                                             commit
