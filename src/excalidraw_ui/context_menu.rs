@@ -135,6 +135,33 @@ pub(super) fn show(
                     applied
                 });
             }
+            if let [id] = state.selected.as_slice()
+                && let Some(frame) = elements.iter().find(|e| {
+                    e["id"] == id.as_str()
+                        && matches!(e["type"].as_str(), Some("frame" | "magicframe"))
+                })
+            {
+                let frame_id = id.clone();
+                if item(ui, "Rename frame", "", "rename-frame") {
+                    state.frame_title = Some((
+                        id.clone(),
+                        frame["name"].as_str().unwrap_or("Frame").to_owned(),
+                        true,
+                    ));
+                }
+                if elements
+                    .iter()
+                    .any(|e| visible(e) && e["frameId"] == frame_id)
+                {
+                    if item(ui, "Select all in frame", "", "select-children") {
+                        frame_actions::children(elements, drawing, state, &frame_id, false);
+                    }
+                    if item(ui, "Remove all from frame", "", "remove-children") {
+                        changed |=
+                            frame_actions::children(elements, drawing, state, &frame_id, true);
+                    }
+                }
+            }
             let standalone = elements.iter().position(|e| {
                 selected(e, &state.selected) && e["type"] == "text" && e["containerId"].is_null()
             });
@@ -287,6 +314,19 @@ pub(super) fn show(
                 .filter(|e| bulk_selectable(e))
                 .filter_map(|e| e["id"].as_str().map(str::to_owned))
                 .collect();
+        }
+        if !state.view_mode
+            && elements.iter().any(|e| visible(e) && e["locked"] == true)
+            && item(ui, "Unlock all", "", "unlock-all")
+        {
+            remember(state, snapshot(elements, drawing));
+            for e in elements
+                .iter_mut()
+                .filter(|e| visible(e) && e["locked"] == true)
+            {
+                e["locked"] = json!(false);
+            }
+            changed = true;
         }
         if item(ui, "Toggle grid", "Ctrl+'", "grid") {
             set_grid_mode(state, !state.grid);

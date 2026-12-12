@@ -143,7 +143,7 @@ pub(super) fn show(
                     if button(ui, "Export", "export") {
                         let result = (|| {
                             use std::io::Write;
-                            let path = unique_export_path(root, document, "excalidrawlib");
+                            let path = unique_export_path(root, document, "excalidrawlib","");
                             let bytes = library::serialize(&state.library.items)?;
                             let mut file = std::fs::OpenOptions::new().create_new(true).write(true).open(&path).map_err(|e| e.to_string())?;
                             file.write_all(&bytes).map_err(|e| e.to_string())?;
