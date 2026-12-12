@@ -16,11 +16,61 @@ def fresh_board(context):
 
 def capture_interactions(browser, reports):
     # Mirror drawing_checks in gui_smoke.py at unit scale, in canvas coordinates.
-    for journey in ("pen", "label"):
+    for journey in ("pen", "label", "connector", "vertices", "alt", "mid-alt", "ctrl-alt"):
         context = browser.new_context(viewport={"width": 1440, "height": 960}, device_scale_factor=1)
         try:
             page = fresh_board(context)
-            if journey == "pen":
+            if journey in ("connector", "vertices"):
+                page.keyboard.press("a")
+                page.get_by_test_id("sharp-arrow").locator("..").click()
+                for x, y in ((420, 260), (620, 405), (850, 260)):
+                    page.mouse.click(x, y)
+                page.keyboard.press("Enter")
+                page.mouse.click(960, 650)
+                if journey == "connector":
+                    page.mouse.dblclick(620, 405)
+                    page.locator("textarea:visible").wait_for()
+                    page.keyboard.type("Connector label")
+                    page.mouse.click(960, 650)
+                    page.screenshot(path=str(reports / "reference-arrow-label-center.png"))
+                else:
+                    page.keyboard.down("Control")
+                    page.mouse.dblclick(620, 405)
+                    page.keyboard.up("Control")
+                    cursors = {}
+                    for x, y in ((420, 260), (520, 332), (620, 405), (850, 260), (960, 650)):
+                        page.mouse.move(x, y)
+                        page.wait_for_timeout(150)
+                        cursors[f"{x},{y}"] = page.evaluate(
+                            "([x,y]) => getComputedStyle(document.elementFromPoint(x,y)).cursor", [x, y])
+                    (reports / "reference-cursors.json").write_text(json.dumps(cursors, indent=2))
+                    page.mouse.move(620, 405)
+                    page.screenshot(path=str(reports / "reference-edit-arrow-ctrl.png"))
+                    page.mouse.down()
+                    page.mouse.move(650, 445, steps=8)
+                    page.mouse.up()
+            elif journey.endswith("alt"):
+                page.keyboard.press("r")
+                page.mouse.move(420, 260)
+                page.mouse.down()
+                page.mouse.move(620, 405, steps=8)
+                page.mouse.up()
+                page.mouse.move(520, 332)
+                page.mouse.down()
+                modifiers = ["Control", "Alt"] if journey == "ctrl-alt" else ["Alt"]
+                for step in range(1, 9):
+                    if step == (4 if journey == "mid-alt" else 1):
+                        for key in modifiers:
+                            page.keyboard.down(key)
+                    if step == 7 and journey == "mid-alt":
+                        page.keyboard.up("Alt")
+                    page.mouse.move(520 + 10 * step, round(332 + 7.5 * step))
+                    page.wait_for_timeout(100)
+                page.mouse.up()
+                for key in reversed(modifiers):
+                    page.keyboard.up(key)
+                page.screenshot(path=str(reports / f"reference-{journey}.png"))
+            elif journey == "pen":
                 page.keyboard.press("p")
                 for row, mode in ((380, "Constant"), (490, "Variable")):
                     page.locator(f'label[title="{mode}"]:has(input[name="strokeOptions.variability"])').click()
