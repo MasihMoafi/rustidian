@@ -64,6 +64,22 @@ pub fn linear(element: &Value) -> bool {
     )
 }
 
+pub fn closed_path(element: &Value) -> bool {
+    if !matches!(element["type"].as_str(), Some("line" | "freedraw")) {
+        return false;
+    }
+    let Some(points) = element["points"].as_array().filter(|p| p.len() >= 3) else {
+        return false;
+    };
+    let (a, b) = (&points[0], &points[points.len() - 1]);
+    let (Some(ax), Some(ay), Some(bx), Some(by)) =
+        (a[0].as_f64(), a[1].as_f64(), b[0].as_f64(), b[1].as_f64())
+    else {
+        return false;
+    };
+    (ax - bx).hypot(ay - by) <= 8.
+}
+
 pub fn note_date(element: &Value) -> Option<String> {
     let time = element["created"].as_i64()?;
     Some(

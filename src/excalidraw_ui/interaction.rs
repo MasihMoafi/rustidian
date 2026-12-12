@@ -5,6 +5,9 @@ pub(super) fn choose_tool(state: &mut ExcalidrawViewState, tool: Tool) {
     if state.tool != tool {
         state.linear_draft = None;
     }
+    if tool == Tool::Bucket && state.fill == 0 && state.custom_fill.is_none() {
+        state.fill = 2;
+    }
     state.tool = tool;
     state.last_click = None;
     if tool != Tool::Select {
@@ -113,7 +116,12 @@ pub(super) fn edit_text(
         state.tool = Tool::Select;
     }
     let Some(target) = target else {
-        state.text_position = Some(at - egui::vec2(0.0, state.font_size * 0.625));
+        state.text_position = Some(
+            at - egui::vec2(
+                0.0,
+                state.font_size * xfonts::line_height(state.font_family) as f32 * 0.5,
+            ),
+        );
         return;
     };
     let label = if target["type"] == "text" {

@@ -303,12 +303,20 @@ fn element_svg(element: &Value, files: &Value, index: usize) -> String {
             transform
         ),
         "freedraw" => {
+            let background = if super::elements::closed_path(element) {
+                format!(
+                    r#"<polygon points="{}" fill="{fill}" opacity="{opacity}"{transform}/>"#,
+                    polyline_points(&linear_points(element))
+                )
+            } else {
+                String::new()
+            };
             let points: Vec<_> = super::freehand::outline(element)
                 .into_iter()
                 .map(|p| p + super::geometry::Point::new(x, y))
                 .collect();
             format!(
-                "<path d=\"{}\" fill=\"{}\" opacity=\"{}\"{}/>",
+                "{background}<path d=\"{}\" fill=\"{}\" opacity=\"{}\"{}/>",
                 super::freehand::svg_path(&points),
                 escape(&color(element, "strokeColor", "#1e1e1e")),
                 opacity,
@@ -320,8 +328,13 @@ fn element_svg(element: &Value, files: &Value, index: usize) -> String {
             if points.len() < 2 {
                 return String::new();
             }
+            let inside = if super::elements::closed_path(element) {
+                fill.as_str()
+            } else {
+                "none"
+            };
             let mut out = format!(
-                "<polyline points=\"{}\" fill=\"none\" {} opacity=\"{}\"/>",
+                "<polyline points=\"{}\" fill=\"{inside}\" {} opacity=\"{}\"/>",
                 polyline_points(&points),
                 stroke,
                 opacity
