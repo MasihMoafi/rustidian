@@ -6,6 +6,28 @@ use std::{
 use tempfile::tempdir;
 
 #[test]
+fn outgoing_snippets_keep_the_alias_and_same_line_context_from_the_draft() {
+    use rustidian::vault::outgoing_mentions;
+    let text =
+        "# Reading\r\n\r\nCafé 🗺 [[Home|start]] then [next](More.md#Two).\r\n\n`[[Ignored]]`";
+    let path = Path::new("Draft.md");
+    let rows = outgoing_mentions(path, text);
+    assert_eq!(rows.len(), 2);
+    let (to, first) = &rows[0];
+    assert_eq!(to, "Home|start");
+    assert_eq!(first.path, path);
+    assert_eq!(first.line, 3);
+    assert_eq!(first.before, "Café 🗺 ");
+    assert_eq!(first.label(), "start");
+    assert_eq!(&text[first.range.clone()], "[[Home|start]]");
+    let (to, next) = &rows[1];
+    assert_eq!(to, "More.md#Two");
+    assert_eq!(next.line, 3);
+    assert_eq!(next.label(), "next");
+    assert_eq!(next.after, ".");
+}
+
+#[test]
 fn outgoing_links_include_markdown_and_wiki_notes_but_not_code_or_urls() {
     let text = "[Home](Home.md) [Study Plan](../Study%20Plan.md) [[Other|Alias]]\n`[hidden](Hidden.md)`\n```md\n[hidden](Hidden.md)\n```\n[web](https://example.com) [http](http://example.com) [mail](mailto:a@example.com)";
     assert_eq!(

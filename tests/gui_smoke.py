@@ -12131,6 +12131,39 @@ int rename(const char *source, const char *destination) {
                 assert draft.read_text()==draft_original
                 results.append('External link removal/reinsertion refreshed counts and context, clicking the shifted reference selected the new location, and all protected source/target file bytes were restored')
 
+                close_tabs()
+                trail = {
+                    'Trail origin': '# Origin\n\nBegin at [[Trail map]] to choose a route.\n',
+                    'Trail map': '# Map\n\nFollow [[Trail east|the river]] beside the mill.\n\n[Return to the bridge](Trail%20west.md).\n',
+                    'Trail east': '# East\n\nA bend in the river.\n',
+                    'Trail west': '# West\n\nThe old bridge.\n',
+                }
+                for name, text in trail.items():
+                    (fixture / (name + '.md')).write_text(text)
+                command('Refresh vault')
+                open_note('Trail map')
+                command('Reading view')
+                click_control('panel:backlinks')
+                count(1)
+                control_bounds('backlink:Trail origin.md')
+                control_bounds('outgoing:Trail east|the river')
+                control_bounds('outgoing:Trail%20west.md')
+                capture('native-linked-notes-both-directions.png')
+                click_control('outgoing:Trail east|the river')
+                title_contains('Trail east')
+                key('alt+Left')
+                title_contains('Trail map')
+                click_control('outgoing:Trail%20west.md')
+                title_contains('Trail west')
+                key('alt+Left')
+                title_contains('Trail map')
+                click_control('backlink:Trail origin.md')
+                title_contains('Trail origin')
+                selected('[[Trail map]]')
+                for name, text in trail.items():
+                    assert (fixture / (name + '.md')).read_bytes() == text.encode()
+                results.append('Linked notes showed both directions in Reading view. Alias and Markdown destinations opened, Back returned to the map, and the incoming link selected its source without writing any note.')
+
             def note_embed_checks():
                 close_tabs()
                 targets = fixture/'Embed Targets'; targets.mkdir(exist_ok=True)

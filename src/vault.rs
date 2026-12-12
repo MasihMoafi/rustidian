@@ -61,6 +61,38 @@ pub struct LinkedMention {
 }
 
 impl LinkedMention {
+    fn in_line(path: &Path, text: &str, range: std::ops::Range<usize>, line: usize) -> Self {
+        let line_start = text[..range.start].rfind('\n').map_or(0, |start| start + 1);
+        let line_end = text[range.end..]
+            .find('\n')
+            .map_or(text.len(), |end| range.end + end);
+        let prefix = &text[line_start..range.start];
+        let suffix = text[range.end..line_end].trim_end_matches('\r');
+        let mut before: String = prefix
+            .chars()
+            .rev()
+            .take(50)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        if prefix.len() > before.len() {
+            before.insert(0, '…');
+        }
+        let mut after: String = suffix.chars().take(70).collect();
+        if suffix.len() > after.len() {
+            after.push('…');
+        }
+        Self {
+            path: path.to_owned(),
+            line,
+            link: text[range.clone()].into(),
+            range,
+            before,
+            after,
+        }
+    }
+
     /// Visible link text, while `link` and `range` retain the exact source for navigation.
     pub fn label(&self) -> String {
         let raw = self.link.strip_prefix('!').unwrap_or(&self.link);
@@ -974,39 +1006,11 @@ impl Vault {
                 if self.resolve_destination(&from, &target).as_deref() != Some(path) {
                     continue;
                 }
-                let line_start = text[..range.start].rfind('\n').map_or(0, |start| start + 1);
-                let line_end = text[range.end..]
-                    .find('\n')
-                    .map_or(text.len(), |end| range.end + end);
-                let prefix = &text[line_start..range.start];
-                let suffix = text[range.end..line_end].trim_end_matches('\r');
-                let mut before: String = prefix
-                    .chars()
-                    .rev()
-                    .take(50)
-                    .collect::<Vec<_>>()
-                    .into_iter()
-                    .rev()
-                    .collect();
-                if prefix.chars().count() > 50 {
-                    before.insert(0, '…');
-                }
-                let mut after: String = suffix.chars().take(70).collect();
-                if suffix.chars().count() > 70 {
-                    after.push('…');
-                }
-                mentions.push(LinkedMention {
-                    path: from.clone(),
-                    line: text[..range.start]
-                        .bytes()
-                        .filter(|byte| *byte == b'\n')
-                        .count()
-                        + 1,
-                    link: text[range.clone()].into(),
-                    range,
-                    before,
-                    after,
-                });
+                let line = 1 + text[..range.start]
+                    .bytes()
+                    .filter(|byte| *byte == b'\n')
+                    .count();
+                mentions.push(LinkedMention::in_line(&from, text, range, line));
             }
         }
         mentions.sort_by(|a, b| {
@@ -1419,10 +1423,20 @@ pub fn wiki_links(text: &str) -> Vec<String> {
 
 /// Note links in document order, with the text shown to the reader.
 pub fn outgoing_links(text: &str) -> Vec<(String, String)> {
+    outgoing_mentions(Path::new(""), text)
+        .into_iter()
+        .map(|(target, mention)| (target, mention.label()))
+        .collect()
+}
+
+/// Preserve the destination and an excerpt of each link in the open draft.
+pub fn outgoing_mentions(from: &Path, text: &str) -> Vec<(String, LinkedMention)> {
+    let mut previous = 0;
+    let mut line = 1;
     reference_spans(text)
         .into_iter()
         .filter_map(|(range, target)| {
-            let source = &text[range];
+            let source = &text[range.clone()];
             if source.starts_with('!')
                 || target.split_once(':').is_some_and(|(scheme, _)| {
                     let mut chars = scheme.chars();
@@ -1432,16 +1446,14 @@ pub fn outgoing_links(text: &str) -> Vec<(String, String)> {
             {
                 return None;
             }
-            let label = LinkedMention {
-                path: PathBuf::new(),
-                range: 0..0,
-                line: 0,
-                before: String::new(),
-                link: source.to_owned(),
-                after: String::new(),
-            }
-            .label();
-            Some((target, label))
+            // reference_spans is ordered. Count each newline only once, including
+            // when a paragraph contains several links on a single line.
+            line += text[previous..range.start]
+                .bytes()
+                .filter(|byte| *byte == b'\n')
+                .count();
+            previous = range.start;
+            Some((target, LinkedMention::in_line(from, text, range, line)))
         })
         .collect()
 }

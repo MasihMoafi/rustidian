@@ -1,5 +1,7 @@
 #[path = "deletion_undo.rs"]
 mod deletion_undo;
+#[path = "linked_notes.rs"]
+mod linked_notes;
 #[path = "settings_ui.rs"]
 pub(crate) mod settings_ui;
 #[path = "standalone_html.rs"]
@@ -20,7 +22,7 @@ use eframe::egui::{
 use egui_commonmark::CommonMarkCache;
 use rustidian::commands::Scope;
 use rustidian::tab::{ClosedTab, Tab, View};
-use rustidian::vault::{Document, Vault, outgoing_links};
+use rustidian::vault::{Document, Vault, outgoing_mentions};
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -3513,8 +3515,8 @@ impl NotesApp {
             .map(|document| rustidian::structure::outline(&document.text))
             .unwrap_or_default();
         let outgoing = document
-            .filter(|_| self.right_tab == 2)
-            .map(|document| outgoing_links(&document.text))
+            .filter(|_| matches!(self.right_tab, 1 | 2))
+            .map(|document| outgoing_mentions(&document.path, &document.text))
             .unwrap_or_default();
         let backlinks = document
             .filter(|_| self.right_tab == 1)
@@ -3551,7 +3553,12 @@ impl NotesApp {
                     let mut active_rect = None;
                     for (tab, icon, tip, key) in [
                         (0, Icon::Outline, "Outline", "outline"),
-                        (1, Icon::Back, "Backlinks", "backlinks"),
+                        (
+                            1,
+                            Icon::Back,
+                            "Linked notes · Backlinks and outgoing links",
+                            "backlinks",
+                        ),
                         (2, Icon::OpenLink, "Outgoing links", "outgoing"),
                         (3, Icon::Agent, "Agent · Ctrl+Shift+A", "agent"),
                     ] {
@@ -3621,109 +3628,15 @@ impl NotesApp {
                         }
                     }
                     if self.right_tab == 1 {
-                        ui.label(RichText::new("Backlinks").size(14.0).strong());
+                        ui.label(RichText::new("Linked notes").size(14.0).strong());
+                        ui.add_space(theme::space::M);
+                        selected_backlink = linked_notes::incoming(ui, backlinks);
                         ui.add_space(theme::space::S);
-                        let count = ui.label(
-                            RichText::new(format!("{} linked mentions", backlinks.len()))
-                                .size(12.0)
-                                .weak(),
-                        );
-                        crate::ui_probe::record(
-                            ui.ctx(),
-                            format!("backlink-count:{}", backlinks.len()),
-                            count.rect,
-                        );
+                        ui.separator();
                         ui.add_space(theme::space::S);
-                        let mut previous_source = None;
-                        for mention in backlinks {
-                            let first = previous_source.as_ref() != Some(&mention.path);
-                            if first {
-                                ui.add_space(theme::space::S);
-                                ui.label(
-                                    RichText::new(rustidian::paths::display_path(&mention.path))
-                                        .size(13.0)
-                                        .strong(),
-                                );
-                                previous_source = Some(mention.path.clone());
-                            }
-                            let format = egui::TextFormat {
-                                font_id: egui::FontId::proportional(12.0),
-                                color: ui.visuals().text_color(),
-                                ..Default::default()
-                            };
-                            let label = mention.label().replace(['\r', '\n'], " ");
-                            let mut job = egui::text::LayoutJob::default();
-                            job.wrap.max_width = (ui.available_width() - 12.0).max(24.0);
-                            job.append(
-                                &format!("{}: {}", mention.line, mention.before),
-                                0.0,
-                                format.clone(),
-                            );
-                            job.append(
-                                &label,
-                                0.0,
-                                egui::TextFormat {
-                                    color: theme::accent(ui),
-                                    ..format.clone()
-                                },
-                            );
-                            job.append(&mention.after, 0.0, format);
-                            let row = ui
-                                .add(egui::Button::new(job).frame_when_inactive(false))
-                                .on_hover_text(mention.path.display().to_string());
-                            crate::ui_probe::record(
-                                ui.ctx(),
-                                format!("backlink-label:{label}"),
-                                row.rect,
-                            );
-                            crate::ui_probe::record(
-                                ui.ctx(),
-                                format!(
-                                    "backlink-mention:{}:{}",
-                                    mention.path.display(),
-                                    mention.range.start
-                                ),
-                                row.rect,
-                            );
-                            if first {
-                                crate::ui_probe::record(
-                                    ui.ctx(),
-                                    format!("backlink:{}", mention.path.display()),
-                                    row.rect,
-                                );
-                            }
-                            if theme::link_clicked(&row) {
-                                selected_backlink = Some(mention);
-                            }
-                            ui.add_space(theme::space::XS);
-                        }
                     }
-                    if self.right_tab == 2 {
-                        ui.label(RichText::new("Outgoing links").size(14.0).strong());
-                        ui.add_space(theme::space::S);
-                        if outgoing.is_empty() {
-                            ui.label(
-                                RichText::new("Connect a note with a link")
-                                    .size(12.0)
-                                    .weak(),
-                            );
-                        }
-                        for (target, label) in outgoing {
-                            let row = ui.add(
-                                egui::Button::new(
-                                    RichText::new(label).size(13.0).color(theme::accent(ui)),
-                                )
-                                .frame_when_inactive(false),
-                            );
-                            crate::ui_probe::record(
-                                ui.ctx(),
-                                format!("outgoing:{target}"),
-                                row.rect,
-                            );
-                            if row.clicked() {
-                                follow = Some(target);
-                            }
-                        }
+                    if matches!(self.right_tab, 1 | 2) {
+                        follow = linked_notes::outgoing(ui, outgoing);
                     }
                 });
             });
