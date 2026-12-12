@@ -187,9 +187,10 @@ enum Action {
     Duplicate,
     Frame,
     AddLibrary,
+    Polygon,
 }
 
-fn actions(state: &ExcalidrawViewState) -> Vec<(&'static str, Action)> {
+fn actions(state: &ExcalidrawViewState, elements: &[Value]) -> Vec<(&'static str, Action)> {
     use Action::*;
     let mut list = vec![
         ("Find on canvas", Open(Panel::Find)),
@@ -203,7 +204,7 @@ fn actions(state: &ExcalidrawViewState) -> Vec<(&'static str, Action)> {
     ];
     if !state.view_mode {
         list.extend([
-            ("Mermaid flowchart", Diagram(diagrams::Kind::Mermaid)),
+            ("Mermaid diagram", Diagram(diagrams::Kind::Mermaid)),
             ("Spreadsheet chart", Diagram(diagrams::Kind::Bar)),
             ("Library", Library),
             ("Selection", Pick(Tool::Select)),
@@ -225,6 +226,9 @@ fn actions(state: &ExcalidrawViewState) -> Vec<(&'static str, Action)> {
             ("Keep selected tool active", LockTool),
             ("Snap to objects", Snap),
         ]);
+        if let Some(action) = ink::polygon_action(elements, &state.selected) {
+            list.push((action, Polygon));
+        }
         if !state.selected.is_empty() {
             list.extend([
                 ("Zoom to selection", Fit),
@@ -298,6 +302,7 @@ fn execute(
                 },
             );
         }
+        Polygon => return ink::toggle_polygon(elements, drawing, state),
         Duplicate => return duplicate_selection(elements, drawing, state),
         Frame => return frame_actions::apply(elements, drawing, state),
         AddLibrary => library_panel::add(state, elements, &drawing.data["files"]),
@@ -379,7 +384,7 @@ pub(super) fn show(
                 }
                 let mut rows = Vec::new();
                 if palette {
-                    for (title, action) in actions(state) {
+                    for (title, action) in actions(state, elements) {
                         if title.to_lowercase().contains(&query) {
                             rows.push((title.to_owned(), Some(action), 0));
                         }

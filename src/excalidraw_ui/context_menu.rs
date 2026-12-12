@@ -209,6 +209,11 @@ pub(super) fn show(
                     }
                 });
             }
+            if let Some(action) = ink::polygon_action(elements, &state.selected)
+                && item(ui, action, "", "polygon")
+            {
+                changed |= ink::toggle_polygon(elements, drawing, state);
+            }
             if item(ui, "Add to library", "", "add-to-library") {
                 library_panel::add(state, elements, &drawing.data["files"]);
             }
