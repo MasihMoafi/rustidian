@@ -200,7 +200,7 @@ Follow the pink arrows from **Workspace** to **Vault folder** to see how a note 
 
 ![Rustidian system architecture. The desktop app owns the vault index and writes notes to disk. Drawboard, Agent, Read aloud and Speech to text each run in a separate process.](docs/images/rustidian-architecture.png)
 
-[View the full-size diagram](docs/images/rustidian-architecture.png) · [Explore the plugin interface](docs/NATIVE_PLUGINS.md)
+[Full-size image](https://raw.githubusercontent.com/MasihMoafi/rustidian/main/docs/images/rustidian-architecture.png) · [Plugin guide](docs/NATIVE_PLUGINS.md)
 
 ## Contribute
 
