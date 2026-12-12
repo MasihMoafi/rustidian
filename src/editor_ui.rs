@@ -616,15 +616,19 @@ impl<'a> PositionedText<'a> {
         self.at_row(character, row)
     }
 
+    fn row_start(&self, row: usize) -> usize {
+        if row == 0 {
+            0
+        } else {
+            self.row_ends[row - 1] + usize::from(self.output.galley.rows[row - 1].ends_with_newline)
+        }
+    }
+
     fn at_row(&self, character: usize, row: usize) -> egui::Rect {
         let Some(placed) = self.output.galley.rows.get(row) else {
             return egui::Rect::ZERO;
         };
-        let start = if row == 0 {
-            0
-        } else {
-            self.row_ends[row - 1] + usize::from(self.output.galley.rows[row - 1].ends_with_newline)
-        };
+        let start = self.row_start(row);
         let x = placed.pos.x + placed.x_offset((character - start).into());
         egui::Rect::from_min_max(egui::pos2(x, placed.min_y()), egui::pos2(x, placed.max_y()))
     }
@@ -2735,7 +2739,10 @@ impl Editor {
         }
         cp.at(2175);
         crate::ui_probe::record(ui.ctx(), "editor", output.response.rect);
-        editor_speakers(ui, &output, id, &tab.document.text, &images);
+        let positioned = slow("row ends", tab.document.text.len(), || {
+            PositionedText::new(&output)
+        });
+        editor_speakers(ui, &positioned, id, &tab.document.text, &images);
         cp.at(2176);
         if crate::ui_probe::enabled() {
             crate::ui_probe::metric(
@@ -2781,7 +2788,7 @@ impl Editor {
             && range.primary.index != range.secondary.index
             && ui.memory(|memory| memory.allows_interaction(ui.layer_id()))
         {
-            for rect in selection_rects(&output, range, &images, &tab.document.text) {
+            for rect in selection_rects(&positioned, range, &images, &tab.document.text) {
                 menu_target(ui, rect, MenuArea::Editor);
             }
         }
@@ -2829,10 +2836,6 @@ impl Editor {
         {
             ui.ctx().request_repaint();
         }
-        cp.at(2258);
-        let positioned = slow("row ends", tab.document.text.len(), || {
-            PositionedText::new(&output)
-        });
         cp.at(2261);
         slow("heading folds", tab.document.text.len(), || {
             paint_heading_folds(ui, &positioned, &self.sections, &mut collapsed)
@@ -3142,7 +3145,7 @@ impl Editor {
         if active_image && output.response.has_focus() {
             paint_image_selection(
                 ui,
-                &output,
+                &positioned,
                 &images,
                 &tab.document.text,
                 selection_shape,
@@ -3223,67 +3226,56 @@ impl Editor {
         }
         cp.at(2551);
         let mut hovered_link: Option<(String, egui::Rect, usize)> = None;
+        // A table edit can change the draft after layout. Hit-test only the
+        // source that owns the galley, its styled spans and link destinations.
         if let Some(pointer) = output.response.hover_pos() {
             let character = output
                 .galley
                 .cursor_from_pos(pointer - output.galley_pos)
                 .index
                 .0;
-            let byte = tab
-                .document
-                .text
-                .char_indices()
-                .nth(character)
-                .map_or(tab.document.text.len(), |(byte, _)| byte);
-            let index = self
-                .parsed
-                .spans
-                .partition_point(|span| span.range.end <= byte);
-            let link =
-                self.parsed.spans.get(index).is_some_and(|span| {
-                    span.style.link && !span.style.code && !span.style.property
-                });
-            let rendered = live
-                && !active_line
-                    .as_ref()
-                    .is_some_and(|line| line.contains(&byte));
-            let visible_hit = !link
-                || !rendered
-                || self.parsed.spans.get(index).is_some_and(|span| {
-                    if span.style.hidden {
-                        return false;
-                    }
-                    let start =
-                        character - tab.document.text[span.range.start..byte].chars().count();
-                    let end = start + tab.document.text[span.range.clone()].chars().count();
-                    selection_rects(
-                        &output,
-                        CCursorRange::two(CCursor::new(start), CCursor::new(end)),
-                        &images,
-                        &tab.document.text,
-                    )
-                    .iter()
-                    .any(|rect| rect.contains(pointer))
-                });
-            if link && (rendered || ui.input(|input| input.modifiers.command)) && visible_hit {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                if let Some(target) = link_at(&tab.document.text, character)
-                    && let Some(span) = self.parsed.spans.get(index)
+            if let Some((target, byte)) = self.parsed.pointer_link(&self.source, character) {
+                let index = self
+                    .parsed
+                    .spans
+                    .partition_point(|span| span.range.end <= byte);
+                let rendered = live
+                    && !active_line
+                        .as_ref()
+                        .is_some_and(|line| line.contains(&byte));
+                let command = ui.input(|input| input.modifiers.command);
+                if let Some(span) = self.parsed.spans.get(index)
+                    && span.style.link
+                    && !span.style.code
+                    && !span.style.property
+                    && (rendered || command)
+                    && (!rendered || !span.style.hidden)
                 {
-                    let start = tab.document.text[..span.range.start].chars().count();
-                    let end = start + tab.document.text[span.range.clone()].chars().count();
-                    let first = output.galley.pos_from_cursor(CCursor::new(start));
-                    let last = output.galley.pos_from_cursor(CCursor::new(end));
-                    let anchor = first.union(last).translate(output.galley_pos.to_vec2());
-                    hovered_link = Some((target.clone(), anchor, character));
-                    if ui.input(|input| input.modifiers.command) {
-                        crate::page_preview::offer(ui, &tab.document.path, &target, anchor);
+                    let start = character - self.source[span.range.start..byte].chars().count();
+                    let end = start + self.source[span.range.clone()].chars().count();
+                    let visible_hit = !rendered
+                        || selection_rects(
+                            &positioned,
+                            CCursorRange::two(CCursor::new(start), CCursor::new(end)),
+                            &images,
+                            &self.source,
+                        )
+                        .iter()
+                        .any(|rect| rect.contains(pointer));
+                    if visible_hit {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                        let anchor = positioned
+                            .at(start)
+                            .union(positioned.at(end))
+                            .translate(output.galley_pos.to_vec2());
+                        hovered_link = Some((target.to_owned(), anchor, character));
+                        if command {
+                            crate::page_preview::offer(ui, &tab.document.path, target, anchor);
+                        }
+                        if let Some(button) = pressed_button {
+                            self.pressed_link = Some((tab.id(), button, target.to_owned()));
+                        }
                     }
-                }
-                if let Some(button) = pressed_button
-                    && let Some(target) = link_at(&tab.document.text, character)
-                {
-                    self.pressed_link = Some((tab.id(), button, target));
                 }
             }
         }
@@ -3309,12 +3301,10 @@ impl Editor {
                     && !span.style.hidden
                     && !span.style.code
                     && !span.style.property
-                    && let Some(target) = link_at(&self.source, character)
+                    && let Some((target, _)) = self.parsed.pointer_link(&self.source, character)
                 {
-                    let first = output.galley.pos_from_cursor(CCursor::new(character));
-                    let last = output
-                        .galley
-                        .pos_from_cursor(CCursor::new(character + length.min(3)));
+                    let first = positioned.at(character);
+                    let last = positioned.at(character + length.min(3));
                     crate::ui_probe::record(
                         ui.ctx(),
                         format!("editor-link:{target}"),
@@ -4157,16 +4147,17 @@ fn paint_markers(
 
 fn paint_image_selection(
     ui: &egui::Ui,
-    output: &egui::text_edit::TextEditOutput,
+    positioned: &PositionedText<'_>,
     images: &[LiveImage],
     source: &str,
     shape: egui::layers::ShapeIdx,
     color: Color32,
 ) {
+    let output = positioned.output;
     let Some(range) = output.cursor_range else {
         return;
     };
-    let shapes = selection_rects(output, range, images, source)
+    let shapes = selection_rects(positioned, range, images, source)
         .into_iter()
         .map(|rect| egui::Shape::rect_filled(rect, 0.0, color))
         .collect();
@@ -4275,11 +4266,12 @@ fn collect_speech_blocks(source: &str) -> Vec<SpeechBlock> {
 /// Show speakers for the selection, headings (sections), paragraphs and tight list items beneath the pointer.
 fn editor_speakers(
     ui: &mut egui::Ui,
-    output: &egui::text_edit::TextEditOutput,
+    positioned: &PositionedText<'_>,
     id: egui::Id,
     source: &str,
     images: &[LiveImage],
 ) {
+    let output = positioned.output;
     let shown = id.with("editor-read-aloud-shown");
     let pressed = ui.input(|input| {
         input
@@ -4370,7 +4362,7 @@ fn editor_speakers(
     let nearest = blocks.1.partition_point(|block| block.end < character);
     for block in blocks.1.iter().skip(nearest.saturating_sub(1)).take(4) {
         let block_range = CCursorRange::two(CCursor::new(block.start), CCursor::new(block.end));
-        let rects = selection_rects(output, block_range, images, source);
+        let rects = selection_rects(positioned, block_range, images, source);
         let Some(first) = rects.first().copied() else {
             continue;
         };
@@ -4437,41 +4429,45 @@ fn editor_speakers(
 
 /// The painted rectangles of `range`, row by row, in screen coordinates.
 fn selection_rects(
-    output: &egui::text_edit::TextEditOutput,
+    positioned: &PositionedText<'_>,
     range: CCursorRange,
     images: &[LiveImage],
     source: &str,
 ) -> Vec<egui::Rect> {
+    let output = positioned.output;
     let [start, end] = range.sorted_cursors();
-    let mut character = 0;
+    let first = positioned
+        .row_ends
+        .partition_point(|&end| end < start.index.0);
     let mut selected = Vec::new();
-    for row in &output.galley.rows {
+    for (index, row) in output.galley.rows.iter().enumerate().skip(first) {
+        let character = positioned.row_start(index);
+        if character >= end.index.0 {
+            break;
+        }
         let length = row.char_count_excluding_newline().0;
         let row_end = character + length;
-        if start.index.0 <= row_end && end.index.0 > character {
-            let from = start.index.0.saturating_sub(character).min(length);
-            let to = end.index.0.saturating_sub(character).min(length);
-            let image_row = images.iter().any(|image| {
-                let first = source[..image.range.start].chars().count();
-                first >= character && first <= row_end
-            });
-            let height = if image_row { 29.16 } else { row.height() };
-            let mut rects = row.selection_rects(from..to);
-            if end.index.0 > row_end {
-                rects.push(egui::Rect::from_min_size(
-                    egui::pos2(row.size.x, 0.0),
-                    egui::vec2(4.0, height),
-                ));
-            }
-            for mut rect in rects {
-                rect.max.y = height;
-                selected.push(
-                    rect.translate(output.galley_pos.to_vec2() + row.pos.to_vec2())
-                        .intersect(output.text_clip_rect),
-                );
-            }
+        let from = start.index.0.saturating_sub(character).min(length);
+        let to = end.index.0.saturating_sub(character).min(length);
+        let image_row = images.iter().any(|image| {
+            let first = source[..image.range.start].chars().count();
+            first >= character && first <= row_end
+        });
+        let height = if image_row { 29.16 } else { row.height() };
+        let mut rects = row.selection_rects(from..to);
+        if end.index.0 > row_end {
+            rects.push(egui::Rect::from_min_size(
+                egui::pos2(row.size.x, 0.0),
+                egui::vec2(4.0, height),
+            ));
         }
-        character = row_end + usize::from(row.ends_with_newline);
+        for mut rect in rects {
+            rect.max.y = height;
+            selected.push(
+                rect.translate(output.galley_pos.to_vec2() + row.pos.to_vec2())
+                    .intersect(output.text_clip_rect),
+            );
+        }
     }
     selected
 }

@@ -166,8 +166,40 @@ pub struct Span {
     pub style: Style,
 }
 
+struct ParsedLink {
+    characters: Range<usize>,
+    byte_start: usize,
+    target: String,
+}
+
+/// Count gaps once in source order so pointer movement doesn't scan the note.
+fn index_links(text: &str, links: Vec<(Range<usize>, String)>) -> Vec<ParsedLink> {
+    let mut previous = 0;
+    let mut character = 0;
+    links
+        .into_iter()
+        .filter_map(|(range, target)| {
+            // A linked image can contain a link in its alt text. The outer
+            // destination owns the hit, just as in the first-match keyboard lookup.
+            if range.start < previous {
+                return None;
+            }
+            let start = character + text[previous..range.start].chars().count();
+            character = start + text[range.clone()].chars().count();
+            previous = range.end;
+            Some(ParsedLink {
+                characters: start..character,
+                byte_start: range.start,
+                target,
+            })
+        })
+        .collect()
+}
+
 #[derive(Default)]
 pub struct Markdown {
+    wiki_links: Vec<ParsedLink>,
+    markdown_links: Vec<ParsedLink>,
     pub spans: Vec<Span>,
     pub heading_starts: Vec<usize>,
     pub item_starts: Vec<usize>,
@@ -344,8 +376,28 @@ pub fn complete_link(text: &mut String, completion: &LinkCompletion, target: &st
 }
 
 impl Markdown {
+    /// Pointer hits are half-open. At a shared boundary the next link owns the glyph.
+    /// Use the same source that supplied the layout and its styled byte ranges.
+    pub fn pointer_link(&self, source: &str, character: usize) -> Option<(&str, usize)> {
+        for links in [&self.wiki_links, &self.markdown_links] {
+            let index = links.partition_point(|link| link.characters.end <= character);
+            if let Some(link) = links.get(index)
+                && link.characters.contains(&character)
+            {
+                let offset = source
+                    .get(link.byte_start..)?
+                    .char_indices()
+                    .nth(character - link.characters.start)?
+                    .0;
+                return Some((&link.target, link.byte_start + offset));
+            }
+        }
+        None
+    }
+
     pub fn parse(text: &str) -> Self {
         let mut all_maths = Vec::new();
+        let mut markdown_links = Vec::new();
         let mut styles = Styles::new(text.len());
         let mut heading_starts = Vec::new();
         let mut item_starts = Vec::new();
@@ -417,7 +469,8 @@ impl Markdown {
                     styles.patch(range.clone(), |s| s.strike = true);
                     styles.delimit(range, 2);
                 }
-                Event::Start(Tag::Link { .. }) => {
+                Event::Start(Tag::Link { dest_url, .. }) => {
+                    markdown_links.push((range.clone(), dest_url.into_string()));
                     styles.patch(range.clone(), |s| s.link = true);
                     if let Some(end_label) = text[range.clone()].find("](") {
                         styles.hide(range.start..range.start + 1);
@@ -629,13 +682,8 @@ impl Markdown {
                 style.callout_header = true;
             });
         }
-        for (range, _) in crate::vault::wiki_spans_outside(text, &all_maths) {
-            if maths
-                .iter()
-                .any(|math| math.range.start < range.end && math.range.end > range.start)
-            {
-                continue;
-            }
+        let wiki_links = crate::vault::wiki_spans_outside(text, &all_maths);
+        for (range, _) in &wiki_links {
             styles.patch(range.clone(), |s| s.link = true);
             let prefix = text[range.start + 2..range.end - 2]
                 .find('|')
@@ -741,6 +789,8 @@ impl Markdown {
             });
         }
         Self {
+            wiki_links: index_links(text, wiki_links),
+            markdown_links: index_links(text, markdown_links),
             spans: styles.spans(text, &maths),
             heading_starts,
             item_starts,

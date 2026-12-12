@@ -354,3 +354,89 @@ fn only_a_cell_that_is_one_whole_link_follows_on_a_plain_click() {
     assert_eq!(sole_link("[a](x.md) [b](y.md)"), None);
     assert_eq!(sole_link("plain"), None);
 }
+
+#[test]
+fn pointer_links_follow_unicode_labels_boundaries_and_reference_definitions() {
+    let source =
+        "سلام 👋 [[One|اول]][[Two|دوم]] [**中**](folder/a%20b.md)[next][ref]\n\n[ref]: End.md\n";
+    let parsed = Markdown::parse(source);
+    for (needle, expected) in [
+        ("اول", "One|اول"),
+        ("[[Two", "Two|دوم"),
+        ("دوم", "Two|دوم"),
+        ("中", "folder/a%20b.md"),
+        ("[next]", "End.md"),
+    ] {
+        let byte = source.find(needle).unwrap();
+        let character = source[..byte].chars().count();
+        assert_eq!(
+            parsed.pointer_link(source, character),
+            Some((expected, byte))
+        );
+    }
+    for byte in [0, source.find(" [**").unwrap(), source.len()] {
+        assert_eq!(
+            parsed.pointer_link(source, source[..byte].chars().count()),
+            None
+        );
+    }
+}
+
+#[test]
+fn pointer_links_ignore_literals_and_refresh_after_same_length_edits() {
+    for source in [
+        "`[[Home]]`",
+        "```\n[Home](a.md)\n```",
+        "$[[Home]]$",
+        r"\[[Home]]",
+    ] {
+        let parsed = Markdown::parse(source);
+        assert!(
+            parsed
+                .pointer_link(source, source.find("Home").unwrap())
+                .is_none(),
+            "{source}"
+        );
+    }
+    for target in ["A.md", "B.md"] {
+        let source = format!("[visible]({target})");
+        assert_eq!(
+            Markdown::parse(&source).pointer_link(&source, 2),
+            Some((target, 2))
+        );
+    }
+}
+
+#[test]
+#[ignore = "paired lookup timings on an already laid out document"]
+fn measure_pointer_link_lookup() {
+    use std::{hint::black_box, time::Instant};
+    for count in [10, 500, 5_000] {
+        let mut source = "فارسی 👋 [[Home|start]] and [next](Next.md)\n\n".repeat(count);
+        let cursor = source.chars().count() + 2;
+        source.push_str("[last](Last.md)");
+        let parsed = Markdown::parse(&source);
+        let mut scan = Vec::new();
+        let mut indexed = Vec::new();
+        for _ in 0..31 {
+            let started = Instant::now();
+            let original = rustidian::editor::link_at(black_box(&source), black_box(cursor));
+            scan.push(started.elapsed());
+            let started = Instant::now();
+            let current = black_box(&parsed)
+                .pointer_link(black_box(&source), black_box(cursor))
+                .map(|(target, _)| target.to_owned());
+            indexed.push(started.elapsed());
+            assert_eq!(original.as_deref(), Some("Last.md"));
+            assert_eq!(original, current);
+        }
+        scan.sort_unstable();
+        indexed.sort_unstable();
+        println!(
+            "{} links, median scan {:?}, indexed {:?}",
+            count * 2 + 1,
+            scan[15],
+            indexed[15]
+        );
+    }
+}

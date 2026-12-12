@@ -189,6 +189,13 @@ jobs:
           cargo test --locked --test inline_rendering_behavior 2>&1 | tee reports/inline-rendering-tests.log
           cargo test --locked --bin rustidian markdown_layout_ 2>&1 | tee reports/markdown-layout-tests.log
           cargo test --locked --bin rustidian incremental_layout_matches_full_layout_across_random_edits 2>&1 | tee reports/incremental-layout-tests.log
+      - name: Check editor link targets and compare pointer lookup times
+        if: ${{ inputs.gui_only && contains(inputs.sections, 'link-fragments') && inputs.reuse_run == '' }}
+        env:
+          CARGO_PROFILE_RELEASE_LTO: 'false'
+        run: |
+          cargo test --locked --release --no-default-features --test editor_behavior link
+          cargo test --locked --release --no-default-features --test editor_behavior measure_pointer_link_lookup -- --ignored --nocapture
       - name: Check vault saves and link updates
         if: ${{ inputs.gui_only && contains(inputs.sections, 'backlink-context') && inputs.reuse_run == '' }}
         env:
