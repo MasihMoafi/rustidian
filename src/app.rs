@@ -3657,7 +3657,18 @@ impl NotesApp {
             || self.ctx.input(|input| {
                 input.modifiers.command || input.pointer.button_clicked(egui::PointerButton::Middle)
             });
-        self.open_note_at(&mention.path, new_tab);
+        // The linked source may be an unsaved draft in another tab. Reveal
+        // that very tab so its selection and remembered edit mode survive.
+        if let Some(index) = self
+            .tabs
+            .iter()
+            .position(|tab| tab.document.path == mention.path && tab.view != View::Graph)
+        {
+            self.record_open(&mention.path);
+            self.active = index;
+        } else {
+            self.open_note_at(&mention.path, new_tab);
+        }
         let Some(tab) = self
             .tabs
             .get_mut(self.active)
