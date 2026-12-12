@@ -15581,7 +15581,10 @@ int rename(const char *source, const char *destination) {
                 with_arrow = wait_elements(scratch, 3)["elements"]
                 arrow = next(e for e in with_arrow if e["type"] == "arrow")
                 assert arrow["startBinding"]["elementId"] == child["id"]
-                click_point(*canvas_point(440, 285))
+                # The hollow interior passes clicks through to the frame.
+                # Select the child by its stroke, away from the arrow.
+                click_point(*canvas_point(420, 285))
+                control_bounds("drawing-fill:3")
                 # Resize from the outside border, as in the live reference.
                 drag(canvas_point(544, 310), canvas_point(594, 310))
                 resized = wait_for(
@@ -15649,7 +15652,7 @@ int rename(const char *source, const char *destination) {
                 assert all(item["id"] != arrow["id"] for item in survivor.get("boundElements") or [])
 
                 # Keep the rectangle's center in the frame but push its right edge outside.
-                click_point(*canvas_point(440, 285))
+                click_point(*canvas_point(420, 285))
                 click_control("drawing-fill:3")
                 drag(canvas_point(440, 285), canvas_point(620, 285))
                 clipped = wait_for(
