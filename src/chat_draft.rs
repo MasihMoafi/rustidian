@@ -35,12 +35,25 @@ pub(super) fn show(ui: &mut egui::Ui, chat: &mut Chat) {
         if response.has_focus() {
             chat.selection = None;
         }
-        let range = field
-            .state
-            .cursor
-            .char_range()
+        // A secondary click can move the text cursor before the menu opens.
+        // Keep the draft selection from the last editing frame through the click.
+        let menu = response.context_menu_opened()
+            || response.secondary_clicked()
+            || ui.input(|i| i.pointer.secondary_down());
+        if !menu && (response.has_focus() || response.changed()) {
+            chat.draft_selection = field.state.cursor.char_range();
+        }
+        let range = chat
+            .draft_selection
             .map(|r| r.as_sorted_char_range())
             .filter(|r| !r.is_empty());
+        if let Some(selected) = &range {
+            ui_probe::metric(
+                ui.ctx(),
+                "draft-selected",
+                (selected.end.0 - selected.start.0) as f32,
+            );
+        }
         response.context_menu(|ui| {
             theme::menu_style(ui);
             let cut = item(ui, "Cut", "Ctrl+X", range.is_some());
@@ -62,12 +75,16 @@ pub(super) fn show(ui: &mut egui::Ui, chat: &mut Chat) {
                             .set_char_range(Some(egui::text::CCursorRange::one(
                                 egui::text::CCursor::new(range.start.0),
                             )));
+                        chat.draft_selection = state.cursor.char_range();
                         state.store(ui.ctx(), id);
                     }
                 }
                 response.request_focus();
             }
             if item(ui, "Paste", "Ctrl+V", true) {
+                let mut state = field.state.clone();
+                state.cursor.set_char_range(chat.draft_selection);
+                state.store(ui.ctx(), id);
                 response.request_focus();
                 ui.ctx()
                     .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
@@ -80,6 +97,7 @@ pub(super) fn show(ui: &mut egui::Ui, chat: &mut Chat) {
                         egui::text::CCursor::new(0),
                         egui::text::CCursor::new(chat.draft.chars().count()),
                     )));
+                chat.draft_selection = state.cursor.char_range();
                 state.store(ui.ctx(), id);
                 response.request_focus();
             }
@@ -96,6 +114,7 @@ pub(super) fn show(ui: &mut egui::Ui, chat: &mut Chat) {
                 session.write(bytes);
                 chat.used = true;
                 chat.draft.clear();
+                chat.draft_selection = None;
                 response.request_focus();
             }
         }

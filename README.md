@@ -141,7 +141,9 @@ The first launch opens a writable demo vault. To use your own notes, try a copy 
 | Ctrl+N | New note |
 | Ctrl+Alt+H | Open the configured home note |
 | Ctrl+E | Switch reading/editing |
-| Ctrl+Alt+Up / Down | Jump to the previous or next heading |
+| Alt+Page Up / Page Down | Jump to the previous or next heading |
+| F6 | Switch between the editor and the file list |
+| Up / Down, then Enter | Browse files and return to the note |
 | Ctrl+C / X / V | Copy, cut or paste text |
 | Alt+Left / Right or mouse Back / Forward | Return to a previous document or go forward |
 | Ctrl+H / Ctrl+J / Ctrl+K / Ctrl+L | Move left, down, up or right between table cells |
@@ -149,12 +151,22 @@ The first launch opens a writable demo vault. To use your own notes, try a copy 
 | Ctrl+S | Save |
 
 To change a key combination, open **Settings → Hotkeys**, click its shortcut
-and press the new keys. Escape cancels. Reset restores the default. If the
-desktop intercepts Ctrl+Alt+Up or Down, assign a different combination here.
+and press the new keys. Escape cancels. Reset restores the default.
+Ctrl+Alt+Up and Ctrl+Alt+Down also jump between headings on desktops
+that leave those shortcuts available.
 
-Right-click **Home** on the left toolbar to choose which shortcuts appear.
-Hiding a shortcut keeps its feature available. Use **Settings → Plugins** to
-disable the feature or remove its package.
+Drag an icon within the left shortcut strip, either sidebar tab row or
+the file toolbar to move it. Right-click a button in that group to hide,
+restore or move items, or reset the layout. Drag a file or folder to a
+row boundary to reorder siblings. Drop it on a folder to move it inside.
+
+In Agent, select a reply and right-click to copy it. Use Shift while
+dragging if the terminal application handles mouse input. Each chat has
+its own editable draft. Right-click the draft for Cut, Copy, Paste and
+Select all. Send submits it. Click the terminal to use its own shortcuts.
+
+See [installing a plugin from a folder](docs/NATIVE_PLUGINS.md#install-update-and-roll-back)
+to add a package or update it independently.
 
 </details>
 

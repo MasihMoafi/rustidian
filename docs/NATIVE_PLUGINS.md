@@ -17,7 +17,14 @@ version shipped with the app. Check the target version before switching,
 especially if you installed a newer package separately. Finish active work and disable
 the plugin first. Enable it again when ready to use the selected version.
 
-For an independently downloaded package, extract its archive and run:
+For a separate package, extract the archive and open **Settings → Plugins →
+Install from folder**. Browse to the folder containing `plugin.json` or paste
+its path. Check the name and version. Choose **Trust and install** only for
+code you trust. A package runs with the same permissions as your account.
+Disable a running plugin before updating it. Updating a disabled plugin leaves
+it disabled.
+
+You can also install from a terminal with this command.
 
 ```sh
 rustidian --install-plugin /path/to/extracted/package

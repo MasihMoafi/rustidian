@@ -253,6 +253,8 @@ def run(scope):
         h.click_control("chat-draft")
         h.type_text("draft one")
         h.key("ctrl+a")
+        h.capture("chat-selection.png")
+        wait(lambda: metric("draft-selected")==9, "Control+A did not select the draft")
         h.click_control("chat-draft","3")
         h.control_bounds("chat-menu:Cut")
         h.capture("chat-draft-menu.png")

@@ -90,6 +90,7 @@ struct Chat {
     mouse_pressed: bool,
     selection: Option<Selection>,
     draft: String,
+    draft_selection: Option<egui::text::CCursorRange>,
 }
 
 impl Chat {
@@ -111,6 +112,7 @@ impl Chat {
             mouse_pressed: false,
             selection: None,
             draft: String::new(),
+            draft_selection: None,
         }
     }
 

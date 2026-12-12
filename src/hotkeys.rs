@@ -183,6 +183,18 @@ pub(super) fn capture(ctx: &egui::Context, active: bool, voice: &str) -> bool {
     let event = ctx.input_mut(|i| {
         let event = i.events.iter().find_map(|e| match e {
             egui::Event::Key {
+                key:
+                    Key::ShiftLeft
+                    | Key::ShiftRight
+                    | Key::ControlLeft
+                    | Key::ControlRight
+                    | Key::AltLeft
+                    | Key::AltRight
+                    | Key::SuperLeft
+                    | Key::SuperRight,
+                ..
+            } => None,
+            egui::Event::Key {
                 key,
                 modifiers,
                 pressed: true,
