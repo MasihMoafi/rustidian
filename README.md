@@ -38,8 +38,8 @@ I built Rustidian for myself because every note editor I tried felt too slow. **
 
 <img src="docs/images/rustidian-graph.gif" width="100%" alt="Rustidian's graph animation revealing linked notes and highlighting their connections">
 
-<img src="docs/images/rustidian-drawing.gif" width="100%" alt="A synthesizer, a lighthouse at night and a portrait take shape layer by layer in Rustidian’s Drawboard plugin">
-<p align="center"><sub>Three editable Excalidraw drawings shown in stages in Drawboard. Each drawing lives in a portable Markdown file. <a href="docs/NATIVE_PLUGINS.md#install-update-and-roll-back">Install or update Drawboard</a></sub></p>
+<img src="docs/images/rustidian-drawing.gif" width="100%" alt="A whale approaches a lantern on the water. Two figures reach for each other under a starry sky. Both scenes take shape in Drawboard.">
+<p align="center"><sub><em>The Listening Sea</em> and <em>In Your Hands</em> take shape layer by layer in Drawboard. Each drawing is an editable Excalidraw scene saved in a Markdown file. <a href="docs/NATIVE_PLUGINS.md#install-update-and-roll-back">Install or update Drawboard</a></sub></p>
 
 ## New in 0.1.7: listen and dictate
 
