@@ -4,7 +4,7 @@ use super::NotesApp;
 use eframe::egui::{self, Key, Modifiers};
 use rustidian::{tab::Tab, vault::Document};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs, io,
     path::{Component, Path, PathBuf},
     sync::mpsc::{self, Receiver},
@@ -39,6 +39,7 @@ struct Deletion {
     active: Option<u64>,
     marker: u64,
     baselines: HashMap<PathBuf, String>,
+    replacements: HashSet<PathBuf>,
     at: Instant,
 }
 
@@ -71,6 +72,25 @@ impl History {
 
     pub(super) fn observe(&mut self, ctx: &egui::Context, root: &Path, tab: &Tab, id: egui::Id) {
         self.editor = Some((tab.id(), id));
+        let path = &tab.document.path;
+        let replacement = self.records.iter().any(|record| {
+            record.root == root
+                && !record.replacements.contains(path)
+                && record.entries.iter().any(|entry| {
+                    entry.trash.is_some()
+                        && entry.restored.is_none()
+                        && path.starts_with(&entry.original)
+                })
+        });
+        if replacement {
+            // A new file at a deleted path must not inherit the deleted text's
+            // undo checkpoints. Give it fresh deletion markers of its own.
+            crate::editor_ui::clear_document_history(ctx, root, path);
+            for record in self.records.iter_mut().filter(|record| record.root == root) {
+                record.baselines.remove(path);
+                record.replacements.insert(path.clone());
+            }
+        }
         self.mark_document(ctx, root, &tab.document);
     }
 
@@ -162,6 +182,7 @@ impl NotesApp {
             // Table layout owns the low, increasing marker numbers.
             marker,
             baselines: HashMap::new(),
+            replacements: HashSet::new(),
             at: Instant::now(),
         });
         if self.deletions.records.len() > 100 {

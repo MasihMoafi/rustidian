@@ -152,6 +152,7 @@ pub struct Style {
     pub property: bool,
     pub image: bool,
     pub marker: bool,
+    pub color_marker: bool,
     pub quote_marker: bool,
     pub block_code: bool,
     pub fence: bool,
@@ -590,7 +591,10 @@ impl Markdown {
                         });
                         for marker in [start..marker_end, index..index + 2] {
                             styles.hide(marker.clone());
-                            styles.patch(marker, |style| style.marker = true);
+                            styles.patch(marker, |style| {
+                                style.marker = true;
+                                style.color_marker = native.is_some();
+                            });
                         }
                         highlights.push(start..index + 2);
                     } else {
@@ -614,7 +618,10 @@ impl Markdown {
             });
             for marker in [opening, closing] {
                 styles.hide(marker.clone());
-                styles.patch(marker, |style| style.marker = true);
+                styles.patch(marker, |style| {
+                    style.marker = true;
+                    style.color_marker = html.background.is_some() || html.color.is_some();
+                });
             }
         }
         for callout in &callouts {
@@ -933,6 +940,159 @@ pub fn surround(text: &mut String, selection: Range<usize>, marker: char) -> Ran
     text.insert(end, marker);
     text.insert(start, marker);
     selection.start + 1..selection.end + 1
+}
+
+/// The link covering `caret` (a Unicode scalar index): its full byte range in
+/// the source, the byte range of its visible text and its target. Wiki links
+/// (`[[note]]`, `[[note|alias]]`) and Markdown links (`[text](url)`) count;
+/// images, embeds and autolinks do not.
+pub fn link_span_at(text: &str, caret: usize) -> Option<(Range<usize>, Range<usize>, String)> {
+    let byte = text
+        .char_indices()
+        .nth(caret)
+        .map_or(text.len(), |(i, _)| i);
+    link_spans(text)
+        .into_iter()
+        .find(|(range, _, _)| range.contains(&byte) || range.end == byte)
+}
+
+/// Strip the markup of the link covering `caret`, keeping its visible text, the
+/// way Notion's unlink does. Returns the plain-text range in characters, or
+/// None when the caret is not inside a link.
+pub fn unlink_at(text: &mut String, caret: usize) -> Option<Range<usize>> {
+    let (whole, visible, _) = link_span_at(text, caret)?;
+    let kept = text[visible].to_string();
+    text.replace_range(whole.clone(), &kept);
+    let start = text[..whole.start].chars().count();
+    let end = start + kept.chars().count();
+    Some(start..end)
+}
+
+/// Every wiki and Markdown link in `text`, in byte order: full span, visible
+/// text span and target. Reading view numbers its links in this order.
+pub fn link_spans(text: &str) -> Vec<(Range<usize>, Range<usize>, String)> {
+    let mut spans = Vec::new();
+    // Reading view rewrites wiki links with the same math exclusion, so both
+    // sides count the same links in the same order.
+    let maths = crate::math::spans(text);
+    for (range, target) in crate::vault::wiki_spans(text) {
+        if maths
+            .iter()
+            .any(|math| range.start < math.range.end && math.range.start < range.end)
+        {
+            continue;
+        }
+        let inner = range.start + 2..range.end - 2;
+        let content = &text[inner.clone()];
+        let visible = if let Some(pipe) = content.find('|') {
+            inner.start + pipe + 1..inner.end
+        } else {
+            inner.clone()
+        };
+        spans.push((range, visible, target));
+    }
+    let mut whole: Option<(Range<usize>, String)> = None;
+    let mut first: Option<Range<usize>> = None;
+    let mut last: Option<Range<usize>> = None;
+    for (event, range) in Parser::new(text).into_offset_iter() {
+        match event {
+            Event::Start(Tag::Link { dest_url, .. }) => {
+                whole = Some((range, dest_url.into_string()));
+                first = None;
+                last = None;
+            }
+            Event::End(TagEnd::Link) => {
+                if let Some((whole, target)) = whole.take()
+                    && let (Some(start), Some(end)) = (first.take(), last.take())
+                {
+                    spans.push((whole.clone(), start.start..end.end, target));
+                }
+            }
+            Event::Text(_) | Event::Code(_) if whole.is_some() => {
+                if first.is_none() {
+                    first = Some(range.clone());
+                }
+                last = Some(range);
+            }
+            _ => {}
+        }
+    }
+    spans.sort_by_key(|(range, _, _)| range.start);
+    spans
+}
+
+/// Strip the markup of the `ordinal`th link in document order, keeping its
+/// visible text. Returns the plain-text range in characters. Reading view uses
+/// this because its links render in the same order `link_spans` enumerates.
+pub fn unlink_ordinal(text: &mut String, ordinal: usize) -> Option<Range<usize>> {
+    let (whole, visible, _) = link_spans(text).into_iter().nth(ordinal)?;
+    let kept = text[visible].to_string();
+    text.replace_range(whole.clone(), &kept);
+    let start = text[..whole.start].chars().count();
+    let end = start + kept.chars().count();
+    Some(start..end)
+}
+
+/// Move the lines touching `selection` one line up or down, as VS Code's
+/// Alt+Up/Down does. Returns the selection shifted along with the moved lines,
+/// or None when the lines already sit at the document boundary. Selections use
+/// Unicode scalar indices, as egui does.
+pub fn move_lines(text: &mut String, selection: Range<usize>, up: bool) -> Option<Range<usize>> {
+    // Split into lines without their endings; the trailing newline is a
+    // document property, so moving lines never gains or loses it.
+    let trailing = text.ends_with('\n');
+    let body_end = text.len() - usize::from(trailing);
+    let body = &text[..body_end];
+    let mut lines: Vec<&str> = body.split('\n').collect();
+    // Byte offset of every line start, for translating the selection.
+    let mut starts = Vec::with_capacity(lines.len());
+    let mut offset = 0;
+    for line in &lines {
+        starts.push(offset);
+        offset += line.len() + 1;
+    }
+    let offsets: Vec<_> = text
+        .char_indices()
+        .map(|(i, _)| i)
+        .chain([text.len()])
+        .collect();
+    let (&sel_start, &sel_end) = offsets
+        .get(selection.start)
+        .zip(offsets.get(selection.end))?;
+    let first = starts.partition_point(|&start| start <= sel_start) - 1;
+    let last = starts.partition_point(|&start| start <= sel_end) - 1;
+    if up && first == 0 || !up && last + 1 >= lines.len() {
+        return None;
+    }
+    let count = last + 1 - first;
+    let block: Vec<&str> = lines.drain(first..first + count).collect();
+    let insert = if up { first - 1 } else { first + 1 };
+    for (index, line) in block.into_iter().enumerate() {
+        lines.insert(insert + index, line);
+    }
+    let mut rebuilt = lines.join("\n");
+    if trailing {
+        rebuilt.push('\n');
+    }
+    // The selection keeps its offsets inside the moved block, clamped to the
+    // block itself: a caret in the document's phantom tail would otherwise
+    // spill into the following line after the move.
+    let block_len: usize = lines[insert..insert + count]
+        .iter()
+        .map(|line| line.len() + 1)
+        .sum::<usize>()
+        - 1;
+    let sel_in_block = (sel_start - starts[first]).min(block_len);
+    let sel_end_in_block = (sel_end - starts[first]).min(block_len);
+    let new_line_start: usize = lines[..insert].iter().map(|line| line.len() + 1).sum();
+    let new_start = new_line_start + sel_in_block;
+    let new_end = new_line_start + sel_end_in_block;
+    *text = rebuilt;
+    Some(chars_in(text, new_start)..chars_in(text, new_end))
+}
+
+fn chars_in(text: &str, byte: usize) -> usize {
+    text[..byte].chars().count()
 }
 
 /// Toggle one parsed task marker while preserving the rest of a note.
@@ -1412,6 +1572,111 @@ mod math_decoration_tests {
             assert!(WRAP_ON_TYPE.contains(&marker));
         }
         assert!(!WRAP_ON_TYPE.contains(&'a') && !WRAP_ON_TYPE.contains(&'['));
+    }
+
+    #[test]
+    fn unlink_keeps_the_visible_wiki_text() {
+        let mut text = "see [[Notes/Home]] here".to_string();
+        let range = unlink_at(&mut text, 8).expect("caret inside the wiki link");
+        assert_eq!(text, "see Notes/Home here");
+        assert_eq!(&text[range.start..range.end], "Notes/Home");
+    }
+
+    #[test]
+    fn unlink_prefers_the_wiki_alias() {
+        let mut text = "see [[Notes/Home|the start]] here".to_string();
+        let range = unlink_at(&mut text, 10).expect("caret inside the aliased link");
+        assert_eq!(text, "see the start here");
+        assert_eq!(&text[range.start..range.end], "the start");
+    }
+
+    #[test]
+    fn unlink_keeps_the_markdown_link_text() {
+        let mut text = "an [example](https://example.com) link".to_string();
+        let range = unlink_at(&mut text, 6).expect("caret inside the markdown link");
+        assert_eq!(text, "an example link");
+        assert_eq!(&text[range.start..range.end], "example");
+    }
+
+    #[test]
+    fn unlink_outside_links_does_nothing() {
+        let mut text = "plain [[target]] text".to_string();
+        assert_eq!(unlink_at(&mut text, 2), None);
+        assert_eq!(text, "plain [[target]] text");
+    }
+
+    #[test]
+    fn link_spans_follow_document_order_across_kinds() {
+        let text = "a [[first]] and [mid](https://x) then [[second|alias]]";
+        let spans = link_spans(text);
+        assert_eq!(spans.len(), 3);
+        assert_eq!(spans[0].2, "first");
+        assert_eq!(spans[1].2, "https://x");
+        assert_eq!(spans[2].2, "second|alias");
+    }
+
+    #[test]
+    fn unlink_ordinal_picks_the_nth_link() {
+        let mut text = "[[one]] middle [[two]] end".to_string();
+        let range = unlink_ordinal(&mut text, 1).expect("second link exists");
+        assert_eq!(text, "[[one]] middle two end");
+        assert_eq!(&text[range.start..range.end], "two");
+        let mut text = "see [a](https://x) and [b](https://y)".to_string();
+        assert!(unlink_ordinal(&mut text, 0).is_some());
+        assert_eq!(text, "see a and [b](https://y)");
+        assert_eq!(unlink_ordinal(&mut text, 5), None);
+    }
+
+    #[test]
+    fn move_lines_swaps_with_the_neighbouring_line() {
+        let mut text = "aaa\nbbb\nccc".to_string();
+        // Caret inside "bbb" (chars 5..5): moving up swaps with "aaa".
+        let moved = move_lines(&mut text, 5..5, true).expect("room above");
+        assert_eq!(text, "bbb\naaa\nccc");
+        assert_eq!(moved, 1..1);
+        // Moving the same caret down again restores the order.
+        let moved = move_lines(&mut text, moved, false).expect("room below");
+        assert_eq!(text, "aaa\nbbb\nccc");
+        assert_eq!(moved, 5..5);
+    }
+
+    #[test]
+    fn move_lines_stops_at_document_edges() {
+        let mut first = "aaa\nbbb".to_string();
+        assert_eq!(move_lines(&mut first, 1..1, true), None);
+        assert_eq!(first, "aaa\nbbb");
+        let mut last = "aaa\nbbb".to_string();
+        assert_eq!(move_lines(&mut last, 5..5, false), None);
+        assert_eq!(last, "aaa\nbbb");
+    }
+
+    #[test]
+    fn move_lines_carries_a_multi_line_selection() {
+        let mut text = "one\ntwo\nthree\nfour".to_string();
+        // Select from inside "two" to inside "three" (chars 5..11).
+        let moved = move_lines(&mut text, 5..11, false).expect("room below");
+        assert_eq!(text, "one\nfour\ntwo\nthree");
+        assert!(text[moved.start..].starts_with("wo"));
+    }
+
+    #[test]
+    fn move_lines_preserves_the_trailing_newline() {
+        let mut text = "aaa\nbbb\n".to_string();
+        let moved = move_lines(&mut text, 5..5, true).expect("room above");
+        assert_eq!(text, "bbb\naaa\n");
+        assert_eq!(moved, 1..1);
+        // The last content line does not move into the phantom empty line.
+        let mut text = "aaa\nbbb\n".to_string();
+        assert_eq!(move_lines(&mut text, 5..5, false), None);
+        assert_eq!(text, "aaa\nbbb\n");
+    }
+
+    #[test]
+    fn move_lines_handles_the_unterminated_last_line() {
+        let mut text = "aaa\nbbb".to_string();
+        let moved = move_lines(&mut text, 5..5, true).expect("room above");
+        assert_eq!(text, "bbb\naaa");
+        assert_eq!(moved, 1..1);
     }
 
     #[test]

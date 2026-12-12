@@ -8,6 +8,8 @@ pub mod palette;
 
 #[path = "fonts.rs"]
 pub mod fonts;
+#[path = "theme/preferences.rs"]
+pub mod preferences;
 #[path = "system_theme.rs"]
 mod system_theme;
 pub use system_theme::SystemTheme;
@@ -46,7 +48,7 @@ impl Appearance {
 pub const ACCENT: Color32 = Color32::from_rgb(101, 183, 182);
 pub const DARK_BG: Color32 = Color32::from_rgb(23, 27, 29);
 pub const DARK_SIDE: Color32 = Color32::from_rgb(17, 21, 23);
-pub const DARK_TEXT: Color32 = Color32::from_rgb(233, 229, 220);
+pub const DARK_TEXT: Color32 = Color32::from_rgb(230, 224, 211);
 pub const DARK_MUTED: Color32 = Color32::from_rgb(155, 165, 165);
 pub const LIGHT_MUTED: Color32 = Color32::from_rgb(101, 112, 113);
 pub const DARK_FAINT: Color32 = Color32::from_rgb(104, 115, 117);
@@ -56,6 +58,9 @@ pub const DEFAULT_DOCUMENT_FONT_SIZE: u8 = 18;
 /// these. Note text keeps Obsidian's em-based typography (`preview.rs`), not this scale.
 /// `tests/spacing_scale.rs` fails on a raw spacing number outside this module.
 pub mod space {
+    // Shared with the separately compiled Drawboard theme.
+    #[allow(dead_code)]
+    pub const XXS: f32 = 2.0;
     pub const XS: f32 = 4.0;
     pub const S: f32 = 8.0;
     pub const M: f32 = 12.0;
@@ -106,10 +111,41 @@ fn blend(surface: Color32, foreground: Color32, amount: f32) -> Color32 {
     )
 }
 
+/// Keep inherited text readable on imported highlights in either appearance.
+/// Explicit document foreground colors are handled by the caller.
+pub fn highlight_text(ui: &egui::Ui, foreground: Color32, highlight: [u8; 4]) -> Color32 {
+    let [red, green, blue, alpha] = highlight;
+    let background = blend(
+        ui.visuals().panel_fill,
+        Color32::from_rgb(red, green, blue),
+        f32::from(alpha) / 255.0,
+    );
+    let luminance = |color: Color32| {
+        let channel = |value: u8| {
+            let value = f32::from(value) / 255.0;
+            if value <= 0.04045 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        channel(color.r()) * 0.2126 + channel(color.g()) * 0.7152 + channel(color.b()) * 0.0722
+    };
+    let background = luminance(background);
+    let text = luminance(foreground);
+    if (background.max(text) + 0.05) / (background.min(text) + 0.05) >= 4.5 {
+        foreground
+    } else if background > 0.179 {
+        Color32::from_rgb(30, 30, 30)
+    } else {
+        Color32::WHITE
+    }
+}
+
 /// A horizontal bar of controls: shared height, inset and gap, everything centred on one line.
 pub fn control_row<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     egui::Frame::NONE
-        .inner_margin(space::margin(space::INSET, space::XS))
+        .inner_margin(space::margin(space::S, space::XS))
         .show(ui, |ui| {
             ui.allocate_ui_with_layout(
                 egui::vec2(ui.available_width(), space::CONTROL),
@@ -273,6 +309,28 @@ pub fn accent(ui: &egui::Ui) -> Color32 {
     ui.visuals().hyperlink_color
 }
 
+/// Resting-state grab and selection affordances (table grips, drag handles):
+/// present enough to be discovered, quiet enough not to read as text.
+pub fn subtle_control(ui: &egui::Ui) -> Color32 {
+    let visuals = ui.visuals();
+    blend(
+        visuals.window_fill,
+        visuals.text_color(),
+        if visuals.dark_mode { 0.42 } else { 0.16 },
+    )
+}
+
+pub fn table_border(ui: &egui::Ui) -> Stroke {
+    if ui.visuals().dark_mode {
+        ui.visuals().widgets.noninteractive.bg_stroke
+    } else {
+        Stroke::new(
+            1.0,
+            blend(ui.visuals().window_fill(), ui.visuals().text_color(), 0.08),
+        )
+    }
+}
+
 pub fn marker(ui: &egui::Ui) -> Color32 {
     if ui.visuals().dark_mode {
         DARK_FAINT
@@ -308,7 +366,7 @@ pub fn heading(ui: &egui::Ui, level: u8) -> Color32 {
         (true, 1) => Color32::from_rgb(244, 240, 232),
         (true, 2) => Color32::from_rgb(217, 231, 228),
         (true, 3) => Color32::from_rgb(183, 207, 203),
-        (false, 1) => Color32::from_rgb(23, 33, 35),
+        (false, 1) => Color32::from_rgb(37, 37, 36),
         (false, 2) => Color32::from_rgb(40, 87, 90),
         _ => ui.visuals().text_color(),
     }
@@ -318,16 +376,86 @@ pub fn apply(ctx: &egui::Context, dark: bool) {
     apply_appearance(ctx, Appearance::from_dark(dark));
 }
 
+/// App-wide control styling, independent of the open vault.
+pub fn button_outlines(ctx: &egui::Context) -> bool {
+    let id = egui::Id::unique("button-outlines");
+    if let Some(value) = ctx.data(|data| data.get_temp::<bool>(id)) {
+        return value;
+    }
+    let value = button_outlines_path()
+        .and_then(|path| std::fs::read(path).ok())
+        .and_then(|bytes| serde_json::from_slice::<bool>(&bytes).ok())
+        .unwrap_or(true);
+    ctx.data_mut(|data| data.insert_temp(id, value));
+    value
+}
+
+fn button_outlines_path() -> Option<std::path::PathBuf> {
+    palette::state_base().map(|base| rustidian::paths::app_directory(&base).join("button-outlines"))
+}
+
+pub fn set_button_outlines(ctx: &egui::Context, enabled: bool) -> std::io::Result<()> {
+    use std::io::Write;
+    let path = button_outlines_path()
+        .ok_or_else(|| std::io::Error::other("No settings directory is available"))?;
+    let parent = path.parent().expect("settings path has a parent");
+    std::fs::create_dir_all(parent)?;
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    file.write_all(if enabled { b"true" } else { b"false" })?;
+    file.persist(&path)?;
+    ctx.data_mut(|data| data.insert_temp(egui::Id::unique("button-outlines"), enabled));
+    ctx.request_repaint();
+    Ok(())
+}
+
+#[derive(Debug)]
+struct ButtonOutlineStyle {
+    enabled: bool,
+}
+
+impl egui::theme::StyleProvider<egui::widget_style::ButtonStyle> for ButtonOutlineStyle {
+    fn style(
+        &mut self,
+        args: &egui::widget_style::StyleArgs<'_>,
+    ) -> egui::widget_style::ButtonStyle {
+        let mut style: egui::widget_style::ButtonStyle = egui::theme::DefaultStyle.style(args);
+        if !self.enabled && args.state != egui::widget_style::WidgetState::Active {
+            // Preserve padding and hover fill, and keep keyboard focus visible.
+            // Checkbox and text-field borders retain their normal styles.
+            style.atom_layout.frame.stroke.color = Color32::TRANSPARENT;
+        }
+        style
+    }
+}
+
+/// Apply the host's choice without writing settings from an independent plugin.
+pub fn apply_button_outlines(ctx: &egui::Context, enabled: bool) {
+    let applied = egui::Id::unique("applied-button-outlines");
+    if ctx.data(|data| data.get_temp::<bool>(applied)) != Some(enabled) {
+        ctx.replace_widget_theme::<egui::widget_style::ButtonStyle>(ButtonOutlineStyle { enabled });
+        ctx.data_mut(|data| {
+            data.insert_temp(applied, enabled);
+            data.insert_temp(egui::Id::unique("button-outlines"), enabled);
+        });
+    }
+}
+
 pub fn apply_appearance(ctx: &egui::Context, appearance: Appearance) {
+    apply_button_outlines(ctx, button_outlines(ctx));
     ctx.set_theme(appearance.preference());
     palette::select(ctx, palette::current(ctx));
+    configure_input(ctx);
+    for dark in [false, true] {
+        apply_style(ctx, dark);
+    }
+}
+
+/// Use the same wheel behavior in the host and independent native surfaces.
+pub fn configure_input(ctx: &egui::Context) {
     ctx.options_mut(|options| {
         options.input_options.line_scroll_speed = 150.0;
         options.input_options.wheel_smoothing = false;
     });
-    for dark in [false, true] {
-        apply_style(ctx, dark);
-    }
 }
 
 fn apply_style(ctx: &egui::Context, dark: bool) {
@@ -354,7 +482,7 @@ fn apply_style(ctx: &egui::Context, dark: bool) {
     visuals.override_text_color = Some(if dark {
         DARK_TEXT
     } else {
-        Color32::from_rgb(34, 42, 43)
+        Color32::from_rgb(37, 37, 36)
     });
     visuals.code_bg_color = if dark {
         Color32::from_rgb(27, 32, 35)
@@ -393,18 +521,65 @@ fn apply_style(ctx: &egui::Context, dark: bool) {
         visuals.hyperlink_color = accent;
         visuals.selection.bg_fill = accent.gamma_multiply(0.20);
         visuals.selection.stroke = Stroke::new(1.0, accent);
-        visuals.widgets.inactive.bg_fill = visuals.panel_fill;
-        let strength = if dark { 0.12 } else { 0.06 };
-        visuals.widgets.hovered.weak_bg_fill =
-            accent.gamma_multiply(strength) + visuals.window_fill.gamma_multiply(1.0 - strength);
-        visuals.widgets.hovered.bg_fill = visuals.widgets.hovered.weak_bg_fill;
-        visuals.widgets.active.weak_bg_fill = accent.gamma_multiply(0.18);
-        visuals.widgets.active.bg_fill = visuals.widgets.active.weak_bg_fill;
     }
-    // Related surfaces keep the palette's temperature in both schemes.
+    if let Some(foreground) = palette.foreground(dark) {
+        visuals.override_text_color = Some(foreground);
+    }
     let background = visuals.window_fill;
     let foreground = visuals.text_color();
-    visuals.weak_text_color = Some(blend(background, foreground, 0.64));
+    // Chrome uses the same opaque surfaces in every palette. Accent-tinted
+    // translucent fills made tabs and menus change temperature on hover.
+    // Match the restrained shadcn/Material interaction pattern: a quiet neutral
+    // wash on hover, a slightly deeper wash while pressed, never a tint of the whole surface.
+    let (hover, pressed) = if palette == palette::Palette::LoveSpace {
+        // Love Spot/shadcn interaction colors: a light neutral accent in light
+        // mode and a lifted neutral accent in dark mode. They are interaction
+        // states only; Love Space's own surface color stays visible underneath.
+        (
+            if dark {
+                Color32::from_rgb(38, 38, 38)
+            } else {
+                Color32::from_rgb(245, 245, 245)
+            },
+            if dark {
+                Color32::from_rgb(51, 51, 51)
+            } else {
+                Color32::from_rgb(229, 229, 229)
+            },
+        )
+    } else {
+        (
+            blend(
+                visuals.panel_fill,
+                foreground,
+                if dark { 0.09 } else { 0.055 },
+            ),
+            blend(
+                visuals.panel_fill,
+                foreground,
+                if dark { 0.15 } else { 0.10 },
+            ),
+        )
+    };
+    let border = Stroke::new(1.0, blend(visuals.panel_fill, foreground, 0.52));
+    visuals.widgets.inactive.bg_fill = visuals.panel_fill;
+    visuals.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+    visuals.widgets.inactive.bg_stroke = border;
+    visuals.widgets.hovered.bg_fill = hover;
+    visuals.widgets.hovered.weak_bg_fill = hover;
+    visuals.widgets.hovered.bg_stroke = border;
+    visuals.widgets.active.bg_fill = pressed;
+    visuals.widgets.active.weak_bg_fill = pressed;
+    visuals.widgets.active.bg_stroke = Stroke::new(1.0, visuals.hyperlink_color);
+    visuals.widgets.open.bg_fill = hover;
+    visuals.widgets.open.weak_bg_fill = hover;
+    visuals.widgets.open.bg_stroke = border;
+    visuals.window_stroke = border;
+    visuals.weak_text_color = Some(
+        palette
+            .muted(dark)
+            .unwrap_or_else(|| blend(background, foreground, 0.80)),
+    );
     visuals.faint_bg_color = blend(background, Color32::WHITE, if dark { 0.025 } else { 0.42 });
     visuals.widgets.noninteractive.bg_stroke =
         Stroke::new(1.0, blend(background, foreground, 0.15));
@@ -416,10 +591,11 @@ fn apply_style(ctx: &egui::Context, dark: bool) {
     ] {
         widget.corner_radius = egui::CornerRadius::same(radius::CONTROL);
         widget.expansion = 0.0;
+        widget.fg_stroke = Stroke::new(1.0, foreground);
     }
     // The same track and thumb serve every ScrollArea. Keep text/focus colors
     // independent; light handles darken on hover, dark handles brighten.
-    let handle_color = blend(background, foreground, 0.8);
+    let handle_color = blend(background, foreground, if dark { 0.8 } else { 0.55 });
     let track_color = blend(background, foreground, 0.1);
     ctx.style_mut_of(egui::Theme::from_dark_mode(dark), |style| {
         style.visuals = visuals;
@@ -440,9 +616,9 @@ fn apply_style(ctx: &egui::Context, dark: bool) {
             dormant_background_opacity: 0.08,
             active_background_opacity: 0.12,
             interact_background_opacity: 0.20,
-            dormant_handle_opacity: if dark { 0.50 } else { 0.26 },
-            active_handle_opacity: if dark { 0.52 } else { 0.28 },
-            interact_handle_opacity: if dark { 0.62 } else { 0.44 },
+            dormant_handle_opacity: if dark { 0.50 } else { 0.31 },
+            active_handle_opacity: if dark { 0.52 } else { 0.35 },
+            interact_handle_opacity: if dark { 0.62 } else { 0.48 },
             ..egui::style::ScrollStyle::thin()
         };
         style.visuals.window_corner_radius = egui::CornerRadius::same(radius::DIALOG);
@@ -456,43 +632,59 @@ pub fn install_fonts(ctx: &egui::Context) {
 /// Install Rustidian's fonts with the chosen families in front; returns the
 /// chosen names that could not be loaded.
 pub fn set_fonts(ctx: &egui::Context, chosen: &fonts::Fonts) -> Vec<String> {
-    let mut fonts = egui::FontDefinitions::default();
+    let mut fonts = egui::FontDefinitions::empty();
     for (name, bytes) in [
-        (
-            "inter",
-            include_bytes!("../assets/fonts/Inter-Regular.otf").as_slice(),
-        ),
-        (
-            "semibold",
-            include_bytes!("../assets/fonts/Inter-SemiBold.otf").as_slice(),
-        ),
-        (
-            "bold",
-            include_bytes!("../assets/fonts/Inter-Bold.otf").as_slice(),
-        ),
-        (
-            "italic",
-            include_bytes!("../assets/fonts/Inter-Italic.otf").as_slice(),
-        ),
-        (
-            "mono",
-            include_bytes!("../assets/fonts/DejaVuSansMono.ttf").as_slice(),
-        ),
-        (
-            "arabic",
-            include_bytes!("../assets/fonts/NotoSansArabic-Regular.ttf").as_slice(),
-        ),
-        (
-            "arabic-bold",
-            include_bytes!("../assets/fonts/NotoSansArabic-Bold.ttf").as_slice(),
-        ),
+        ("ubuntu-light", crate::font_assets::ubuntu_light()),
+        ("hack", crate::font_assets::hack_regular()),
     ] {
         fonts
             .font_data
-            .insert(name.into(), egui::FontData::from_static(bytes).into());
+            .insert(name.into(), egui::FontData::from_blob(bytes, 0).into());
+    }
+    fonts.font_data.insert(
+        "egui-icons".into(),
+        egui::FontData::from_blob(crate::font_assets::egui_icons(), 0)
+            .tweak(egui::FontTweak {
+                scale: 0.90,
+                ..Default::default()
+            })
+            .into(),
+    );
+    fonts
+        .families
+        .get_mut(&FontFamily::Proportional)
+        .unwrap()
+        .extend(["ubuntu-light".into(), "egui-icons".into()]);
+    fonts
+        .families
+        .get_mut(&FontFamily::Monospace)
+        .unwrap()
+        .extend(["hack".into(), "ubuntu-light".into(), "egui-icons".into()]);
+    for (name, bytes) in [
+        ("inter", crate::font_assets::inter_regular()),
+        ("semibold", crate::font_assets::inter_semibold()),
+        ("bold", crate::font_assets::inter_bold()),
+        ("italic", crate::font_assets::inter_italic()),
+        ("mono", crate::font_assets::dejavu_mono()),
+        ("arabic", crate::font_assets::arabic_regular()),
+        ("arabic-bold", crate::font_assets::arabic_bold()),
+    ] {
+        fonts
+            .font_data
+            .insert(name.into(), egui::FontData::from_blob(bytes, 0).into());
         fonts
             .families
             .insert(FontFamily::Name(name.into()), vec![name.into()]);
+    }
+    for face in rustidian::excalidraw::fonts::FACES {
+        fonts.font_data.insert(
+            face.name.into(),
+            egui::FontData::from_static(face.bytes).into(),
+        );
+        fonts.families.insert(
+            FontFamily::Name(face.name.into()),
+            vec![face.name.into(), "arabic".into()],
+        );
     }
     for (name, fallback) in [
         ("inter", "arabic"),
@@ -550,6 +742,7 @@ pub enum Icon {
     Graph,
     Bookmark,
     DailyNote,
+    Home,
     Templates,
     Recovery,
     NewNote,
@@ -579,6 +772,8 @@ pub enum Icon {
     Minimize,
     Maximize,
     Restore,
+    Fullscreen,
+    FullscreenExit,
     Trash,
     Copy,
     PropertyText,
@@ -605,12 +800,13 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Self; 57] = [
+    pub const ALL: [Self; 60] = [
         Self::Files,
         Self::Search,
         Self::Graph,
         Self::Bookmark,
         Self::DailyNote,
+        Self::Home,
         Self::Templates,
         Self::Recovery,
         Self::NewNote,
@@ -640,6 +836,8 @@ impl Icon {
         Self::Minimize,
         Self::Maximize,
         Self::Restore,
+        Self::Fullscreen,
+        Self::FullscreenExit,
         Self::Trash,
         Self::Copy,
         Self::PropertyText,
@@ -687,6 +885,14 @@ impl Icon {
                 "bytes://icons/restore.svg",
                 include_bytes!("../assets/icons/restore.svg"),
             ),
+            Self::Fullscreen => (
+                "bytes://icons/fullscreen.svg",
+                include_bytes!("../assets/icons/fullscreen.svg"),
+            ),
+            Self::FullscreenExit => (
+                "bytes://icons/fullscreen-exit.svg",
+                include_bytes!("../assets/icons/fullscreen-exit.svg"),
+            ),
             Self::Bookmark => (
                 "bytes://icons/bookmark.svg",
                 include_bytes!("../assets/icons/bookmark.svg"),
@@ -698,6 +904,10 @@ impl Icon {
             Self::DailyNote => (
                 "bytes://icons/daily-note.svg",
                 include_bytes!("../assets/icons/daily-note.svg"),
+            ),
+            Self::Home => (
+                "bytes://icons/home.svg",
+                include_bytes!("../assets/icons/home.svg"),
             ),
             Self::Templates => (
                 "bytes://icons/templates.svg",
@@ -1025,6 +1235,17 @@ pub fn dialog_style(ui: &mut egui::Ui) {
     ui.spacing_mut().interact_size.y = space::CONTROL;
 }
 
+/// Navigation selection is a surface state; text selection retains the palette
+/// accent. Scope this to the tab strip so editors keep their selection color.
+#[allow(dead_code)] // Shared theme used by the independently built Agent package.
+pub fn tab_style(ui: &mut egui::Ui) {
+    let text = ui.visuals().text_color();
+    let selected = ui.visuals().widgets.active.bg_fill;
+    ui.visuals_mut().selection.bg_fill = selected;
+    ui.visuals_mut().selection.stroke = Stroke::new(1.0, text);
+    ui.spacing_mut().button_padding = egui::vec2(space::S, space::XS);
+}
+
 pub fn dialog_frame(ctx: &egui::Context) -> egui::Frame {
     egui::Frame::popup(&ctx.global_style())
         .inner_margin(space::margin(space::XL, space::XL))
@@ -1079,7 +1300,14 @@ pub fn button(ui: &mut egui::Ui, label: &str, kind: Kind) -> egui::Response {
         Kind::Outline => (
             ui.visuals().window_fill,
             ui.visuals().text_color(),
-            ui.visuals().widgets.noninteractive.bg_stroke,
+            if button_outlines(ui.ctx()) {
+                ui.visuals().widgets.noninteractive.bg_stroke
+            } else {
+                Stroke {
+                    color: Color32::TRANSPARENT,
+                    ..ui.visuals().widgets.noninteractive.bg_stroke
+                }
+            },
         ),
         Kind::Ghost => (
             Color32::TRANSPARENT,
@@ -1087,14 +1315,24 @@ pub fn button(ui: &mut egui::Ui, label: &str, kind: Kind) -> egui::Response {
             Stroke::NONE,
         ),
     };
-    ui.add(
+    let response = ui.add(
         egui::Button::new(egui::RichText::new(label).size(14.0).color(text))
             .fill(fill)
             .stroke(stroke)
             .frame_when_inactive(kind != Kind::Ghost)
             .corner_radius(radius::CONTROL)
             .min_size(egui::vec2(space::XXL * 2.0, space::CONTROL)),
-    )
+    );
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            response.rect.expand(2.0),
+            radius::CONTROL + 2,
+            Stroke::new(1.5, accent(ui)),
+            egui::StrokeKind::Middle,
+        );
+        crate::ui_probe::record(ui.ctx(), format!("button-focused:{label}"), response.rect);
+    }
+    response
 }
 
 pub fn dialog_actions(
@@ -1191,6 +1429,28 @@ pub fn compact_text_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
     response
 }
 
+/// Compact actions in chips and chat tabs reuse approved artwork and feedback.
+pub fn compact_icon_button(ui: &mut egui::Ui, icon: Icon, tooltip: &str) -> egui::Response {
+    let (rect, response) =
+        ui.allocate_exact_size(egui::Vec2::splat(space::CONTROL_SM), egui::Sense::click());
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), tooltip));
+    control_feedback(ui, &response);
+    icon_image(icon, ui.visuals().weak_text_color()).paint_at(
+        ui,
+        egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(space::ICON_SM)),
+    );
+    response.on_hover_text(tooltip)
+}
+
+/// The same actions and labels in reading and editing link popovers.
+pub fn link_actions(ui: &mut egui::Ui) -> (egui::Response, egui::Response) {
+    (
+        icon_button(ui, Icon::OpenLink, "Open link"),
+        icon_button(ui, Icon::Trash, "Remove link, keep text"),
+    )
+}
+
 pub fn icon_button(ui: &mut egui::Ui, icon: Icon, tooltip: &str) -> egui::Response {
     icon_toggle(ui, icon, tooltip, false)
 }
@@ -1204,10 +1464,21 @@ pub fn icon_toggle(ui: &mut egui::Ui, icon: Icon, tooltip: &str, selected: bool)
     })
 }
 
-fn toolbar_button(
+pub(crate) fn toolbar_button(
     ui: &mut egui::Ui,
     tooltip: &str,
     selected: bool,
+    paint: impl FnOnce(&egui::Ui, egui::Rect, Color32),
+) -> egui::Response {
+    let selected_fill = hover_fill(ui);
+    toolbar_button_with_selected_fill(ui, tooltip, selected, selected_fill, paint)
+}
+
+pub(crate) fn toolbar_button_with_selected_fill(
+    ui: &mut egui::Ui,
+    tooltip: &str,
+    selected: bool,
+    selected_fill: Color32,
     paint: impl FnOnce(&egui::Ui, egui::Rect, Color32),
 ) -> egui::Response {
     let (rect, response) =
@@ -1218,7 +1489,7 @@ fn toolbar_button(
     });
     if ui.is_rect_visible(rect) {
         if selected {
-            ui.painter().rect_filled(rect, radius::ROW, hover_fill(ui));
+            ui.painter().rect_filled(rect, radius::ROW, selected_fill);
         }
         control_feedback(ui, &response);
         let color = if (selected || response.hovered()) && response.enabled() {
@@ -1287,6 +1558,36 @@ mod tests {
                 )
                 .drop_without_applying_deltas();
             }
+        }
+    }
+
+    #[test]
+    fn love_space_uses_light_neutral_hover_washes_without_neutralizing_its_surfaces() {
+        use super::palette::Palette;
+        use eframe::egui::{self, Color32};
+        for (dark, hover, pressed, background) in [
+            (
+                false,
+                Color32::from_rgb(245, 245, 245),
+                Color32::from_rgb(229, 229, 229),
+                Color32::from_rgb(251, 245, 245),
+            ),
+            (
+                true,
+                Color32::from_rgb(38, 38, 38),
+                Color32::from_rgb(51, 51, 51),
+                Color32::from_rgb(29, 23, 27),
+            ),
+        ] {
+            let ctx = egui::Context::default();
+            super::palette::select(&ctx, Palette::LoveSpace);
+            super::apply(&ctx, dark);
+            ctx.run_ui(egui::RawInput::default(), |ui| {
+                assert_eq!(ui.visuals().window_fill, background);
+                assert_eq!(ui.visuals().widgets.hovered.weak_bg_fill, hover);
+                assert_eq!(ui.visuals().widgets.active.weak_bg_fill, pressed);
+            })
+            .drop_without_applying_deltas();
         }
     }
 

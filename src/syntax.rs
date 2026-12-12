@@ -112,7 +112,7 @@ fn palette(dark: bool, reading: bool) -> Theme {
 fn settings() -> &'static Settings {
     static SETTINGS: OnceLock<Settings> = OnceLock::new();
     SETTINGS.get_or_init(|| Settings {
-        syntaxes: SyntaxSet::load_defaults_newlines(),
+        syntaxes: two_face::syntax::extra_newlines(),
         dark: palette(true, false),
         light: palette(false, false),
         reading_dark: palette(true, true),
@@ -120,14 +120,7 @@ fn settings() -> &'static Settings {
     })
 }
 
-// Preserve measured default grammars; load additional languages only on demand.
-static EXTRA: OnceLock<SyntaxSet> = OnceLock::new();
-
-fn extra_syntaxes() -> &'static SyntaxSet {
-    EXTRA.get_or_init(two_face::syntax::extra_newlines)
-}
-
-/// Load the default grammars off the UI thread, so the first note with code
+/// Load the grammars off the UI thread, so the first note with code
 /// does not wait for them.
 pub fn prepare() {
     let _ = std::thread::Builder::new()
@@ -137,18 +130,14 @@ pub fn prepare() {
         });
 }
 
-/// Whether `language` can be highlighted without first loading the extra grammars.
+/// Whether `language` has a grammar in the loaded syntax set.
 fn loaded(language: &str) -> bool {
-    EXTRA.get().is_some() || settings().syntaxes.find_syntax_by_token(language).is_some()
+    settings().syntaxes.find_syntax_by_token(language).is_some()
 }
 
 fn compute(code: &str, language: &str, dark: bool, reading: bool) -> Vec<Token> {
     let settings = settings();
-    let syntaxes = if settings.syntaxes.find_syntax_by_token(language).is_some() {
-        &settings.syntaxes
-    } else {
-        extra_syntaxes()
-    };
+    let syntaxes = &settings.syntaxes;
     let Some(syntax) = syntaxes.find_syntax_by_token(language) else {
         return Vec::new();
     };

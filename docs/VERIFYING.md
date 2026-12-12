@@ -61,6 +61,7 @@ Useful sections include:
 - `file-toolbar` — explorer expansion, collapse and folder opening;
 - `table-edit`, `table-resize` and `table-select` — table workflows;
 - `palettes` and `font-controls` — visible appearance controls;
+- `home-note` — the configurable home note through Settings, the ribbon, Ctrl+Alt+H and the command palette;
 - `read-aloud` and `voice-account` — audio UI using safe test doubles;
 - `file-move` — moving notes while links and tabs stay correct;
 - `workspaces` and `recovery` — persisted state and conflict recovery.

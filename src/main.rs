@@ -2,12 +2,13 @@ mod app;
 mod callout_ui;
 mod code_ui;
 mod diagrams;
-mod dictation;
+mod dictation_service;
+mod dictation_wire;
 mod editor_ui;
-mod excalidraw_ui;
 mod explorer_selection;
 mod file_move_ui;
 mod file_tree;
+mod font_assets;
 mod graph_animation;
 mod graph_ui;
 mod image_view;
@@ -20,16 +21,26 @@ mod note_embed_ui;
 mod notices;
 mod page_pan;
 mod page_preview;
+#[allow(dead_code)] // Shared subprocess support; service binaries use Job.
+mod plugin_job;
+mod plugin_packages;
+mod plugin_protocol;
+mod plugin_repaint;
+mod plugin_rpc;
+mod plugin_settings;
+mod plugin_surface;
+mod plugins;
 mod preview;
 mod properties_ui;
 mod read_aloud;
+mod read_aloud_service;
+mod read_aloud_wire;
 mod recovery_ui;
 mod session;
 mod svg_loader;
 mod syntax;
 mod table_layout;
 mod table_ui;
-mod terminal_ui;
 mod theme;
 mod title_ui;
 mod ui_probe;
@@ -41,6 +52,27 @@ use rustidian::vaults::resolve_input;
 use std::{path::PathBuf, time::Instant};
 
 fn main() -> eframe::Result {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--install-plugin")) {
+        let result = std::env::args_os()
+            .nth(2)
+            .ok_or_else(|| "Pass an extracted plugin package directory".to_owned())
+            .and_then(|path| {
+                plugin_packages::install_with_settings(
+                    &PathBuf::from(path),
+                    plugin_settings::enable_installed,
+                )
+            });
+        match result {
+            Ok(id) => {
+                println!("Installed {id}");
+                return Ok(());
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+        }
+    }
     let started = Instant::now();
     #[cfg(target_os = "linux")]
     if window::use_x11_for_drops(
@@ -66,7 +98,7 @@ fn main() -> eframe::Result {
         .is_some_and(|arg| arg == "--help" || arg == "-h")
     {
         println!(
-            "{} — native Markdown notebook and text editor\n\nUsage: rustidian [VAULT_FOLDER | FILE]\n       rustidian --check-vault VAULT_FOLDER\n\nOpen Markdown, plain text and supported source-code files. RUSTIDIAN_DEFAULT_VAULT selects the default vault; otherwise opens the included demo vault. Ctrl+P opens commands.",
+            "{} — native Markdown notebook and text editor\n\nUsage: rustidian [VAULT_FOLDER | FILE]\n       rustidian --check-vault VAULT_FOLDER\n       rustidian --install-plugin PACKAGE_FOLDER\n\nOpen Markdown, plain text and supported source-code files. RUSTIDIAN_DEFAULT_VAULT selects the default vault; otherwise opens the included demo vault. Ctrl+P opens commands.",
             rustidian::APP_NAME
         );
         return Ok(());
@@ -204,7 +236,6 @@ fn main() -> eframe::Result {
     // The socket file stays: the next launch finds nobody listening on it and
     // replaces it. Removing it here could remove a newer window's socket.
     // The window is gone; an agent that ignores SIGTERM still gets its SIGKILL.
-    read_aloud::wait_for_closing();
-    rustidian::terminal::wait_for_closing();
+    read_aloud_service::wait_for_closing();
     result
 }

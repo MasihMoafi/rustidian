@@ -15,16 +15,21 @@ pub fn outline(text: &str) -> Vec<Heading> {
         .map_or(0, |properties| properties.range.end);
     let source = text;
     let text = &source[base..];
-    let base_character = source[..base].chars().count();
+    // Parser headings arrive in source order. Count each UTF-8 span once,
+    // even for a long note with hundreds of headings.
+    let mut character = source[..base].chars().count();
+    let mut last_byte = 0;
     let mut headings = Vec::new();
     let mut current: Option<Heading> = None;
     for (event, range) in Parser::new(text).into_offset_iter() {
         match event {
             Event::Start(Tag::Heading { level, .. }) => {
+                character += text[last_byte..range.start].chars().count();
+                last_byte = range.start;
                 current = Some(Heading {
                     level: level as usize,
                     title: String::new(),
-                    character: base_character + text[..range.start].chars().count(),
+                    character,
                 })
             }
             Event::Text(value) | Event::Code(value) => {

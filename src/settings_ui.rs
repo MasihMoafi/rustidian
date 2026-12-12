@@ -45,6 +45,8 @@ pub(super) enum Page {
     Editor,
     Files,
     Hotkeys,
+    Plugins,
+    Home,
     Daily,
     Templates,
     Unique,
@@ -53,12 +55,14 @@ pub(super) enum Page {
 }
 
 impl Page {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 12] = [
         Self::Appearance,
         Self::Interface,
         Self::Editor,
         Self::Files,
         Self::Hotkeys,
+        Self::Plugins,
+        Self::Home,
         Self::Daily,
         Self::Templates,
         Self::Unique,
@@ -73,6 +77,8 @@ impl Page {
             Self::Editor => "Editor",
             Self::Files => "Files and links",
             Self::Hotkeys => "Hotkeys",
+            Self::Plugins => "Plugins",
+            Self::Home => "Home note",
             Self::Daily => "Daily notes",
             Self::Templates => "Templates",
             Self::Unique => "Unique note creator",
@@ -84,25 +90,261 @@ impl Page {
     fn matches(self, query: &str) -> bool {
         let terms = match self {
             Self::Appearance => {
-                "appearance base color scheme theme system dark light font text size interface monospace family"
+                "appearance base color scheme theme palette system dark light button outlines borders font text size interface monospace family"
             }
-            Self::Interface => "interface zoom",
+            Self::Interface => "interface zoom sidebar shortcuts toolbar",
             Self::Editor => {
                 "editor editing files save autosave default view source live preview inline title readable line length status mode"
             }
             Self::Files => "files and links automatically update move folder trash default vault",
             Self::Hotkeys => "hotkeys keyboard shortcuts commands",
+            Self::Plugins => {
+                "plugins core features drawboard drawing excalidraw read aloud speech to text dictation whisper agent terminal enable disable add remove install uninstall"
+            }
+            Self::Home => "home note start dashboard path",
             Self::Daily => "daily notes date format folder template new file location",
             Self::Templates => "templates date time format folder location",
             Self::Unique => "unique notes prefix format folder template new file location",
             Self::Recovery => "file recovery snapshots history interval length days",
-            Self::ReadAloud => "read aloud voice speech tts kokoro openrouter key account login",
+            Self::ReadAloud => {
+                "read aloud voice speech tts dictation transcription whisper kokoro openrouter key account login"
+            }
         };
         query.split_whitespace().all(|word| terms.contains(word))
     }
 }
 
 impl NotesApp {
+    fn plugin_row(&mut self, ui: &mut egui::Ui, info: crate::plugins::PluginInfo) {
+        use crate::plugin_packages as packages;
+        let id = info.id;
+        let installed = packages::installed_version(id)
+            .filter(|_| !self.removed_plugins.iter().any(|existing| existing == id));
+        let mut enabled = self.plugins.is_loaded(id);
+        ui.add_space(theme::space::M);
+        let heading = ui.horizontal(|ui| {
+            ui.label(RichText::new(info.name).strong());
+            if let Some(version) = &installed
+                && ui.available_width() > 225.0
+            {
+                let release = version.split_once('-').map_or(version.as_str(), |(v, _)| v);
+                if release.len() <= 10 {
+                    ui.label(RichText::new(format!("v{release}")).small().weak())
+                        .on_hover_text(version);
+                }
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if let Some(version) = installed {
+                    let more =
+                        theme::icon_toggle(ui, Icon::More, &format!("Manage {}", info.name), false);
+                    crate::ui_probe::record(
+                        ui.ctx(),
+                        format!("settings-plugin-more:{id}"),
+                        more.rect,
+                    );
+                    egui::Popup::menu(&more).show(|ui| {
+                        theme::menu_style(ui);
+                        ui.set_width(230.0);
+                        ui.spacing_mut().item_spacing.y = theme::space::XS;
+                        ui.strong(info.name);
+                        ui.weak(format!("Installed  {version}"));
+                        // Build identifiers don't imply release order.
+                        if let Some(available) = packages::bundled_version(id)
+                            && available != version
+                        {
+                            ui.weak(format!("Bundled  {available}"));
+                            ui.separator();
+                            let replace = ui
+                                .add_enabled(!enabled, egui::Button::new("Use bundled version"))
+                                .on_disabled_hover_text(
+                                    "Turn this plugin off before switching versions.",
+                                );
+                            crate::ui_probe::record(
+                                ui.ctx(),
+                                format!("settings-plugin-update:{id}"),
+                                replace.rect,
+                            );
+                            if replace.clicked() {
+                                match packages::activate_bundled(id) {
+                                    Ok(()) => {
+                                        self.status =
+                                            "Switched to the bundled version. Enable it when ready."
+                                                .into()
+                                    }
+                                    Err(error) => self.error = Some(error),
+                                }
+                                ui.close();
+                            }
+                        }
+                        ui.separator();
+                        let remove = theme::menu_item(ui, Icon::Trash, "Uninstall");
+                        crate::ui_probe::record(
+                            ui.ctx(),
+                            format!("settings-plugin-delete:{id}"),
+                            remove.rect,
+                        );
+                        if remove.clicked() {
+                            self.set_plugin_installed(id, false);
+                            ui.close();
+                        }
+                    });
+                    let toggle = switch(ui, &mut enabled).on_hover_text(format!(
+                        "{} {}",
+                        if enabled { "Disable" } else { "Enable" },
+                        info.name
+                    ));
+                    crate::ui_probe::record(ui.ctx(), format!("settings-plugin:{id}"), toggle.rect);
+                    ui.weak(if enabled { "On" } else { "Off" });
+                    if toggle.changed() {
+                        self.set_plugin_enabled(id, enabled);
+                    }
+                } else {
+                    let install = ui.button("Install");
+                    crate::ui_probe::record(
+                        ui.ctx(),
+                        format!("settings-plugin-install:{id}"),
+                        install.rect,
+                    );
+                    if install.clicked() {
+                        self.set_plugin_installed(id, true);
+                    }
+                }
+            });
+        });
+        reveal_match(ui, info.name, heading.response.rect);
+        ui.label(RichText::new(info.description).size(13.0).weak());
+        ui.add_space(theme::space::M);
+    }
+
+    pub(super) fn load_plugin(&mut self, id: &str) -> Result<(), String> {
+        let plugin = crate::plugins::built_in_plugin(id)
+            .ok_or_else(|| format!("Unknown built-in plugin: {id}"))?;
+        self.plugins.load_built_in(plugin)?;
+        if id == "read-aloud" {
+            crate::read_aloud_service::install(&self.ctx);
+        }
+        Ok(())
+    }
+
+    fn unload_plugin(&mut self, id: &str) {
+        if self.plugins.panel_tab(id) == Some(self.right_tab) {
+            self.right_tab = 0;
+        }
+        self.plugins.unload(id);
+        if id == "dictation" {
+            self.dictation_target = None;
+        }
+        if matches!(
+            (id, self.voice_fallback.as_ref()),
+            ("dictation", Some(VoiceFallback::Dictation))
+                | ("read-aloud", Some(VoiceFallback::Speech(_)))
+        ) {
+            self.voice_fallback = None;
+        }
+    }
+
+    pub(crate) fn set_plugin_enabled(&mut self, id: &str, enabled: bool) {
+        if self.removed_plugins.iter().any(|removed| removed == id) {
+            self.error = Some("Install the plugin before enabling it.".into());
+            return;
+        }
+        if self.plugins.is_loaded(id) == enabled {
+            return;
+        }
+        if enabled && let Err(error) = self.load_plugin(id) {
+            self.error = Some(format!("The plugin did not start: {error}"));
+            return;
+        }
+        if let Err(error) = crate::plugin_settings::set_disabled(id, !enabled) {
+            if enabled {
+                self.plugins.unload(id);
+            }
+            self.error = Some(error);
+            return;
+        }
+        if !enabled {
+            self.unload_plugin(id);
+        }
+        self.status = if enabled {
+            "Plugin enabled"
+        } else {
+            "Plugin disabled"
+        }
+        .into();
+        self.error = None;
+        self.persist_session();
+        self.ctx.request_repaint();
+    }
+
+    pub(crate) fn set_plugin_installed(&mut self, id: &str, installed: bool) {
+        if matches!(id, "drawing" | "agent" | "dictation" | "read-aloud") {
+            let result = if installed {
+                crate::plugin_packages::install_available(id)
+            } else {
+                // Persist the choice before touching a running service or its package.
+                if let Err(error) = crate::plugin_settings::set_removed(id, true) {
+                    self.error = Some(error);
+                    return;
+                }
+                let result = crate::plugin_packages::uninstall(id);
+                if result.is_err() {
+                    let _ = crate::plugin_settings::set_removed(id, false);
+                }
+                result
+            };
+            if let Err(error) = result {
+                self.error = Some(error);
+                return;
+            }
+        }
+        let was_loaded = self.plugins.is_loaded(id);
+        if installed
+            && !was_loaded
+            && let Err(error) = self.load_plugin(id)
+        {
+            self.error = Some(format!("The plugin did not start: {error}"));
+            return;
+        }
+        if let Err(error) = crate::plugin_settings::set_removed(id, !installed) {
+            if installed && !was_loaded {
+                self.plugins.unload(id);
+            }
+            self.error = Some(error);
+            return;
+        }
+        if !installed && was_loaded {
+            self.unload_plugin(id);
+        }
+        self.removed_plugins.retain(|removed| removed != id);
+        if !installed {
+            self.removed_plugins.push(id.to_owned());
+            self.removed_plugins.sort();
+        }
+        self.status = if installed {
+            "Plugin installed"
+        } else {
+            "Plugin uninstalled"
+        }
+        .into();
+        self.error = None;
+        self.persist_session();
+        self.ctx.request_repaint();
+    }
+
+    fn settings_page_available(&self, page: Page) -> bool {
+        page != Page::ReadAloud
+            || self.plugins.is_loaded("read-aloud")
+            || self.plugins.is_loaded("dictation")
+    }
+
+    fn settings_page_label(&self, page: Page) -> &'static str {
+        if page == Page::ReadAloud && !self.plugins.is_loaded("read-aloud") {
+            "Speech to text"
+        } else {
+            page.label()
+        }
+    }
+
     fn editor_settings(&mut self, ui: &mut egui::Ui) -> bool {
         let mut changed = false;
         group(ui, |ui| {
@@ -192,6 +434,8 @@ impl NotesApp {
             self.recovery_config.clone(),
             self.always_update_links,
             self.confirm_trash,
+            self.home_note.clone(),
+            self.home_note_vault.clone(),
         );
         let mut changed = false;
         ui.horizontal_top(|ui| {
@@ -227,10 +471,11 @@ impl NotesApp {
                             crate::ui_probe::record(ctx, "dialog-input-focused", input.rect);
                         }
                         let query = self.dialog_input.to_lowercase();
-                        if !query.is_empty()
-                            && !self.settings_page.matches(&query)
-                            && let Some(page) =
-                                Page::ALL.into_iter().find(|page| page.matches(&query))
+                        if (!self.settings_page.matches(&query)
+                            || !self.settings_page_available(self.settings_page))
+                            && let Some(page) = Page::ALL.into_iter().find(|page| {
+                                self.settings_page_available(*page) && page.matches(&query)
+                            })
                         {
                             self.settings_page = page;
                         }
@@ -244,17 +489,17 @@ impl NotesApp {
                                         ui.weak("Options");
                                         ui.add_space(crate::theme::space::XS);
                                     }
-                                    if page == Page::Daily {
-                                        ui.add_space(crate::theme::space::M);
-                                        ui.weak("Core plugins");
-                                        ui.add_space(crate::theme::space::XS);
-                                    }
-                                    if page.matches(&query) {
-                                        let response =
-                                            navigation_row(ui, page, page == self.settings_page);
+                                    if self.settings_page_available(page) && page.matches(&query) {
+                                        let label = self.settings_page_label(page);
+                                        let response = navigation_row(
+                                            ui,
+                                            page,
+                                            label,
+                                            page == self.settings_page,
+                                        );
                                         crate::ui_probe::record(
                                             ctx,
-                                            format!("settings-page:{}", page.label()),
+                                            format!("settings-page:{label}"),
                                             response.rect,
                                         );
                                         if response.clicked() {
@@ -270,19 +515,38 @@ impl NotesApp {
                 ui.set_width((ui.available_width() - 24.0).max(140.0));
                 ui.set_min_height(height);
                 ui.add_space(crate::theme::space::XL);
-                let button = theme::dialog_header(ui, self.settings_page.label(), "Close settings");
+                let button = theme::dialog_header(
+                    ui,
+                    self.settings_page_label(self.settings_page),
+                    "Close settings",
+                );
                 crate::ui_probe::record(ctx, "settings-close", button.rect);
                 *close |= button.clicked();
                 ui.add_space(crate::theme::space::M);
                 let query = self.dialog_input.to_lowercase();
-                if !self.settings_page.matches(&query) {
+                if !self.settings_page_available(self.settings_page)
+                    || !self.settings_page.matches(&query)
+                {
                     ui.weak("No settings found.");
                     return;
                 }
                 ctx.data_mut(|data| data.insert_temp(egui::Id::unique("settings-query"), query.clone()));
+                let controls_top = ui.cursor().top();
+                if self.settings_page == Page::Appearance {
+                            group(ui, |ui| {
+                                let mut outlines = theme::button_outlines(ctx);
+                                if toggle(ui, "Button outlines", "Draw borders around buttons. Keyboard focus remains visible with outlines off.", "settings-button-outlines", &mut outlines) {
+                                    match theme::set_button_outlines(ctx, outlines) {
+                                        Ok(()) => theme::apply_appearance(ctx, self.appearance),
+                                        Err(error) => self.error = Some(format!("Button outlines weren’t saved: {error}")),
+                                    }
+                                }
+                            });
+                }
+                let fixed_controls_height = ui.cursor().top() - controls_top;
                 let content = ScrollArea::vertical()
                     .id_salt(("settings-content", self.settings_page as u8))
-                    .max_height(height - 100.0)
+                    .max_height((height - 100.0 - fixed_controls_height).max(80.0))
                     .show(ui, |ui| {
                         if self.settings_page == Page::Editor {
                             changed |= self.editor_settings(ui);
@@ -347,6 +611,15 @@ impl NotesApp {
                                         response.changed()
                                     },
                                 );
+                                ui.separator();
+                                let mut math_percent = theme::preferences::math_percent(ctx);
+                                if row(ui, "Math size", "Size of formulas relative to the surrounding text. Applies to editing and reading views.", |ui| {
+                                    let response = theme::slider(ui, egui::Slider::new(&mut math_percent, 80..=200).step_by(10.0).suffix("%"));
+                                    crate::ui_probe::record(ctx, "settings-math-size", response.rect);
+                                    response.changed()
+                                }) && let Err(error) = theme::preferences::set_math_percent(ctx, math_percent) {
+                                    self.error = Some(format!("Math size wasn’t saved: {error}"));
+                                }
                                 for (title, description, id, value, mono) in [
                                     (
                                         "Interface font",
@@ -386,19 +659,40 @@ impl NotesApp {
                                     "Zoom level",
                                     "Scale the interface and document together.",
                                     |ui| {
-                                        let response = theme::slider(
-                                            ui,
-                                            egui::Slider::new(&mut self.ui_zoom, 0.75..=1.5)
-                                                .step_by(0.05),
-                                        );
-                                        crate::ui_probe::record(
-                                            ctx,
-                                            "settings-zoom",
-                                            response.rect,
-                                        );
-                                        response.changed()
+                                        let id = egui::Id::unique("zoom-draft");
+                                        let draft = ctx.data(|d| d.get_temp::<f32>(id));
+                                        let mut percent = draft.unwrap_or(self.ui_zoom * 100.0);
+                                        let response = theme::slider(ui,
+                                            egui::Slider::new(&mut percent, 75.0..=150.0)
+                                                .step_by(5.0).fixed_decimals(0).suffix("%"));
+                                        // Right-to-left settings rows put the value field to the left of the rail.
+                                        let mut rail = response.rect;
+                                        rail.min.x = rail.max.x - ui.spacing().slider_width;
+                                        crate::ui_probe::record(ctx, "settings-zoom", rail);
+                                        crate::ui_probe::metric(ctx, "interface-zoom", ctx.zoom_factor());
+                                        if ctx.input(|i| i.pointer.primary_down())
+                                            && (draft.is_some() || response.changed() || response.is_pointer_button_down_on()) {
+                                            ctx.data_mut(|d| d.insert_temp(id, percent));
+                                            false
+                                        } else {
+                                            if draft.is_some() { ctx.data_mut(|d| d.remove::<f32>(id)); }
+                                            let commit = response.changed() || draft.is_some();
+                                            if commit { self.ui_zoom = percent / 100.0; }
+                                            commit
+                                        }
                                     },
                                 );
+                                ui.separator();
+                                ui.label("Sidebar shortcuts");
+                                ui.weak("Drag shortcuts to reorder them. Right-click any shortcut to customize the sidebar.");
+                                for (id, title) in theme::preferences::SHORTCUTS.into_iter().chain(theme::preferences::EXTRA_SHORTCUTS) {
+                                    let mut visible = theme::preferences::shortcut_visible(ctx, id);
+                                    let response = ui.checkbox(&mut visible, title);
+                                    crate::ui_probe::record(ctx, format!("settings-shortcut:{id}"), response.rect);
+                                    if response.changed() && let Err(error) = theme::preferences::set_shortcut_visible(ctx, id, visible) {
+                                        self.error = Some(format!("Sidebar shortcut wasn’t saved: {error}"));
+                                    }
+                                }
                             }
                             Page::Editor => unreachable!(),
                             Page::Files => {
@@ -478,7 +772,15 @@ impl NotesApp {
                             }
                             Page::Hotkeys => {
                                 let before_voice = self.voice.clone();
+                                row(ui, "Move within a table", "", |ui| {
+                                    ui.weak("Ctrl+arrow keys or Ctrl+H/J/K/L");
+                                    false
+                                });
+                                ui.separator();
                                 for command in rustidian::commands::ranked("", Scope::Editor) {
+                                    if !self.plugin_command_available(command.name) {
+                                        continue;
+                                    }
                                     if command.name == "Read aloud: toggle floating button" {
                                         voice_shortcut_text(
                                             ui,
@@ -491,7 +793,11 @@ impl NotesApp {
                                         ui.separator();
                                     } else if !command.shortcut.is_empty() {
                                         row(ui, command.name, "", |ui| {
-                                            ui.weak(command.shortcut);
+                                            if command.shortcut == "Delete" {
+                                                ui.weak("Delete");
+                                            } else {
+                                                hotkeys::edit(ui, command);
+                                            }
                                             false
                                         });
                                         ui.separator();
@@ -507,6 +813,25 @@ impl NotesApp {
                                 {
                                     self.voice = before_voice;
                                 }
+                            }
+                            Page::Plugins => {
+                                self.import_controls(ui);
+                                ui.separator();
+                                if self.importing() { ui.disable(); }
+                                for info in crate::plugins::BUILT_IN_PLUGINS {
+                                    self.plugin_row(ui, info);
+                                    ui.separator();
+                                }
+                            }
+                            Page::Home => {
+                                changed |= text(
+                                    ui,
+                                    "Home note",
+                                    "One existing Markdown note opened by the ribbon button, Ctrl+Alt+H and the command palette from every vault. Use a vault-relative path in this vault; .md is optional.",
+                                    "settings-home-note",
+                                    &mut self.home_note,
+                                    "Notes/Home",
+                                );
                             }
                             Page::Daily => {
                                 changed |= text(
@@ -670,7 +995,7 @@ impl NotesApp {
                         });
                         if self.settings_page == Page::Hotkeys {
                             ui.add_space(crate::theme::space::M);
-                            ui.weak("Additional shortcut customization is coming soon.");
+                            ui.weak("Click a shortcut and press a new combination. Escape cancels.");
                         }
                     });
                 crate::ui_probe::record(ctx, "settings-viewport", content.inner_rect);
@@ -697,6 +1022,8 @@ impl NotesApp {
                     self.recovery_config,
                     self.always_update_links,
                     self.confirm_trash,
+                    self.home_note,
+                    self.home_note_vault,
                 ) = before;
                 self.error = Some(format!("Settings weren’t saved: {error}"));
                 self.missing_fonts = theme::set_fonts(ctx, &self.fonts);
@@ -710,6 +1037,9 @@ impl NotesApp {
                     theme::palette::remember_appearance(self.appearance);
                 }
                 self.settings_saved();
+                if self.home_note != before.12 {
+                    self.save_home_note();
+                }
             }
             ctx.set_zoom_factor(self.ui_zoom);
             ctx.request_repaint();
@@ -896,13 +1226,13 @@ fn text(
     })
 }
 
-fn navigation_row(ui: &mut egui::Ui, page: Page, selected: bool) -> egui::Response {
+fn navigation_row(ui: &mut egui::Ui, page: Page, label: &str, selected: bool) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), theme::space::ROW),
         egui::Sense::click(),
     );
     response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, page.label())
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, label)
     });
     if selected || response.hovered() || response.has_focus() {
         ui.painter().rect_filled(
@@ -922,6 +1252,8 @@ fn navigation_row(ui: &mut egui::Ui, page: Page, selected: bool) -> egui::Respon
         Page::Editor => Icon::Edit,
         Page::Files => Icon::Files,
         Page::Hotkeys => Icon::Commands,
+        Page::Plugins => Icon::Agent,
+        Page::Home => Icon::Home,
         Page::Daily => Icon::DailyNote,
         Page::Templates => Icon::Templates,
         Page::Unique => Icon::NewNote,
@@ -938,7 +1270,7 @@ fn navigation_row(ui: &mut egui::Ui, page: Page, selected: bool) -> egui::Respon
     ui.painter().text(
         egui::pos2(rect.left() + 32.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
-        page.label(),
+        label,
         FontId::proportional(13.0),
         ui.visuals().text_color(),
     );

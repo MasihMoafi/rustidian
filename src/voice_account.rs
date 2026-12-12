@@ -366,6 +366,7 @@ impl Stores<'static> {
 }
 
 /// What one spoken request needs.
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Route {
     pub endpoint: String,
     pub model: String,

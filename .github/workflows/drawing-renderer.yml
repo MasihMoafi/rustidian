@@ -1,0 +1,29 @@
+name: Drawing renderer reference evaluation
+on:
+  workflow_dispatch:
+  push:
+    branches: ['work/drawing-renderer-evaluation']
+permissions:
+  contents: read
+jobs:
+  evaluate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: rustup toolchain install 1.95.0 --profile minimal
+      - name: Compare seeded Rust geometry with Excalidraw's pinned Rough.js reference
+        run: |
+          mkdir -p reports/drawing-renderer
+          npm install --prefix /tmp/rustidian-rough-reference --ignore-scripts --no-audit --no-fund roughjs@4.6.4
+          NODE_PATH=/tmp/rustidian-rough-reference/node_modules node tests/rough_reference/reference.cjs > reports/drawing-renderer/javascript.json
+          python3 tests/rough_reference/prepare.py
+          cargo +1.95.0 run --release --manifest-path tests/rough_reference/Cargo.toml > reports/drawing-renderer/rust.json
+          cp tests/rough_reference/Cargo.lock reports/drawing-renderer/Cargo.lock
+          python3 tests/rough_reference/compare.py reports/drawing-renderer
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: drawing-renderer-evaluation
+          path: reports/drawing-renderer/
+          retention-days: 1

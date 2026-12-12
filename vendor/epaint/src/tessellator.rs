@@ -2362,8 +2362,17 @@ impl Tessellator {
             );
 
             if *underline != Stroke::NONE {
+                let y = row
+                    .glyphs
+                    .iter()
+                    .map(|glyph| glyph.underline_y())
+                    .reduce(f32::max)
+                    .unwrap_or(row.size.y);
                 self.tessellate_line_segment(
-                    [row_rect.left_bottom(), row_rect.right_bottom()],
+                    [
+                        final_row_pos + rotator * vec2(row.visuals.mesh_bounds.left(), y),
+                        final_row_pos + rotator * vec2(row.visuals.mesh_bounds.right(), y),
+                    ],
                     *underline,
                     out,
                 );

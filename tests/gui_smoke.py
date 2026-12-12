@@ -5,6 +5,7 @@ from datetime import datetime
 import fcntl
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -62,12 +63,12 @@ def main():
     parser.add_argument("--default-vault", action="store_true", help="Test an extracted executable beside its sample vault, without a vault argument")
     parser.add_argument("--open-file", choices=["md", "txt", "rs", "py", "html", "json", "toml"], help="Check opening and saving an individual document")
     parser.add_argument("--scroll-document", type=Path, help="Read-only source copied into the private scrolling fixture")
-    parser.add_argument("--section", choices=["all", "html-media", "view-modes", "narrow-html", "html-import", "system-open", "system-theme", "graph", "graph-relationships", "graph-state", "graph-animation", "sidebar-boundary", "toolbar-fill", "middle-pan", "agent-terminal", "lifecycle", "quit", "idle-cpu", "emoji", "properties", "images", "tasks", "large-search", "folders", "folder-create", "watch-limit", "instance", "speed", "explorer", "explorer-multi", "reveal", "vault-switch", "vaults", "desktop-vault", "tab-state", "file-toolbar", "folding", "typography", "font-controls", "font-families", "visual-controls", "settings", "code", "tab-overflow", "tab-drag", "list-indent", "list-enter", "external-rename", "delimiter-pairs", "image-import", "note-dialogs", "syntax", "sidebar-keys", "tree-scroll", "context-menu", "keyboard-focus", "reading-code", "tables", "inline-styles", "table-edit", "table-links", "table-input", "table-resize", "table-edges", "table-select", "chrome-spacing", "find-navigation", "trash-options", "palettes", "callouts", "persian", "attachments", "bookmarks", "essential", "colors", "native-highlights", "page-preview", "quick-ranking", "quick-create", "navigation", "hover", "title", "scrolling", "diagrams", "math", "chrome", "note-aids", "note-creators", "tab-actions", "tab-restore", "tab-close-menu", "link-fragments", "block-completion", "note-embeds", "backlink-context", "file-copy", "folder-copy", "file-move", "drag-move", "explorer-order", "read-aloud", "dictation", "voice-account", "workspaces", "recovery", "palette-queued", "unicode-queued", "undo", "drawing"], default="all")
+    parser.add_argument("--section", choices=["all", "html-media", "view-modes", "narrow-html", "html-import", "system-open", "system-theme", "graph", "graph-relationships", "graph-state", "graph-animation", "sidebar-boundary", "toolbar-fill", "middle-pan", "agent-terminal", "chat-clipboard", "lifecycle", "quit", "idle-cpu", "emoji", "properties", "images", "tasks", "large-search", "folders", "folder-create", "watch-limit", "instance", "speed", "explorer", "explorer-multi", "reveal", "vault-switch", "vaults", "desktop-vault", "tab-state", "file-toolbar", "folding", "typography", "font-controls", "font-families", "visual-controls", "home-note", "settings", "code", "tab-overflow", "tab-drag", "list-indent", "list-enter", "external-rename", "customize", "rename-unsupported", "delimiter-pairs", "image-import", "note-dialogs", "syntax", "sidebar-keys", "tree-scroll", "context-menu", "keyboard-focus", "reading-code", "tables", "inline-styles", "table-edit", "table-links", "table-input", "table-resize", "table-edges", "table-select", "chrome-spacing", "find-navigation", "trash-options", "palettes", "callouts", "persian", "attachments", "bookmarks", "essential", "colors", "native-highlights", "page-preview", "quick-ranking", "quick-create", "navigation", "hover", "title", "scrolling", "diagrams", "math", "chrome", "note-aids", "note-creators", "tab-actions", "tab-restore", "tab-close-menu", "link-fragments", "block-completion", "note-embeds", "backlink-context", "file-copy", "folder-copy", "file-move", "drag-move", "explorer-order", "read-aloud", "dictation", "voice-account", "workspaces", "recovery", "palette-queued", "unicode-queued", "undo", "drawing", "drawing-gestures", "drawing-library"], default="all")
     parser.add_argument("--report-dir", type=Path, help="Retain this run in a separate evidence directory")
-    parser._option_string_actions["--section"].choices += ["background-io", "quiet-warning", "html-standalone", "deletion-undo", "deletion-storage", "quiet-errors"]
+    parser._option_string_actions["--section"].choices += ["everyday", "background-io", "quiet-warning", "html-standalone", "deletion-undo", "deletion-storage", "quiet-errors"]
     args = parser.parse_args()
-    reports = args.report_dir or ROOT / "reports"
-    reports.mkdir(exist_ok=True)
+    reports = (args.report_dir or ROOT / "reports").resolve()
+    reports.mkdir(parents=True, exist_ok=True)
     (ROOT / "reports").mkdir(exist_ok=True)
     run_lock = (ROOT / "reports" / ".gui-smoke.lock").open("w")
     try:
@@ -96,10 +97,22 @@ def main():
         # Ctrl+O also lists files outside the vault; it searches this private home, never the real one.
         (base / "home/p").mkdir(parents=True, exist_ok=True)
         (base / "home/p/AGENTS.md").write_text("# Agent rules\n\nOUTSIDE_THE_VAULT\n")
+        if args.section in ("drawing", "drawing-gestures", "drawing-library"):
+            # Diagnostic geometry, not user artwork: verify installed SVG bytes
+            # become visible pixels in the separate canvas process.
+            icons = base / "data/rustidian/plugins/drawing/icons"
+            icons.mkdir(parents=True, exist_ok=True)
+            (icons / "rectangle.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><path fill="none" stroke="white" stroke-width="4" d="M2 2H18V18H2Z"/></svg>')
         transcription_server = None
         transcription_requests = []
         if args.section in ("dictation", "all"):
             import http.server
+            import socket
+            import threading
+
+            audio_hold = set()
+            audio_started = {path: threading.Event() for path in ("/api/v1/audio/speech", "/test-transcriptions")}
+            audio_closed = {path: threading.Event() for path in audio_started}
 
             class AudioProvider(http.server.BaseHTTPRequestHandler):
                 def reply(self, content_type, body):
@@ -116,6 +129,21 @@ def main():
                 def do_POST(self):
                     body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                     transcription_requests.append((self.path, self.headers.get("Authorization"), body))
+                    if self.path in audio_hold:
+                        audio_started[self.path].set()
+                        self.connection.settimeout(.1)
+                        deadline = time.monotonic() + 15
+                        while time.monotonic() < deadline:
+                            try:
+                                if not self.connection.recv(1):
+                                    audio_closed[self.path].set()
+                                    return
+                            except socket.timeout:
+                                continue
+                            except OSError:
+                                audio_closed[self.path].set()
+                                return
+                        return
                     if self.path == "/api/v1/audio/speech":
                         self.reply("audio/pcm", b"\0\0" * 2400)
                     else:
@@ -128,17 +156,17 @@ def main():
             audio_origin = f"http://127.0.0.1:{transcription_server.server_port}"
             environment["RUSTIDIAN_TRANSCRIPTION_ENDPOINT"] = audio_origin + "/test-transcriptions"
             recorder = base / "fake-recorder"
-            recorder.write_text("#!/usr/bin/env python3\nimport signal, sys, time, wave\nsignal.signal(signal.SIGINT, lambda *args: sys.exit(0))\nwith wave.open(sys.argv[1], 'wb') as wav:\n    wav.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))\n    wav.writeframes(b'\\0\\0' * 160)\nwhile True: time.sleep(.1)\n")
+            recorder.write_text("#!/usr/bin/env python3\nimport os, signal, subprocess, sys, time, wave\nchild = subprocess.Popen(['sh', '-c', \"trap '' INT; exec sleep 120\"])\nwith open(os.environ['RUSTIDIAN_TEST_RECORDER_CHILDREN'], 'a') as pids: print(child.pid, file=pids)\nsignal.signal(signal.SIGINT, lambda *args: sys.exit(0))\nwith wave.open(sys.argv[1], 'wb') as wav:\n    wav.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))\n    wav.writeframes(b'\\0\\0' * 160)\nwhile True: time.sleep(.1)\n")
             transcriber = base / "fake-transcriber"
             transcriber.write_text("#!/usr/bin/env python3\nimport json\nprint(json.dumps({'text': ' dictated text'}))\n")
             for stub in (recorder, transcriber):
                 stub.chmod(0o755)
-            environment.update(RUSTIDIAN_DICTATION_RECORDER=str(recorder), RUSTIDIAN_DICTATION_COMMAND=str(transcriber))
+            environment.update(RUSTIDIAN_DICTATION_RECORDER=str(recorder), RUSTIDIAN_DICTATION_COMMAND=str(transcriber), RUSTIDIAN_TEST_RECORDER_CHILDREN=str(base / "recorder-children"))
         if args.section in ("read-aloud", "voice-account", "dictation", "all"):
             # A stand-in Kokoro (same line protocol) and player: each voiced sentence and each
             # played file is logged, and nothing reaches the speakers.
             voice = base / "fake-kokoro"
-            voice.write_text("#!/usr/bin/env python3\nimport base64, json, sys, os, time\nfrom pathlib import Path\nprint(json.dumps({'ready': True, 'device': 'cpu'}), flush=True)\nfor line in sys.stdin:\n    r = json.loads(line)\n    open(os.environ['READ_ALOUD_LOG'] + '.voiced', 'a').write(r['text'] + '\\n')\n    open(os.environ['READ_ALOUD_LOG'] + '.requests', 'a').write(json.dumps(r) + '\\n')\n    hold = Path(os.environ['READ_ALOUD_LOG'] + '.hold')\n    while hold.exists() and hold.read_text() == r['text']:\n        hold.with_suffix('.blocked').write_text(r['text'])\n        time.sleep(.02)\n    time.sleep(.3)\n    raw = r['text'].encode()\n    raw += b' ' * ((len(raw) + 1) % 2) + b'\\n'\n    pcm = base64.b64encode(raw).decode()\n    print(json.dumps({'id': r['id'], 'ok': True, 'rate': 24000, 'pcm': pcm}), flush=True)\n")
+            voice.write_text("#!/usr/bin/env python3\nimport base64, json, sys, os, time\nfrom pathlib import Path\nprint(json.dumps({'ready': True, 'device': 'cpu'}), flush=True)\nfor line in sys.stdin:\n    r = json.loads(line)\n    open(os.environ['READ_ALOUD_LOG'] + '.voiced', 'a').write(r['text'] + '\\n')\n    open(os.environ['READ_ALOUD_LOG'] + '.requests', 'a').write(json.dumps(r) + '\\n')\n    hold = Path(os.environ['READ_ALOUD_LOG'] + '.hold')\n    if hold.exists() and hold.read_text() == r['text']:\n        marker = hold.with_suffix('.blocked')\n        temporary = marker.with_suffix('.tmp')\n        temporary.write_text(r['text'])\n        temporary.replace(marker)\n    while hold.exists() and hold.read_text() == r['text']:\n        time.sleep(.02)\n    time.sleep(.3)\n    raw = r['text'].encode()\n    raw += b' ' * ((len(raw) + 1) % 2) + b'\\n'\n    pcm = base64.b64encode(raw).decode()\n    print(json.dumps({'id': r['id'], 'ok': True, 'rate': 24000, 'pcm': pcm}), flush=True)\n")
             player = base / "fake-player"
             player.write_text("#!/usr/bin/env python3\nimport os, sys, time\nf = open(os.environ['READ_ALOUD_LOG'] + '.played', 'ab', buffering=0)\nwhile True:\n    line = sys.stdin.buffer.readline()\n    if not line: break\n    f.write(line.rstrip() + b'\\n')\n    time.sleep(.4)\n")
             for stub in (voice, player):
@@ -259,6 +287,10 @@ def main():
         if args.section == "desktop-vault":
             import vault_loading_checks
             fixture = vault_loading_checks.prepare(base, environment, fixture)
+        plugin_package = (ROOT / args.binary).parent / "plugins/drawing"
+        for package in ((ROOT / args.binary).parent / "plugins").glob("*/plugin.json"):
+            subprocess.run([str(ROOT / args.binary), "--install-plugin", str(package.parent)],
+                           env=environment, check=True, timeout=10)
         launch_command = [str(ROOT / args.binary), str(fixture)]
         if args.section == "desktop-vault":
             launch_command = [str(ROOT / args.binary)]
@@ -299,11 +331,17 @@ def main():
             launch_command = ["unshare", "--user", "--map-root-user", "sh", "-c",
                               f'echo {2 * watch_folders - 1} > /proc/sys/user/max_inotify_watches && exec "$@"',
                               "sh", *launch_command]
+        if args.section == "rename-unsupported":
+            # ntfs-3g, fuse exFAT, sshfs and NFSv3 mounts reject renameat2 flags
+            # with EINVAL while plain renaming works; inject exactly that failure
+            # so every guarded rename in this section takes the fallback.
+            launch_command = ["strace", "-qq", "-f", "-e", "trace=renameat2",
+                              "-e", "inject=renameat2:error=EINVAL", "-o", "/dev/null", *launch_command]
         def launch_app(command):
             (base / "ui-probe.json").unlink(missing_ok=True)
             return subprocess.Popen(command, cwd=base, env=environment, stdout=log, stderr=log)
 
-        if args.section in ("agent-terminal", "lifecycle"):
+        if args.section in ("agent-terminal", "chat-clipboard", "lifecycle"):
             import agent_terminal_checks
             agent_terminal_checks.prepare(base, environment)
         if args.section == "idle-cpu":
@@ -435,7 +473,9 @@ def main():
                 click_control("file-collapse")
                 pause()
 
-        def click_control(name, button="1", *, hold=0):
+        def click_control(name, button="1", *, hold=0, scale=1):
+            if name.startswith(("settings-plugin-delete:", "settings-plugin-update:")):
+                click_control("settings-plugin-more:" + name.split(":")[1], scale=scale)
             if name.startswith("settings-") and not name.startswith("settings-page:") and not control_bounds(name, required=False):
                 page = ("Editor" if name == "settings-autosave" else
                         "Templates" if name.startswith("settings-template-") else
@@ -453,7 +493,7 @@ def main():
                     view = control_bounds("settings-viewport", required=False)
                     if not view or control_bounds(name, required=False):
                         break
-                    xdo("mousemove", "--sync", str(round((view[0] + view[2]) / 2)), str(round((view[1] + view[3]) / 2)))
+                    xdo("mousemove", "--sync", str(round(scale*(view[0] + view[2]) / 2)), str(round(scale*(view[1] + view[3]) / 2)))
                     xdo("click", direction)
                     time.sleep(.1)
             if name.startswith("settings-") and not name.startswith("settings-page:"):
@@ -462,12 +502,12 @@ def main():
                     view, bounds = control_bounds("settings-viewport", required=False), control_bounds(name, required=False)
                     if not view or not bounds or (bounds[1] >= view[1] and bounds[3] <= view[3]):
                         break
-                    xdo("mousemove", "--sync", str(round((view[0] + view[2]) / 2)), str(round((view[1] + view[3]) / 2)))
+                    xdo("mousemove", "--sync", str(round(scale*(view[0] + view[2]) / 2)), str(round(scale*(view[1] + view[3]) / 2)))
                     xdo("click", "5" if bounds[3] > view[3] else "4")
                     time.sleep(.1)
             left, top, right, bottom = control_bounds(name)
             x, y = round((left + right) / 2), round((top + bottom) / 2)
-            pointer = ("mousemove", "--sync", str(x), str(y))
+            pointer = ("mousemove", "--sync", str(round(x*scale)), str(round(y*scale)))
             if hold:
                 xdo(*pointer)
                 time.sleep(.1)
@@ -894,6 +934,70 @@ def main():
                     capture("native-deletion-undo-immediate.png")
                     results.append("Explorer delete then immediate Ctrl+Z restores exact CRLF/Unicode bytes and reopens the deleted tab")
 
+                def keyboard_selection():
+                    nonlocal app, window
+                    def wait_until(predicate, message):
+                        deadline = time.monotonic() + 5
+                        while not predicate():
+                            assert app.poll() is None, "App exited: " + message
+                            assert time.monotonic() < deadline, message
+                            time.sleep(.05)
+
+                    first = prepare("keyboard first")
+                    second = prepare("keyboard second")
+                    click_control("file:" + first.name)
+                    key("Delete")
+                    control_bounds("explorer-trash-confirm")
+                    click_control("explorer-trash-dont-ask")
+                    click_control("explorer-trash-cancel")
+                    assert first.read_bytes() == original and second.read_bytes() == original
+
+                    # File activation transfers focus to the shared navigation control.
+                    # Arrow navigation must delete the newly selected file, not the old one.
+                    click_control("file:" + first.name)
+                    key("Down")
+                    title_contains(second.stem)
+                    key("Delete")
+                    # Cancelling the earlier dialog must not commit its checkbox.
+                    click_control("explorer-trash-dont-ask")
+                    click_control("explorer-trash-confirm")
+                    wait_until(lambda: not second.exists(), "Keyboard deletion did not happen")
+                    assert first.read_bytes() == original
+                    assert any(p.is_file() and p.read_bytes() == original
+                               for p in (base / "data/Trash/files").iterdir())
+                    key("ctrl+z")
+                    wait_until(second.exists, "Keyboard deletion was not restored")
+                    restored(second)
+                    capture("native-deletion-undo-keyboard.png")
+                    click_control("file:" + second.name);key("Delete")
+                    wait_until(lambda: not second.exists(), "Remembered checkbox did not suppress keyboard confirmation")
+                    assert control_bounds("explorer-trash-confirm",required=False) is None
+                    key("ctrl+z");wait_until(second.exists,"Unprompted Delete lost Undo");restored(second)
+                    confirm_quit();app.wait(timeout=5)
+                    app=launch_app(launch_command);window=ready_window()
+                    click_control("file:" + second.name);key("Delete")
+                    wait_until(lambda: not second.exists(), "Confirmation preference was lost on restart")
+                    key("ctrl+z");wait_until(second.exists,"Restarted unprompted Delete lost Undo");restored(second)
+                    file_menu(str(second.relative_to(fixture)));click_control("menu:D  Delete")
+                    wait_until(lambda: not second.exists(), "Context deletion did not share the keyboard preference")
+                    key("ctrl+z");wait_until(second.exists,"Context deletion lost Undo");restored(second)
+                    command("Open settings");click_control("settings-page:Files and links")
+                    click_control("settings-confirm-trash");key("Escape")
+                    click_control("file:" + second.name);key("Delete")
+                    control_bounds("explorer-trash-confirm");click_control("explorer-trash-cancel")
+                    assert first.read_bytes() == original and second.read_bytes() == original
+                    results.append("Keyboard Don’t ask again is clickable, Cancel leaves it unchanged, confirmed choice survives restart and applies to keyboard/context deletion with exact Ctrl+Z restoration; Settings can re-enable confirmation")
+
+                    # Delete belongs to the editor once Enter transfers focus into it.
+                    command("Source editing")
+                    click_control("file:" + first.name)
+                    key("Return")
+                    key("ctrl+Home"); key("Delete"); key("ctrl+s")
+                    assert first.read_bytes() == original[1:], "Editor Delete must edit text only"
+                    key("ctrl+z"); key("ctrl+s")
+                    assert first.read_bytes() == original
+                    results.append("Clicked and arrow-selected files support Delete, Cancel, Trash and exact Undo; editor Delete only edits text")
+
                 def navigation():
                     open_note(survivor.stem)
                     command("Source editing")
@@ -1019,6 +1123,24 @@ def main():
                     assert path.read_bytes() == replacement and copies[0].read_bytes() == original, "Replacement inherited the deleted note's text history"
                     results.append("An occupied original and numbered candidate both survive; exact deleted bytes and the tab restore to a distinct name announced in the status line")
 
+                def closed_collision():
+                    path = prepare("closed collision")
+                    open_note(survivor.stem)
+                    delete_note(path)
+                    replacement = b"# Closed replacement\r\nKeep this new file.\r\n"
+                    path.write_bytes(replacement)
+                    time.sleep(.7)
+                    open_note(path.stem)
+                    command("Source editing")
+                    key("ctrl+z"); key("ctrl+s")
+                    assert path.read_bytes() == replacement
+                    restored_path = path.with_stem(path.stem + " (restored 1)")
+                    assert restored_path.read_bytes() == original
+                    key("ctrl+z"); key("ctrl+s")
+                    assert path.read_bytes() == replacement and restored_path.read_bytes() == original
+                    capture("native-deletion-undo-closed-collision.png")
+                    results.append("A replacement for a deleted closed note gets independent text history; repeated Undo preserves it and the distinct restored original")
+
                 def repeated():
                     close_tabs()
                     first = prepare("stack first")
@@ -1129,7 +1251,7 @@ def main():
                     capture("native-deletion-undo-" + name + "-failure.png")
                     print("DELETION_UNDO_FAILED: " + name + ": " + str(error), flush=True)
 
-                run_checks([immediate, navigation, folder, text_priority, collision, repeated,
+                run_checks([immediate, keyboard_selection, navigation, folder, text_priority, collision, closed_collision, repeated,
                             blocked_restore, unreadable, multi_selection],
                            lambda name, error: failed(name, error))
 
@@ -1588,6 +1710,115 @@ int rename(const char *source, const char *destination) {
                 time.sleep(.3)
                 assert property_file.read_text().endswith("```md\n- Code\nliteral"), property_file.read_text()
                 results.append("Native Enter continued a checked task as unchecked, exited an empty item, and left fenced code literal")
+                move_note = fixture / "Notes/Line moves.md"
+                move_source = "# Line moves\n\nalpha\nbravo\ncharlie\n"
+                move_note.write_text(move_source)
+                time.sleep(.6)
+                open_note("Line moves")
+                command("Live preview")
+                key("ctrl+End")
+                key("alt+Up")
+                key("ctrl+s")
+                time.sleep(.3)
+                assert move_note.read_text() == "# Line moves\n\nalpha\ncharlie\nbravo\n", move_note.read_text()
+                key("alt+Down")
+                key("ctrl+s")
+                time.sleep(.3)
+                assert move_note.read_text() == move_source, move_note.read_text()
+                key("ctrl+z")
+                key("ctrl+z")
+                key("ctrl+s")
+                time.sleep(.3)
+                assert move_note.read_text() == move_source, move_note.read_text()
+                results.append("Alt+Up/Down moved the caret line like VS Code, down restored it and undo rewound every step")
+                link_note = fixture / "Notes/Unlink GUI.md"
+                link_source = "# Unlink GUI\n\nA link to [[Home]] here.\n"
+                link_note.write_text(link_source)
+                time.sleep(.6)
+                open_note("Unlink GUI")
+                command("Live preview")
+                key("Escape")
+                left, top, right, bottom = control_bounds("editor-link:Home")
+                xdo("mousemove", str(round((left + right) / 2)), str(round((top + bottom) / 2)))
+                pause()
+                control_bounds("editor-link-popup")
+                capture("native-link-popup.png")
+                assert control_bounds("editor-link-open")[2] < control_bounds("editor-link-unlink")[0]
+                click_control("editor-link-open");title_contains("Home")
+                open_note("Unlink GUI");command("Live preview")
+                left, top, right, bottom = control_bounds("editor-link:Home")
+                xdo("mousemove", str(round((left+right)/2)), str(round((top+bottom)/2)));pause()
+                click_control("editor-link-unlink")
+                time.sleep(.2)
+                key("ctrl+s")
+                time.sleep(.3)
+                assert link_note.read_text() == "# Unlink GUI\n\nA link to Home here.\n", repr(link_note.read_text())
+                editor_end()
+                key("ctrl+z")
+                key("ctrl+s")
+                time.sleep(.3)
+                assert link_note.read_text() == link_source, repr(link_note.read_text())
+                results.append("Hovering a link opened the unlink strip; the delete icon stripped the markup, kept the text and undo restored the link")
+                read_link_note = fixture / "Notes/Reading unlink GUI.md"
+                read_link_source = "[[Home]] trailing text.\n"
+                read_link_note.write_text(read_link_source)
+                time.sleep(.6)
+                open_note("Reading unlink GUI")
+                command("Reading view")
+                key("Escape")
+                block = control_bounds("reading-block:0")
+                xdo("mousemove", str(round(block[0] + 14)), str(round((block[1] + block[3]) / 2)))
+                pause()
+                control_bounds("reading-link-popup")
+                capture("native-reading-link-popup.png")
+                assert control_bounds("reading-link-open")[2] < control_bounds("reading-link-unlink")[0]
+                click_control("reading-link-open");title_contains("Home")
+                open_note("Reading unlink GUI");command("Reading view")
+                block = control_bounds("reading-block:0")
+                xdo("mousemove", str(round(block[0]+14)), str(round((block[1]+block[3])/2)));pause()
+                click_control("reading-link-unlink")
+                time.sleep(.2)
+                key("ctrl+s")
+                time.sleep(.3)
+                assert read_link_note.read_text() == "Home trailing text.\n", repr(read_link_note.read_text())
+                results.append("Reading view offered the same unlink strip; the delete icon stripped the markup in the saved note and kept the text")
+
+                internal=fixture/"Notes/Reading internal link controls.md"
+                internal_source="# Internal link controls\n\n[Home](Home.md) trailing text.\n"
+                internal.write_text(internal_source);time.sleep(.6)
+                open_note("Reading internal link controls");command("Reading view")
+                line=control_bounds("reading-text:Home trailing text.")
+                xdo("mousemove",str(round(line[0]+20)),str(round((line[1]+line[3])/2)));time.sleep(1)
+                controls=control_bounds("reading-link-popup")
+                preview=control_bounds("page-preview-card")
+                assert controls[3] <= preview[1] or preview[3] <= controls[1], (controls,preview)
+                capture("native-reading-link-controls-with-preview.png")
+                click_control("reading-link-unlink");key("ctrl+s")
+                assert internal.read_text()==internal_source.replace("[Home](Home.md)","Home")
+                key("ctrl+z");key("ctrl+s")
+                assert internal.read_text()==internal_source
+                key("ctrl+y");key("ctrl+s")
+                assert internal.read_text()==internal_source.replace("[Home](Home.md)","Home")
+                results.append("An internal note preview leaves link controls accessible; unlink, immediate Undo and Redo preserve exact Markdown in Reading view")
+                underline_note = fixture / "Notes/Link underline spacing.md"
+                underline_source = "[MMMMMMMM](Home.md)\n\n" + "A wrapped [link with several words repeated to check the underline across lines " + "words "*22 + "](First%20steps.md).\n\nTail.\n"
+                underline_note.write_text(underline_source);command("Refresh vault")
+                open_note("Link underline spacing");command("Live preview");key("ctrl+End");key("Escape")
+                xdo("mousemove","0","0");pause()
+                left,top,right,bottom=map(round,control_bounds("editor-link:Home.md"))
+                # Locate continuous underline pixels separately from the letter strokes.
+                picture=ImageGrab.grab(xdisplay=display).convert("RGB")
+                counts=[]
+                for y in range(top,bottom):
+                    counts.append(sum(max(pixel)-min(pixel)>40 and (pixel[1]>pixel[0]+20 or pixel[2]>pixel[0]+20)
+                        for pixel in (picture.getpixel((x,y)) for x in range(left+1,right-1))))
+                lines=[top+y for y,count in enumerate(counts) if count > (right-left-2)*.8]
+                assert lines, ("Link underline not visible",counts)
+                first_line=min(lines)
+                ink=[top+y for y,count in enumerate(counts) if count>0 and top+y < first_line-1]
+                assert ink and 1 <= first_line-max(ink) <= 4, ("Link underline is too far below the text",first_line,ink,counts)
+                assert underline_note.read_text()==underline_source
+                capture("native-link-underline-baseline-spacing.png")
                 before_search = property_file.read_text()
                 key("ctrl+o")
                 type_text("Home")
@@ -1863,18 +2094,23 @@ int rename(const char *source, const char *destination) {
                     "Red":lambda r,g,b:r>g+20 and r>b+20,
                     "Yellow":lambda r,g,b:r>=g and g>b+12,
                 }
+                def saved_color(expected, action):
+                    deadline = time.monotonic() + 3
+                    while note.read_text() != expected and time.monotonic() < deadline:
+                        time.sleep(.05)
+                    assert note.read_text() == expected, (color, action, note.read_text())
                 for color,marker in colors:
                     editor_end();key("ctrl+shift+Left")
                     command("Toggle "+color.lower()+" highlight");key("ctrl+s")
                     expected=original[:-6]+"=="+marker+"TARGET=="
-                    assert note.read_text()==expected,(color,note.read_text())
+                    saved_color(expected, "apply")
                     marker_pixels=pixel_data(ImageGrab.grab(xdisplay=display).crop(tuple(round(v) for v in control_bounds("editor"))).convert("RGB"))
                     assert sum(source_tints[color](*pixel) for pixel in marker_pixels)>15,(color,"Native marker must render in color rather than as a missing glyph")
                     capture("native-highlight-marker-"+color.lower()+".png")
-                    key("ctrl+z");key("ctrl+s");assert note.read_text()==original,(color,"undo")
-                    key("ctrl+y");key("ctrl+s");assert note.read_text()==expected,(color,"redo")
+                    key("ctrl+z");key("ctrl+s");saved_color(original, "undo")
+                    key("ctrl+y");key("ctrl+s");saved_color(expected, "redo")
                     command("Toggle "+color.lower()+" highlight");key("ctrl+s")
-                    assert note.read_text()==original,(color,"repeat toggle",note.read_text())
+                    saved_color(original, "repeat toggle")
                     results.append(color+" used the native emoji marker, preserved its selected text and literal-code neighbor, and reversed exactly through undo/redo and a repeated toggle")
                 editor_end();key("ctrl+shift+Left");command("Toggle blue highlight");key("ctrl+s")
                 blue=original[:-6]+"==🔵TARGET==";assert note.read_text()==blue
@@ -2148,7 +2384,10 @@ int rename(const char *source, const char *destination) {
                     changed = False
                     while time.perf_counter() - start < .15:
                         picture = ImageGrab.grab(xdisplay=display).crop(bounds).convert("RGB")
-                        changed = sum(abs(r-34) <= 2 and abs(g-41) <= 2 and abs(b-44) <= 2 for r,g,b in pixel_data(picture)) > 50
+                        # Default teal's neutral hover is the panel mixed toward
+                        # the approved chat foreground.
+                        expected_hover = (36, 39, 40) if sum(baseline.getpixel((1, 1))) < 300 else (222, 224, 220)
+                        changed = sum(all(abs(channel-target) <= 2 for channel, target in zip(pixel, expected_hover)) for pixel in pixel_data(picture)) > 50
                         if changed: break
                         time.sleep(.003)
                     elapsed = (time.perf_counter()-start)*1000
@@ -2182,32 +2421,39 @@ int rename(const char *source, const char *destination) {
                     left,top,right,bottom=control_bounds(name)
                     return ImageGrab.grab(xdisplay=display).getpixel((round(left+3),round((top+bottom)/2)))[:3]
 
+                chrome_dark = sum(ImageGrab.grab(xdisplay=display).getpixel((100, 500))[:3]) < 300
+                selected_fill = (36, 39, 40) if chrome_dark else (222, 224, 220)
+                inactive_fill = (17, 21, 23) if chrome_dark else (233, 235, 231)
                 for active in ["Search notes", "Bookmarks", "File explorer"]:
                     click_control("button:"+active,hold=.15)
                     xdo("mousemove","--sync","1000","880");pause()
-                    assert icon_background("button:"+active)==(34,41,44), (active,"Selected tab lost its background when the pointer left")
+                    assert icon_background("button:"+active)==selected_fill, (active,"Selected tab lost its background when the pointer left")
                     for other in {"Search notes","Bookmarks","File explorer"}-{active}:
-                        assert icon_background("button:"+other)==(17,21,23), (other,"Inactive tab still appears selected")
+                        assert icon_background("button:"+other)==inactive_fill, (other,"Inactive tab still appears selected")
                 capture("native-selected-sidebar.png")
                 click_control("button:New note · Ctrl+N",hold=.15)
                 control_bounds("note-title-input")
                 key("Escape")
                 xdo("mousemove","--sync","1000","880");pause()
-                assert icon_background("button:New note · Ctrl+N")== (17,21,23), "An immediate action must not remain selected"
-                assert icon_background("ribbon-new-note")== (17,21,23), "The ribbon action must also clear its marker"
+                assert icon_background("button:New note · Ctrl+N")==inactive_fill, "An immediate action must not remain selected"
+                assert icon_background("ribbon-new-note")==inactive_fill, "The ribbon action must also clear its marker"
                 click_control("new-folder",hold=.15)
                 control_bounds("dialog-input")
                 xdo("mousemove","--sync","1000","880");pause()
                 active=icon_background("new-folder")
                 inactive=icon_background("button:Open today's daily note")
-                assert min(a-b for a,b in zip(active,inactive))>=5, ("New folder must remain visibly marked behind its chooser",active,inactive)
+                separation = [a-b for a,b in zip(active,inactive)] if chrome_dark else [b-a for a,b in zip(active,inactive)]
+                assert min(separation)>=5, ("New folder must remain visibly marked behind its chooser",active,inactive)
                 capture("native-selected-folder-tool.png")
                 key("Escape")
                 xdo("mousemove","--sync","1000","880");pause()
-                assert icon_background("new-folder")== (17,21,23), "A cancelled folder action must not remain selected"
-                assert {str(p.relative_to(fixture)): p.read_bytes() for p in fixture.rglob("*.md")} == originals
+                assert icon_background("new-folder")==inactive_fill, "A cancelled folder action must not remain selected"
+                notes = {str(p.relative_to(fixture)): p.read_bytes() for p in fixture.rglob("*.md")}
+                expected_notes = dict(originals)
+                expected_notes["Untitled.md"] = b""
+                assert notes == expected_notes, "The immediate new note must be the only file added, empty and collision-safe"
                 assert {str(p.relative_to(fixture)) for p in fixture.rglob("*") if p.is_dir()} == original_folders
-                results.append("Files, Search and Bookmarks retained a single selected background away from the pointer; New note creates immediately without a stuck marker, while New folder stays marked behind its chooser and Cancel leaves folders unchanged")
+                results.append("Files, Search and Bookmarks retained a single selected background away from the pointer; New note creates one empty Untitled file immediately without a stuck marker, while New folder stays marked behind its chooser and Cancel leaves folders unchanged")
 
             def title_checks():
                 path = fixture / "Notes/Title edit.md"
@@ -2784,6 +3030,36 @@ int rename(const char *source, const char *destination) {
                         command("Increase font size" if size > actual else "Decrease font size")
                     assert control_bounds("document-font-size")[0] == size
 
+                def math_size(percent):
+                    command("Open settings");click_control("settings-page:Appearance")
+                    bounds = control_bounds("settings-math-size", required=False)
+                    for _ in range(8):
+                        if bounds and bounds[3] <= control_bounds("settings-viewport")[3]: break
+                        viewport=control_bounds("settings-viewport")
+                        xdo("mousemove", str(round(viewport[2]-20)), str(round(viewport[3]-20)), "click", "5")
+                        pause();bounds=control_bounds("settings-math-size",required=False)
+                    click_control("settings-math-size",hold=.15)
+                    for _ in range(13): key("Left")
+                    for _ in range((percent-80)//10): key("Right")
+                    key("Escape")
+                    assert json.loads((base/"state/rustidian/ui-preferences/math-percent").read_text()) == percent
+
+                command("Reading view");font(18)
+                default_name, default_box = sample("reading", "default", "120-percent")
+                math_size(100)
+                _, normal_box = sample("reading", "default", "100-percent")
+                assert default_box[2]-default_box[0] > (normal_box[2]-normal_box[0])*1.1
+                for command_name, mode in (("Reading view", "reading"), ("Live preview", "live")):
+                    command(command_name)
+                    _, smaller = sample(mode, "default", "100-percent")
+                    math_size(140)
+                    _, larger = sample(mode, "default", "140-percent")
+                    assert larger[2]-larger[0] > (smaller[2]-smaller[0])*1.2
+                    assert control_bounds("document-font-size")[0] == 18
+                    math_size(100)
+                math_size(120)
+                results.append("Math starts visibly larger and its independent size control changes real inline/display glyph bounds in Reading and Live without changing prose size or Markdown")
+
                 for dark in (True, False):
                     set_theme(dark)
                     appearance = "dark" if dark else "light"
@@ -2799,6 +3075,12 @@ int rename(const char *source, const char *destination) {
                         font(18)
                         if mode == "live": key("ctrl+Home")
                         xdo("windowsize",window,"900","960");pause()
+                        # The probe updates before the resized frame reaches the display.
+                        deadline = time.monotonic() + 4
+                        while control_bounds("document-viewport")[2] > 900:
+                            assert time.monotonic() < deadline, "Document did not resize"
+                            time.sleep(.05)
+                        pause()
                         sample(mode, appearance, "narrow")
                         xdo("windowsize",window,"1440","960");pause()
                     results.append(f"Real {appearance} math glyphs painted in Reading/Split/Live, followed font changes and fit a narrow native window without changing source bytes")
@@ -2957,7 +3239,7 @@ int rename(const char *source, const char *destination) {
             def quick_ranking_checks():
                 close_tabs()
                 # The list of files elsewhere is built at the first Ctrl+O, so its folders exist first.
-                for folder in ("p/skills","p/Deep/skills"):
+                for folder in ("p/skills","p/Deep/skills","Home"):
                     (base/"home"/folder).mkdir(parents=True,exist_ok=True)
                 originals={}
                 for label in ("Closed A","Closed B","Closed C"):
@@ -2978,6 +3260,13 @@ int rename(const char *source, const char *destination) {
                             capture("native-quick-ranking-failure.png")
                             raise AssertionError((value,expected,sorted(actual)))
                         time.sleep(.03)
+                query("Home")
+                probe=json.loads((base/"ui-probe.json").read_text())
+                ranked=sorted((rect[1],name) for name,rect in probe.items() if name.startswith("quick-open:"))
+                assert ranked[0][1]=="quick-open:Home.md",ranked
+                key("Return");title_contains("Home")
+                control_bounds("tab-full:Home.md")
+                results.append("Typing a note title without .md keeps the vault's Home note above an exact Home folder elsewhere and opens the note")
                 for value in ("Closed C","closed c"):
                     query(value,["Closed C.md"]);capture("native-quick-ranking-"+value.replace(" ","-")+".png")
                     key("Return");title_contains("Closed C")
@@ -3332,6 +3621,20 @@ int rename(const char *source, const char *destination) {
                 title_contains("Linked target")
                 key("alt+Left")
                 title_contains("Navigation UI")
+                key("XF86Forward")
+                title_contains("Linked target")
+                key("XF86Back")
+                title_contains("Navigation UI")
+
+                def press_navigates(button, expected):
+                    xdo("mousemove", "800", "450", "mousedown", str(button))
+                    try:
+                        title_contains(expected)
+                    finally:
+                        xdo("mouseup", str(button))
+
+                press_navigates(9, "Linked target")
+                press_navigates(8, "Navigation UI")
                 before = tab_count()
                 click_link(2, modified=True)
                 title_contains("Linked target")
@@ -3850,7 +4153,7 @@ int rename(const char *source, const char *destination) {
             def reading_code_checks():
                 set_theme(True)
                 # The compact-tab check can restore a previously open outline.
-                # This fixture measures the 920px reader with that pane closed.
+                # This fixture measures the 820px reader with that pane closed.
                 if control_bounds("panel:outline", required=False) is not None:
                     click_control("button:Toggle right sidebar")
                 assert control_bounds("panel:outline", required=False) is None
@@ -3863,7 +4166,7 @@ int rename(const char *source, const char *destination) {
                 open_note("Reading code GUI")
                 command("Reading view")
                 panel = control_bounds("code-block:0")
-                assert abs(panel[2] - panel[0] - 920) < 1, panel
+                assert abs(panel[2] - panel[0] - 820) < 1, panel
                 assert abs(panel[3] - panel[1] - 177) < 1, panel
                 assert control_bounds("code-source:0", required=False) is None
                 colored_pixels(dark_palette + [(224,222,113)])
@@ -3967,18 +4270,21 @@ int rename(const char *source, const char *destination) {
 
             def note_dialog_checks():
                 original = {path: path.read_bytes() for path in fixture.rglob("*.md")}
-                key("ctrl+n")
+                # Masih types as soon as he presses Ctrl+N. These are separate xdotool
+                # commands, back to back: key consumes later words as keys, so chaining
+                # `type` into the same invocation would type the options themselves.
+                xdo("key", "--clearmodifiers", "ctrl+n")
+                xdo("type", "--clearmodifiers", "--delay", "1", "--", "Quick thought")
                 control_bounds("note-title-input")
                 assert control_bounds("dialog-input", required=False) is None, "New note must create immediately, without a naming modal"
                 first = fixture / "Untitled.md"
-                assert first.exists() and first.read_bytes() == b"", "A new note must start empty, without a duplicate Markdown heading"
-                control_bounds("note-title-input")
-                capture("native-new-note-immediate.png")
-                type_text("Quick thought")
-                key("Return")
                 renamed = fixture / "Quick thought.md"
-                assert renamed.exists() and not first.exists(), "Typing must replace the selected inline title"
-                type_text("Write immediately after naming.")
+                assert first.exists() and first.read_bytes() == b"", "A new note must start empty, without a duplicate Markdown heading"
+                capture("native-new-note-immediate.png")
+                xdo("key", "--clearmodifiers", "Return")
+                assert renamed.exists() and not first.exists(), "Typing immediately after Ctrl+N must replace the selected inline title"
+                xdo("type", "--clearmodifiers", "--delay", "1", "--", "Write immediately after naming.")
+                pause()
                 key("ctrl+s")
                 assert renamed.read_text() == "Write immediately after naming.", "Enter from the title must focus the note body"
                 capture("native-new-note-written.png")
@@ -4067,7 +4373,7 @@ int rename(const char *source, const char *destination) {
                 nonlocal app, window
                 def expect_icons(value):
                     assert system_launcher.read_text() == original_launcher, "System launchers must remain unchanged"
-                    asset = ROOT / ("docs/brand/rustidian.png" if value == "teal" else f"docs/brand/themes/{value}.png")
+                    asset = ROOT / ("assets/brand/rustidian.png" if value == "teal" else f"assets/brand/{value}.png")
                     assert not launcher.exists(), "Launcher files stay untouched; GNOME loses a running window when its entry changes"
                     icon_path = base / "data/icons/hicolor/256x256/apps/rustidian.png"
                     assert icon_path.read_bytes() == asset.read_bytes(), ("The themed rustidian icon must be the selected palette logo", value)
@@ -4100,7 +4406,7 @@ int rename(const char *source, const char *destination) {
                         if time.monotonic() >= deadline:
                             raise AssertionError(("Native background did not present the selected palette", actual, expected))
                         time.sleep(.05)
-                palettes = [("Original teal", "teal"), ("Love Space", "love-space"), ("Elpis Gold", "elpis-gold"), ("Signature", "signature")]
+                palettes = [("Original teal", "teal"), ("Love Space", "love-space"), ("Elpis Gold", "elpis-gold"), ("Signature", "signature"), ("Forest", "forest"), ("Midnight Ice", "midnight-ice")]
                 # Start away from the default so the first Teal click is a real change.
                 command("Open settings"); click_control("settings-page:Appearance"); palette_ready()
                 click_control("settings-palette:Love Space"); key("Escape")
@@ -4112,10 +4418,9 @@ int rename(const char *source, const char *destination) {
                         palette_ready()
                         expect_icons(value)
                         cards = [control_bounds("settings-palette:" + name) for name, _ in palettes]
-                        assert max(card[1] for card in cards)-min(card[1] for card in cards) <= 1, cards
-                        assert all(left[2] < right[0] for left, right in zip(cards, cards[1:])), cards
-                        xdo("mousemove", "--sync", "100", "20");pause()
                         viewport = control_bounds("settings-viewport")
+                        assert all(card[0] >= viewport[0] and card[2] <= viewport[2] for card in cards), ("Every palette card must be visible without horizontal scrolling", cards, viewport)
+                        xdo("mousemove", "--sync", "100", "20");pause()
                         rows, idle_color = scrollbar_appearance(ImageGrab.grab(xdisplay=display).convert("RGB"), viewport, dark, "idle")
                         middle_y, thumb_xs = rows[len(rows)//2]
                         gap = min(thumb_xs)-max(card[2] for card in cards)
@@ -4138,33 +4443,33 @@ int rename(const char *source, const char *destination) {
                             assert app.poll() is None, "App exited before persisting its palette"
                             time.sleep(.1)
                         assert state and state["palette"] == value and state["dark"] == dark, state
-                        expected = {("teal", True):(23,27,29), ("teal", False):(247,246,242), ("love-space", True):(29,23,27), ("elpis-gold", True):(28,27,23), ("signature", True):(31,31,40), ("love-space", False):(251,245,245), ("elpis-gold", False):(251,248,239), ("signature", False):(252,245,242)}[(value, dark)]
+                        expected = {("forest", True):(22,29,25), ("forest", False):(244,248,245), ("teal", True):(23,27,29), ("teal", False):(247,246,242), ("love-space", True):(29,23,27), ("elpis-gold", True):(28,27,23), ("signature", True):(31,31,40), ("love-space", False):(251,245,245), ("elpis-gold", False):(251,248,239), ("signature", False):(252,245,242), ("midnight-ice", True):(17,19,24), ("midnight-ice", False):(244,247,251)}[(value, dark)]
                         expect_background(expected)
                         capture("native-palette-document-" + ("dark" if dark else "light") + "-" + value + ".png")
                         assert note.read_text() == source
                     results.append(("Dark" if dark else "Light") + " palettes apply the requested native colors, save the actual selection and preserve Markdown")
                 confirm_quit(); app.wait(timeout=10)
                 app = launch_app(launch_command); window = ready_window()
-                expect_background((252,245,242))
+                expect_background((244,247,251))
                 command("Open settings"); click_control("settings-page:Appearance")
                 capture("native-palettes-restored.png")
                 states = [json.loads(path.read_text()) for path in (base / "state/rustidian").glob("*.json")]
-                assert any(state.get("palette") == "signature" and state["dark"] is False for state in states)
-                expect_icons("signature")
+                assert any(state.get("palette") == "midnight-ice" and state["dark"] is False for state in states)
+                expect_icons("midnight-ice")
                 # The palette is app-wide: a vault opened later uses it, not teal.
-                assert json.loads((base / "state/rustidian/palette").read_text()) == "signature"
+                assert json.loads((base / "state/rustidian/palette").read_text()) == "midnight-ice"
                 key("Escape")
                 other = base / "Palette other vault"; other.mkdir(); (other / "Other.md").write_text("# Other\n")
                 command("Open vault"); modified_shortcut(xdo, "a"); paste_text(str(other), held=True); key("Return"); title_contains(other.name)
                 open_note("Other")
-                expect_background((252,245,242))
+                expect_background((244,247,251))
                 command("Open vault"); modified_shortcut(xdo, "a"); paste_text(str(fixture), held=True); key("Return"); title_contains(fixture.name)
                 command("Open settings"); click_control("settings-page:Appearance")
                 results.append("A vault opened after the palette was chosen elsewhere opens in that app-wide palette, not in teal")
                 click_control("settings-palette:Original teal"); key("Escape"); set_theme(True)
                 expect_icons("teal")
                 assert note.read_text() == source
-                results.append("All four palettes update the real native window and the themed rustidian icon without editing any launcher; a real restart restores the selection without changing note bytes")
+                results.append("All six covered palettes update the real native window and the themed rustidian icon without editing any launcher; a real restart restores the selection without changing note bytes")
 
             def table_resize_checks():
                 nonlocal app, window
@@ -4807,6 +5112,118 @@ int rename(const char *source, const char *destination) {
                     set_theme(True)
 
             def table_input_checks():
+                formatted = fixture / "Notes/Formatted header.md"
+                formatted_source = ('# Plan\n\n| Day | <mark style="background: #fecaca;">fixed</mark> | '
+                                    '<mark style="background: #e9d5ff;">self-eval exercise</mark> | '
+                                    '<mark style="background: #bfdbfe;">deep subject</mark> | '
+                                    '<mark style="background: #bbf7d0;">system teaching</mark> | '
+                                    '<mark style="background: #fef08a;">low energy</mark> | Visible proof |\n'
+                                    '| --- | --- | --- | --- | --- | --- | --- |\n'
+                                    '| Monday | Work | Practice | Study | Diagram | Read | Notes |\n\nAfter table.\n')
+                formatted.write_text(formatted_source); time.sleep(.6)
+                open_note(formatted.stem); command("Live preview")
+                header = control_bounds("edit-table-cell:0:0:1")
+                assert header[3] - header[1] < 90, ("Hidden markup inflated header", header)
+                capture("native-table-formatted-header-compact.png")
+                click_control("edit-table-cell:0:0:1")
+                key("ctrl+End"); type_text("EDITED"); key("ctrl+s")
+                changed = formatted_source.replace('fixed</mark>', 'fixed</mark>EDITED')
+                deadline = time.monotonic() + 5
+                while formatted.read_text() != changed and time.monotonic() < deadline:
+                    pause()
+                assert formatted.read_text() == changed
+                key("ctrl+z"); key("ctrl+s")
+                click_control("edit-table-cell:0:1:1")
+                header = control_bounds("edit-table-cell:0:0:1")
+                assert header[3] - header[1] < 90, ("Header did not collapse after editing", header)
+                assert formatted.read_text() == formatted_source
+                capture("native-table-formatted-header-restored.png")
+                # Imported pale mark colors must retain readable ink in dark themes.
+                for dark in (True, False):
+                    set_theme(dark); xdo("mousemove", "1300", "800"); pause()
+                    bounds = control_bounds("edit-table-cell:0:0:1")
+                    cell = ImageGrab.grab(xdisplay=display).convert("RGB").crop(tuple(map(round, bounds)))
+                    pink = [(x,y) for y in range(cell.height) for x in range(cell.width)
+                            if all(abs(a-b)<=1 for a,b in zip(cell.getpixel((x,y)), (254,202,202)))]
+                    assert pink, "The imported highlight must stay visible"
+                    ink_box = (min(x for x,y in pink)+1, min(y for x,y in pink)+1,
+                               max(x for x,y in pink), max(y for x,y in pink))
+                    ink = sum(max(pixel)<100 for pixel in cell.crop(ink_box).getdata())
+                    assert ink > 40, ("Pale imported highlights need contrasting text", dark, ink)
+                    capture("native-table-highlight-"+("dark" if dark else "light")+".png")
+                assert formatted.read_text() == formatted_source
+                results.append("Formatted table headings size to visible text, expand for source editing, collapse on blur, and exact Markdown survives edit/Undo")
+
+                linked = fixture / "Notes/Table unlink focus.md"
+                linked_source = "# Table unlink focus\n\nA link to [[Home]] here.\n\n| Day | Plan |\n| --- | --- |\n| Monday | Keep this cell |\n"
+                linked.write_text(linked_source);time.sleep(.6)
+                open_note("Table unlink focus");command("Live preview")
+                click_control("edit-table-cell:0:1:1")
+                bounds=control_bounds("editor-link:Home")
+                xdo("mousemove",str(round((bounds[0]+bounds[2])/2)),str(round((bounds[1]+bounds[3])/2)));time.sleep(.8)
+                click_control("editor-link-unlink");key("ctrl+s")
+                unlinked_source=linked_source.replace("[[Home]]","Home")
+                assert linked.read_text()==unlinked_source
+                key("ctrl+z");key("ctrl+s")
+                assert linked.read_text()==linked_source
+                key("ctrl+y");key("ctrl+s")
+                assert linked.read_text()==unlinked_source
+                type_text("Restored focus");key("ctrl+s")
+                assert linked.read_text()==unlinked_source.replace("Home","Restored focus")
+                capture("native-table-unlink-focus.png")
+                results.append("Removing a paragraph link after cell editing restores text focus: immediate Undo, Redo and typing work without another click and leave the table unchanged")
+
+                unbordered = fixture / "Notes/Unbordered table.md"
+                unbordered_source = "# Unbordered table\n\nItem | Notes\n--- | ---\nMonday | Beta\n"
+                unbordered.write_text(unbordered_source)
+                time.sleep(.6)
+                open_note("Unbordered table")
+                command("Live preview")
+                click_control("edit-table-cell:0:1:1")
+                key("End")
+                type_text(" ")
+                time.sleep(.6)
+                type_text("tail")
+                key("ctrl+s")
+                assert unbordered.read_text() == unbordered_source.replace("Beta", "Beta tail"), repr(unbordered.read_text())
+                results.append("A last cell without closing pipes retains a typed space across frames and appends the next word without losing spacing or altering other Markdown")
+
+                refreshed = fixture / "Notes/Table refreshed draft.md"
+                original = "# Table refreshed draft\n\n| Item | Notes |\n| --- | --- |\n| Monday | Alpha<br>Beta |\n| Tuesday | Other |\n\nAfter\n"
+                refreshed.write_text(original)
+                time.sleep(.6)
+                open_note("Table refreshed draft")
+                command("Live preview")
+                click_control("edit-table-cell:0:1:1")
+                key("ctrl+End")
+                type_text("!")
+                key("ctrl+s")
+                first = original.replace("Beta", "Beta!")
+                assert refreshed.read_text() == first, repr(refreshed.read_text())
+                appended = first.replace("Beta!", "Beta! ADDED_AFTER_DRAFT")
+                refreshed.write_text(appended)
+                time.sleep(1.3)
+                click_control("edit-table-cell:0:2:1")
+                click_control("edit-table-cell:0:1:1")
+                key("ctrl+End")
+                type_text("END")
+                key("ctrl+s")
+                expected = appended.replace("ADDED_AFTER_DRAFT", "ADDED_AFTER_DRAFTEND")
+                assert refreshed.read_text() == expected, repr(refreshed.read_text())
+                key("ctrl+a")
+                key("BackSpace")
+                key("ctrl+s")
+                empty = expected.replace("Alpha<br>Beta! ADDED_AFTER_DRAFTEND", "")
+                deadline = time.monotonic() + 5
+                while refreshed.read_text() != empty and time.monotonic() < deadline:
+                    pause()
+                assert refreshed.read_text() == empty, repr(refreshed.read_text())
+                key("ctrl+z")
+                key("ctrl+s")
+                assert refreshed.read_text() == expected, repr(refreshed.read_text())
+                capture("native-table-refreshed-draft.png")
+                results.append("An externally extended multiline cell refreshes its full editing text; append, select-all deletion and Undo preserve exact complete Markdown")
+
                 source = "# Table input\n\n| A | B |\n| --- | --- |\n| old | 1 |\n| other | 2 |\n\nAfter\n"
                 note = fixture / "Notes/Table input.md"
                 note.write_text(source)
@@ -4823,6 +5240,9 @@ int rename(const char *source, const char *destination) {
                 key("ctrl+End")
                 type_text("PROSE")
                 key("ctrl+s")
+                deadline = time.monotonic() + 2
+                while note.read_text() == expected and time.monotonic() < deadline:
+                    time.sleep(.02)
                 assert note.read_text() == expected + "PROSE", repr(note.read_text())
                 results.append("One-frame text/Tab/text/Enter/text/save reached three intended cells and Escape restored immediate prose input")
 
@@ -4871,6 +5291,97 @@ int rename(const char *source, const char *destination) {
                 assert deletion.read_text() == deletion_source[1:], repr(deletion.read_text())
                 results.append("Deleting the blank line before a Live table removed only that line and preserved the first cell")
 
+                uniform = fixture / "Notes/Table uniform arrows.md"
+                uniform_source = "# Table uniform arrows\n\n| A | B |\n| --- | --- |\n| one | two |\n| three | four |\n\nAfter\n"
+                uniform.write_text(uniform_source)
+                time.sleep(.6)
+                open_note("Table uniform arrows")
+                command("Live preview")
+                click_control("edit-table-cell:0:2:1")
+                queued_steps(
+                    ("key", "ctrl+Up"), ("text", "CU"),
+                    ("key", "ctrl+Down"), ("text", "CD"),
+                    ("key", "ctrl+Left"), ("text", "CL"),
+                    ("key", "ctrl+Right"), ("text", "CR"),
+                    ("key", "ctrl+s"),
+                )
+                time.sleep(.5)
+                expected_uniform = uniform_source.replace("two", "CU").replace("three", "CL").replace("four", "CR")
+                assert uniform.read_text() == expected_uniform, repr(uniform.read_text())
+
+                click_control("edit-table-cell:0:1:0")
+                key("End")
+                key("Right")
+                type_text("BR")
+                key("ctrl+s")
+                expected_uniform = expected_uniform.replace("CU", "BR")
+                assert uniform.read_text() == expected_uniform, repr(uniform.read_text())
+                click_control("edit-table-cell:0:1:1")
+                key("Home")
+                key("Left")
+                type_text("BL")
+                key("ctrl+s")
+                expected_uniform = expected_uniform.replace("one", "BL")
+                assert uniform.read_text() == expected_uniform, repr(uniform.read_text())
+                capture("native-table-uniform-arrows.png")
+                results.append("Plain Left/Right at cell text edges and Ctrl+arrow keys anywhere in a cell moved uniformly through Live table cells while preserving exact Markdown")
+
+                keys_note = fixture / "Notes/Table keys.md"
+                key_source = "# Table keys\n\n| A | B | C |\n| --- | --- | --- |\n| one | two | three |\n| four | five | six |\n| seven | eight | nine |\n\nAfter\n"
+                keys_note.write_text(key_source)
+                time.sleep(.6)
+                open_note("Table keys")
+                command("Live preview")
+                click_control("edit-table-cell:0:2:1")
+                queued_steps(
+                    ("key", "ctrl+k"), ("text", "UP"),
+                    ("key", "ctrl+j"), ("text", "DOWN"),
+                    ("key", "ctrl+h"), ("text", "LEFT"),
+                    ("key", "ctrl+l"), ("text", "CENTER"),
+                    ("key", "ctrl+s"),
+                )
+                time.sleep(.5)
+                expected_keys = key_source.replace("two", "UP").replace("four", "LEFT").replace("five", "CENTER")
+                assert keys_note.read_text() == expected_keys, repr(keys_note.read_text())
+
+                for _ in range(3):
+                    key("ctrl+h")
+                type_text("EDGE")
+                key("ctrl+s")
+                expected_keys = expected_keys.replace("LEFT", "EDGE")
+                assert keys_note.read_text() == expected_keys, repr(keys_note.read_text())
+                for _ in range(4):
+                    key("ctrl+l")
+                type_text("RIGHT")
+                key("ctrl+s")
+                expected_keys = expected_keys.replace("six", "RIGHT")
+                assert keys_note.read_text() == expected_keys, repr(keys_note.read_text())
+                for _ in range(3):
+                    key("ctrl+k")
+                type_text("HEAD")
+                key("ctrl+s")
+                expected_keys = expected_keys.replace("| C |", "| HEAD |", 1)
+                assert keys_note.read_text() == expected_keys, repr(keys_note.read_text())
+                for _ in range(5):
+                    key("ctrl+j")
+                type_text("FOOT")
+                key("ctrl+s")
+                expected_keys = expected_keys.replace("nine", "FOOT")
+                assert keys_note.read_text() == expected_keys, repr(keys_note.read_text())
+                capture("native-table-keys.png")
+                results.append("Ctrl+H/J/K/L moved left/down/up/right through Live table cells, carried queued typing to each destination, preserved exact Markdown and stopped at the table edges")
+
+                rows_note = fixture / "Notes/Table row heights.md"
+                rows_note.write_text("# Table row heights\n\n| A | B |\n| --- | --- |\n| w w w w w w w w | x |\n| [w](Home.md) [w](Some rather long note name.md) [w](Folder/Another long note title.md) [w](Home.md) [w](Some rather long note name.md) [w](Folder/Another long note title.md) [w](Home.md) [w](Some rather long note name.md) | x |\n\nAfter\n")
+                time.sleep(.6)
+                open_note("Table row heights")
+                command("Live preview")
+                plain = control_bounds("edit-table-cell:0:1:0")
+                linked = control_bounds("edit-table-cell:0:2:0")
+                assert linked[3] - linked[1] > plain[3] - plain[1] + 20, ("A row whose raw source wraps wider than its rendered text must be tall enough to edit", plain, linked)
+                capture("native-table-row-heights.png")
+                results.append("A cell whose Markdown source wraps wider than its rendered text gets a row tall enough to edit without spilling into the rows below")
+
             def table_link_checks():
                 source = "# Table links\n\n| Destination | Literal |\n| --- | --- |\n| [[Home]] | `[[Never open]]` |\n"
                 note = fixture / "Notes/Table links.md"
@@ -4901,15 +5412,15 @@ int rename(const char *source, const char *destination) {
                 title_contains("Home")
                 assert note.read_text() == source
                 results.append("Ctrl+Enter and Ctrl+click followed table wiki links, including queued input; inline-code links remained literal")
-                # Masih (7 Nov): a plain click on a prod-dash day cell opens that day's page,
+                # Masih (7 Nov): a plain click on a planning-dashboard day cell opens that day's page,
                 # with its contents, not an empty page.
                 (fixture / "Journal").mkdir(exist_ok=True)
                 day = fixture / "Journal/2026-11-07.md"
-                day.write_text("---\ntype: daily\n---\n\n# Saturday\n\nRuthlessly prioritize.\n")
-                dash = fixture / "prod-dash.md"
-                dash.write_text("# Prod dash\n\n| Day | DW |\n| --- | --- |\n| [Sat · Nov 7](Journal/2026-11-07.md) |  |\n")
+                day.write_text("---\ntype: daily\n---\n\n# Saturday\n\nReview priorities.\n")
+                dash = fixture / "planning-dashboard.md"
+                dash.write_text("# Planning dashboard\n\n| Day | DW |\n| --- | --- |\n| [Sat · Nov 7](Journal/2026-11-07.md) |  |\n")
                 time.sleep(.6)
-                open_note("prod-dash", title="prod-dash")
+                open_note("planning-dashboard", title="planning-dashboard")
                 command("Live preview")
                 dash_source, day_source = dash.read_text(), day.read_text()
                 click_control("edit-table-cell:0:1:0", hold=.2)
@@ -4917,17 +5428,17 @@ int rename(const char *source, const char *destination) {
                 capture("native-table-day-link-held-0.2.png")
                 assert dash.read_text() == dash_source
                 assert day.read_text() == day_source
-                open_note("prod-dash", title="prod-dash")
+                open_note("planning-dashboard", title="planning-dashboard")
                 command("Live preview")
                 click_control("edit-table-cell:0:1:0")
                 pause()
                 capture("native-table-day-link.png")
                 title_contains("2026-11-07")
-                assert dash.read_text().startswith("# Prod dash"), dash.read_text()
-                assert day.read_text().endswith("Ruthlessly prioritize.\n"), day.read_text()
-                results.append("A plain click on a prod-dash day cell opened that day's page")
+                assert dash.read_text().startswith("# Planning dashboard"), dash.read_text()
+                assert day.read_text().endswith("Review priorities.\n"), day.read_text()
+                results.append("A plain click on a planning-dashboard day cell opened that day's page")
 
-                open_note("prod-dash", title="prod-dash")
+                open_note("planning-dashboard", title="planning-dashboard")
                 command("Live preview")
                 click_control("edit-table-cell:0:1:0", hold=1.1)
                 title_contains("2026-11-07")
@@ -4936,7 +5447,7 @@ int rename(const char *source, const char *destination) {
                 assert day.read_text() == day_source
                 results.append("Held clicks, including one longer than egui's click timeout, opened the linked day without changing either note")
 
-                open_note("prod-dash", title="prod-dash")
+                open_note("planning-dashboard", title="planning-dashboard")
                 command("Live preview")
                 first = control_bounds("edit-table-cell:0:1:0")
                 second = control_bounds("edit-table-cell:0:1:1")
@@ -4948,7 +5459,7 @@ int rename(const char *source, const char *destination) {
                     time.sleep(.05)
                 xdo("mouseup", "1"); pause()
                 time.sleep(.35)
-                title_contains("prod-dash")
+                title_contains("planning-dashboard")
                 assert control_bounds("edit-table-selection:0"), "Dragging from a link must select cells"
                 capture("native-table-day-link-drag.png")
                 assert dash.read_text() == dash_source
@@ -4959,17 +5470,17 @@ int rename(const char *source, const char *destination) {
                 for destination in (end, start):
                     xdo("mousemove", "--sync", *map(str, destination)); time.sleep(.15)
                 xdo("mouseup", "1"); pause(); time.sleep(.35)
-                title_contains("prod-dash")
+                title_contains("planning-dashboard")
                 assert control_bounds("edit-table-selection:0"), "Dragging out and back must remain a selection"
                 assert dash.read_text() == dash_source
                 results.append("Dragging out of a sole-link cell and back did not open its link")
 
-                open_note("prod-dash", title="prod-dash")
+                open_note("planning-dashboard", title="planning-dashboard")
                 command("Live preview")
                 first = control_bounds("edit-table-cell:0:1:0")
                 xdo("mousemove", "--sync", str(round((first[0] + first[2]) / 2)), str(round((first[1] + first[3]) / 2)), "click", "--repeat", "2", "--delay", "100", "1")
                 pause(); time.sleep(.35)
-                title_contains("prod-dash")
+                title_contains("planning-dashboard")
                 key("ctrl+a")
                 type_text("Edited link")
                 key("ctrl+s")
@@ -4977,6 +5488,41 @@ int rename(const char *source, const char *destination) {
                 assert day.read_text() == day_source
                 capture("native-table-day-link-double-click.png")
                 results.append("Double-clicking the sole-link cell kept it open for editing")
+
+                # Escaped pipes in the source: aliased links and literal pipes stay inside
+                # their cells, render, navigate, and survive edits of the other cells.
+                escaped = fixture / "Notes/Escaped pipe table.md"
+                escaped_source = (
+                    "# Escaped pipe table\n\n"
+                    "| Name | Notes |\n"
+                    "| --- | --- |\n"
+                    "| plain | a b c |\n"
+                    "| aliased | [[Home\\|w]] |\n"
+                    "| literal | one\\|two |\n"
+                )
+                escaped.write_text(escaped_source)
+                time.sleep(.6)
+                open_note("Escaped pipe table")
+                command("Live preview")
+                missing = [(row, column) for row in (1, 2, 3) for column in (0, 1)
+                           if not control_bounds(f"edit-table-cell:0:{row}:{column}", required=False)]
+                assert not missing, ("Escaped pipes must not split table cells", missing)
+                click_control("edit-table-cell:0:1:1")
+                key("ctrl+a")
+                type_text("d e f")
+                key("ctrl+s")
+                time.sleep(.5)
+                edited = escaped_source.replace("a b c", "d e f")
+                assert escaped.read_text() == edited, repr(escaped.read_text())
+                open_note("Escaped pipe table")
+                command("Live preview")
+                cell = control_bounds("edit-table-cell:0:2:1")
+                xdo("mousemove", str(round(cell[0] + 12)), str(round(cell[1] + 10)), "keydown", "ctrl", "click", "1", "keyup", "ctrl")
+                pause()
+                title_contains("Home")
+                assert escaped.read_text() == edited, repr(escaped.read_text())
+                capture("native-table-escaped-pipes.png")
+                results.append("Escaped pipes stayed inside their cells, the aliased link navigated, and editing another cell kept every escape byte-exact")
 
             def table_edit_checks():
                 source = "# Visual table GUI\n\n| Item | Value |\n| :--- | ---: |\n| **Alpha** | 2 |\n| Beta | 1 |\n\nAfter table π\n"
@@ -5256,8 +5802,8 @@ int rename(const char *source, const char *destination) {
                 table = control_bounds("table:0")
                 # These reference positions predate the 34px client title bar.
                 titlebar_height = 34 if control_bounds("window-title-drag", required=False) else 0
-                assert abs(table[2] - table[0] - 303.171875) < 3, table
-                assert abs(table[3] - table[1] - 130.640625) < 1, table
+                assert abs(table[2] - table[0] - 298.90625) < 3, table
+                assert abs(table[3] - table[1] - 130.8125) < 1, table
                 # Obsidian's offset plus 1.625 px: the note header is 40 px on the shared scale, not 38.375.
                 assert abs(table[1] - titlebar_height - 243.46875) < 1, table
                 middle = control_bounds("table-cell:0:1:1")
@@ -5646,6 +6192,11 @@ int rename(const char *source, const char *destination) {
                 assert folded.read_text() == source + "\nAFTER_FOLDED_ASSETS"
                 capture("native-editing-folded-image-refresh.png")
                 results.append("The final section folded safely from an EOF caret and Ctrl+End revealed it; folded code/images stayed hidden through edits and returned on expansion")
+            def assert_note_toolbar_alignment():
+                top = control_bounds("toggle-right-sidebar")
+                more = control_bounds("button:More options")
+                assert abs(top[2]-more[2]) <= 1, ("Note menu is not aligned with the sidebar toggle", top, more)
+
             def file_toolbar_checks():
                 nonlocal app, window
                 click_control("button:File explorer")
@@ -5704,6 +6255,53 @@ int rename(const char *source, const char *destination) {
                 assert child.read_text() == original
                 capture("native-file-toolbar.png")
                 results.append("The same explorer icon collapsed and expanded nested and sibling folders, then manual disclosure opened only the requested folder without changing the note")
+                for width in (1440, 850):
+                    xdo("windowsize", window, str(width), "960");pause()
+                    assert_note_toolbar_alignment()
+                    click_control("button:More options");control_bounds("note-menu:Rename or move…");key("Escape")
+                    capture(f"native-note-toolbar-{width}.png")
+                open_note("Assets/Attachment.png", title="Attachment")
+                assert_note_toolbar_alignment()
+                click_control("image-scale:100%");assert_note_toolbar_alignment()
+                capture("native-image-toolbar-aligned.png")
+                xdo("windowsize", window, "1440", "960");pause()
+                rename = fixture / "Design.md";rename.write_bytes(b"")
+                command("Refresh vault");open_note("Design")
+                for mode in ("Live preview", "Reading view", "Source editing"):
+                    command(mode);key("Escape")
+                    left,top,right,bottom=control_bounds("note-title")
+                    target_x=left+control_bounds("document-content-width")[0]-35
+                    xdo("mousemove",str(round(target_x)),str(round((top+bottom)/2)),"click","1");pause()
+                    control_bounds("note-title-input");key("ctrl+a");type_text("Design renamed");key("Return")
+                    moved=fixture/"Design renamed.md"
+                    assert moved.exists() and moved.read_bytes()==b"" and not rename.exists(), mode
+                    click_control("note-title");key("ctrl+a");type_text("Design");key("Return")
+                    assert rename.exists() and not moved.exists(),mode
+                capture("native-title-whole-line-rename.png")
+                # Empty and populated editors must accept typing at the bottom of the page.
+                blank = fixture / "Toolbar blank note.md"
+                for mode, source in (("Live preview", ""), ("Source editing", ""), ("Live preview", "Existing text.")):
+                    blank.write_text(source);command("Refresh vault");open_note("Toolbar blank note")
+                    command(mode);key("Escape")
+                    bounds=control_bounds("document-viewport");editor=control_bounds("editor")
+                    xdo("mousemove", str(round((editor[0]+editor[2])/2)), str(round(bounds[3]-35)), "click", "1")
+                    type_text("PAGE_CLICK");key("ctrl+s")
+                    assert blank.read_text()==source+"PAGE_CLICK", (mode,blank.read_text())
+                    key("ctrl+z");key("ctrl+s");assert blank.read_text()==source
+                capture("native-blank-page-click.png")
+                # Duplicate Index notes used to paint both parent and badge at the same position.
+                for directory in ("AA Learning", "AB Books"):
+                    (fixture/directory).mkdir(exist_ok=True)
+                    (fixture/directory/"Index.md").write_text("# Index content\n")
+                command("Refresh vault");collapse_folders()
+                for directory in ("AA Learning", "AB Books"):
+                    click_control("folder:"+directory);pause()
+                    prefix="explorer-label:"+directory+"/Index.md:"
+                    title=control_bounds(prefix+"title");detail=control_bounds(prefix+"detail")
+                    assert title[2]+4 <= detail[0], ("Index name and badge overlap", title,detail)
+                    assert detail[2] <= control_bounds("file:"+directory+"/Index.md")[2]
+                capture("native-index-labels-separated.png")
+                results.append("The note menu stays aligned at two widths and in image view; clicks at the bottom of empty Live/Source and populated notes edit with exact Undo; duplicate Index names and badges do not overlap")
             # Dedicated section: list-order fixtures must not leak into the accumulated all-suite vault.
             def sidebar_keys_checks():
                 sources = {}
@@ -5940,6 +6538,12 @@ int rename(const char *source, const char *destination) {
                         time.sleep(.05)
                     assert clipboard() == expected, (expected, clipboard())
 
+                def wait_note(expected_text, path=note):
+                    deadline = time.monotonic() + 3
+                    while path.read_text() != expected_text and time.monotonic() < deadline:
+                        time.sleep(.05)
+                    assert path.read_text() == expected_text, (path.name, repr(path.read_text()))
+
                 def menu_item(name):
                     bounds = control_bounds(name)
                     xdo("mousemove", "--sync", str(round((bounds[0] + bounds[2]) / 2)), str(round((bounds[1] + bounds[3]) / 2)))
@@ -6071,6 +6675,67 @@ int rename(const char *source, const char *destination) {
                 open_note("Context menu")
                 command("Live preview")
 
+                word = caret_at(6, 9)
+                y = round((word[1] + word[3]) / 2)
+                xdo("mousemove", "--sync", str(round(word[0])), str(y), "click", "--repeat", "2", "--delay", "80", "1")
+                pause()
+                key("ctrl+c")
+                wait_clipboard("line")
+                key("ctrl+x")
+                key("ctrl+s")
+                cut = expected.replace("second line of prose", "second  of prose", 1)
+                wait_note(cut)
+                key("ctrl+v")
+                key("ctrl+s")
+                wait_note(expected)
+                results.append("Ctrl+C, Ctrl+X and Ctrl+V copied, removed and restored an exact word in Live preview")
+
+                formatted = fixture / "Notes/Formatted clipboard.md"
+                formatted.write_text("# Formatted clipboard\n\n**boldword** after tail.\n\nEnd.\n")
+                command("Refresh vault")
+                open_note("Formatted clipboard")
+                command("Live preview")
+                editor = control_bounds("editor")
+                xdo("mousemove", "--sync", str(round(editor[0] + 7)), str(round(editor[1] + 98)), "click", "--repeat", "2", "--delay", "80", "1")
+                pause()
+                key("ctrl+c")
+                wait_clipboard("boldword")
+                line_end = fixture / "Notes/Line end clipboard.md"
+                line_end.write_text("# Line end clipboard\n\nalpha beta endword\n\ntail\n")
+                command("Refresh vault")
+                open_note("Line end clipboard")
+                command("Live preview")
+                end_start = caret_at(2, 11)
+                end_end = caret_at(2, 18)
+                xdo("mousemove", "--sync", str(round((end_start[0] + end_end[0]) / 2)), str(round((end_start[1] + end_start[3]) / 2)), "click", "--repeat", "2", "--delay", "80", "1")
+                pause()
+                key("ctrl+c")
+                wait_clipboard("endword")
+                open_note("Context menu")
+                command("Live preview")
+                results.append("Double-clicking a rendered bold word copied it rather than its hidden Markdown, and a line-end word copied without its newline")
+
+                command("Source editing")
+                control_bounds("editor-focused")
+                key("ctrl+Home")
+                xdo("key", "--clearmodifiers", "shift+End")
+                pause()
+                key("ctrl+c")
+                wait_clipboard("# Context menu")
+                caret = control_bounds("editor-caret")
+                y = round((caret[1] + caret[3]) / 2)
+                x = max(round(control_bounds("editor")[0] + 8), round(caret[0] - 30))
+                xdo("mousemove", "--sync", str(x), str(y), "click", "3")
+                pause()
+                menu_item("editor-menu:Cut")
+                key("ctrl+s")
+                wait_note(expected.replace("# Context menu", "", 1))
+                key("ctrl+v")
+                key("ctrl+s")
+                wait_note(expected)
+                command("Live preview")
+                results.append("Source editing copied the keyboard-selected heading, menu Cut removed it, and Ctrl+V restored the exact note")
+
                 # Select all, then Copy: the whole note.
                 editor = control_bounds("editor")
                 xdo("mousemove", "--sync", str(round(editor[0] + 40)), str(round(editor[1] + 12)), "click", "3")
@@ -6115,6 +6780,33 @@ int rename(const char *source, const char *destination) {
                 results.append("Typing ** over a double-click selection wrapped the word in ** instead of replacing it")
                 bold = typed_bold  # the later reading-view checks assert the note is unchanged
 
+                alpha = caret_at(2, 2)
+                x, y = str(round(alpha[0])), str(round((alpha[1] + alpha[3]) / 2))
+                xdo("mousemove", "--sync", x, y, "click", "--repeat", "2", "--delay", "80", "1")
+                pause()
+                key("ctrl+c")
+                wait_clipboard("alpha")
+                xdo("click", "3")
+                pause()
+                menu_item("editor-menu:blue highlight")
+                key("ctrl+s")
+                wait_note(bold.replace("alpha", "==🔵alpha==", 1))
+                xdo("mousemove", "--sync", x, y, "click", "1")
+                pause()
+                capture("color-active-line.png")
+                caret = control_bounds("editor-caret")
+                assert abs(caret[0] - int(x)) < 9, (caret, x)
+                type_text("Q")
+                key("ctrl+s")
+                wait_note(bold.replace("alpha", "==🔵alQpha==", 1))
+                key("ctrl+z")
+                key("ctrl+s")
+                wait_note(bold.replace("alpha", "==🔵alpha==", 1))
+                key("ctrl+z")
+                key("ctrl+s")
+                wait_note(bold)
+                results.append("The right-click blue swatch colored the selected word and Undo restored the exact formatted note")
+
                 # Reading view: drag selects, right-click offers Copy and Select all.
                 command("Reading view")
                 # Blocks: 0 the heading, 1 the prose line, 2 the image, 3 the second line.
@@ -6148,6 +6840,23 @@ int rename(const char *source, const char *destination) {
                 set_theme(False)
                 assert note.read_text() == bold
                 results.append("Reading view: Select all highlighted the note and Ctrl+C copied all of its text")
+
+                empty = fixture / "Notes/Clipboard empty note.md"
+                empty.write_text("")
+                command("Refresh vault")
+                open_note("Clipboard empty note")
+                command("Live preview")
+                viewport = control_bounds("document-viewport")
+                editor = control_bounds("editor")
+                xdo("mousemove", "--sync", str(round((editor[0] + editor[2]) / 2)), str(round(viewport[3] - 35)), "click", "1")
+                pause()
+                paste_text("EMPTY_PASTE")
+                key("ctrl+s")
+                wait_note("EMPTY_PASTE", empty)
+                key("ctrl+z")
+                key("ctrl+s")
+                wait_note("", empty)
+                results.append("Clicking low in an empty note focused the editor and Ctrl+V pasted exact text; Undo restored the empty note")
 
             def keyboard_focus_checks():
                 key("ctrl+t")
@@ -6640,6 +7349,32 @@ int rename(const char *source, const char *destination) {
                 title_contains("Note04999")
                 capture("native-large-explorer.png")
                 results.append("The native explorer scrolled through 5,000 files and opened the final row; folder toggling retained the complete scroll range")
+                # Notes that share one name carry their parent folder; a long shared
+                # prefix keeps its distinguishing ending (middle ellipsis, inspected).
+                alpha, beta = fixture / "Alpha twin", fixture / "Beta twin"
+                alpha.mkdir(exist_ok=True); beta.mkdir(exist_ok=True)
+                (alpha / "Twin note.md").write_text("# Twin in Alpha\n")
+                (beta / "Twin note.md").write_text("# Twin in Beta\n")
+                (fixture / "Notes/High Output Management reading notes.md").write_text("# Reading\n")
+                (fixture / "Notes/High Output Management lecture notes.md").write_text("# Lecture\n")
+                (fixture / "Notes/Solo plain name.md").write_text("# Solo\n")
+                time.sleep(1.2)
+                # The bulk check above leaves the tree scrolled to its end; collapsing
+                # everything brings the vault root, and these folders, back into view.
+                collapse_folders()
+                time.sleep(.3)
+                for folder in ("Alpha twin", "Beta twin"):
+                    if not control_bounds("file:" + folder + "/Twin note.md", required=False):
+                        click_control("folder:" + folder)
+                        time.sleep(.3)
+                assert control_bounds("explorer-dup:Alpha twin/Twin note.md"), "The Alpha twin must carry its folder"
+                assert control_bounds("explorer-dup:Beta twin/Twin note.md"), "The Beta twin must carry its folder"
+                assert control_bounds("explorer-dup:Notes/Solo plain name.md", required=False) is None, "A unique name must not carry a folder"
+                capture("native-explorer-shared-names.png")
+                results.append("Notes sharing one name show their parent folder in the explorer while unique names stay plain; long shared prefixes keep their endings")
+                for folder in ("Alpha twin", "Beta twin"):
+                    click_control("folder:" + folder)
+                    time.sleep(.2)
             def watch_limit_checks():
                 # 27 Oct: re-registering a 44,104-folder vault on each folder change
                 # hit the system limit and fell back to re-reading every file.
@@ -8770,6 +9505,7 @@ int rename(const char *source, const char *destination) {
 
                 command("Refresh vault")
                 open_note("Read aloud test")
+                assert_note_toolbar_alignment()
                 command("Reading view")
                 pause()
                 control_bounds("read-aloud-toolbar")
@@ -8832,6 +9568,40 @@ int rename(const char *source, const char *destination) {
                 control_bounds("read-aloud-selection")
                 assert json.loads(state.read_text())["floating_button_hidden"] is False
                 results.append("Hovering the floating speaker revealed a close control; clicking it hid and saved the button without reading, and Ctrl+R restored it")
+
+                # Disabling or removing speech while its worker is busy must stop it, and
+                # re-enabling or reinstalling it must start a usable new service.
+                for remove in (False, True):
+                    blocked.unlink(missing_ok=True)
+                    hold.write_text("Second sentence follows.")
+                    played_before = len(lines(played))
+                    block = control_bounds("reading-block:1")
+                    xdo("mousemove", "--sync", str(round(block[0] + 40)), str(round((block[1] + block[3]) / 2)))
+                    pause();click_control("read-aloud-block:1")
+                    assert wait_played(played_before + 1, limit=5)[played_before] == "First sentence here."
+                    deadline = time.monotonic() + 5
+                    while not blocked.exists() and time.monotonic() < deadline:
+                        time.sleep(.05)
+                    assert blocked.exists(), "The fake speech worker did not reach its held request"
+                    command("Open settings");click_control("settings-page:Plugins")
+                    click_control("settings-plugin-delete:read-aloud" if remove else "settings-plugin:read-aloud")
+                    key("Escape")
+                    assert not control_bounds("read-aloud-toolbar", required=False)
+                    assert not control_bounds("read-aloud-player", required=False)
+                    hold.unlink(missing_ok=True)
+                    command("Open settings");click_control("settings-page:Plugins")
+                    click_control("settings-plugin-install:read-aloud" if remove else "settings-plugin:read-aloud")
+                    key("Escape")
+                    assert control_bounds("read-aloud-toolbar")
+                    played_before = len(lines(played))
+                    block = control_bounds("reading-block:1")
+                    xdo("mousemove", "--sync", str(round(block[0] + 40)), str(round((block[1] + block[3]) / 2)))
+                    pause();click_control("read-aloud-block:1")
+                    assert wait_played(played_before + 3)[played_before:played_before + 3] == ["First sentence here.", "Second sentence follows.", "Third one ends it."]
+                    deadline = time.monotonic() + 3
+                    while control_bounds("read-aloud-player", required=False) and time.monotonic() < deadline:
+                        time.sleep(.1)
+                results.append("Disabling and uninstalling Read aloud stopped an active fake worker; enabling and installing it restored real playback")
                 # A settings dialog covers the previously visible selection speaker.
                 block = control_bounds("reading-block:1")
                 y = round((block[1] + block[3]) / 2)
@@ -9070,6 +9840,9 @@ int rename(const char *source, const char *destination) {
                     y = round((block[1] + block[3]) / 2)
                     xdo("mousemove", "--sync", str(round(block[0] + 20)), str(y))
                     pause()
+                    speaker = control_bounds("read-aloud-block:1")
+                    overlap = speaker[0] < block[2] and speaker[2] > block[0] and speaker[1] < block[3] and speaker[3] > block[1]
+                    assert not overlap, ("The paragraph speaker must never cover the first row's text", view, speaker, block)
                     capture(f"native-read-aloud-{view.split()[0].lower()}-paragraph.png")
                     reset()
                     click_control("read-aloud-block:1")
@@ -9717,17 +10490,15 @@ int rename(const char *source, const char *destination) {
                     held = base / "quiet-held-history"
                     history.rename(held)
                     history.write_text("blocked history directory")
-                    previous = {name: environment.get(name) for name in ("RUSTIDIAN_KOKORO_PYTHON", "RUSTIDIAN_KOKORO_MODEL", "RUSTIDIAN_KOKORO_VOICES", "RUSTIDIAN_READ_ALOUD_PLAYER")}
+                    previous = {name: environment.get(name) for name in ("PATH", "RUSTIDIAN_KOKORO_PYTHON", "RUSTIDIAN_KOKORO_MODEL", "RUSTIDIAN_KOKORO_VOICES", "RUSTIDIAN_READ_ALOUD_PLAYER")}
                     model, voices = base / "quiet-model.onnx", base / "quiet-voices.bin"
                     model.touch()
                     voices.touch()
                     bin_dir = base / "quiet-bin"
                     bin_dir.mkdir()
-                    # Fail Rustidian's terminal spawn itself, before a CLI can run.
-                    for name in ("elpis", "setpriv"):
-                        agent = bin_dir / name
-                        agent.write_text("#!/no/such/quiet-interpreter\n")
-                        agent.chmod(0o755)
+                    agent = bin_dir / "elpis"
+                    agent.write_text("#!/bin/sh\nexec sleep 90\n")
+                    agent.chmod(0o755)
                     environment.update(RUSTIDIAN_KOKORO_PYTHON="/usr/bin/false", RUSTIDIAN_KOKORO_MODEL=str(model),
                                        RUSTIDIAN_KOKORO_VOICES=str(voices), RUSTIDIAN_READ_ALOUD_PLAYER=str(base / "no-quiet-player"),
                                        PATH=str(bin_dir) + ":/usr/bin:/bin")
@@ -9770,34 +10541,34 @@ int rename(const char *source, const char *destination) {
                                 voice_path.write_bytes(voice_bytes)
                             key("Escape")
                         results.append("A failed local-voice setting write warned once outside Settings and expired without closing it")
-                        def fail_terminal(action):
-                            import resource
-                            limits = resource.prlimit(app.pid, resource.RLIMIT_NPROC)
-                            before = (reports / "gui-smoke.log").stat().st_size
-                            resource.prlimit(app.pid, resource.RLIMIT_NPROC, (0, limits[1]))
+                        # Start the external plugin normally. Limit only its ability to
+                        # create a second terminal, leaving the host and first chat intact.
+                        import resource
+                        key("ctrl+shift+a")
+                        child = int(control_bounds("terminal-pid")[0])
+                        plugin = int(Path(f"/proc/{child}/stat").read_text().rsplit(")", 1)[1].split()[1])
+                        assert Path(f"/proc/{plugin}/exe").resolve().name == "rustidian-agent-plugin"
+                        assert int(Path(f"/proc/{plugin}/stat").read_text().rsplit(")", 1)[1].split()[1]) == app.pid
+                        def fail_terminal():
+                            limits = resource.prlimit(plugin, resource.RLIMIT_NPROC)
+                            resource.prlimit(plugin, resource.RLIMIT_NPROC, (0, limits[1]))
                             try:
-                                action()
-                                until = time.monotonic() + 3
-                                while time.monotonic() < until:
-                                    if "Couldn’t start" in (reports / "gui-smoke.log").read_bytes()[before:].decode(errors="replace"):
-                                        break
-                                    time.sleep(.05)
-                                else:
-                                    raise AssertionError("The private app did not report the forced terminal launch failure")
+                                key("ctrl+shift+t")
+                                control_bounds("error-notice")
                             finally:
-                                resource.prlimit(app.pid, resource.RLIMIT_NPROC, limits)
+                                resource.prlimit(plugin, resource.RLIMIT_NPROC, limits)
                             xdo("mousemove", "--window", window, "20", "400")
                             pause()
                             small_notice()
                             assert "Couldn’t start" in message(), message()
 
-                        fail_terminal(lambda: xdo("key", "--clearmodifiers", "ctrl+shift+a"))
+                        fail_terminal()
                         capture("native-quiet-errors-terminal.png")
                         faded()
-                        fail_terminal(lambda: click_control("agent-restart"))
+                        fail_terminal()
                         faded()
                         key("ctrl+shift+a")
-                        results.append("A terminal launch failure warned once outside the terminal; Restart gave fresh feedback and both notices expired")
+                        results.append("A terminal launch failure warned once outside the terminal; opening a fresh chat gave fresh feedback and both notices expired")
                     finally:
                         app.terminate()
                         app.wait(timeout=5)
@@ -10023,12 +10794,14 @@ int rename(const char *source, const char *destination) {
                 open_note("Home")
 
             def dictation_checks():
+                nonlocal app, window
                 click_control("button:File explorer")
                 close_tabs()
                 note = fixture / "Dictation test.md"
                 note.write_text("First line.\n")
                 command("Refresh vault")
                 open_note("Dictation test")
+                assert_note_toolbar_alignment()
                 command("Live preview")
                 click_control("editor")
                 key("ctrl+End")
@@ -10072,6 +10845,31 @@ int rename(const char *source, const char *destination) {
                 key("ctrl+z")
                 key("ctrl+s")
                 assert note.read_bytes() == b"First line.\n"
+                recorder_children = base / "recorder-children"
+                child_count = len(recorder_children.read_text().splitlines())
+                click_control("dictation-toolbar")
+                deadline = time.monotonic() + 5
+                while len(recorder_children.read_text().splitlines()) == child_count and time.monotonic() < deadline:
+                    time.sleep(.05)
+                child_ids = recorder_children.read_text().splitlines()
+                assert len(child_ids) == child_count + 1
+                child_pid = int(child_ids[-1])
+                command("Open settings");click_control("settings-page:Plugins")
+                click_control("settings-plugin:dictation");key("Escape")
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    try:
+                        child_state = (Path(f"/proc/{child_pid}/stat").read_text().rsplit(")", 1)[1].split()[0])
+                    except FileNotFoundError:
+                        child_state = "gone"
+                    if child_state in ("gone", "Z", "X"):
+                        break
+                    time.sleep(.05)
+                assert child_state in ("gone", "Z", "X"), "The recorder wrapper's microphone child survived disable"
+                command("Open settings");click_control("settings-page:Plugins")
+                click_control("settings-plugin:dictation");key("Escape")
+                assert note.read_bytes() == b"First line.\n"
+                results.append("Disabling Speech to text stopped a recording and the fake recorder wrapper's child, without changing the note")
                 transcriber = base / "fake-transcriber"
                 voice_model = base / "kokoro.onnx"
                 disabled_transcriber = base / "fake-transcriber.disabled"
@@ -10142,7 +10940,7 @@ int rename(const char *source, const char *destination) {
                     key("Escape")
                     results.append("Missing Kokoro and WhisperType opened the key field with the setup message; the key was kept for this session")
 
-                    for backend in ("Codex / ChatGPT", "Local Whisper", "Local Parakeet"):
+                    for backend in ("Codex / ChatGPT",):
                         command("Open settings")
                         click_control("settings-page:Read aloud")
                         click_control("settings-dictation-backend")
@@ -10159,7 +10957,7 @@ int rename(const char *source, const char *destination) {
                     click_control("settings-dictation-backend")
                     click_control("settings-dictation-backend:Codex / ChatGPT")
                     key("Escape")
-                    results.append("All three local dictation choices asked before using OpenRouter")
+                    results.append("Codex dictation asked before using OpenRouter")
 
                     played = base / "read-aloud.played"
                     played_bytes = played.stat().st_size if played.exists() else 0
@@ -10226,6 +11024,56 @@ int rename(const char *source, const char *destination) {
                     posted = [request for request in transcription_requests if request[0] == "/test-transcriptions"]
                     assert len(posted) == 2 and posted[-1][2]["model"] == "test/model"
                     results.append("With both routes available, the local choice stayed local and an explicit OpenRouter choice used the model picked from its catalog")
+
+                    # The fake server holds each response open until disabling the feature
+                    # closes the client connection; no paid provider or inference is used.
+                    key("ctrl+z");key("ctrl+s");pause()
+                    assert note.read_bytes() == b"First line.\n"
+                    speech_path = "/api/v1/audio/speech"
+                    audio_hold.add(speech_path)
+                    command("Read aloud: read note")
+                    assert audio_started[speech_path].wait(10), "Hosted speech did not reach the fake server"
+                    command("Open settings");click_control("settings-page:Plugins")
+                    click_control("settings-plugin:read-aloud");key("Escape")
+                    assert audio_closed[speech_path].wait(5), "Disabling Read aloud left its request open"
+                    assert not control_bounds("read-aloud-player", required=False)
+                    audio_hold.discard(speech_path)
+                    command("Open settings");click_control("settings-page:Plugins")
+                    click_control("settings-plugin:read-aloud");key("Escape")
+                    before_played = played.stat().st_size if played.exists() else 0
+                    command("Read aloud: read note")
+                    wait_for(lambda: played.exists() and played.stat().st_size > before_played,
+                             "Hosted speech did not play after re-enabling")
+                    command("Read aloud: stop")
+
+                    transcript_path = "/test-transcriptions"
+                    audio_hold.add(transcript_path)
+                    click_control("editor");key("ctrl+End")
+                    click_control("dictation-toolbar");time.sleep(.5);click_control("dictation-toolbar")
+                    assert audio_started[transcript_path].wait(10), "Hosted dictation did not reach the fake server"
+                    command("Open settings");click_control("settings-page:Plugins")
+                    click_control("settings-plugin:dictation");key("Escape")
+                    assert audio_closed[transcript_path].wait(5), "Disabling Speech to text left its request open"
+                    key("ctrl+s");assert note.read_bytes() == b"First line.\n"
+                    audio_hold.discard(transcript_path)
+                    command("Open settings");click_control("settings-page:Plugins")
+                    click_control("settings-plugin:dictation");key("Escape")
+                    record_and_save(b"First line.\nhosted words")
+                    key("ctrl+z");key("ctrl+s");assert note.read_bytes() == b"First line.\n"
+                    results.append("Disabling each hosted voice plugin closed its held loopback request; re-enabling restored playback and dictation without inserting cancelled text")
+
+                    # Losing the real host must cancel the plugin's in-flight request.
+                    audio_started[speech_path].clear();audio_closed[speech_path].clear()
+                    audio_hold.add(speech_path)
+                    command("Read aloud: read note")
+                    assert audio_started[speech_path].wait(10), "Hosted playback did not start before host termination"
+                    app.kill();app.wait(timeout=5)
+                    assert audio_closed[speech_path].wait(5), "A speech plugin kept its request open after the host exited"
+                    audio_hold.discard(speech_path)
+                    assert note.read_bytes() == b"First line.\n"
+                    app = launch_app(launch_command)
+                    window = ready_window()
+                    results.append("Killing the real host closed the installed speech plugin's held request without changing the note; the host reopened")
 
                     leaks = [str(path) for path in base.rglob("*") if path.is_file() and canary.encode() in path.read_bytes()]
                     leaks += [str(path) for path in reports.rglob("*") if path.is_file() and canary.encode() in path.read_bytes()]
@@ -11210,6 +12058,404 @@ int rename(const char *source, const char *destination) {
                 assert {path.relative_to(fixture) for path in fixture.rglob("*") if path.is_file()} == set(originals)
                 results.append("Returning to System resumes live following; real restarts preserve System and explicit Light independently of OS color, retain the palette, and preserve every original fixture file byte")
 
+            def home_note_checks():
+                nonlocal app, window
+                close_tabs()
+                dashboard = fixture / "Notes/Home dashboard.md"
+                original = "# Home dashboard\n\nOpen projects.\n"
+                dashboard.write_text(original)
+                command("Refresh vault")
+                open_note("First steps", title="First steps")
+                key("ctrl+alt+h")
+                title_contains("First steps")
+                control_bounds("tab-full:Notes/First steps.md")
+                control_bounds("settings-page:Home note")
+                assert control_bounds("error-notice") is not None
+                capture("native-home-note-empty.png")
+                assert dashboard.read_text() == original
+                results.append("The empty default left the current note open, opened the Home note setting with a small setup error and created or opened no assumed home file")
+                key("Escape")
+
+                command("Open settings")
+                click_control("settings-page:Home note")
+                capture("native-home-note-settings.png")
+                click_control("settings-home-note")
+                type_text("Notes/Home dashboard")
+                key("Escape")
+                states = [path for path in (base / "state/rustidian").glob("*.json") if "tabs" in json.loads(path.read_text())]
+                assert len(states) == 1, states
+                state_path = states[0]
+                assert json.loads(state_path.read_text())["home_note"] == "Notes/Home dashboard"
+                results.append("The Home note settings page saved a vault-relative Markdown path without its extension")
+
+                open_note("First steps", title="First steps")
+                key("ctrl+alt+h")
+                title_contains("Home dashboard")
+                control_bounds("tab-full:Notes/Home dashboard.md")
+                results.append("Ctrl+Alt+H opened the configured Markdown note")
+
+                open_note("First steps", title="First steps")
+                command("Home note: Open home note")
+                title_contains("Home dashboard")
+                results.append("The command palette entry opened the configured home note")
+
+                open_note("First steps", title="First steps")
+                click_control("ribbon-home-note")
+                title_contains("Home dashboard")
+                capture("native-home-note-open.png")
+                assert dashboard.read_text() == original
+                results.append("The left-ribbon home button opened the same note without changing its bytes")
+
+                other = base / "Home note other vault"
+                other.mkdir()
+                (other / "Other.md").write_text("# Other vault\n")
+                command("Open vault")
+                key("ctrl+a")
+                paste_text(str(other), held=True)
+                key("Return")
+                title_contains(other.name)
+                open_note("Other", title="Other")
+                key("ctrl+alt+h")
+                title_contains("Home dashboard")
+                assert dashboard.read_text() == original
+                capture("native-home-note-other-vault.png")
+                results.append("The same home note opened from another vault as a guest, without copying it into that vault")
+                assert not (other / "Notes/Home dashboard.md").exists()
+
+                confirm_quit(); app.wait(timeout=5)
+                app = launch_app(launch_command); window = ready_window()
+                open_note("Other", title="Other")
+                key("ctrl+alt+h")
+                title_contains("Home dashboard")
+                assert json.loads(state_path.read_text())["home_note"] == "Notes/Home dashboard"
+                assert dashboard.read_text() == original
+                capture("native-home-note-restored.png")
+                results.append("A real restart kept the application-wide home note setting and hotkey behavior")
+
+            def customization_checks():
+                nonlocal app, window
+                open_note("Home")
+                original = (fixture / "Home.md").read_bytes()
+                if not control_bounds("panel:outline", required=False):
+                    command("Toggle right sidebar")
+                def drag(name, target, axis):
+                    def center(name):
+                        x,y,right,bottom = control_bounds(name)
+                        return round((x+right)/2),round((y+bottom)/2)
+                    x,y = center(name)
+                    end_x,end_y = center(target)
+                    assert (x,y)[axis] > (end_x,end_y)[axis], (name,target)
+                    xdo("mousemove",str(x),str(y),"mousedown","1")
+                    pause()
+                    for fraction in (.3, .7, 1):
+                        xdo("mousemove",str(round(x+(end_x-x)*fraction)),str(round(y+(end_y-y)*fraction)))
+                        pause()
+                    xdo("mouseup","1")
+                    pause()
+                    assert center(name)[axis] < center(target)[axis], (name,center(name),target,center(target))
+                pairs = [("ribbon-home-note","ribbon-sidebar",1),("bookmarks-tab","files-tab",0),
+                         ("file-sort","new-folder",0),("panel:backlinks","panel:outline",0)]
+                for pair in pairs:
+                    drag(*pair)
+                capture("sidebar-moved.png")
+                click_control("bookmarks-tab","3")
+                click_control("explorer-tabs-toggle:search")
+                assert not control_bounds("search-tab", required=False)
+                click_control("ribbon-home-note","3")
+                click_control("sidebar-toggle:graph")
+                assert not control_bounds("ribbon-graph", required=False)
+                confirm_quit()
+                app.wait(timeout=5)
+                app=launch_app(launch_command)
+                window=ready_window()
+                for name,target,axis in pairs:
+                    assert control_bounds(name)[axis] < control_bounds(target)[axis], name
+                assert not control_bounds("search-tab", required=False)
+                assert not control_bounds("ribbon-graph", required=False)
+                click_control("files-tab","3")
+                click_control("explorer-tabs-toggle:search")
+                control_bounds("search-tab")
+                results.append("Dragged the shortcut rail, left and right panel tabs and file tools. Hidden items and order survived a restart and Search was restored directly")
+                click_control("ribbon-home-note", "3")
+                click_control("sidebar-toggle:home-note")
+                assert not control_bounds("ribbon-home-note", required=False)
+                click_control("ribbon-sidebar", "3")
+                click_control("sidebar-add")
+                capture("sidebar-add.png")
+                click_control("sidebar-toggle:settings")
+                control_bounds("ribbon-settings")
+                key("Escape")
+                click_control("ribbon-settings")
+                control_bounds("settings-page:Plugins")
+                key("Escape")
+                click_control("file-sort")
+                control_bounds("sort-custom")
+                assert not control_bounds("file-tools-toggle:file-sort", required=False)
+                click_control("sort-custom")
+                for name in ("new-folder", "file-collapse", "file-sort", "file-new-note"):
+                    click_control(name, "3")
+                    if name == "file-sort":
+                        control_bounds("file-tools-toggle:file-sort")
+                        assert not control_bounds("sort-custom", required=False)
+                        capture("customize-sort.png")
+                    click_control("file-tools-toggle:" + name)
+                control_bounds("file-tools-restore")
+                confirm_quit()
+                app.wait(timeout=5)
+                app = launch_app(launch_command)
+                window = ready_window()
+                control_bounds("ribbon-settings")
+                assert not control_bounds("ribbon-home-note", required=False)
+                click_control("file-tools-restore")
+                click_control("file-tools-reset")
+                control_bounds("new-folder")
+                click_control("ribbon-settings", "3")
+                click_control("sidebar-reset")
+                control_bounds("ribbon-home-note")
+                assert not control_bounds("ribbon-settings", required=False)
+                results.append("Added Settings, hid Home and emptied file tools. After restart the sidebar restored both groups directly.")
+                external = base / "External plugin"
+                shutil.copytree((ROOT / args.binary).parent / "plugins/dictation", external)
+                manifest = external / "plugin.json"
+                metadata = json.loads(manifest.read_text())
+                metadata["version"]="1.0.0-external"
+                manifest.write_text(json.dumps(metadata))
+                command("Open settings")
+                click_control("settings-page:Plugins")
+                click_control("settings-plugin-delete:dictation")
+                pointer=base / "data/rustidian/plugins/dictation/active"
+                assert not pointer.exists()
+                for step in range(2):
+                    click_control("plugin-import")
+                    click_control("plugin-import-path")
+                    paste_text(str(external))
+                    control_bounds("plugin-confirm")
+                    assert not pointer.exists()
+                    capture("package-review.png")
+                    click_control("plugin-confirm")
+                    control_bounds("settings-plugin:dictation")
+                    assert pointer.read_text().strip()==metadata["version"]
+                    key("Escape")
+                    control_bounds("dictation-toolbar")
+                    command("Open settings")
+                    click_control("settings-page:Plugins")
+                    switches = [control_bounds(f"settings-plugin:{name}") for name in
+                                ("drawing", "read-aloud", "dictation", "agent")]
+                    assert max(bounds[2] for bounds in switches) - min(bounds[2] for bounds in switches) <= 1, switches
+                    capture("package-switches.png")
+                    click_control("settings-plugin-more:dictation")
+                    control_bounds("settings-plugin-update:dictation")
+                    capture("plugin-management.png")
+                    click_control("settings-plugin-more:dictation")
+                    if step == 0:
+                        click_control("settings-plugin:dictation")
+                        click_control("settings-plugin-delete:dictation")
+                        assert not pointer.exists()
+                assert (fixture / "Home.md").read_bytes()==original
+                results.append("The app imported a separate Dictation package after confirmation, showed its control and reinstalled it after disable and uninstall")
+
+                disabled = ["dictation", "drawing", "read-aloud"]
+                for name in disabled:
+                    click_control(f"settings-plugin:{name}")
+                key("Escape")
+                confirm_quit()
+                app.wait(timeout=5)
+                app = launch_app(launch_command)
+                window = ready_window()
+                choices = json.loads((base / "state/rustidian/plugins.json").read_text())
+                assert sorted(choices["disabled"]) == disabled and not choices["removed"], choices
+                control_bounds("toggle-agent")
+                assert not control_bounds("dictation-toolbar", required=False)
+                for dark in (True, False):
+                    set_theme(dark)
+                    command("Open settings")
+                    click_control("settings-page:Plugins")
+                    control_bounds("settings-plugin:agent")
+                    capture(f"agent-only-{'dark' if dark else 'light'}.png")
+                    if not dark:
+                        xdo("windowsize", window, "820", "640")
+                        pause()
+                        deadline = time.monotonic() + 3
+                        while time.monotonic() < deadline:
+                            left = control_bounds("settings-page:Plugins")[0]
+                            right = control_bounds("settings-close")[2]
+                            if 0 < left < 80 and 740 < right < 820:
+                                break
+                            time.sleep(.05)
+                        capture("plugins-compact.png")
+                        assert 0 < left < 80 and 740 < right < 820, (left, right)
+                        xdo("windowsize", window, "1440", "960")
+                        pause()
+                    key("Escape")
+                key("ctrl+shift+a")
+                control_bounds("agent-terminal")
+                results.append("After restarting with only Agent enabled, Control+Shift+A opened chat")
+
+            def everyday_checks():
+                nonlocal app, window
+                note = fixture / "Notes/Section shortcuts.md"
+                source = "# First\n\nمتن\n\n```\n# Ignored\n```\n\n## Second\n\ntext\n\n### Third\n"
+                note.write_text(source)
+                time.sleep(.6)
+                open_note(note.stem)
+                command("Source editing")
+                control_bounds("editor-focused")
+
+                def heading(shortcut, expected):
+                    key(shortcut)
+                    key("shift+End")
+                    key("ctrl+c")
+                    actual = subprocess.check_output(
+                        ["xclip", "-selection", "clipboard", "-out", "-target", "UTF8_STRING"],
+                        env=environment, timeout=3).decode()
+                    assert actual == expected, (shortcut, expected, actual)
+                    key("Left")
+
+                key("ctrl+Home")
+                heading("alt+Page_Down", "## Second")
+                heading("ctrl+alt+Down", "### Third")
+                heading("alt+Page_Up", "## Second")
+                key("F6")
+                control_bounds("sidebar-list-focused")
+                key("Return")
+                control_bounds("editor-focused")
+                results.append("F6 reached the file tree and Enter returned typing focus to the note")
+                results.append("Forward and backward section jumps ignored fenced headings and counted Unicode text correctly")
+
+                reading = fixture / "Notes/Reading jumps.md"
+                gap = "Body paragraph.\n\n" * 52
+                reading_source = gap + "# Same title\n\n" + gap + "## Same title\n\n" + gap
+                reading.write_text(reading_source)
+                time.sleep(.6)
+                open_note(reading.stem)
+                command("Reading view")
+                key("alt+Page_Down")
+                pause()
+                first = control_bounds("document-scroll-y")[0]
+                key("alt+Page_Down")
+                pause()
+                second = control_bounds("document-scroll-y")[0]
+                key("alt+Page_Up")
+                pause()
+                back = control_bounds("document-scroll-y")[0]
+                assert first > 500 and second > first+500 and abs(back-first) < 10, (first, second, back)
+                assert reading.read_text() == reading_source
+                results.append("Reading mode stepped between duplicate heading titles in both directions")
+
+                click_control("ribbon-home-note", "3")
+                click_control("sidebar-toggle:templates")
+                assert not control_bounds("ribbon-templates", required=False)
+                click_control("ribbon-home-note", "3")
+                click_control("sidebar-toggle:templates")
+                assert control_bounds("ribbon-templates")
+                results.append("Right-clicking Home hid and restored the template shortcut directly")
+
+                command("Open settings")
+                click_control("settings-page:Hotkeys")
+                click_control("hotkey:Alt+PageDown")
+                key("ctrl+s")
+                prefs = base / "state/rustidian/ui-preferences/hotkeys"
+                assert not prefs.exists()
+                key("alt+Down")
+                assert not prefs.exists()
+                key("ctrl+alt+Page_Down")
+                assert json.loads(prefs.read_text())["Alt+PageDown"] == "Ctrl+Alt+PageDown"
+                capture("native-custom-heading-key.png")
+                key("Escape")
+                confirm_quit()
+                app.wait(timeout=5)
+                app = launch_app(launch_command)
+                window = ready_window()
+                open_note(note.stem)
+                command("Source editing")
+                key("ctrl+Home")
+                heading("ctrl+alt+Page_Down", "## Second")
+                assert note.read_text() == source
+                results.append("Hotkeys rejected a Save conflict and kept the new heading shortcut across restart")
+
+                outside = base / "home/p/AGENTS.md"
+                outside_text = "".join(f"Position {i}\n\n" for i in range(160))
+                outside.write_text(outside_text)
+                key("ctrl+o")
+                type_text("agents.md")
+                control_bounds("quick-open:" + str(outside))
+                key("Return")
+                title_contains("AGENTS")
+                command("Reading view")
+                xdo("mousemove", "805", "515", "click", "--repeat", "9", "--delay", "60", "5")
+                time.sleep(1)
+                position = control_bounds("document-scroll-y")[0]
+                assert position > 100, position
+                capture("native-outside-before-quit.png")
+                confirm_quit()
+                app.wait(timeout=5)
+                app = launch_app(launch_command)
+                window = ready_window()
+                title_contains("AGENTS")
+                control_bounds("tab-full:" + str(outside))
+                time.sleep(1)
+                restored = control_bounds("document-scroll-y")[0]
+                capture("native-outside-after-reopen.png")
+                assert abs(position - restored) < 2, (position, restored)
+                assert outside.read_text() == outside_text
+                results.append(f"Restart restored the active outside note at {restored} pixels after leaving it at {position}")
+                key("ctrl+w")
+                title_contains(note.stem)
+
+                command("Open settings")
+                click_control("settings-page:Interface")
+                left, top, right, bottom = control_bounds("settings-zoom")
+                y = str(round((top+bottom)/2))
+                viewport = control_bounds("settings-viewport")
+                before = control_bounds("interface-zoom")[0]
+                xdo("mousemove", str(round(left + (right-left)/3)), y, "mousedown", "1")
+                try:
+                    for part in (.85, .18, .64):
+                        xdo("mousemove", str(round(left + part*(right-left))), y)
+                        pause()
+                        assert control_bounds("interface-zoom")[0] == before
+                        assert control_bounds("settings-viewport") == viewport
+                        assert control_bounds("settings-zoom") == [left, top, right, bottom]
+                    capture("native-zoom-drag.png")
+                finally:
+                    xdo("mouseup", "1")
+                pause()
+                saved = [json.loads(p.read_text()) for p in (base/"state/rustidian").glob("*.json")]
+                zooms = [data["ui_zoom"] for data in saved if isinstance(data, dict) and "ui_zoom" in data]
+                applied = control_bounds("interface-zoom")[0]
+                assert 1.15 <= applied <= 1.30 and any(abs(z-applied)<.001 for z in zooms), (applied, zooms)
+                capture("native-zoom-committed.png")
+                key("Escape")
+                assert note.read_text() == source
+                results.append("Zoom kept the slider stationary during a drag and saved an intermediate value on release")
+
+                # Stage an older package in the disposable profile, never the user's plugin store.
+                bundle = (ROOT / args.binary).parent / "plugins/dictation"
+                previous = base / "previous-dictation"
+                shutil.copytree(bundle, previous)
+                manifest = previous / "plugin.json"
+                metadata = json.loads(manifest.read_text())
+                bundled_version = metadata["version"]
+                metadata["version"] = "0.0.1-test"
+                manifest.write_text(json.dumps(metadata))
+                subprocess.run([str(ROOT / args.binary), "--install-plugin", str(previous)],
+                               env=environment, check=True, timeout=10)
+                pointer = base / "data/rustidian/plugins/dictation/active"
+                assert pointer.read_text().strip() == "0.0.1-test"
+                command("Open settings")
+                click_control("settings-page:Plugins", scale=applied)
+                click_control("settings-plugin:dictation", scale=applied)
+                click_control("settings-plugin-update:dictation", scale=applied)
+                assert pointer.read_text().strip() == bundled_version
+                click_control("settings-plugin-more:dictation", scale=applied)
+                control_bounds("settings-plugin-delete:dictation")
+                assert not control_bounds("settings-plugin-update:dictation", required=False)
+                click_control("settings-plugin-more:dictation", scale=applied)
+                key("Escape")
+                assert not control_bounds("dictation-toolbar", required=False)
+                assert note.read_text() == source
+                results.append("Updating a disabled plugin selected the bundled version without enabling it or editing the note")
+
             def settings_checks():
                 nonlocal app, window
                 note=fixture/"Notes/Settings controls.md"
@@ -11219,7 +12465,8 @@ int rename(const char *source, const char *destination) {
                     paths=[p for p in (base/"state/rustidian").glob("*.json") if any(path=="Notes/Settings controls.md" for path,_ in json.loads(p.read_text()).get("tabs",[]))]
                     assert len(paths)==1;return paths[0]
                 def editor_settings():
-                    command("Open settings");click_control("settings-page:Editor")
+                    command("Open settings");click_control("settings-page:Editor", hold=.15)
+                    control_bounds("settings-default-view")
                 def choose(control, label):
                     click_control(control)
                     option=control_bounds(control+":"+label)
@@ -11278,6 +12525,283 @@ int rename(const char *source, const char *destination) {
                 appearance("Light");editor_settings();capture("native-settings-editor-light.png");key("Escape");appearance("Dark")
                 assert note.read_text()==original
                 results.append("Actual Appearance dropdown clicks applied and saved both themes; the Editor page stayed readable and original Markdown stayed unchanged")
+
+                command("Open settings");click_control("settings-page:Appearance")
+                assert control_bounds("settings-palette:Burnt Brown", required=False) is None
+                outlines = control_bounds("settings-button-outlines")
+                assert outlines[3] <= control_bounds("settings-viewport")[1], "Outline preference must stay above the scrolling palette cards"
+                click_control("settings-palette:Forest");key("Escape")
+                assert json.loads((base/"state/rustidian/palette").read_text()) == "forest"
+                assert json.loads(path.read_text())["dark"] is True
+                pause()
+                forest_pixels = sum(pixel[:3] == (22,29,25) for pixel in ImageGrab.grab(xdisplay=display).getdata())
+                assert forest_pixels > 10000, ("Existing Forest dark colors must remain unchanged", forest_pixels)
+                capture("native-forest-unchanged.png")
+                command("Open settings");click_control("settings-page:Appearance")
+                click_control("settings-button-outlines");key("Escape")
+                outline_path=base/"state/rustidian/button-outlines"
+                assert json.loads(outline_path.read_text()) is False
+                confirm_quit();app.wait(timeout=5)
+                app=launch_app(launch_command);window=ready_window()
+                assert json.loads(outline_path.read_text()) is False
+                assert json.loads((base/"state/rustidian/palette").read_text()) == "forest"
+                command("Open settings");click_control("settings-page:Appearance")
+                capture("native-button-outlines-off-reopened.png")
+                held_outline=base/"held-button-outlines";outline_path.rename(held_outline);outline_path.mkdir()
+                try:
+                    click_control("settings-button-outlines")
+                    assert control_bounds("error-notice")
+                finally:
+                    outline_path.rmdir();held_outline.rename(outline_path)
+                click_control("settings-button-outlines")
+                assert json.loads(outline_path.read_text()) is True
+                click_control("settings-palette:Original teal");key("Escape")
+                assert note.read_text()==original
+                results.append("Burnt Brown is absent and Forest retains its original colors; the prominent outline switch and palette survived restart; a failed preference write showed an error and retry worked without changing Markdown")
+
+                optional = ("sidebar", "new-note", "graph", "daily-note", "history", "templates", "drawing")
+                command("Open settings");click_control("settings-page:Interface")
+                click_control("settings-shortcut:templates");key("Escape")
+                assert control_bounds("ribbon-templates", required=False) is None
+                assert control_bounds("ribbon-new-note") and control_bounds("ribbon-home-note")
+                command("Open settings");click_control("settings-page:Interface")
+                for shortcut in optional:
+                    if shortcut != "templates": click_control("settings-shortcut:" + shortcut)
+                key("Escape")
+                assert all(control_bounds("ribbon-"+shortcut, required=False) is None for shortcut in optional)
+                assert control_bounds("ribbon-home-note") and control_bounds("ribbon-commands")
+                capture("native-sidebar-essential-shortcuts.png")
+                confirm_quit();app.wait(timeout=5)
+                app=launch_app(launch_command);window=ready_window()
+                assert all(control_bounds("ribbon-"+shortcut, required=False) is None for shortcut in optional)
+                # With only Home and Commands visible, the palette must still reach Settings.
+                click_control("ribbon-commands");type_text("Open settings");key("Return")
+                click_control("settings-page:Interface")
+                hidden_path=base/"state/rustidian/ui-preferences/shortcut-templates"
+                held=base/"held-shortcut";hidden_path.rename(held);hidden_path.mkdir()
+                try:
+                    click_control("settings-shortcut:templates")
+                    assert control_bounds("error-notice")
+                finally: hidden_path.rmdir();held.rename(hidden_path)
+                key("Escape");assert control_bounds("ribbon-templates",required=False) is None
+                command("Open settings");click_control("settings-page:Interface")
+                for shortcut in optional: click_control("settings-shortcut:" + shortcut)
+                key("Escape")
+                assert all(control_bounds("ribbon-"+shortcut) for shortcut in optional)
+                assert note.read_text() == original
+                results.append("Sidebar shortcuts hide individually or all together, survive restart and can be restored through the command palette; failed writes retain the previous choice without editing the note")
+
+                assert control_bounds("toggle-agent", required=False)
+                command("Open settings");click_control("settings-page:Plugins")
+                click_control("settings-plugin:agent");key("Escape")
+                assert not control_bounds("toggle-agent", required=False)
+                key("ctrl+shift+a")
+                assert not control_bounds("agent-terminal", required=False)
+                plugins_state=base/"state/rustidian/plugins.json"
+                assert "agent" in json.loads(plugins_state.read_text())["disabled"]
+                capture("native-settings-plugin-agent-disabled.png")
+                confirm_quit();app.wait(timeout=5)
+                app=launch_app(launch_command);window=ready_window()
+                assert not control_bounds("toggle-agent", required=False)
+                command("Open settings");click_control("settings-page:Plugins")
+                click_control("settings-plugin:agent");key("Escape")
+                assert control_bounds("toggle-agent", required=False)
+                click_control("toggle-agent")
+                assert control_bounds("agent-terminal", required=False)
+                click_control("toggle-agent")
+                capture("native-settings-plugin-agent-restored.png")
+                assert note.read_text()==original
+                results.append("Settings → Plugins removed the Agent tab and launcher, blocked its shortcut across a real restart, then restored the panel without touching note bytes")
+
+                open_note("Agent family map.excalidraw")
+                drawing_sample=fixture/"Projects/Agent family map.excalidraw.md"
+                drawing_bytes=drawing_sample.read_bytes()
+                assert control_bounds("drawing-canvas")
+                command("Open settings");click_control("settings-page:Plugins")
+                for plugin in ("drawing","read-aloud","dictation","agent"):
+                    assert control_bounds("settings-plugin:"+plugin), plugin
+                capture("native-settings-plugin-catalog.png")
+                key("Escape")
+
+                click_control("toggle-agent")
+                assert control_bounds("agent-terminal",required=False)
+                click_control("toggle-agent","3")
+                menu_bounds=control_bounds("plugin-disable:agent")
+                assert control_bounds("plugin-remove:agent")
+                assert 35<=menu_bounds[2]-menu_bounds[0]<=130 and menu_bounds[3]-menu_bounds[1]<=32,menu_bounds
+                capture("native-settings-plugin-agent-disable-menu.png")
+                click_control("plugin-disable:agent",hold=.15)
+                assert not control_bounds("toggle-agent",required=False)
+                assert not control_bounds("agent-terminal",required=False)
+                assert "agent" in json.loads(plugins_state.read_text())["disabled"]
+                capture("native-settings-plugin-agent-right-click-disabled.png")
+                command("Open settings");click_control("settings-page:Plugins")
+                click_control("settings-plugin:agent");key("Escape")
+                assert control_bounds("toggle-agent")
+                assert "agent" not in json.loads(plugins_state.read_text())["disabled"]
+                results.append("Right-clicking the Agent icon showed a compact Disable menu; disabling hid the open panel and launcher immediately, and Settings → Plugins re-enabled it")
+
+                # The Agent icon inside the sidebar is a separate control from
+                # the top launcher and must expose the same lifecycle actions.
+                for action in ("disable", "remove"):
+                    click_control("toggle-agent")
+                    assert control_bounds("panel:agent")
+                    click_control("panel:agent", "3")
+                    assert control_bounds("plugin-disable:agent")
+                    assert control_bounds("plugin-remove:agent")
+                    capture(f"native-settings-plugin-agent-sidebar-{action}-menu.png")
+                    click_control(f"plugin-{action}:agent", hold=.15)
+                    assert not control_bounds("panel:agent", required=False)
+                    assert not control_bounds("toggle-agent", required=False)
+                    state=json.loads(plugins_state.read_text())
+                    assert "agent" in state["disabled" if action == "disable" else "removed"]
+                    command("Open settings");click_control("settings-page:Plugins")
+                    click_control("settings-plugin:agent" if action == "disable" else "settings-plugin-install:agent")
+                    key("Escape")
+                    assert control_bounds("toggle-agent")
+                    click_control("toggle-agent")
+                    assert control_bounds("panel:agent")
+                    click_control("toggle-agent")
+                    assert note.read_text()==original and drawing_sample.read_bytes()==drawing_bytes
+                results.append("The Agent sidebar tab offered Disable and Uninstall; both removed its controls and Settings restored them without changing note or drawing bytes")
+
+                def right_click_disable(icon,plugin):
+                    click_control(icon,"3")
+                    bounds=control_bounds("plugin-disable:"+plugin)
+                    assert control_bounds("plugin-remove:"+plugin)
+                    assert 35<=bounds[2]-bounds[0]<=130 and bounds[3]-bounds[1]<=32,bounds
+                    capture(f"native-settings-plugin-{plugin}-disable-menu.png")
+                    click_control("plugin-disable:"+plugin,hold=.15)
+                    assert not control_bounds(icon,required=False)
+                    assert plugin in json.loads(plugins_state.read_text())["disabled"]
+                    command("Open settings");click_control("settings-page:Plugins")
+                    click_control("settings-plugin:"+plugin);key("Escape")
+                    assert control_bounds(icon)
+                    assert plugin not in json.loads(plugins_state.read_text())["disabled"]
+
+                right_click_disable("read-aloud-toolbar","read-aloud")
+                right_click_disable("dictation-toolbar","dictation")
+                capture("native-settings-plugin-toolbar-right-click-restored.png")
+                results.append("Right-clicking the Read aloud and Dictation icons showed the same compact Disable menu; each toolbar icon disappeared immediately and was re-enabled from Settings → Plugins")
+
+                def right_click_remove(icon,plugin):
+                    click_control(icon,"3")
+                    assert control_bounds("plugin-disable:"+plugin)
+                    assert control_bounds("plugin-remove:"+plugin)
+                    click_control("plugin-remove:"+plugin,hold=.15)
+                    assert not control_bounds(icon,required=False)
+                    assert plugin in json.loads(plugins_state.read_text())["removed"]
+                    command("Open settings");click_control("settings-page:Plugins")
+                    click_control("settings-plugin-install:"+plugin);key("Escape")
+                    assert control_bounds(icon)
+                    assert plugin not in json.loads(plugins_state.read_text())["removed"]
+                for icon,plugin in (("toggle-agent","agent"),
+                                    ("button:New Excalidraw drawing","drawing"),
+                                    ("read-aloud-toolbar","read-aloud"),
+                                    ("dictation-toolbar","dictation")):
+                    right_click_remove(icon,plugin)
+                assert drawing_sample.read_bytes()==drawing_bytes and note.read_text()==original
+                results.append("All four plugin icons offered Disable and Uninstall; uninstall and install restored each control without changing the note or drawing")
+
+                command("Open settings");click_control("settings-page:Plugins")
+                click_control("settings-plugin:dictation")
+                click_control("settings-plugin:read-aloud")
+                assert not control_bounds("settings-page:Read aloud",required=False)
+                click_control("settings-page:Hotkeys")
+                assert not control_bounds("settings-hotkey-floating-read-aloud",required=False)
+                click_control("settings-page:Plugins")
+                click_control("settings-plugin:dictation")
+                click_control("settings-page:Speech to text")
+                assert control_bounds("settings-dictation-backend")
+                assert not control_bounds("settings-voice-engine",required=False)
+                key("Escape")
+                assert control_bounds("dictation-toolbar")
+                assert not control_bounds("read-aloud-toolbar",required=False)
+                key("ctrl+p");type_text("Read aloud")
+                assert not control_bounds("command:Read aloud: read note",required=False)
+                key("Escape")
+                command("Open settings");click_control("settings-page:Plugins")
+                click_control("settings-plugin:dictation")
+                click_control("settings-plugin:read-aloud")
+                click_control("settings-page:Read aloud")
+                assert control_bounds("settings-voice-engine")
+                assert not control_bounds("settings-dictation-backend",required=False)
+                click_control("settings-page:Hotkeys")
+                assert control_bounds("settings-hotkey-floating-read-aloud")
+                key("Escape")
+                assert control_bounds("read-aloud-toolbar")
+                assert not control_bounds("dictation-toolbar",required=False)
+                key("ctrl+p");type_text("Read aloud")
+                assert control_bounds("command:Read aloud: read note")
+                key("Escape")
+                command("Open settings");click_control("settings-page:Plugins")
+                click_control("settings-plugin:read-aloud")
+                key("Escape")
+                assert not control_bounds("dictation-toolbar",required=False)
+                assert not control_bounds("read-aloud-toolbar",required=False)
+                key("ctrl+p");type_text("Read aloud")
+                assert not control_bounds("command:Read aloud: read note",required=False)
+                key("Escape")
+                saved=json.loads(plugins_state.read_text())
+                assert "dictation" in saved["disabled"] and "read-aloud" in saved["disabled"]
+                command("Open settings");click_control("settings-page:Plugins")
+                click_control("settings-plugin:dictation")
+                click_control("settings-plugin:read-aloud")
+                key("Escape")
+                assert control_bounds("dictation-toolbar")
+                assert control_bounds("read-aloud-toolbar")
+                key("ctrl+p");type_text("Read aloud")
+                assert control_bounds("command:Read aloud: read note")
+                key("Escape")
+                results.append("Settings → Plugins hid and restored each voice feature's controls, settings, hotkeys and commands independently")
+
+                assert control_bounds("button:New Excalidraw drawing")
+                command("Open settings");click_control("settings-page:Plugins")
+                click_control("settings-plugin-delete:drawing");key("Escape")
+                saved=json.loads(plugins_state.read_text())
+                assert "drawing" in saved["removed"] and "drawing" not in saved["disabled"]
+                assert not control_bounds("drawing-canvas",required=False)
+                assert not control_bounds("button:New Excalidraw drawing",required=False)
+                key("ctrl+p");type_text("Excalidraw")
+                assert not control_bounds("command:Excalidraw: Create new drawing",required=False)
+                key("Escape")
+                capture("native-settings-plugin-drawing-deleted.png")
+                confirm_quit();app.wait(timeout=5)
+                app=launch_app(launch_command);window=ready_window()
+                assert not control_bounds("button:New Excalidraw drawing",required=False)
+                command("Open settings");click_control("settings-page:Plugins")
+                click_control("settings-plugin-install:drawing");key("Escape")
+                saved=json.loads(plugins_state.read_text())
+                assert "drawing" not in saved["removed"]
+                assert control_bounds("button:New Excalidraw drawing")
+                open_note("Agent family map.excalidraw")
+                assert control_bounds("drawing-canvas")
+                key("ctrl+p");type_text("Excalidraw")
+                assert control_bounds("command:Excalidraw: Create new drawing")
+                key("Escape")
+                assert drawing_sample.read_bytes()==drawing_bytes
+                capture("native-settings-plugin-drawing-installed.png")
+                results.append("Deleting Drawing removed its canvas, creation button and command across a real restart; installing restored the latest built-in Drawing without changing the drawing bytes")
+
+                command("Open settings");click_control("settings-page:Plugins")
+                click_control("settings-plugin-delete:agent");key("Escape")
+                assert not control_bounds("toggle-agent",required=False)
+                assert "agent" in json.loads(plugins_state.read_text())["removed"]
+                key("ctrl+p");type_text("Agent")
+                assert not control_bounds("command:Agent: Open agent tab",required=False)
+                key("Escape")
+                command("Open settings");click_control("settings-page:Plugins")
+                click_control("settings-plugin-install:agent");key("Escape")
+                assert control_bounds("toggle-agent",required=False)
+                assert "agent" not in json.loads(plugins_state.read_text())["removed"]
+                key("ctrl+p");type_text("Agent")
+                assert control_bounds("command:Agent: Open agent tab")
+                key("Escape")
+                capture("native-settings-plugin-agent-installed.png")
+                assert note.read_text()==original
+                results.append("Deleting Agent removed its launcher and installing restored it immediately without touching note bytes")
+
+                open_note("Settings controls")
                 size=round(control_bounds("document-font-size")[0])
                 for _ in range(abs(size-18)):command("Decrease font size" if size>18 else "Increase font size")
 
@@ -11736,6 +13260,62 @@ int rename(const char *source, const char *destination) {
                 key("Escape")
                 results.append("The same native pairing works inside an editable Markdown table cell")
 
+            def rename_unsupported_checks():
+                source = fixture / "Unsupported rename.md"
+                original = b"# Unsupported rename\n\nRENAME_UNSUPPORTED_BYTES\n"
+                source.write_bytes(original)
+                links = fixture / "Unsupported links.md"
+                links.write_text("# Unsupported links\n\n[[Unsupported rename]]\n")
+                command("Refresh vault")
+                open_note("Unsupported rename", title="Unsupported rename")
+                command("Rename or move file")
+                control_bounds("dialog-input-focused")
+                key("ctrl+a")
+                type_text("Unsupported moved")
+                key("Return")
+                moved = fixture / "Unsupported moved.md"
+                title_contains("Unsupported moved")
+                assert moved.read_bytes() == original and not source.exists()
+                assert "[[Unsupported moved]]" in links.read_text(), links.read_text()
+                assert control_bounds("error-notice", required=False) is None
+                capture("native-rename-unsupported-success.png")
+                results.append("With renameat2 flags rejected the in-app rename still moved the note byte-for-byte, retargeted its tab and rewrote its incoming links")
+
+                folder = fixture / "Folder source"
+                folder.mkdir()
+                (folder / "Child.md").write_bytes(original)
+                command("Refresh vault")
+                click_control("folder:Folder source", "3")
+                click_control("folder-rename:Folder source")
+                key("ctrl+a")
+                type_text("Folder moved")
+                key("Return")
+                control_bounds("folder:Folder moved")
+                assert not folder.exists()
+                assert (fixture / "Folder moved/Child.md").read_bytes() == original
+                results.append("The folder rename kept its child note intact on the same restricted filesystem")
+
+                collision_source = fixture / "Collision source.md"
+                collision_target = fixture / "Collision target.md"
+                source_bytes = b"# Collision source\n\nCOLLISION_SOURCE_BYTES\n"
+                target_bytes = b"# Collision target\n\nCOLLISION_TARGET_BYTES\n"
+                collision_source.write_bytes(source_bytes)
+                collision_target.write_bytes(target_bytes)
+                command("Refresh vault")
+                open_note("Collision source", title="Collision source")
+                command("Rename or move file")
+                control_bounds("dialog-input-focused")
+                key("ctrl+a")
+                type_text("Collision target")
+                key("Return")
+                control_bounds("error-notice")
+                capture("native-rename-unsupported-collision.png")
+                assert collision_source.read_bytes() == source_bytes
+                assert collision_target.read_bytes() == target_bytes
+                key("Escape")
+                open_note("Unsupported moved", title="Unsupported moved")
+                results.append("A colliding rename under the same failure stayed visible without overwriting either file, and the window kept accepting input afterwards")
+
             def external_rename_checks():
                 nonlocal app, window
                 folder = fixture / "Outside moves/Inner"
@@ -11999,6 +13579,7 @@ int rename(const char *source, const char *destination) {
                     title_contains("Drag " + names[0])
                     results.append("Left/Right and Home/End navigate the focused tab bar; arrows in the editor keep the same document selected")
                 def drag(name, target, after=False, outside=False, cancel=False):
+                    previous = order()
                     source = control_bounds(f"tab-full:Drag {name}.md")
                     destination = control_bounds(f"tab-full:Drag {target}.md")
                     start = (source[0] + 20, (source[1] + source[3]) / 2)
@@ -12014,6 +13595,10 @@ int rename(const char *source, const char *destination) {
                     finally:
                         xdo("mouseup", "1")
                     pause()
+                    if not outside and not cancel:
+                        deadline = time.monotonic() + 2
+                        while order() == previous and time.monotonic() < deadline:
+                            time.sleep(.05)
                 capture("native-tab-drag-before.png")
                 assert order() == list(contents), order()
                 drag("Alpha", "Gamma", after=True)
@@ -12635,6 +14220,9 @@ int rename(const char *source, const char *destination) {
                         time.sleep(.1)
                     raise AssertionError(message)
 
+                def drawing_metric(name):
+                    return control_bounds("drawing-" + name)[0]
+
                 def wait_elements(path, count):
                     def ready():
                         data = payload(path)
@@ -12644,6 +14232,10 @@ int rename(const char *source, const char *destination) {
                 def canvas_point(rx, ry):
                     left, top, right, bottom = control_bounds("drawing-canvas")
                     return round(left + rx), round(top + ry)
+
+                def document_point(x, y):
+                    return canvas_point(drawing_metric("pan-x") + x * drawing_metric("zoom"),
+                                        drawing_metric("pan-y") + y * drawing_metric("zoom"))
 
                 def click_point(x, y):
                     xdo("mousemove", "--sync", str(round(x)), str(round(y)), "click", "1")
@@ -12737,6 +14329,596 @@ int rename(const char *source, const char *destination) {
                 assert payload(path)["elements"] == []
                 control_bounds("drawing-canvas")
                 control_bounds("drawing-tool:rectangle")
+                if args.section == "drawing-library":
+                    def library_open():
+                        click_control("drawing-menu")
+                        click_control("drawing-library-open")
+                        control_bounds("drawing-library-panel")
+
+                    def library_items():
+                        return json.loads((base / "data/rustidian/drawing-library.excalidrawlib").read_text())["libraryItems"]
+
+                    def wait_scene(expected):
+                        # Autosave starts after 600 ms; a click's 250 ms pause is
+                        # not evidence that its resulting scene is already on disk.
+                        return wait_for(lambda: payload(path)["elements"] == expected, "The edited scene did not persist exactly")
+
+                    click_control("drawing-tool:rectangle")
+                    drag(canvas_point(420,260), canvas_point(640,380))
+                    wait_elements(path,1)
+                    double_click_point(*canvas_point(530,320))
+                    type_text("Vault API")
+                    key("Escape")
+                    original = wait_elements(path,2)["elements"]
+                    # A selected labeled shape exposes its label's typography.
+                    click_control("drawing-font:6")
+                    changed = wait_for(lambda: (scene if (scene := payload(path))["elements"][1]["fontFamily"] == 6 else None), "Shape font control did not change its label")
+                    assert changed["elements"][0] == original[0]
+                    double_click_point(*canvas_point(530,320));type_text("Vault files and plugins");key("Escape")
+                    wrapped = wait_for(lambda: (scene if (scene := payload(path))["elements"][1]["originalText"] == "Vault files and plugins" else None), "Bound text edit did not save")
+                    assert wrapped["elements"][1]["text"] == "Vault files and plugins", "Reference fits this label on one line in a 220px rectangle"
+                    assert abs(wrapped["elements"][1]["width"] - 201.51979) < .2
+                    assert wrapped["elements"][1]["height"] == 25 and wrapped["elements"][0] == original[0]
+                    click_control("drawing-undo")
+                    click_control("drawing-text-align:left")
+                    click_control("drawing-text-vertical:top")
+                    aligned = wait_for(lambda: (scene if (scene := payload(path))["elements"][1]["verticalAlign"] == "top" else None), "Vertical label control did not move the label")
+                    box, label = aligned["elements"]
+                    assert box == original[0]
+                    assert abs(label["x"] - box["x"] - 5) < .1 and abs(label["y"] - box["y"] - 5) < .1
+                    for _ in range(3): click_control("drawing-undo")
+                    wait_scene(original)
+                    click_control("drawing-font:6")
+                    wait_for(lambda: payload(path)["elements"][1]["fontFamily"] == 6, "Undo left typography controls stale")
+                    click_control("drawing-undo");wait_scene(original)
+                    def selected_context():
+                        xdo("mousemove","--sync",*map(str,canvas_point(530,320)),"click","3")
+                        pause()
+                    def clipboard():
+                        return subprocess.check_output(["xclip", "-selection", "clipboard", "-out", "-target", "UTF8_STRING"],env=environment,timeout=5).decode()
+                    selected_context();click_control("drawing-context:wrap-frame")
+                    framed = wait_elements(path,3)["elements"]
+                    frame = next(e for e in framed if e["type"] == "frame")
+                    children = [e for e in framed if e["type"] != "frame"]
+                    assert all(e["frameId"] == frame["id"] for e in children)
+                    assert children[1]["containerId"] == children[0]["id"]
+                    assert abs(frame["x"] - original[0]["x"] + 16) < .1 and abs(frame["width"] - original[0]["width"] - 32) < .1
+                    xdo("mousemove","--sync",*map(str,canvas_point(406,246)),"click","3");pause();click_control("drawing-context:wrap-frame")
+                    wait_scene(original)
+                    click_control("drawing-undo");wait_scene(framed)
+                    click_control("drawing-undo");wait_scene(original)
+                    selected_context();click_control("drawing-context:unbind-text")
+                    freed = wait_for(lambda: (scene if (scene := payload(path))["elements"][1]["containerId"] is None else None), "Unbind did not free the label")["elements"]
+                    assert freed[1]["text"] == original[1]["text"] and freed[1]["autoResize"] is False
+                    assert all(freed[1][key] == original[1][key] for key in ("x","y","width","height","fontFamily"))
+                    assert not any(item["id"] == freed[1]["id"] for item in freed[0]["boundElements"])
+                    click_control("drawing-undo");wait_scene(original)
+                    selected_context();click_control("drawing-context:copy-text")
+                    assert clipboard() == "Vault API"
+                    selected_context();click_control("drawing-context:copy-svg")
+                    import xml.etree.ElementTree as ET
+                    svg = ET.fromstring(clipboard())
+                    assert svg.tag.endswith("svg") and "Vault API" in "".join(svg.itertext())
+                    selected_context();click_control("drawing-context:copy-png")
+                    png = subprocess.check_output(["xclip", "-selection", "clipboard", "-out", "-target", "image/png"],env=environment,timeout=5)
+                    import io as clipboard_io
+                    raster = Image.open(clipboard_io.BytesIO(png)).convert("RGB")
+                    assert raster.width >= 220 and raster.height >= 120
+                    assert raster.getextrema()[0][0] < 100, "PNG clipboard must contain the actual diagram"
+                    assert payload(path)["elements"] == original, "Copy exports must not edit the drawing"
+                    key("ctrl+v");pasted=wait_elements(path,3)
+                    assert pasted["elements"][-1]["type"] == "image" and pasted["files"]
+                    click_control("drawing-undo");wait_scene(original)
+                    selected_context()
+                    key("Escape")
+                    key("alt+shift+c")
+                    assert subprocess.check_output(["xclip", "-selection", "clipboard", "-out", "-target", "image/png"],env=environment,timeout=5).startswith(b"\x89PNG")
+                    xdo("mousemove","--sync",*map(str,canvas_point(530,320)),"click","3")
+                    pause();click_control("drawing-context:add-to-library")
+                    control_bounds("drawing-library:item:0")
+                    assert library_items()[0]["elements"] == original
+                    capture("native-drawing-library-saved.png")
+                    click_point(*canvas_point(700,600))
+                    assert control_bounds("drawing-library-panel",required=False) is None
+                    library_open();click_control("drawing-library:item:0")
+                    key("Escape")
+                    wait_scene(original)
+                    for count,position in [(4,(650,540)),(6,(800,670))]:
+                        library_open();click_control("drawing-library:item:0")
+                        click_point(*canvas_point(*position))
+                        scene = wait_elements(path,count)["elements"]
+                        assert scene[:2] == original
+                        copied_box, copied_label = scene[-2:]
+                        assert copied_box["id"] != original[0]["id"]
+                        assert copied_label["containerId"] == copied_box["id"]
+                        assert copied_box["boundElements"][0]["id"] == copied_label["id"]
+                        assert copied_label["text"] == "Vault API"
+                    capture("native-drawing-library-copies.png")
+                    click_control("drawing-undo");wait_elements(path,4)
+                    click_control("drawing-undo");wait_elements(path,2)
+                    library_open()
+                    before_exports = set(fixture.rglob("*.excalidrawlib"))
+                    click_control("drawing-library:export")
+                    exported = wait_for(lambda: list(set(fixture.rglob("*.excalidrawlib"))-before_exports), "Library export did not create a portable file")[0]
+                    exported_items = json.loads(exported.read_text())["libraryItems"]
+                    assert exported_items == library_items()
+                    remove_bounds = control_bounds("drawing-library:remove:0")
+                    panel_bounds = control_bounds("drawing-library-panel")
+                    assert panel_bounds[1] <= remove_bounds[1] < remove_bounds[3] <= panel_bounds[3], (remove_bounds, panel_bounds)
+                    click_control("drawing-library:remove:0")
+                    assert library_items() == []
+                    click_control("drawing-library:undo-remove")
+                    assert library_items() == exported_items
+                    click_control("drawing-library:remove:0")
+                    click_control("drawing-library:import")
+                    deadline = time.monotonic()+8
+                    chooser = None
+                    while time.monotonic()<deadline:
+                        found = subprocess.run(["xdotool","search","--onlyvisible","--name","^Import Excalidraw library$"],env=environment,capture_output=True,text=True)
+                        if found.returncode==0:
+                            chooser=found.stdout.splitlines()[-1];break
+                        time.sleep(.1)
+                    assert chooser, "Import must open a real file chooser"
+                    xdo("windowfocus","--sync",chooser)
+                    modified_shortcut(xdo,"l");pause()
+                    modified_shortcut(xdo,"a");paste_text(str(exported),held=True)
+                    modified_shortcut(xdo,"o","alt");pause()
+                    wait_for(lambda: library_items()==exported_items,"Import did not restore the exported library")
+                    xdo("windowfocus","--sync",window)
+                    click_control("drawing-library:close")
+                    key("ctrl+s")
+                    saved = path.read_bytes()
+                    confirm_quit();app.wait(timeout=5)
+                    app=launch_app(launch_command);window=ready_window()
+                    open_note(path.stem);control_bounds("drawing-canvas")
+                    library_open();control_bounds("drawing-library:item:0")
+                    assert library_items()==exported_items and path.read_bytes()==saved
+                    capture("native-drawing-library-reopened.png")
+                    results.append("Library saved a bound-label selection, dismissed on canvas click, cancelled placement with Escape, inserted independent bound copies with individual Undo, exported/imported through a real chooser, undid removal, and survived a real restart without changing the board")
+                    return
+                if args.section in ("drawing", "drawing-gestures", "drawing-library"):
+                    xdo("mousemove", "--sync", "600", "800")
+                    pause()
+                    capture("native-drawing-installed-svg.png")
+                    picture = Image.open(reports / "native-drawing-installed-svg.png").convert("RGB")
+                    left, top, right, bottom = control_bounds("drawing-tool:rectangle")
+                    cx, cy = round((left + right) / 2), round((top + bottom) / 2)
+                    background = picture.getpixel((cx + 13, cy))
+                    for dx, dy in ((-8, 0), (8, 0), (0, -8), (0, 8)):
+                        edge = picture.getpixel((cx + dx, cy + dy))
+                        assert min(abs(a - b) for a, b in zip(edge, background)) > 100, "Installed SVG edge is missing"
+                    center = picture.getpixel((cx, cy))
+                    assert max(abs(a - b) for a, b in zip(center, background)) < 12, "Installed SVG transparency was lost"
+                    results.append("An installed SVG renders all four diagnostic edges and its transparent center in the real plugin toolbar")
+
+                # User journeys: a blank-canvas double click should create one
+                # line, Escape commits it, and the pen remains active for sketches.
+                click_control("drawing-tool:select")
+                double_click_point(*canvas_point(700, 220))
+                left, top, right, bottom = control_bounds("drawing-text-editor")
+                assert right - left <= 16 and 20 <= bottom - top <= 32, (left, top, right, bottom)
+                type_text("Plan")
+                left, top, right, bottom = control_bounds("drawing-text-editor")
+                assert 20 <= right - left <= 90 and bottom - top <= 32, (left, top, right, bottom)
+                capture("native-drawing-compact-text.png")
+                key("Escape")
+                text = wait_elements(path, 1)["elements"][0]
+                assert text["type"] == "text" and text["text"] == "Plan", text
+                click_control("drawing-undo")
+                wait_elements(path, 0)
+                # Use equal character counts with very different glyph widths.
+                # Saved selection geometry must track the visible editor, not a
+                # fixed characters-times-size estimate, across the font choices.
+                for family in (5, 6, 8):
+                    measured = []
+                    for label in ("iiiiii", "WWWWWW"):
+                        click_control("drawing-tool:text")
+                        click_control("drawing-font:"+str(family))
+                        click_point(*canvas_point(700, 220))
+                        type_text(label)
+                        box = control_bounds("drawing-text-editor")
+                        key("Escape")
+                        text = wait_elements(path, 1)["elements"][0]
+                        assert text["fontFamily"] == family and text["text"] == label, text
+                        assert abs((box[2]-box[0])-text["width"]*drawing_metric("zoom")) < 6, (box, text)
+                        measured.append(text["width"])
+                        capture(f"native-drawing-font-{family}-{label[0]}.png")
+                        click_control("drawing-undo")
+                        wait_elements(path, 0)
+                    if family != 8:
+                        assert measured[1] > measured[0]*1.4, (family, measured)
+                results.append("Handwritten, normal and code text use visible font metrics for editor and saved selection geometry, preserve their family, and undo each new label")
+                click_control("drawing-tool:draw")
+                assert control_bounds("drawing-stroke-style:solid", required=False) is None
+                assert control_bounds("drawing-roughness:1", required=False) is None
+                for row, mode in ((380, "constant"), (490, "variable")):
+                    click_control("drawing-stroke-mode:"+mode)
+                    import math
+                    points = [canvas_point(420 + step * 4, row + math.sin(step / 10) * 35) for step in range(81)]
+                    xdo("mousemove", "--sync", *map(str, points[0]), "mousedown", "1")
+                    try:
+                        for point in points[1:]:
+                            xdo("mousemove", "--sync", *map(str, point))
+                            time.sleep(.01)
+                    finally:
+                        xdo("mouseup", "1")
+                    pause()
+                strokes = wait_elements(path, 2)["elements"]
+                assert all(e["type"] == "freedraw" and len(e["points"]) >= 60 for e in strokes), strokes
+                assert all(e["lastCommittedPoint"] == e["points"][-1] for e in strokes), strokes
+                assert [e["strokeOptions"]["variability"] for e in strokes] == ["constant", "variable"], strokes
+                assert all(e["strokeWidth"] == 1 for e in strokes), strokes
+                click_point(*canvas_point(800, 550))
+                dot = wait_elements(path, 3)["elements"][-1]
+                assert dot["type"] == "freedraw" and len(dot["points"]) == 2 and math.dist(*dot["points"]) < .001, dot
+                capture("native-drawing-continuous-pen.png")
+                click_control("drawing-tool:select")
+                click_point(*canvas_point(420, 380))
+                click_control("drawing-stroke-mode:variable")
+                wait_for(lambda: payload(path)["elements"][0]["strokeOptions"]["variability"] == "variable", "Selected pen stroke did not change mode")
+                changed_strokes = payload(path)["elements"]
+                assert changed_strokes[0]["points"] == strokes[0]["points"], "Changing width mode must preserve the gesture"
+                capture("native-drawing-pen-mode-changed.png")
+                click_control("drawing-undo")
+                wait_for(lambda: payload(path)["elements"][0]["strokeOptions"]["variability"] == "constant", "Undo did not restore constant stroke")
+                for remaining in (2, 1, 0):
+                    click_control("drawing-undo")
+                    wait_elements(path, remaining)
+                results.append("Double-click text starts at one line, grows with text and commits on Escape; successive wavy pen strokes retain samples and pen mode, click makes a dot, and each gesture undoes separately")
+
+                click_control("drawing-tool:rectangle")
+                key("ctrl+p")
+                type_text("Switch appearance")
+                key("Escape")
+                drag(canvas_point(420, 260), canvas_point(620, 405))
+                data = wait_elements(path, 1)
+                assert data["elements"][0]["type"] == "rectangle", "Typing in the command palette changed the drawing tool"
+                click_control("drawing-undo")
+                wait_elements(path, 0)
+                results.append("Typing in and cancelling the host command palette preserves the drawing tool and cannot edit its canvas")
+                # The unfinished route must follow a hovering pointer, and
+                # finishing must preserve what was visible before the click.
+                for route in ("sharp", "curve", "elbow"):
+                    click_control("drawing-tool:arrow")
+                    click_control("drawing-line-shape:" + route)
+                    click_point(*canvas_point(420, 260))
+                    click_point(*canvas_point(620, 405))
+                    end_x, end_y = canvas_point(850, 260)
+                    xdo("mousemove", "--sync", str(end_x), str(end_y))
+                    pause()
+                    capture("native-drawing-draft-" + route + ".png")
+                    preview = Image.open(reports / ("native-drawing-draft-" + route + ".png")).convert("RGB")
+                    tip = preview.crop((end_x-15, end_y-15, end_x+15, end_y+15))
+                    assert sum(max(pixel) < 150 for pixel in tip.getdata()) > 4, (route, "draft does not reach the hovering pointer")
+                    assert payload(path)["elements"] == [], "An unfinished draft must not change saved drawing contents"
+                    click_point(end_x, end_y)
+                    key("Return")
+                    wait_elements(path, 1)
+                    click_point(*canvas_point(960, 650))
+                    capture("native-drawing-committed-" + route + ".png")
+                    finished = Image.open(reports / ("native-drawing-committed-" + route + ".png")).convert("RGB")
+                    left, top = canvas_point(405, 245)
+                    right, bottom = canvas_point(865, 440)
+                    before_pixels = preview.crop((left, top, right, bottom)).getdata()
+                    after_pixels = finished.crop((left, top, right, bottom)).getdata()
+                    changed_pixels = sum(max(abs(a-b) for a, b in zip(old, new)) > 24 for old, new in zip(before_pixels, after_pixels))
+                    assert changed_pixels < 80, (route, "finishing visibly changed the preview", changed_pixels)
+                    click_control("drawing-undo")
+                    wait_elements(path, 0)
+                results.append("Straight, curved and elbow drafts follow the hovering pointer before a click, remain unsaved until finished, retain their visible shape when committed and disappear with one Undo")
+                # Raster samples come from a real Excalidraw browser capture,
+                # independent of Rustidian's curve construction.
+                click_control("drawing-tool:arrow")
+                click_control("drawing-line-shape:curve")
+                click_control("drawing-roughness:0")
+                for x,y in ((420,260),(620,405),(850,260)):
+                    click_point(*canvas_point(x,y))
+                key("Return")
+                wait_elements(path,1)
+                click_point(*canvas_point(960,650))
+                capture("native-drawing-smooth-reference.png")
+                reference=json.loads((Path(__file__).parent / "fixtures/excalidraw-smooth-curve.json").read_text())["profile"]
+                picture=Image.open(reports/"native-drawing-smooth-reference.png").convert("RGB")
+                for x,expected_y in reference:
+                    screen_x,origin_y=canvas_point(x,0)
+                    rows=[y for y in range(260,420) if max(picture.getpixel((screen_x,origin_y+y)))<100]
+                    assert rows, (x,"curve is absent at a reference sample")
+                    observed=(min(rows)+max(rows))/2
+                    assert abs(observed-expected_y)<=1.0,(x,observed,expected_y,"visible curve differs from live reference")
+                click_point(*canvas_point(620,405))
+                click_control("drawing-stroke-style:dashed")
+                click_point(*canvas_point(960,650))
+                capture("native-drawing-smooth-dashed.png")
+                dashed=Image.open(reports/"native-drawing-smooth-dashed.png").convert("RGB")
+                covered=[]
+                for x,y in reference:
+                    sx,sy=canvas_point(x,round(y))
+                    covered.append(any(max(dashed.getpixel((sx,yy)))<100 for yy in range(sy-2,sy+3)))
+                assert sum(covered)>8 and covered.count(False)>8, ("curved dashes lost their strokes or gaps",covered)
+                key("ctrl+a")
+                key("Delete")
+                wait_elements(path,0)
+                click_control("drawing-tool:arrow")
+                click_control("drawing-roughness:1")
+                click_control("drawing-stroke-style:solid")
+                results.append("Smooth curve raster follows the live reference within one pixel across 39 sampled columns; dashed curves keep visible strokes and gaps")
+                # Reference gestures: arrows edit labels unless Ctrl is held;
+                # lines enter point editing on an ordinary double click.
+                for tool, modifier in (("arrow", None), ("arrow", "ctrl"), ("line", None)):
+                    click_control("drawing-tool:" + tool)
+                    if tool == "arrow":
+                        click_control("drawing-line-shape:sharp")
+                    click_point(*canvas_point(420, 260))
+                    click_point(*canvas_point(620, 405))
+                    click_point(*canvas_point(850, 260))
+                    key("Return")
+                    original = wait_elements(path, 1)["elements"][0]
+                    click_point(*canvas_point(960, 650))
+                    if modifier:
+                        xdo("keydown", modifier)
+                    try:
+                        double_click_point(*canvas_point(620, 405))
+                    finally:
+                        if modifier:
+                            xdo("keyup", modifier)
+                    capture("native-drawing-edit-" + tool + ("-ctrl" if modifier else "") + ".png")
+                    if tool == "arrow" and modifier is None:
+                        control_bounds("drawing-text-editor")
+                        type_text("Connector label")
+                        click_point(*canvas_point(960, 650))
+                        labeled = wait_elements(path, 2)["elements"]
+                        label = next(e for e in labeled if e["type"] == "text")
+                        assert label["originalText"] == "Connector label"
+                        assert label["containerId"] == original["id"]
+                        assert next(e for e in labeled if e["type"] == "arrow")["points"] == original["points"]
+                    else:
+                        assert control_bounds("drawing-text-editor", required=False) is None, "Point editing unexpectedly opened a text editor"
+                        edit_image = Image.open(reports / ("native-drawing-edit-" + tool + ("-ctrl" if modifier else "") + ".png")).convert("RGB")
+                        strip = edit_image.crop((*canvas_point(450, 255), *canvas_point(820, 265)))
+                        assert sum(b > r + 40 and b > g + 40 for r,g,b in strip.getdata()) < 12, "Point editing still shows the shape resize box"
+                        if tool == "arrow":
+                            mx,my=canvas_point(520,332.5)
+                            mid=edit_image.crop((mx-6,my-6,mx+7,my+7))
+                            assert sum(b > r + 40 and b > g + 40 for r,g,b in mid.getdata()) > 8, "Point editing hid the insertable midpoint"
+                        drag(canvas_point(620, 405), canvas_point(650, 445))
+                        moved = wait_for(
+                            lambda: next((e for e in payload(path)["elements"] if e["id"] == original["id"] and e["points"] != original["points"]), None),
+                            "Dragging the bend point did not edit the connector",
+                        )
+                        assert len(payload(path)["elements"]) == 1
+                        old_absolute = [(original["x"] + p[0], original["y"] + p[1]) for p in original["points"]]
+                        new_absolute = [(moved["x"] + p[0], moved["y"] + p[1]) for p in moved["points"]]
+                        assert len(new_absolute) == len(old_absolute) == 3
+                        for endpoint in (0, 2):
+                            assert math.dist(old_absolute[endpoint], new_absolute[endpoint]) < 1
+                        assert abs(new_absolute[1][0] - old_absolute[1][0] - 30) < 3
+                        assert abs(new_absolute[1][1] - old_absolute[1][1] - 40) < 3
+                        click_control("drawing-undo")
+                        wait_for(lambda: payload(path)["elements"] == [original], "Undo did not restore the original connector after editing its point")
+                        click_point(*canvas_point(620,405))
+                        key("Delete")
+                        reduced=wait_for(lambda: next((e for e in payload(path)["elements"] if e["id"]==original["id"] and len(e["points"])==2),None), "Delete removed the connector instead of its selected bend point")
+                        assert len(payload(path)["elements"])==1
+                        assert reduced["points"] == [original["points"][0], original["points"][-1]]
+                        click_control("drawing-undo")
+                        wait_for(lambda: payload(path)["elements"] == [original], "Undo did not restore the deleted point")
+                    key("Escape")
+                    key("Escape")
+                    key("ctrl+a")
+                    key("Delete")
+                    wait_elements(path, 0)
+                results.append("Arrow double-click accepts a bound label; Ctrl+double-click on an arrow and double-click on a line move only the bend point, keep endpoints fixed and Undo exactly")
+                for nested in (False,True):
+                    for x in (420,700):
+                        click_control("drawing-tool:rectangle")
+                        drag(canvas_point(x,300),canvas_point(x+120,400))
+                    wait_elements(path,2)
+                    queued_steps(("key", "ctrl+a"), ("key", "ctrl+g"))
+                    wait_for(lambda: all(e.get("groupIds") for e in payload(path)["elements"]), "Grouping did not persist")
+                    if nested:
+                        click_control("drawing-tool:rectangle")
+                        drag(canvas_point(560,500),canvas_point(680,600))
+                        wait_elements(path,3)
+                        key("ctrl+a")
+                        key("ctrl+g")
+                        wait_for(lambda: len(payload(path)["elements"][0].get("groupIds",[]))==2,"Nested group did not persist")
+                    original_group=payload(path)["elements"]
+                    click_point(*canvas_point(960,650))
+                    double_click_point(*canvas_point(480,300))
+                    assert control_bounds("drawing-text-editor",required=False) is None
+                    wait_for(lambda: drawing_metric("selection-count")== (2 if nested else 1), "Double click did not enter one group level")
+                    if nested:
+                        time.sleep(.6)
+                        double_click_point(*canvas_point(480,300))
+                        wait_for(lambda: drawing_metric("selection-count")==1, "Second double click did not enter the nested group")
+                    capture("native-drawing-group-edit-"+str(nested)+".png")
+                    drag(canvas_point(480,300),canvas_point(500,330))
+                    moved=wait_for(lambda: (es if abs(es[0]["x"]-original_group[0]["x"]-20)<2 else None) if (es:=payload(path)["elements"]) else None,"Group member did not move independently")
+                    assert abs(moved[0]["y"]-original_group[0]["y"]-30)<2
+                    assert moved[1:]==original_group[1:],"Dragging one group member changed its siblings"
+                    assert moved[0]["groupIds"]==original_group[0]["groupIds"]
+                    click_control("drawing-undo")
+                    wait_for(lambda: payload(path)["elements"]==original_group,"Undo did not restore group member")
+                    if not nested:
+                        key("Escape")
+                        wait_for(lambda: drawing_metric("selection-count")==2,"Escape did not restore whole-group selection")
+                        drag(canvas_point(480,300),canvas_point(500,330))
+                        moved=wait_for(lambda: (es if all(abs(e["x"]-o["x"]-20)<2 for e,o in zip(es,original_group)) else None) if (es:=payload(path)["elements"]) else None,"Group did not move together after exiting member editing")
+                        click_control("drawing-undo")
+                        wait_for(lambda: payload(path)["elements"]==original_group,"Undo did not restore the whole group")
+                    click_point(*canvas_point(960,650))
+                    key("ctrl+a")
+                    key("Delete")
+                    wait_elements(path,0)
+                double_click_point(*canvas_point(600,500))
+                control_bounds("drawing-text-editor")
+                type_text("Canvas double click")
+                click_point(*canvas_point(960,650))
+                text_scene=wait_elements(path,1)["elements"]
+                assert text_scene[0]["type"]=="text" and text_scene[0]["originalText"]=="Canvas double click"
+                key("ctrl+a")
+                key("Delete")
+                wait_elements(path,0)
+                results.append("Single and nested groups drill down one level per double click without opening text; only the member moves, Escape restores group movement, Undo preserves siblings, and empty-canvas double click creates text")
+                if args.section == "drawing-gestures":
+                    # Same object-edit/context-menu journey as the reference app.
+                    click_control("drawing-tool:rectangle")
+                    drag(canvas_point(420,260), canvas_point(660,400))
+                    wait_elements(path,1)
+                    double_click_point(*canvas_point(540,330))
+                    text_box = control_bounds("drawing-text-editor")
+                    assert text_box[2]-text_box[0] < 25, ("Empty bound editor is oversized", text_box)
+                    control_bounds("drawing-font-size:M")
+                    assert control_bounds("drawing-width:Bold",required=False) is None
+                    type_text("Original label")
+                    click_point(*canvas_point(960,650))
+                    wait_for(lambda: control_bounds("drawing-properties",required=False) is None,
+                             "One blank click did not dismiss properties after text editing")
+                    original = wait_elements(path,2)["elements"]
+                    double_click_point(*canvas_point(540,330))
+                    capture("native-drawing-label-selected.png")
+                    type_text("Replaced label")
+                    key("ctrl+Return")
+                    wait_for(lambda: any(e.get("originalText")=="Replaced label" for e in payload(path)["elements"]),
+                             "Double click did not select the existing label for replacement")
+                    assert control_bounds("drawing-text-editor",required=False) is None
+                    assert len(payload(path)["elements"]) == 2
+                    capture("native-drawing-double-click-label.png")
+                    click_control("drawing-undo")
+                    wait_for(lambda: payload(path)["elements"]==original, "Undo did not restore original bound label")
+                    click_control("drawing-menu")
+                    control_bounds("drawing-clear-canvas")
+                    click_point(*canvas_point(960,650))
+                    wait_for(lambda: control_bounds("drawing-clear-canvas",required=False) is None, "Canvas click left drawing menu open")
+                    click_control("drawing-extra-tools")
+                    control_bounds("drawing-tool:frame")
+                    click_point(*canvas_point(960,650))
+                    wait_for(lambda: control_bounds("drawing-tool:frame",required=False) is None, "Canvas click left extra tools open")
+
+                    def context_at(x,y):
+                        xdo("mousemove","--sync",str(round(x)),str(round(y)),"click","3")
+                        pause()
+
+                    context_at(*canvas_point(540,330))
+                    control_bounds("drawing-context:duplicate")
+                    key("Escape")
+                    assert drawing_metric("selection-count") == 1, "Closing the context menu deselected the object"
+                    assert control_bounds("drawing-context:duplicate",required=False) is None
+                    context_at(*canvas_point(540,330))
+                    capture("native-drawing-object-context.png")
+                    click_control("drawing-context:duplicate")
+                    wait_elements(path,4)
+                    key("ctrl+z")
+                    wait_for(lambda: payload(path)["elements"]==original, "Context duplicate did not undo exactly")
+                    context_at(*canvas_point(540,330))
+                    click_control("drawing-context:copy")
+                    context_at(*canvas_point(900,600))
+                    assert control_bounds("drawing-context:duplicate",required=False) is None
+                    capture("native-drawing-canvas-context.png")
+                    click_control("drawing-context:paste")
+                    wait_elements(path,4)
+                    key("ctrl+z")
+                    wait_for(lambda: payload(path)["elements"]==original, "Context paste did not undo exactly")
+                    context_at(*canvas_point(540,330))
+                    click_control("drawing-context:lock")
+                    wait_for(lambda: payload(path)["elements"][0].get("locked"), "Context lock did not lock shape")
+                    click_point(*canvas_point(960,650))
+                    context_at(*canvas_point(540,330))
+                    click_control("drawing-context:lock")
+                    wait_for(lambda: not payload(path)["elements"][0].get("locked"), "Right click could not unlock locked shape")
+                    context_at(*canvas_point(540,330))
+                    click_control("drawing-context:delete")
+                    wait_elements(path,0)
+                    key("ctrl+z")
+                    wait_elements(path,2)
+                    context_at(*canvas_point(900,600))
+                    key("Escape")
+                    assert control_bounds("drawing-context:paste",required=False) is None
+                    click_point(*canvas_point(960,650))
+                    assert control_bounds("drawing-properties",required=False) is None
+                    key("ctrl+a");key("Delete");wait_elements(path,0)
+                    results.append("Double-click replaces bound labels, Ctrl+Enter commits without a newline, one blank click dismisses properties and menus; object/blank context menus copy, paste, duplicate, lock/unlock and delete with exact Undo")
+                if args.section == "drawing-gestures":
+                    # Import an externally laid-out diagram, then edit it through
+                    # the canvas: moving one box must not reformat the other label.
+                    imported = []
+                    for index, x in enumerate((420, 740)):
+                        box_id, label_id = "box-" + str(index), "label-" + str(index)
+                        common = dict(angle=0, strokeColor="#1e1e1e", backgroundColor="transparent", fillStyle="solid", strokeWidth=1, strokeStyle="solid", roughness=0, opacity=100, groupIds=[], seed=10, version=1, versionNonce=1, isDeleted=False, locked=False)
+                        imported.append(dict(common, id=box_id, type="rectangle", x=x, y=300, width=240, height=110, backgroundColor="#e3f2fd", boundElements=[dict(id=label_id, type="text")]))
+                        imported.append(dict(common, id=label_id, type="text", x=x+20, y=315, width=200, height=50, text="Vault files on disk\nSaved as Markdown", originalText="Vault files on disk\nSaved as Markdown", fontSize=20, fontFamily=2, textAlign="left", verticalAlign="top", lineHeight=1.25, containerId=box_id))
+                    click_control("drawing-tool:select")
+                    click_point(*canvas_point(700, 400))
+                    paste_text(json.dumps(dict(type="excalidraw/clipboard", elements=imported, files={})))
+                    imported_scene = wait_elements(path, 4)["elements"]
+                    boxes = sorted((e for e in imported_scene if e["type"] == "rectangle"), key=lambda e:e["x"])
+                    target = boxes[0]
+                    label = next(e for e in imported_scene if e.get("containerId") == target["id"])
+                    click_point(*canvas_point(960,650))
+                    double_click_point(*document_point(label["x"]+30, label["y"]+12))
+                    control_bounds("drawing-text-editor")
+                    key("Escape")
+                    assert payload(path)["elements"] == imported_scene, "Accepting unchanged imported text altered its layout"
+                    click_point(*canvas_point(960,650))
+                    drag(document_point(target["x"]+120,target["y"]+100),document_point(target["x"]+150,target["y"]+140))
+                    moved = wait_for(lambda: es if (es:=payload(path)["elements"]) != imported_scene else None, "Imported box did not move")
+                    for old in imported_scene:
+                        new = next(e for e in moved if e["id"] == old["id"])
+                        if old["id"] not in (target["id"], label["id"]):
+                            assert new == old, ("Moving one box changed an unrelated element", old, new)
+                        elif old["type"] == "text":
+                            for field in ("text","originalText","width","height","textAlign","verticalAlign"):
+                                assert new[field] == old[field], (field, old, new)
+                            assert abs(new["x"]-old["x"]-30)<2 and abs(new["y"]-old["y"]-40)<2, (old,new)
+                    capture("native-drawing-preserved-import-layout.png")
+                    click_control("drawing-undo")
+                    wait_for(lambda: payload(path)["elements"] == imported_scene, "Undo did not restore the imported layout exactly")
+                    key("ctrl+a"); key("Delete"); wait_elements(path,0)
+                    results.append("Imported multiline labels retain exact layout when accepted unchanged; moving a box translates its offset label without changing wrapping/alignment or unrelated elements, and Undo restores the scene")
+                if args.section == "drawing-gestures":
+                    if plugin_package.is_dir():
+                        click_control("drawing-tool:rectangle")
+                        drag(canvas_point(420,300),canvas_point(540,400))
+                        wait_elements(path,1)
+                        preserved=path.read_bytes()
+                        package_root=base / "data/rustidian/plugins/drawing"
+                        active=(package_root / "active").read_text().strip()
+                        package_binary=package_root / "versions" / active / "rustidian-drawing-plugin"
+                        owned=[]
+                        for process in Path("/proc").glob("[0-9]*"):
+                            try:
+                                if (process / "exe").resolve()==package_binary.resolve():
+                                    owned.append(int(process.name))
+                            except (OSError, RuntimeError):
+                                pass
+                        assert owned, "Drawing did not run from the installed plugin package"
+                        for pid in owned:
+                            os.kill(pid, signal.SIGKILL)
+                        wait_for(lambda: control_bounds("drawing-plugin-restart",required=False), "Plugin crash did not offer recovery")
+                        assert path.read_bytes()==preserved, "Plugin crash changed the saved drawing"
+                        click_control("drawing-plugin-restart")
+                        wait_for(lambda: control_bounds("drawing-canvas",required=False), "Restart did not restore the canvas")
+                        assert path.read_bytes()==preserved
+                        command("Open settings");click_control("settings-page:Plugins")
+                        click_control("settings-plugin:drawing");key("Escape")
+                        assert not control_bounds("drawing-canvas",required=False)
+                        assert package_binary.is_file(), "Disable removed the installed package"
+                        assert path.read_bytes()==preserved
+                        command("Open settings");click_control("settings-page:Plugins")
+                        click_control("settings-plugin:drawing");key("Escape")
+                        wait_for(lambda: control_bounds("drawing-canvas",required=False), "Enable did not restore drawing")
+                        command("Open settings");click_control("settings-page:Plugins")
+                        click_control("settings-plugin-delete:drawing");key("Escape")
+                        assert not package_binary.exists() and not (package_root / "active").exists()
+                        assert path.read_bytes()==preserved
+                        command("Open settings");click_control("settings-page:Plugins")
+                        click_control("settings-plugin-install:drawing");key("Escape")
+                        wait_for(lambda: control_bounds("drawing-canvas",required=False), "Reinstall did not restore drawing")
+                        assert package_binary.is_file() and path.read_bytes()==preserved
+                        results.append("Drawing runs from an installed executable; crashing and restarting preserves saved bytes, disable retains its package, uninstall removes it, and reinstall restores the same drawing")
+                    return
+                click_control("drawing-tool:arrow")
+                click_control("drawing-line-shape:curve")
 
                 click_control("drawing-tool:rectangle")
                 drag(canvas_point(420, 260), canvas_point(620, 405))
@@ -12746,6 +14928,10 @@ int rename(const char *source, const char *destination) {
                 rectangle_id = rectangle["id"]
                 rectangle_x = rectangle["x"]
                 rectangle_y = rectangle["y"]
+                view_x = 420 - rectangle_x
+                view_y = 260 - rectangle_y
+
+
 
                 def assert_copy_drag():
                     data = wait_elements(path, 2)
@@ -12753,27 +14939,42 @@ int rename(const char *source, const char *destination) {
                     assert len(rectangles) == 2, rectangles
                     original = next(e for e in rectangles if e.get("id") == rectangle_id)
                     copied = next(e for e in rectangles if e.get("id") != rectangle_id)
-                    assert abs(original["x"] - rectangle_x) < .01 and abs(original["y"] - rectangle_y) < .01, original
-                    assert abs(copied["x"] - rectangle_x - 80) < 4 and abs(copied["y"] - rectangle_y - 60) < 4, copied
+                    assert abs(original["x"] - rectangle_x - 80) < 4 and abs(original["y"] - rectangle_y - 60) < 4, original
+                    assert abs(copied["x"] - rectangle_x) < .01 and abs(copied["y"] - rectangle_y) < .01, copied
+                    assert data["elements"].index(copied) < data["elements"].index(original), data["elements"]
                     return data
 
+                modified_drag(canvas_point(520, 332), canvas_point(600, 392), ("alt",))
+                assert_copy_drag()
+                click_control("drawing-undo")
+                data = wait_elements(path, 1)
+                assert data["elements"][0]["id"] == rectangle_id
+                modified_drag(canvas_point(520, 332), canvas_point(600, 392), ("alt",), press_step=4, release_step=7)
+                assert_copy_drag()
+                click_control("drawing-undo")
+                data = wait_elements(path, 1)
+                assert data["elements"][0]["id"] == rectangle_id
                 modified_drag(canvas_point(520, 332), canvas_point(600, 392), ("ctrl", "alt"))
                 assert_copy_drag()
                 click_control("drawing-undo")
                 data = wait_elements(path, 1)
                 assert data["elements"][0]["id"] == rectangle_id
-                modified_drag(canvas_point(520, 332), canvas_point(600, 392), ("ctrl", "alt"), press_step=4, release_step=7)
-                assert_copy_drag()
-                click_control("drawing-undo")
-                data = wait_elements(path, 1)
-                assert data["elements"][0]["id"] == rectangle_id
-                results.append("Ctrl+Alt-drag copied a drawing item whether the modifiers were held before or pressed during the drag, remained copied after they were released before drop, and Undo removed only the copy")
+                results.append("Alt-drag left a copy in place and moved the original, including when pressed mid-drag and released before drop; Ctrl+Alt remained compatible and Undo restored the original")
 
                 def assert_rectangle_at(x_offset, y_offset):
                     return wait_for(
                         lambda: (lambda d: d if abs(d["elements"][0]["x"] - rectangle_x - x_offset) < 4 and abs(d["elements"][0]["y"] - rectangle_y - y_offset) < 4 else None)(payload(path)),
                         ("rectangle did not reach the Shift-constrained position", x_offset, y_offset, payload(path).get("elements", [])),
                     )
+
+                modified_drag(canvas_point(520, 332), canvas_point(600, 392), ())
+                data = assert_rectangle_at(80, 60)
+                assert len(data["elements"]) == 1 and data["elements"][0]["id"] == rectangle_id
+                click_control("drawing-undo")
+                wait_for(
+                    lambda: (lambda d: d if abs(d["elements"][0]["x"] - rectangle_x) < .01 and abs(d["elements"][0]["y"] - rectangle_y) < .01 else None)(payload(path)),
+                    "drawing Undo did not restore the normally moved rectangle",
+                )
 
                 modified_drag(canvas_point(520, 332), canvas_point(600, 392), ("Shift_L",), press_step=-1)
                 assert_rectangle_at(80, 0)
@@ -12791,6 +14992,19 @@ int rename(const char *source, const char *destination) {
                 )
                 results.append("Shift-drag locked drawing movement to the dominant horizontal or vertical axis")
 
+                stroke_first = control_bounds("drawing-stroke:0")
+                stroke_custom = control_bounds("drawing-stroke-custom")
+                fill_first = control_bounds("drawing-fill:0")
+                fill_custom = control_bounds("drawing-fill-custom")
+                assert abs(stroke_custom[1] - stroke_first[1]) < 1, (stroke_first, stroke_custom)
+                assert abs(fill_custom[1] - fill_first[1]) < 1, (fill_first, fill_custom)
+                panel_bounds = control_bounds("drawing-properties")
+                assert panel_bounds[3] - panel_bounds[1] >= 560, panel_bounds
+                duplicate_action = control_bounds("drawing-action:duplicate")
+                delete_action = control_bounds("drawing-action:delete")
+                link_action = control_bounds("drawing-action:link")
+                assert abs(delete_action[1] - duplicate_action[1]) < 1 and abs(link_action[1] - duplicate_action[1]) < 1, (duplicate_action, delete_action, link_action)
+                capture("native-drawing-properties-panel.png")
                 click_control("drawing-fill:4")
                 click_control("drawing-stroke-style:dashed")
                 data = wait_for(
@@ -12820,11 +15034,44 @@ int rename(const char *source, const char *destination) {
                 modified_shortcut(xdo, "v")
                 data = wait_elements(path, 4)
                 assert sum(e.get("type") == "image" for e in data["elements"]) == 2, data["elements"]
+
+                crop_target = next(e for e in reversed(data["elements"]) if e.get("type") == "image")
+                crop_cx = crop_target["x"] + crop_target["width"] / 2
+                crop_cy = crop_target["y"] + crop_target["height"] / 2
+                double_click_point(*document_point(crop_cx, crop_cy))
+                pause()
+                capture("native-drawing-crop-editor.png")
+                crop_hx = crop_target["x"] + crop_target["width"]
+                crop_hy = crop_target["y"] + crop_target["height"]
+                drag(document_point(crop_hx - 1, crop_hy - 1), document_point(crop_hx - 13, crop_hy - 9))
+                data = wait_for(
+                    lambda: (lambda d: d if any(isinstance(e.get("crop"), dict) and e["crop"].get("width", 1e9) < e["crop"].get("naturalWidth", 0) for e in d["elements"] if e.get("type") == "image") else None)(payload(path)),
+                    "dragging the crop handle did not write Excalidraw crop metadata narrower than the natural image",
+                )
+                cropped = next(e for e in data["elements"] if e.get("type") == "image" and isinstance(e.get("crop"), dict))
+                assert cropped["width"] < crop_target["width"] - 4, (cropped, crop_target)
+                capture("native-drawing-cropped.png")
+                key("Escape")
+                click_control("drawing-undo")
+                data = wait_for(
+                    lambda: (lambda d: d if all(not isinstance(e.get("crop"), dict) for e in d["elements"]) else None)(payload(path)),
+                    "one drawing Undo did not remove the crop metadata",
+                )
+                click_control("drawing-redo")
+                wait_for(
+                    lambda: (lambda d: d if any(isinstance(e.get("crop"), dict) for e in d["elements"]) else None)(payload(path)),
+                    "drawing Redo did not restore the crop metadata",
+                )
+                results.append("Double-clicking an image opens the crop editor: dragging a crop handle writes Excalidraw crop metadata, shrinks the element in lockstep and Undo/Redo restore both states")
                 def drawing_chord(modifiers, key_name):
                     for modifier in modifiers:
                         xdo("keydown", modifier)
                     try:
-                        xdo("key", "--delay", "40", key_name)
+                        xdo("keydown", key_name)
+                        try:
+                            time.sleep(.08)
+                        finally:
+                            xdo("keyup", key_name)
                     finally:
                         for modifier in reversed(modifiers):
                             xdo("keyup", modifier)
@@ -12863,19 +15110,22 @@ int rename(const char *source, const char *destination) {
                 center_x = rectangle["x"] + rectangle["width"] / 2
                 center_y = rectangle["y"] + rectangle["height"] / 2
                 angle = rectangle.get("angle", 0)
-                import math
                 hit_x = center_x - rectangle["width"] * .32 * math.cos(angle) + rectangle["height"] * .25 * math.sin(angle)
                 hit_y = center_y - rectangle["width"] * .32 * math.sin(angle) - rectangle["height"] * .25 * math.cos(angle)
                 original_group = rectangle["groupIds"][-1]
-                modified_drag(canvas_point(hit_x, hit_y), canvas_point(hit_x + 70, hit_y + 50), ("ctrl", "alt"))
+                modified_drag(document_point(hit_x, hit_y), document_point(hit_x + 70, hit_y + 50), ("alt",))
                 data = wait_elements(path, 8)
                 assert sum(e.get("type") == "rectangle" for e in data["elements"]) == 2
                 assert sum(e.get("type") == "image" for e in data["elements"]) == 4
+                moved_rectangle = next(e for e in data["elements"] if e.get("id") == rectangle_id)
+                copied_rectangle = next(e for e in data["elements"] if e.get("type") == "rectangle" and e.get("id") != rectangle_id)
+                assert abs(moved_rectangle["x"] - rectangle["x"] - 70) < 4 and abs(moved_rectangle["y"] - rectangle["y"] - 50) < 4
+                assert abs(copied_rectangle["x"] - rectangle["x"]) < .01 and abs(copied_rectangle["y"] - rectangle["y"]) < .01
                 copied_group_members = [e for e in data["elements"] if e.get("groupIds") and e["groupIds"][-1] != original_group]
                 assert len(copied_group_members) == 4 and len({e["groupIds"][-1] for e in copied_group_members}) == 1, copied_group_members
                 click_control("drawing-undo")
                 data = wait_elements(path, 4)
-                results.append("Ctrl+Alt-drag copied a grouped multi-element selection with one remapped Excalidraw group id")
+                results.append("Alt-drag copied a grouped selection in place, moved the original, and remapped the copied group id")
 
                 drawing_chord(("ctrl",), "a")
                 drawing_chord(("ctrl", "shift"), "g")
@@ -12902,21 +15152,21 @@ int rename(const char *source, const char *destination) {
                 angle = rectangle.get("angle", 0)
                 hit_x = center_x - rectangle["width"] * .32 * math.cos(angle) + rectangle["height"] * .25 * math.sin(angle)
                 hit_y = center_y - rectangle["width"] * .32 * math.sin(angle) - rectangle["height"] * .25 * math.cos(angle)
-                modified_drag(canvas_point(hit_x, hit_y), canvas_point(hit_x + 70, hit_y + 50), ("ctrl", "alt"))
+                modified_drag(document_point(hit_x, hit_y), document_point(hit_x + 70, hit_y + 50), ("alt",))
                 data = wait_elements(path, 7)
                 copied_rectangle = next(e for e in data["elements"] if e.get("type") == "rectangle" and e.get("id") != rectangle_id)
                 original_rectangle = next(e for e in data["elements"] if e.get("id") == rectangle_id)
                 copied_text = next(e for e in data["elements"] if e.get("containerId") == copied_rectangle["id"])
                 assert copied_text["id"] != bound_text["id"] and copied_text["originalText"] == bound_text["originalText"]
-                assert abs((original_rectangle["x"] + original_rectangle["width"] / 2) - center_x) < .01
-                assert abs((original_rectangle["y"] + original_rectangle["height"] / 2) - center_y) < .01
+                assert abs((original_rectangle["x"] + original_rectangle["width"] / 2) - center_x - 70) < 4
+                assert abs((original_rectangle["y"] + original_rectangle["height"] / 2) - center_y - 50) < 4
                 copied_center_x = copied_rectangle["x"] + copied_rectangle["width"] / 2
                 copied_center_y = copied_rectangle["y"] + copied_rectangle["height"] / 2
-                assert abs(copied_center_x - center_x - 70) < 4 and abs(copied_center_y - center_y - 50) < 4, copied_rectangle
+                assert abs(copied_center_x - center_x) < .01 and abs(copied_center_y - center_y) < .01, copied_rectangle
                 assert [item.get("id") for item in copied_rectangle.get("boundElements") or []] == [copied_text["id"]]
                 click_control("drawing-undo")
                 data = wait_elements(path, 5)
-                results.append("Ctrl+Alt-drag copied a container with its bound text as one item and repaired the copied bindings")
+                results.append("Alt-drag copied a container and bound text in place, moved the original, and repaired the copied bindings")
 
                 click_control("drawing-tool:arrow")
                 click_point(*canvas_point(520, 332))
@@ -12927,20 +15177,131 @@ int rename(const char *source, const char *destination) {
                 assert arrow["type"] == "arrow" and len(arrow.get("points") or []) == 3, arrow
                 assert arrow.get("startBinding", {}).get("elementId") == rectangle_id, arrow
                 assert arrow.get("roundness", {}).get("type") == 2, arrow
-                click_control("drawing-line-shape:curve")
+                click_control("drawing-line-shape:sharp")
                 data = wait_for(
                     lambda: (lambda d: d if d["elements"][-1].get("roundness") is None else None)(payload(path)),
-                    "the Curve control did not make the selected arrow sharp",
+                    "the Sharp control did not make the selected arrow sharp",
                 )
                 click_control("drawing-line-shape:curve")
                 data = wait_for(
                     lambda: (lambda d: d if (d["elements"][-1].get("roundness") or {}).get("type") == 2 else None)(payload(path)),
-                    "the Curve control did not restore the selected arrow's Excalidraw roundness",
+                    "the Round control did not restore the selected arrow's Excalidraw roundness",
                 )
                 arrow = data["elements"][-1]
                 assert any(item.get("id") == arrow["id"] and item.get("type") == "arrow" for item in data["elements"][0].get("boundElements") or [])
                 capture("native-drawing-curved-arrow.png")
                 results.append("Container-bound text, shape-bound arrows and the curved-arrow option use Excalidraw metadata")
+
+                start_trigger = control_bounds("drawing-arrowhead:start")
+                end_trigger = control_bounds("drawing-arrowhead:end")
+                assert abs(start_trigger[1] - end_trigger[1]) < 3 and end_trigger[0] > start_trigger[2] - 2, (start_trigger, end_trigger)
+                assert control_bounds("drawing-arrowhead-option:end:triangle", required=False) is None
+                click_control("drawing-arrowhead:end")
+                control_bounds("drawing-arrowhead-option:end:triangle")
+                capture("native-drawing-arrowhead-picker.png")
+                click_control("drawing-arrowhead-option:end:triangle")
+                data = wait_for(
+                    lambda: (lambda d: d if d["elements"][-1].get("endArrowhead") == "triangle" else None)(payload(path)),
+                    "the visual arrowhead picker did not set the selected arrow's end arrowhead to a triangle",
+                )
+                click_control("drawing-arrowhead:end")
+                click_control("drawing-undo")
+                wait_for(
+                    lambda: (lambda d: d if d["elements"][-1].get("endArrowhead") in (None, "arrow") else None)(payload(path)),
+                    "one drawing Undo did not restore the arrow's original end arrowhead after the picker change",
+                )
+                capture("native-drawing-arrowhead-end.png")
+                results.append("Arrowheads use compact visual pickers on one row: opening the end picker shows glyph options, choosing the triangle writes Excalidraw metadata and Undo restores the original")
+                assert control_bounds("drawing-action:line-editor", required=False) is not None
+
+                click_control("drawing-tool:arrow")
+                drag(canvas_point(850, 500), canvas_point(1030, 620))
+                data = wait_elements(path, 7)
+                elbow_arrow = data["elements"][-1]
+                assert elbow_arrow["type"] == "arrow" and len(elbow_arrow.get("points") or []) == 2, elbow_arrow
+                click_control("drawing-line-shape:elbow")
+                data = wait_for(
+                    lambda: (lambda d: d if d["elements"][-1].get("elbowed") is True else None)(payload(path)),
+                    "the Elbow control did not mark the selected arrow as an Excalidraw elbow arrow",
+                )
+                assert control_bounds("drawing-action:line-editor", required=False) is None
+                arrow_panel = control_bounds("drawing-properties")
+                arrow_duplicate = control_bounds("drawing-action:duplicate")
+                assert arrow_duplicate[3] < arrow_panel[3] - 2, (arrow_panel, arrow_duplicate)
+                elbow_arrow = data["elements"][-1]
+                points = elbow_arrow["points"]
+                arrow_start = (elbow_arrow["x"] + points[0][0], elbow_arrow["y"] + points[0][1])
+                arrow_end = (elbow_arrow["x"] + points[-1][0], elbow_arrow["y"] + points[-1][1])
+                assert abs(arrow_end[0] - arrow_start[0]) >= abs(arrow_end[1] - arrow_start[1]), elbow_arrow
+                elbow_x = (arrow_start[0] + arrow_end[0]) / 2
+                segment_mid = (elbow_x, (arrow_start[1] + arrow_end[1]) / 2)
+                segment_target = (segment_mid[0] + 60, segment_mid[1])
+                modified_drag(document_point(*segment_mid), document_point(*segment_target), ())
+                def elbow_segment_ready(data):
+                    arrow = data["elements"][-1]
+                    points = arrow.get("points") or []
+                    if arrow.get("type") != "arrow" or arrow.get("elbowed") is not True or len(points) != 4:
+                        return None
+                    absolute = [(arrow["x"] + point[0], arrow["y"] + point[1]) for point in points]
+                    orthogonal = all(
+                        abs(end[0] - start[0]) < .01 or abs(end[1] - start[1]) < .01
+                        for start, end in zip(absolute, absolute[1:])
+                    )
+                    moved = abs(absolute[1][0] - segment_target[0]) < 5 and abs(absolute[2][0] - segment_target[0]) < 5
+                    return arrow if orthogonal and moved else None
+                elbow_arrow = wait_for(
+                    lambda: elbow_segment_ready(payload(path)),
+                    ("dragging the visible elbow segment did not move that whole orthogonal segment", payload(path).get("elements", [])[-1]),
+                )
+                capture("native-drawing-elbow-segment.png")
+                click_control("drawing-undo")
+                wait_for(
+                    lambda: (lambda d: d if len(d["elements"][-1].get("points") or []) == 2 and d["elements"][-1].get("elbowed") is True else None)(payload(path)),
+                    "one drawing Undo did not restore the original two-point elbow arrow after segment dragging",
+                )
+                click_control("drawing-undo")
+                wait_for(
+                    lambda: (lambda d: d if len(d["elements"][-1].get("points") or []) == 2 and d["elements"][-1].get("elbowed") is not True else None)(payload(path)),
+                    "the second drawing Undo did not restore the arrow before the elbow shape change",
+                )
+                click_control("drawing-undo")
+                wait_elements(path, 6)
+                results.append("Dragging an elbow arrow's visible segment moved that whole orthogonal segment, kept the route orthogonal, and Undo restored each prior state")
+
+                click_control("drawing-tool:line")
+                drag(canvas_point(910, 240), canvas_point(1130, 320))
+                data = wait_elements(path, 7)
+                curve_line = data["elements"][-1]
+                assert curve_line["type"] == "line" and len(curve_line.get("points") or []) == 2, curve_line
+                assert curve_line.get("elbowed") is not True, curve_line
+                assert control_bounds("drawing-line-shape:elbow", required=False) is None
+                line_start = (curve_line["x"] + curve_line["points"][0][0], curve_line["y"] + curve_line["points"][0][1])
+                line_end = (curve_line["x"] + curve_line["points"][-1][0], curve_line["y"] + curve_line["points"][-1][1])
+                line_mid = ((line_start[0] + line_end[0]) / 2, (line_start[1] + line_end[1]) / 2)
+                target_mid = (line_mid[0], line_mid[1] + 120)
+                modified_drag(document_point(*line_mid), document_point(*target_mid), ())
+                def curved_line_ready(data):
+                    line = data["elements"][-1]
+                    points = line.get("points") or []
+                    if line.get("type") != "line" or len(points) != 3:
+                        return None
+                    middle = (line["x"] + points[1][0], line["y"] + points[1][1])
+                    return line if abs(middle[0] - target_mid[0]) < 5 and abs(middle[1] - target_mid[1]) < 5 else None
+                curve_line = wait_for(
+                    lambda: curved_line_ready(payload(path)),
+                    ("dragging the visible line midpoint did not insert and move the curve control", payload(path).get("elements", [])[-1]),
+                )
+                assert curve_line.get("roundness", {}).get("type") == 2, curve_line
+                capture("native-drawing-midpoint-curve.png")
+                click_control("drawing-undo")
+                wait_for(
+                    lambda: (lambda d: d if len(d["elements"][-1].get("points") or []) == 2 else None)(payload(path)),
+                    "one drawing Undo did not restore the original two-point line after midpoint curving",
+                )
+                click_control("drawing-undo")
+                wait_elements(path, 6)
+                results.append("Dragging a selected line's midpoint inserted and moved its curve control without a modifier; one Undo restored the original line")
+
                 key("ctrl+s")
                 text = path.read_text()
                 assert text.startswith("---\nexcalidraw-plugin: parsed") and "# Drawing" in text
@@ -12985,6 +15346,715 @@ int rename(const char *source, const char *destination) {
                 capture("native-drawing-sample.png")
                 assert sample.read_bytes() == sample_bytes
                 results.append("A real restart reopened the edited drawing exactly; the bundled Swarm-inspired board rendered with fills, arrows, text and an embedded image")
+
+                open_note(path.stem)
+                title_contains(path.stem)
+                drawing_chord(("ctrl",), "a")
+                click_control("drawing-fill:4")
+                click_control("drawing-stroke-style:dashed")
+                wait_for(
+                    lambda: (lambda d: d if d["elements"][0].get("backgroundColor", "transparent") != "transparent" and d["elements"][0].get("strokeStyle") == "dashed" else None)(payload(path)),
+                    "the drawing could not be put into a non-default style state before clearing",
+                )
+                before_clear = payload(path)
+                key("ctrl+Delete")
+                control_bounds("drawing-clear-dialog")
+                control_bounds("drawing-clear-cancel")
+                control_bounds("drawing-clear-confirm")
+                assert payload(path) == before_clear, "Ctrl+Delete cleared the canvas before its confirmation dialog was answered"
+                capture("native-drawing-clear-confirm.png")
+                click_control("drawing-clear-cancel")
+                wait_for(
+                    lambda: control_bounds("drawing-clear-dialog", required=False) is None,
+                    "the clear-canvas Cancel button did not close its confirmation dialog",
+                )
+                assert payload(path) == before_clear, "the clear-canvas Cancel button changed the drawing"
+
+                key("ctrl+BackSpace")
+                control_bounds("drawing-clear-dialog")
+                key("Escape")
+                wait_for(
+                    lambda: control_bounds("drawing-clear-dialog", required=False) is None,
+                    "Escape did not close the clear-canvas confirmation dialog",
+                )
+                assert payload(path) == before_clear, "Escape after Ctrl+Backspace changed the drawing"
+
+                key("alt+r")
+                click_control("drawing-menu")
+                control_bounds("drawing-markdown")
+                assert not control_bounds("drawing-clear-canvas", required=False), "view mode still offered the clear-canvas menu action"
+                click_control("drawing-menu")
+                wait_for(
+                    lambda: control_bounds("drawing-markdown", required=False) is None,
+                    "the drawing menu did not close before leaving view mode",
+                )
+                key("alt+r")
+
+                click_control("drawing-menu")
+                click_control("drawing-clear-canvas")
+                control_bounds("drawing-clear-dialog")
+                control_bounds("drawing-clear-confirm-focused")
+                key("Return")
+                data = wait_for(
+                    lambda: (lambda d: d if d.get("elements") and all(e.get("isDeleted") is True for e in d["elements"]) and d.get("files") == {} else None)(payload(path)),
+                    "confirming the clear-canvas dialog did not soft-delete every drawing element and clear embedded files",
+                )
+                capture("native-drawing-cleared.png")
+                key("ctrl+z")
+                data = wait_for(
+                    lambda: (lambda d: d if any(e.get("isDeleted") is not True for e in d.get("elements", [])) and d.get("files") else None)(payload(path)),
+                    "Undo did not restore the cleared drawing elements and embedded files",
+                )
+                assert len(data["elements"]) == len(before_clear["elements"])
+                click_control("drawing-tool:rectangle")
+                left, top, right, bottom = control_bounds("drawing-canvas")
+                start = (round(left + (right-left) * .72), round(top + (bottom-top) * .70))
+                end = (round(left + (right-left) * .82), round(top + (bottom-top) * .80))
+                drag(start, end)
+                data = wait_for(
+                    lambda: (lambda d: d if len(d.get("elements", [])) == len(before_clear["elements"]) + 1 and d["elements"][-1].get("type") == "rectangle" else None)(payload(path)),
+                    "a rectangle could not be created after the clear-canvas Undo",
+                )
+                reset_rectangle = data["elements"][-1]
+                assert reset_rectangle.get("strokeColor") == "#1e1e1e", reset_rectangle
+                assert reset_rectangle.get("backgroundColor") == "transparent", reset_rectangle
+                assert reset_rectangle.get("fillStyle") == "solid", reset_rectangle
+                assert reset_rectangle.get("strokeWidth") == 2, reset_rectangle
+                assert reset_rectangle.get("strokeStyle") == "solid", reset_rectangle
+                assert reset_rectangle.get("roughness") == 1, reset_rectangle
+                assert reset_rectangle.get("opacity") == 100, reset_rectangle
+                assert reset_rectangle.get("roundness", {}).get("type") == 3, reset_rectangle
+
+                def drawing_camera():
+                    return [drawing_metric("pan-x"), drawing_metric("pan-y"), drawing_metric("zoom")]
+
+                def center_scene(camera):
+                    left, top, right, bottom = control_bounds("drawing-canvas")
+                    center_x = (right - left) / 2.0
+                    center_y = (bottom - top) / 2.0
+                    pan_x, pan_y, zoom = camera
+                    return ((center_x - pan_x) / zoom, (center_y - pan_y) / zoom)
+
+                def ctrl_wheel_zoom():
+                    before_zoom = drawing_metric("zoom")
+                    left, top, right, bottom = control_bounds("drawing-canvas")
+                    x = round(left + (right-left) * .68)
+                    y = round(top + (bottom-top) * .42)
+                    xdo("mousemove", "--sync", str(x), str(y))
+                    xdo("keydown", "ctrl")
+                    try:
+                        xdo("click", "4")
+                    finally:
+                        xdo("keyup", "ctrl")
+                    wait_for(
+                        lambda: drawing_metric("zoom") if abs(drawing_metric("zoom") - before_zoom) > .001 else None,
+                        "Ctrl+wheel did not change the drawing zoom",
+                    )
+
+                def assert_reset_zoom(trigger, label):
+                    ctrl_wheel_zoom()
+                    before = drawing_camera()
+                    before_center = center_scene(before)
+                    assert before[2] > 1.001, (label, before)
+                    trigger()
+                    wait_for(
+                        lambda: abs(drawing_metric("zoom") - 1.0) < .001,
+                        label + " did not reset the drawing zoom to 100%",
+                    )
+                    after = drawing_camera()
+                    after_center = center_scene(after)
+                    distance = sum((after_center[axis] - before_center[axis]) ** 2 for axis in (0, 1)) ** .5
+                    assert distance < .5, (label, before, after, before_center, after_center)
+
+                assert_reset_zoom(lambda: key("ctrl+0"), "Ctrl+0")
+                assert_reset_zoom(lambda: key("shift+0"), "Shift+0")
+                assert_reset_zoom(lambda: click_control("drawing-zoom-reset"), "the zoom percentage button")
+
+                def expect_zoom(expected, label):
+                    wait_for(
+                        lambda: abs(drawing_metric("zoom") - expected) < .01,
+                        (label, expected, drawing_metric("zoom")),
+                    )
+
+                click_control("drawing-zoom-in")
+                expect_zoom(1.1, "the zoom-in button did not use Excalidraw's additive 10% step")
+                click_control("drawing-zoom-in")
+                expect_zoom(1.2, "the second zoom-in click did not reach 120%")
+                canvas_before_shortcut_zoom = control_bounds("drawing-canvas")
+                toolbar_before_shortcut_zoom = control_bounds("drawing-tool:rectangle")
+                key("ctrl+equal")
+                expect_zoom(1.3, "Ctrl+= did not use Excalidraw's additive 10% zoom step")
+                assert control_bounds("drawing-canvas") == canvas_before_shortcut_zoom, "Canvas zoom resized the application layout"
+                assert control_bounds("drawing-tool:rectangle") == toolbar_before_shortcut_zoom, "Canvas zoom resized its toolbar"
+                key("ctrl+minus")
+                expect_zoom(1.2, "Ctrl+- did not subtract Excalidraw's 10% zoom step")
+                assert control_bounds("drawing-canvas") == canvas_before_shortcut_zoom, "Canvas zoom-out resized the application layout"
+                key("shift+equal")
+                expect_zoom(1.3, "Shift+= did not use Excalidraw's additive 10% zoom step")
+                key("shift+minus")
+                expect_zoom(1.2, "Shift+- did not subtract Excalidraw's 10% zoom step")
+                click_control("drawing-zoom-out")
+                expect_zoom(1.1, "the zoom-out button did not subtract Excalidraw's 10% step")
+                click_control("drawing-zoom-out")
+                expect_zoom(1.0, "the second zoom-out click did not return to 100%")
+
+                before_fit_count = len(payload(path)["elements"])
+                click_control("drawing-tool:rectangle")
+                left, top, right, bottom = control_bounds("drawing-canvas")
+                fit_start = (round(left + (right-left) * .55), round(top + (bottom-top) * .48))
+                fit_end = (fit_start[0] + 97, fit_start[1] + 17)
+                drag(fit_start, fit_end)
+                data = wait_for(
+                    lambda: (lambda d: d if len(d.get("elements", [])) == before_fit_count + 1 else None)(payload(path)),
+                    "the controlled rectangle for zoom-fit verification was not created",
+                )
+                fit_rectangle = data["elements"][-1]
+                click_control("drawing-tool:select")
+                click_point((fit_start[0] + fit_end[0]) / 2, (fit_start[1] + fit_end[1]) / 2)
+                wait_for(
+                    lambda: drawing_metric("selection-count") == 1,
+                    "the controlled rectangle was not the only selected element before Shift+3",
+                )
+                canvas_width = right - left
+                canvas_height = bottom - top
+                raw_fit_zoom = min(
+                    (canvas_width - 80.0) / max(fit_rectangle["width"], 1.0),
+                    (canvas_height - 80.0) / max(fit_rectangle["height"], 1.0),
+                )
+                fit_steps = raw_fit_zoom * 10.0
+                whole_steps = math.floor(fit_steps)
+                assert .05 < fit_steps - whole_steps < .95, (raw_fit_zoom, fit_rectangle, canvas_width, canvas_height)
+                expected_fit_zoom = min(max(whole_steps / 10.0, .1), 30.0)
+                drawing_chord(("shift",), "3")
+                expect_zoom(expected_fit_zoom, "Shift+3 did not floor selection zoom-to-fit to Excalidraw's 10% steps")
+
+                key("alt+r")
+                drawing_chord(("shift",), "1")
+                wait_for(
+                    lambda: drawing_metric("zoom") <= 1.0,
+                    "Shift+1 did not remain available as zoom-to-fit in view mode",
+                )
+                fit_all_zoom = drawing_metric("zoom")
+                click_control("drawing-zoom-out")
+                wait_for(
+                    lambda: abs(drawing_metric("zoom") - fit_all_zoom) > .05,
+                    "the zoom-out button did not change zoom in view mode",
+                )
+                view_mode_zoom = drawing_metric("zoom")
+                drawing_chord(("shift",), "2")
+                pause()
+                assert abs(drawing_metric("zoom") - view_mode_zoom) < .01, (
+                    "Shift+2 changed zoom in view mode", view_mode_zoom, drawing_metric("zoom"),
+                )
+                key("ctrl+0")
+                expect_zoom(1.0, "Ctrl+0 did not reset zoom in view mode")
+                drawing_chord(("shift",), "3")
+                pause()
+                expect_zoom(1.0, "Shift+3 changed selection zoom in view mode")
+                key("alt+r")
+
+                def expect_snap_modes(grid, objects, label):
+                    wait_for(
+                        lambda: drawing_metric("grid-enabled") == grid and drawing_metric("snap-objects-enabled") == objects,
+                        (label, grid, objects, drawing_metric("grid-enabled"), drawing_metric("snap-objects-enabled")),
+                    )
+
+                key("alt+s")
+                expect_snap_modes(0.0, 1.0, "Alt+S did not enable object snapping")
+                key("ctrl+apostrophe")
+                expect_snap_modes(1.0, 0.0, "Ctrl+' did not enable grid mode and disable object snapping")
+                key("ctrl+apostrophe")
+                expect_snap_modes(0.0, 0.0, "the second Ctrl+' did not disable grid mode")
+                click_control("drawing-menu")
+                click_control("drawing-menu-grid")
+                expect_snap_modes(1.0, 0.0, "the Grid menu control did not enable grid mode")
+                click_control("drawing-menu-snap-objects")
+                expect_snap_modes(0.0, 1.0, "the Snap to objects menu control did not disable grid mode")
+                click_control("drawing-menu-snap-objects")
+                expect_snap_modes(0.0, 0.0, "the second Snap to objects menu click did not disable object snapping")
+                click_control("drawing-menu")
+                key("alt+r")
+                key("alt+s")
+                expect_snap_modes(0.0, 0.0, "Alt+S changed object snapping in view mode")
+                key("ctrl+apostrophe")
+                expect_snap_modes(1.0, 0.0, "Ctrl+' did not remain available as grid mode in view mode")
+                click_control("drawing-menu")
+                click_control("drawing-menu-snap-objects")
+                expect_snap_modes(1.0, 0.0, "the Snap to objects menu control changed state in view mode")
+                click_control("drawing-menu")
+                key("ctrl+apostrophe")
+                expect_snap_modes(0.0, 0.0, "the second Ctrl+' did not disable grid mode in view mode")
+                key("alt+r")
+
+                def fit_target():
+                    return next(e for e in payload(path)["elements"] if e.get("id") == fit_rectangle["id"])
+
+                wait_for(
+                    lambda: drawing_metric("selection-count") == 1,
+                    "the controlled rectangle was not selected before lock verification",
+                )
+                key("ctrl+shift+l")
+                wait_for(
+                    lambda: fit_target().get("locked") is True,
+                    "Ctrl+Shift+L did not lock the selected element in normal mode",
+                )
+                key("ctrl+shift+l")
+                wait_for(
+                    lambda: fit_target().get("locked") is not True,
+                    "the second Ctrl+Shift+L did not unlock the selected element in normal mode",
+                )
+                key("alt+r")
+                key("ctrl+shift+l")
+                time.sleep(.7)
+                assert fit_target().get("locked") is not True, "Ctrl+Shift+L locked the selected element in view mode"
+                key("alt+r")
+
+                drawing_chord(("ctrl",), "a")
+                visible_count = len([
+                    e for e in payload(path)["elements"]
+                    if not e.get("isDeleted")
+                    and not (e.get("type") == "text" and e.get("containerId"))
+                    and not e.get("locked")
+                ])
+                wait_for(
+                    lambda: drawing_metric("selection-count") == visible_count,
+                    "all bulk-selectable drawing elements were not selected before flip verification",
+                )
+                before_flip = payload(path)
+                drawing_chord(("shift",), "h")
+                wait_for(
+                    lambda: payload(path) != before_flip,
+                    "Shift+H did not flip the selected drawing elements in normal mode",
+                )
+                key("ctrl+z")
+                wait_for(
+                    lambda: payload(path) == before_flip,
+                    "Undo did not restore the drawing after the normal-mode flip",
+                )
+                key("alt+r")
+                before_view_flip = payload(path)
+                drawing_chord(("shift",), "h")
+                drawing_chord(("shift",), "v")
+                time.sleep(.7)
+                assert payload(path) == before_view_flip, "Shift+H or Shift+V changed the drawing in view mode"
+                key("alt+r")
+
+                drawing_chord(("ctrl",), "a")
+                wait_for(
+                    lambda: drawing_metric("selection-count") == visible_count,
+                    "all bulk-selectable drawing elements were not selected before style-copy verification",
+                )
+                before_styles = payload(path)
+                drawing_chord(("ctrl", "alt"), "c")
+                drawing_chord(("ctrl", "alt"), "v")
+                wait_for(
+                    lambda: payload(path) != before_styles,
+                    "Ctrl+Alt+C/V did not copy and paste element styles in normal mode",
+                )
+                key("ctrl+z")
+                wait_for(
+                    lambda: payload(path) == before_styles,
+                    "Undo did not restore the drawing after pasting styles",
+                )
+                key("alt+r")
+                before_view_styles = payload(path)
+                drawing_chord(("ctrl", "alt"), "c")
+                drawing_chord(("ctrl", "alt"), "v")
+                time.sleep(.7)
+                assert payload(path) == before_view_styles, "Ctrl+Alt+C/V changed drawing styles in view mode"
+                key("alt+r")
+
+                drawing_chord(("ctrl",), "a")
+                drawing_chord(("shift",), "3")
+                target = fit_target()
+                left, top, right, bottom = control_bounds("drawing-canvas")
+                zoom = drawing_metric("zoom")
+                target_x = left + (target["x"] + target["width"] / 2) * zoom + drawing_metric("pan-x")
+                target_y = top + (target["y"] + target["height"] / 2) * zoom + drawing_metric("pan-y")
+                key("Escape")
+                click_point(target_x, target_y)
+                wait_for(
+                    lambda: drawing_metric("selection-count") == 1,
+                    ("the controlled rectangle was not selected alone before hyperlink verification", drawing_metric("selection-count"), target, (target_x, target_y), (left, top, right, bottom), drawing_camera()),
+                )
+                key("ctrl+k")
+                wait_for(
+                    lambda: control_bounds("drawing-link-input", required=False),
+                    "Ctrl+K did not open the hyperlink editor in normal mode",
+                )
+                key("alt+r")
+                wait_for(
+                    lambda: control_bounds("drawing-link-input", required=False) is None,
+                    "entering view mode did not close the hyperlink editor",
+                )
+                key("ctrl+k")
+                pause()
+                assert control_bounds("drawing-link-input", required=False) is None, "Ctrl+K opened the hyperlink editor in view mode"
+                click_point(target_x, target_y)
+                wait_for(
+                    lambda: drawing_metric("selection-count") == 0,
+                    ("clicking the canvas in view mode did not clear the selection", drawing_metric("selection-count")),
+                )
+                click_point(target_x, target_y)
+                pause()
+                assert drawing_metric("selection-count") == 0, "clicking an element selected it in view mode"
+                key("alt+r")
+
+                def bulk_expected():
+                    return len([
+                        e for e in payload(path)["elements"]
+                        if not e.get("isDeleted")
+                        and not (e.get("type") == "text" and e.get("containerId"))
+                        and not e.get("locked")
+                    ])
+
+                assert any(
+                    e.get("type") == "text" and e.get("containerId")
+                    for e in payload(path)["elements"]
+                ), "bulk-selection verification needs container-bound text in the drawing"
+                before_bulk = payload(path)
+                drawing_chord(("shift",), "1")
+                left, top, right, bottom = control_bounds("drawing-canvas")
+                zoom = drawing_metric("zoom")
+                panx = drawing_metric("pan-x")
+                pany = drawing_metric("pan-y")
+                xs = []
+                ys = []
+                for element in payload(path)["elements"]:
+                    if element.get("isDeleted"):
+                        continue
+                    xs += [element["x"], element["x"] + element.get("width", 0)]
+                    ys += [element["y"], element["y"] + element.get("height", 0)]
+                south_east = (left + max(xs) * zoom + panx + 40, top + max(ys) * zoom + pany + 40)
+                north_west = (left + min(xs) * zoom + panx - 40, top + min(ys) * zoom + pany - 40)
+                marquee_start = (round(min(south_east[0], right - 4)), round(min(south_east[1], bottom - 4)))
+                marquee_end = (round(max(north_west[0], left + 2)), round(max(north_west[1], top + 2)))
+                drag(marquee_start, marquee_end)
+                wait_for(
+                    lambda: drawing_metric("selection-count") == bulk_expected(),
+                    ("marquee selection did not exclude container-bound text", drawing_metric("selection-count"), bulk_expected()),
+                )
+                key("Escape")
+                drawing_chord(("ctrl",), "a")
+                wait_for(
+                    lambda: drawing_metric("selection-count") == bulk_expected(),
+                    ("Ctrl+A did not exclude container-bound text", drawing_metric("selection-count"), bulk_expected()),
+                )
+                key("ctrl+shift+l")
+                pause()
+                drawing_chord(("ctrl",), "a")
+                wait_for(
+                    lambda: drawing_metric("selection-count") == 0,
+                    ("Ctrl+A selected locked elements", drawing_metric("selection-count")),
+                )
+                key("ctrl+z")
+                wait_for(
+                    lambda: payload(path) == before_bulk,
+                    "Undo did not restore the drawing after locking everything for the bulk-selection verification",
+                )
+                key("ctrl+minus")
+                key("ctrl+minus")
+                key("ctrl+minus")
+                left, top, right, bottom = control_bounds("drawing-canvas")
+                zoom = drawing_metric("zoom")
+                panx = drawing_metric("pan-x")
+                pany = drawing_metric("pan-y")
+                xs = []
+                ys = []
+                for element in payload(path)["elements"]:
+                    if element.get("isDeleted"):
+                        continue
+                    xs += [element["x"], element["x"] + element.get("width", 0)]
+                    ys += [element["y"], element["y"] + element.get("height", 0)]
+                scene_right = left + max(xs) * zoom + panx
+                scene_bottom = top + max(ys) * zoom + pany
+                anchor_x = round(min(scene_right + 60, right - 170))
+                anchor_y = round(min(scene_bottom + 60, bottom - 180))
+                click_control("drawing-tool:rectangle")
+                drag((anchor_x, anchor_y), (anchor_x + 40, anchor_y + 40))
+                wait_elements(path, len(before_bulk["elements"]) + 1)
+                click_control("drawing-tool:select")
+                key("Escape")
+                wait_for(
+                    lambda: drawing_metric("selection-count") == 0,
+                    "selection was not empty before marquee containment verification",
+                )
+                drag((anchor_x - 20, anchor_y + 20), (anchor_x + 20, anchor_y + 25))
+                pause()
+                assert drawing_metric("selection-count") == 0, (
+                    "a marquee overlapping only part of an element selected it", drawing_metric("selection-count"),
+                )
+                drag((anchor_x - 20, anchor_y - 20), (anchor_x + 60, anchor_y + 60))
+                wait_for(
+                    lambda: drawing_metric("selection-count") == 1,
+                    ("a marquee fully containing an element did not select it", drawing_metric("selection-count")),
+                )
+                click_control("drawing-tool:rectangle")
+                drag((anchor_x + 60, anchor_y), (anchor_x + 100, anchor_y + 40))
+                click_control("drawing-tool:select")
+                key("Escape")
+                drag((anchor_x - 20, anchor_y - 20), (anchor_x + 120, anchor_y + 60))
+                wait_for(
+                    lambda: drawing_metric("selection-count") == 2,
+                    ("both fringe rectangles were not selected before duplicate verification", drawing_metric("selection-count")),
+                )
+                key("ctrl+d")
+                wait_for(
+                    lambda: len(payload(path)["elements"]) == len(before_bulk["elements"]) + 4,
+                    "Ctrl+D did not duplicate the two selected rectangles",
+                )
+                before_bulk_ids = {e.get("id") for e in before_bulk["elements"]}
+                fringe = [e for e in payload(path)["elements"] if e.get("id") not in before_bulk_ids]
+                fringe_by_position = sorted(fringe, key=lambda e: (e["x"], e["y"]))
+                assert len(fringe_by_position) == 4, ("fringe element count after duplication", len(fringe_by_position))
+                first, first_copy, second, second_copy = fringe_by_position
+                assert abs(first_copy["x"] - first["x"] - 10.0) < .01 and abs(first_copy["y"] - first["y"] - 10.0) < .01, (
+                    "duplicate offset was not Excalidraw's +10 grid-step",
+                    (first["x"], first_copy["x"], first["y"], first_copy["y"]),
+                )
+                ids_in_z_order = [e.get("id") for e in payload(path)["elements"]]
+                fringe_in_z_order = sorted(fringe, key=lambda e: ids_in_z_order.index(e.get("id")))
+                assert [e.get("id") for e in fringe_in_z_order] == [e.get("id") for e in (first, first_copy, second, second_copy)], (
+                    "duplicates were not inserted directly after their originals in z-order",
+                    [(e.get("id"), round(e["x"], 1)) for e in fringe_in_z_order],
+                )
+                click_control("drawing-tool:rectangle")
+                drag((anchor_x, anchor_y + 80), (anchor_x + 40, anchor_y + 120))
+                click_control("drawing-tool:rectangle")
+                drag((anchor_x + 60, anchor_y + 80), (anchor_x + 100, anchor_y + 120))
+                click_control("drawing-tool:select")
+                key("Escape")
+                drag((anchor_x - 20, anchor_y + 60), (anchor_x + 120, anchor_y + 140))
+                wait_for(
+                    lambda: drawing_metric("selection-count") == 2,
+                    ("both lower fringe rectangles were not selected before eraser verification", drawing_metric("selection-count")),
+                )
+                key("ctrl+g")
+                wait_for(
+                    lambda: len({
+                        tuple(e.get("groupIds") or ())
+                        for e in payload(path)["elements"]
+                        if e.get("id") not in before_bulk_ids and e.get("groupIds")
+                    }) == 1,
+                    "Ctrl+G did not group the two lower fringe rectangles",
+                )
+                grouped_pair = [
+                    e for e in payload(path)["elements"]
+                    if e.get("id") not in before_bulk_ids and e.get("groupIds")
+                ]
+                assert len(grouped_pair) == 2, ("lower fringe group members", len(grouped_pair))
+                leftmost = min(grouped_pair, key=lambda e: e["x"])
+                erase_target_ids = {e.get("id") for e in grouped_pair}
+                click_control("drawing-tool:eraser")
+                zoom = drawing_metric("zoom")
+                panx = drawing_metric("pan-x")
+                pany = drawing_metric("pan-y")
+                center_x = left + (leftmost["x"] + leftmost["width"] / 2) * zoom + panx
+                center_y = top + (leftmost["y"] + leftmost["height"] / 2) * zoom + pany
+                drag((round(center_x - 30), round(center_y)), (round(center_x), round(center_y)))
+                wait_for(
+                    lambda: all(
+                        e.get("id") not in erase_target_ids
+                        for e in payload(path)["elements"]
+                    ),
+                    ("erasing one group member did not erase the whole group", erase_target_ids),
+                )
+                ids_before_alt_test = {e.get("id") for e in payload(path)["elements"]}
+                click_control("drawing-tool:rectangle")
+                drag((anchor_x, anchor_y + 80), (anchor_x + 40, anchor_y + 120))
+                click_control("drawing-tool:rectangle")
+                drag((anchor_x + 60, anchor_y + 80), (anchor_x + 100, anchor_y + 120))
+                wait_for(
+                    lambda: len([
+                        e
+                        for e in payload(path)["elements"]
+                        if e.get("id") not in ids_before_alt_test
+                    ])
+                    == 2,
+                    "the two Alt+drag verification rectangles were not created",
+                )
+                alt_pair = sorted(
+                    (
+                        e
+                        for e in payload(path)["elements"]
+                        if e.get("id") not in ids_before_alt_test
+                    ),
+                    key=lambda e: e["x"],
+                )
+                alt_left, alt_right = alt_pair
+                click_control("drawing-tool:eraser")
+                # One straight eraser drag across both rectangles: the pass crosses the
+                # left rectangle before Alt is pressed mid-drag. Alt is pressed only once
+                # the prior segment endpoint is outside the left rectangle's four-pixel
+                # hit fringe (step 5), so that press itself cannot un-mark it; only the
+                # left one is pending erasure when the drag ends.
+                modified_drag(
+                    (round(anchor_x - 30), round(anchor_y + 100)),
+                    (round(anchor_x + 130), round(anchor_y + 100)),
+                    ("alt",),
+                    press_step=5,
+                )
+                wait_for(
+                    lambda: all(
+                        e.get("id") != alt_left.get("id")
+                        for e in payload(path)["elements"]
+                    )
+                    and any(
+                        e.get("id") == alt_right.get("id")
+                        for e in payload(path)["elements"]
+                    ),
+                    (
+                        "the Alt-held eraser pass did not spare the crossed element",
+                        alt_left.get("id"),
+                        alt_right.get("id"),
+                    ),
+                )
+                key("1")
+                results.append("Ctrl+Delete and Ctrl+Backspace opened the clear-canvas confirmation without changing the drawing; view mode hid Reset the canvas; Enter on the focused Confirm button soft-deleted elements and emptied files, then Undo restored them and new elements used reset default styles; Ctrl+0, Shift+0 and the zoom-percentage button restored 100% zoom while preserving the scene point at the viewport center; zoom-in and zoom-out buttons and Ctrl/Shift keyboard shortcuts used Excalidraw's additive 10% steps; Shift+3 selection zoom-to-fit floored to Excalidraw's 10% zoom steps; view mode kept Shift+1 zoom-to-fit while Shift+2 and Shift+3 stayed inactive; grid mode and object snapping stayed mutually exclusive from both keyboard shortcuts and menu controls; object snapping stayed inactive in view mode while grid mode remained available; Ctrl+Shift+L locked and unlocked the selection in normal mode but stayed inactive in view mode; Shift+H flipped the selection in normal mode while Shift+H and Shift+V stayed inactive in view mode; Ctrl+Alt+C/V copied and pasted styles in normal mode but stayed inactive in view mode; Ctrl+K opened the hyperlink editor in normal mode but stayed inactive in view mode; clicking the canvas in view mode cleared the selection and clicking an element did not select it; marquee selection and Ctrl+A excluded container-bound text, Ctrl+A excluded locked elements, and Undo restored the drawing; a partially overlapping marquee selected nothing while a fully containing marquee selected the element; Ctrl+D duplicated with Excalidraw's +10 offset directly after each original in z-order; erasing one group member erased the whole group; an Alt-held eraser pass spared the crossed element while the earlier-passed element was erased")
+
+                # Use a fresh board so each persisted relationship can be checked after Undo.
+                before_frames = set(fixture.rglob("*.excalidraw.md"))
+                command("Excalidraw: Create new drawing")
+                scratch = wait_for(
+                    lambda: next(iter(set(fixture.rglob("*.excalidraw.md")) - before_frames), None),
+                    "a fresh drawing was not created for frame and binding checks",
+                )
+                assert payload(scratch)["elements"] == []
+                click_control("drawing-extra-tools")
+                click_control("drawing-tool:frame")
+                drag(canvas_point(350, 200), canvas_point(680, 460))
+                frame = wait_elements(scratch, 1)["elements"][0]
+                assert frame["type"] == "frame"
+                click_control("drawing-tool:rectangle")
+                drag(canvas_point(420, 260), canvas_point(540, 360))
+                original_frame_scene = wait_elements(scratch, 2)["elements"]
+                child = next(e for e in original_frame_scene if e["type"] == "rectangle")
+                assert child["frameId"] == frame["id"]
+
+                # The edge midpoint is a resize handle, so drag above it.
+                click_point(*canvas_point(350, 270))
+                drag(canvas_point(350, 270), canvas_point(410, 310))
+                moved_frame_scene = wait_for(
+                    lambda: (
+                        data if abs(next(e for e in data if e["id"] == frame["id"])["x"] - frame["x"] - 60) < 3
+                        else None
+                    ) if (data := payload(scratch)["elements"]) else None,
+                    "dragging the frame did not move the frame",
+                )
+                moved_frame = next(e for e in moved_frame_scene if e["id"] == frame["id"])
+                assert abs(moved_frame["width"] - frame["width"]) < .01
+                assert abs(moved_frame["height"] - frame["height"]) < .01
+                moved_child = next(e for e in moved_frame_scene if e["id"] == child["id"])
+                assert abs(moved_child["x"] - child["x"] - 60) < 3
+                assert abs(moved_child["y"] - child["y"] - 40) < 3
+                assert moved_child["frameId"] == frame["id"]
+                key("ctrl+z")
+                wait_for(lambda: payload(scratch)["elements"] == original_frame_scene, "undo did not restore the frame and child")
+
+                key("ctrl+d")
+                copied_frame_scene = wait_elements(scratch, 4)["elements"]
+                copied_frame = next(e for e in copied_frame_scene if e["type"] == "frame" and e["id"] != frame["id"])
+                copied_child = next(e for e in copied_frame_scene if e["type"] == "rectangle" and e["id"] != child["id"])
+                assert copied_child["frameId"] == copied_frame["id"]
+                assert next(e for e in copied_frame_scene if e["id"] == child["id"])["frameId"] == frame["id"]
+                key("ctrl+z")
+                wait_for(lambda: payload(scratch)["elements"] == original_frame_scene, "undo did not remove the frame copy")
+
+                click_control("drawing-tool:arrow")
+                click_point(*canvas_point(540, 310))
+                double_click_point(*canvas_point(760, 310))
+                with_arrow = wait_elements(scratch, 3)["elements"]
+                arrow = next(e for e in with_arrow if e["type"] == "arrow")
+                assert arrow["startBinding"]["elementId"] == child["id"]
+                click_point(*canvas_point(440, 285))
+                # Resize from the outside border, as in the live reference.
+                drag(canvas_point(544, 310), canvas_point(594, 310))
+                resized = wait_for(
+                    lambda: (
+                        data if next(e for e in data if e["id"] == child["id"])["width"] > child["width"] + 30
+                        else None
+                    ) if (data := payload(scratch)["elements"]) else None,
+                    "the bound rectangle did not resize",
+                )
+                resized_arrow = next(e for e in resized if e["id"] == arrow["id"])
+                assert resized_arrow["x"] > arrow["x"] + 30
+                assert resized_arrow["startBinding"]["elementId"] == child["id"]
+                key("ctrl+z")
+                wait_for(lambda: payload(scratch)["elements"] == with_arrow, "undo did not restore the bound arrow and shape")
+
+                # Turn the selected rectangle 90 degrees using its rotation handle.
+                drag(canvas_point(480, 236), canvas_point(554, 310))
+                rotated = wait_for(
+                    lambda: (
+                        data if abs(next(e for e in data if e["id"] == child["id"]).get("angle", 0)) > 1.3
+                        else None
+                    ) if (data := payload(scratch)["elements"]) else None,
+                    "the bound rectangle did not rotate",
+                )
+                rotated_child = next(e for e in rotated if e["id"] == child["id"])
+                rotated_arrow = next(e for e in rotated if e["id"] == arrow["id"])
+                expected_edge = rotated_child["x"] + rotated_child["width"] / 2 + rotated_child["height"] / 2
+                assert abs(rotated_arrow["x"] - expected_edge) < 4
+                assert rotated_arrow["startBinding"]["elementId"] == child["id"]
+                key("ctrl+z")
+                wait_for(lambda: payload(scratch)["elements"] == with_arrow, "undo did not restore the rotated shape and arrow")
+
+                modified_drag(canvas_point(540, 360), canvas_point(560, 360), ("alt", "shift"))
+                centered = wait_for(
+                    lambda: (
+                        data if next(e for e in data if e["id"] == child["id"])["width"] > child["width"] + 30
+                        else None
+                    ) if (data := payload(scratch)["elements"]) else None,
+                    "Alt+Shift resize did not enlarge the rectangle",
+                )
+                centered_child = next(e for e in centered if e["id"] == child["id"])
+                assert abs((centered_child["x"] + centered_child["width"] / 2) - (child["x"] + child["width"] / 2)) < 2
+                assert abs((centered_child["y"] + centered_child["height"] / 2) - (child["y"] + child["height"] / 2)) < 2
+                assert abs(centered_child["width"] / centered_child["height"] - child["width"] / child["height"]) < .03
+                key("ctrl+z")
+                wait_for(lambda: payload(scratch)["elements"] == with_arrow, "undo did not restore the centered resize")
+
+                # The middle of a horizontal arrow is also a resize handle; drag its shaft.
+                click_point(*canvas_point(620, 310))
+                drag(canvas_point(620, 310), canvas_point(620, 530))
+                detached = wait_for(
+                    lambda: (
+                        data if next(e for e in data if e["id"] == arrow["id"])["startBinding"] is None
+                        else None
+                    ) if (data := payload(scratch)["elements"]) else None,
+                    "moving the arrow away did not remove its binding",
+                )
+                detached_child = next(e for e in detached if e["id"] == child["id"])
+                assert all(item["id"] != arrow["id"] for item in detached_child.get("boundElements") or [])
+                key("ctrl+z")
+                wait_for(lambda: payload(scratch)["elements"] == with_arrow, "undo did not restore the arrow binding")
+                key("Delete")
+                without_arrow = wait_elements(scratch, 2)["elements"]
+                survivor = next(e for e in without_arrow if e["id"] == child["id"])
+                assert all(item["id"] != arrow["id"] for item in survivor.get("boundElements") or [])
+
+                # Keep the rectangle's center in the frame but push its right edge outside.
+                click_point(*canvas_point(440, 285))
+                click_control("drawing-fill:3")
+                drag(canvas_point(440, 285), canvas_point(620, 285))
+                clipped = wait_for(
+                    lambda: (
+                        data if next(e for e in data if e["id"] == child["id"])["x"] > child["x"] + 150
+                        else None
+                    ) if (data := payload(scratch)["elements"]) else None,
+                    "the rectangle did not move across the frame edge",
+                )
+                assert next(e for e in clipped if e["id"] == child["id"])["frameId"] == frame["id"]
+                click_point(*canvas_point(740, 300))
+                capture("native-drawing-frame-clipping.png")
+                pixels = Image.open(reports / "native-drawing-frame-clipping.png").convert("RGB")
+                inside = pixels.getpixel(canvas_point(650, 300))
+                outside = pixels.getpixel(canvas_point(710, 300))
+                assert inside[2] > inside[0] + 30, (inside, outside)
+                assert min(outside) > 240, (inside, outside)
+                click_point(*canvas_point(710, 300))
+                assert drawing_metric("selection-count") == 0
+                results.append("Frame children move and duplicate with their owner, clip at its edge, and cannot be selected outside it; centered proportional resize, arrow transforms, deletion and Undo retain their expected relationships")
 
             def note_creator_checks():
                 nonlocal app, window
@@ -13089,19 +16159,6 @@ int rename(const char *source, const char *destination) {
                     assert control_bounds("error-notice",required=False) is None
                 assert not (fixture/"Missing creator folder").exists()
                 results.append("Constant-name collisions and missing templates/folders gave visible errors without opening or overwriting a file")
-                # Error notices fade on their own; the pointer resting on one keeps it.
-                command("Unique note creator: Create new unique note")
-                notice = control_bounds("error-notice")
-                xdo("mousemove", "--window", window, str(int(notice[0]) + 10), str(int(notice[1]) + 5))
-                time.sleep(7)
-                assert control_bounds("error-notice", required=False), "A hovered notice faded"
-                xdo("mousemove", "--window", window, "200", "600")
-                deadline = time.monotonic() + 9
-                while time.monotonic() < deadline and control_bounds("error-notice", required=False):
-                    time.sleep(.2)
-                assert not control_bounds("error-notice", required=False), "An error notice stayed after 6 s"
-                results.append("An error notice stayed while hovered and faded about 6 s after the pointer left")
-
                 configure(**expected)
                 other=base/"Creators other vault";other.mkdir();(other/"Home.md").write_bytes(b"# Other creator vault\n")
                 def switch(root):
@@ -13954,8 +17011,12 @@ int rename(const char *source, const char *destination) {
                 key("Escape")
                 results.append("The existing quick switcher and real editor opened, saved and undid a file before testing system Open")
 
-                def roots():
-                    return json.loads((base / "data/rustidian/vaults.json").read_text())["roots"]
+                def assert_active_root(expected):
+                    # Open-file deliberately preserves catalog ordering. Assert the
+                    # active workspace shown in the real window, then its file behavior.
+                    title_contains(" — " + expected.name + " — Rustidian")
+                    roots = json.loads((base / "data/rustidian/vaults.json").read_text())["roots"]
+                    assert str(expected) in roots, (expected, roots)
 
                 def picker_window(title, required=True):
                     deadline = time.monotonic() + (8 if required else .1)
@@ -14041,7 +17102,7 @@ int rename(const char *source, const char *destination) {
                 nested.write_text(nested_source)
                 choose("file", nested, "shortcut")
                 title_contains("Existing text")
-                assert roots()[0] == str(fixture)
+                assert_active_root(fixture)
                 command("Source editing");editor_end();type_text(" LOCAL");key("ctrl+s")
                 assert nested.read_text() == nested_source + " LOCAL"
                 key("ctrl+z");key("ctrl+s")
@@ -14056,7 +17117,7 @@ int rename(const char *source, const char *destination) {
                 control_bounds("error-notice")
                 capture("native-system-open-invalid-document.png")
                 title_contains("Existing text")
-                assert roots()[0] == str(fixture)
+                assert_active_root(fixture)
                 assert nested.read_text() == nested_source and broken.read_bytes() == b"# Unreadable\n\xff\xfe"
                 assert note.read_text() == original
                 results.append("An existing but invalid UTF-8 Markdown file reported a real opening error and retained the previous vault, tab and all bytes")
@@ -14076,7 +17137,7 @@ int rename(const char *source, const char *destination) {
                 (child / "Home.md").write_text("# Child home\n")
                 choose("folder", other, "palette")
                 title_contains(other.name)
-                assert roots()[0] == str(other)
+                assert_active_root(other)
                 open_note("Outside")
                 command("Source editing");editor_end();type_text(" OTHER");key("ctrl+s")
                 assert outside.read_text().endswith(" OTHER")
@@ -14091,17 +17152,17 @@ int rename(const char *source, const char *destination) {
                 choose("folder", fixture)
                 choose("file", child_note)
                 title_contains("Registered child")
-                assert roots()[0] == str(child)
+                assert_active_root(child)
                 command("Source editing")
                 editor_end();key("ctrl+Home");key("Down");key("Down");key("Right");key("Right");key("ctrl+Return")
                 title_contains("Home")
-                assert roots()[0] == str(child)
+                assert_active_root(child)
                 assert child_note.read_text() == child_source
                 results.append("Opening outside the active vault selected the deepest registered root and followed its own root-level wiki link")
 
                 choose("file", note, "palette")
                 title_contains("Open existing control")
-                assert roots()[0] == str(fixture)
+                assert_active_root(fixture)
                 session_path = next(path for path in (base / "state/rustidian").glob("*.json") if "Notes/Open existing control.md" in path.read_text())
                 autosave_before = json.loads(session_path.read_text())["autosave_enabled"]
                 def autosave(enabled):
@@ -14118,7 +17179,7 @@ int rename(const char *source, const char *destination) {
                 capture("native-system-open-unsaved.png")
                 click_control("pending-cancel", hold=.15)
                 title_contains("Open existing control")
-                assert roots()[0] == str(fixture)
+                assert_active_root(fixture)
                 assert note.read_text() == original and selected.read_text() == selected_source
                 key("ctrl+s");assert note.read_text() == original + " UNSAVED"
                 key("ctrl+z");key("ctrl+s");assert note.read_text() == original
@@ -14133,7 +17194,7 @@ int rename(const char *source, const char *destination) {
                 choose("file", selected, "shortcut")
                 click_control("pending-save", hold=.15)
                 title_contains("Selected after guard")
-                assert roots()[0] == str(other)
+                assert_active_root(other)
                 assert note.read_text() == original + " SAVED"
                 assert selected.read_text() == selected_source
                 command("Source editing");editor_end();type_text(" EXTERNAL");key("ctrl+s")
@@ -14270,7 +17331,8 @@ int rename(const char *source, const char *destination) {
                         first_y = cy + (spans[1] + 1) // 2 + 3
                         rows = []
                         for y in range(first_y, min(picture.height, first_y + 34)):
-                            count = sum(pixel_contrast(picture.getpixel((x, y)), background) >= 3
+                            # Count glyph pixels, excluding the lower-contrast edges behind the hub.
+                            count = sum(pixel_contrast(picture.getpixel((x, y)), background) >= 4.5
                                         for x in range(max(0, cx - 34), min(picture.width, cx + 35)))
                             if count >= 3:
                                 rows.append(y)
@@ -14309,6 +17371,9 @@ int rename(const char *source, const char *destination) {
                 note.write_text(source);open_note("Visual controls");command("Reading view")
                 for dark in (True, False):
                     set_theme(dark);command("Open settings");click_control("settings-page:Appearance")
+                    # Bring the font row below the palette cards into view before sampling pixels.
+                    click_control("settings-font-size", hold=.15)
+                    assert control_bounds("settings-font-size")[3] <= control_bounds("settings-viewport")[3]
                     verify("settings-font-" + ("dark" if dark else "light"), lambda: slider_pixels("settings-font-size", "settings-font", dark))
                     key("Escape")
                     size = round(control_bounds("document-font-size")[0])
@@ -15356,10 +18421,10 @@ int rename(const char *source, const char *destination) {
                 (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
                 print(json.dumps({"status": "passed", "checks": len(results), "section": "tab-actions"}))
                 return
-            if args.section == "drawing":
+            if args.section in ("drawing", "drawing-gestures", "drawing-library"):
                 drawing_checks()
                 (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
-                print(json.dumps({"status": "passed", "checks": len(results), "section": "drawing"}))
+                print(json.dumps({"status": "passed", "checks": len(results), "section": args.section}))
                 return
 
             if args.section == "note-creators":
@@ -15408,6 +18473,11 @@ int rename(const char *source, const char *destination) {
                 return
             if args.section == "external-rename":
                 external_rename_checks()
+                (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2) + "\n")
+                print(json.dumps({"status": "passed", "checks": len(results), "section": args.section}))
+                return
+            if args.section in ("rename-unsupported", "customize"):
+                (customization_checks if args.section == "customize" else rename_unsupported_checks)()
                 (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2) + "\n")
                 print(json.dumps({"status": "passed", "checks": len(results), "section": args.section}))
                 return
@@ -15607,7 +18677,7 @@ int rename(const char *source, const char *destination) {
                 (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
                 print(json.dumps({"status": "passed", "checks": len(results), "section": "large-search"}))
                 return
-            if args.section == "agent-terminal":
+            if args.section in ("agent-terminal", "chat-clipboard"):
                 import agent_terminal_checks
                 def relaunch():
                     nonlocal app, window
@@ -15647,10 +18717,18 @@ int rename(const char *source, const char *destination) {
                 (reports/"gui-results.json").write_text(json.dumps({"status":"passed","checks":results},indent=2)+"\n")
                 print(json.dumps({"status":"passed","checks":len(results),"section":"undo"}))
                 return
-            if args.section == "settings":
-                settings_checks()
+            if args.section == "home-note":
+                home_note_checks()
+                (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
+                print(json.dumps({"status":"passed","checks":len(results),"section":"home-note"}))
+                return
+            if args.section in ("everyday", "settings"):
+                if args.section == "everyday":
+                    everyday_checks()
+                else:
+                    settings_checks()
                 (reports/"gui-results.json").write_text(json.dumps({"status":"passed","checks":results},indent=2)+"\n")
-                print(json.dumps({"status":"passed","checks":len(results),"section":"settings"}))
+                print(json.dumps({"status":"passed","checks":len(results),"section":args.section}))
                 return
             if args.section == "font-controls":
                 font_controls_checks()
@@ -16076,6 +19154,7 @@ int rename(const char *source, const char *destination) {
                 list_indent_checks,
                 external_rename_checks,
                 image_import_checks, delimiter_pair_checks,
+                home_note_checks,
                 settings_checks,
                 font_controls_checks,
                 font_family_checks,

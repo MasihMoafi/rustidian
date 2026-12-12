@@ -1,9 +1,21 @@
+use flate2::{Compression, write::GzEncoder};
 use std::{
     env,
     fs::{self, File},
     io::{self, BufWriter, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
+
+fn compress_font(root: &Path, out: &Path, name: &str) -> io::Result<()> {
+    let source = root.join("assets/fonts").join(name);
+    println!("cargo:rerun-if-changed={}", source.display());
+    let mut input = File::open(source)?;
+    let target = out.join(format!("{name}.gz"));
+    let mut encoder = GzEncoder::new(File::create(target)?, Compression::best());
+    io::copy(&mut input, &mut encoder)?;
+    encoder.finish()?;
+    Ok(())
+}
 
 fn main() -> io::Result<()> {
     const FONT_BYTES: u64 = 11_020_136;
@@ -33,5 +45,20 @@ fn main() -> io::Result<()> {
             return Err(io::Error::other("Incorrect bundled emoji font part size"));
         }
     }
-    output.flush()
+    output.flush()?;
+    for name in [
+        "Inter-Regular.otf",
+        "Inter-SemiBold.otf",
+        "Inter-Bold.otf",
+        "Inter-Italic.otf",
+        "DejaVuSansMono.ttf",
+        "NotoSansArabic-Regular.ttf",
+        "NotoSansArabic-Bold.ttf",
+        "Ubuntu-Light.ttf",
+        "Hack-Regular.ttf",
+        "egui-icons.ttf",
+    ] {
+        compress_font(&root, &out, name)?;
+    }
+    Ok(())
 }

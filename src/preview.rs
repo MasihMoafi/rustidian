@@ -20,6 +20,9 @@ struct Inline {
     native_highlight: Option<rustidian::highlight::NativeColor>,
     html: rustidian::inline_style::Style,
     link: Option<String>,
+    /// The link's index in document order, shared with `editor::link_spans`, so
+    /// reading view can rewrite exactly this link in the source.
+    link_ordinal: Option<usize>,
     math: Option<rustidian::math::Span>,
 }
 #[derive(Clone, Default)]
@@ -241,6 +244,7 @@ impl Parsed {
         let mut quote_frames: Vec<Option<CalloutFrame>> = Vec::new();
         let mut callout_ordinal = 0;
         let mut code_ordinal = 0;
+        let mut link_count = 0;
         let mut table_ordinal = 0;
         let mut original_code = None;
         let mut table_row = Vec::new();
@@ -427,9 +431,14 @@ impl Parsed {
                 Event::Start(Tag::Strikethrough) => style.strike = true,
                 Event::End(TagEnd::Strikethrough) => style.strike = false,
                 Event::Start(Tag::Link { dest_url, .. }) => {
-                    style.link = Some(dest_url.into_string())
+                    style.link = Some(dest_url.into_string());
+                    style.link_ordinal = Some(link_count);
+                    link_count += 1;
                 }
-                Event::End(TagEnd::Link) => style.link = None,
+                Event::End(TagEnd::Link) => {
+                    style.link = None;
+                    style.link_ordinal = None;
+                }
                 Event::Text(text) => {
                     if !text.trim().is_empty() && block.image.is_none() {
                         image_row = false;
@@ -993,6 +1002,12 @@ pub fn show(
     show_with_find(ui, cache, tab, anchor, vault, None)
 }
 
+pub fn step_heading(ctx: &egui::Context, tab: &rustidian::tab::Tab, forward: bool) {
+    let id = egui::Id::unique((tab.id(), tab.editor_path()));
+    ctx.data_mut(|d| d.insert_temp(id.with("step-heading"), forward));
+    ctx.request_repaint();
+}
+
 pub fn show_with_find(
     ui: &mut egui::Ui,
     cache: &mut CommonMarkCache,
@@ -1154,7 +1169,10 @@ fn render(
         {
             select_all = false;
         }
-        if !embedded && !ui.ctx().egui_wants_keyboard_input() && take_select_all_key(ui) {
+        // Buttons can retain keyboard focus after a pointer press. They must not
+        // disable the note's Select all shortcut; an actual text editor owns it.
+        if !embedded && ui.is_enabled() && !ui.ctx().text_edit_focused() && take_select_all_key(ui)
+        {
             select_all = true;
             clear_label_selection(ui.ctx());
         }
@@ -1191,7 +1209,7 @@ fn render(
                 scroll_to_selected: find.scroll_to_selected,
             })
         });
-        let follow = show_blocks(
+        let mut follow = show_blocks(
             ui,
             &parsed.blocks,
             &links,
@@ -1204,6 +1222,88 @@ fn render(
             vault,
             active_find.as_mut(),
         );
+        // The reading-view unlink strip: hovering a link stashes its target,
+        // rect and document-order ordinal; the strip offers an x that strips
+        // the markup while keeping the visible text, like Notion's unlink.
+        let strip_key = document_id.with("reading-link-strip");
+        let strip = ui
+            .ctx()
+            .data_mut(|data| data.get_temp::<(String, egui::Rect, usize)>(strip_key));
+        if let Some((target, anchor_rect, ordinal)) = strip {
+            let screen = ui.ctx().content_rect();
+            let position = egui::pos2(
+                anchor_rect
+                    .left()
+                    .min(screen.right() - 210.0)
+                    .max(screen.left()),
+                if anchor_rect.top() - screen.top() >= 48.0 {
+                    anchor_rect.top() - 48.0
+                } else {
+                    anchor_rect.bottom() + 4.0
+                },
+            );
+            let mut unlink_clicked = false;
+            let strip_id = document_id.with("reading-unlink-strip");
+            let popup = egui::Area::new(strip_id)
+                .order(egui::Order::Foreground)
+                .fixed_pos(position)
+                .show(ui.ctx(), |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = crate::theme::space::S;
+                            let mut label =
+                                rustidian::paths::decode(&target).unwrap_or_else(|| target.clone());
+                            if label.chars().count() > 30 {
+                                label = label.chars().take(29).collect::<String>() + "…";
+                            }
+                            ui.label(egui::RichText::new(label).size(12.5).weak());
+                            let (open, unlink) = crate::theme::link_actions(ui);
+                            crate::ui_probe::record(ui.ctx(), "reading-link-open", open.rect);
+                            if open.clicked() {
+                                follow = Some(target.clone());
+                            }
+                            crate::ui_probe::record(ui.ctx(), "reading-link-unlink", unlink.rect);
+                            crate::ui_probe::record(ui.ctx(), "reading-link-popup", ui.min_rect());
+                            if unlink.clicked() {
+                                unlink_clicked = true;
+                            }
+                        });
+                    });
+                });
+            crate::page_preview::reserve_link_controls(ui.ctx(), anchor_rect, popup.response.rect);
+            if unlink_clicked {
+                let before = tab.document.clone();
+                if rustidian::editor::unlink_ordinal(&mut tab.document.text, ordinal).is_some() {
+                    if let Some(vault) = vault {
+                        crate::editor_ui::record_document_edit(
+                            ui.ctx(),
+                            &vault.root,
+                            &before,
+                            &tab.document,
+                        );
+                    }
+                    tab.edited();
+                }
+                ui.memory_mut(|memory| {
+                    if let Some(focused) = memory.focused() {
+                        memory.surrender_focus(focused);
+                    }
+                });
+                ui.ctx().data_mut(|data| {
+                    data.remove::<(String, egui::Rect, usize)>(strip_key);
+                });
+            } else {
+                let pointer = ui.input(|input| input.pointer.interact_pos());
+                let over_link = pointer.is_some_and(|pos| anchor_rect.expand(4.0).contains(pos));
+                let over_popup =
+                    pointer.is_some_and(|pos| popup.response.rect.expand(8.0).contains(pos));
+                if !over_link && !over_popup {
+                    ui.ctx().data_mut(|data| {
+                        data.remove::<(String, egui::Rect, usize)>(strip_key);
+                    });
+                }
+            }
+        }
         let area = egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=ui.cursor().top());
         if !embedded {
             let speech = ui
@@ -1222,7 +1322,7 @@ fn render(
             );
             read_selection(ui, area, document_id, select_all, &speech, &mut read);
             if let Some(text) = read {
-                crate::read_aloud::speak(ui.ctx(), rustidian::speech_text::chunks(&text));
+                crate::read_aloud_service::speak(ui.ctx(), rustidian::speech_text::chunks(&text));
             }
         }
         if select_all {
@@ -1322,17 +1422,17 @@ fn reading_menu(
         crate::ui_probe::record(ui.ctx(), "reading-menu:Read aloud", aloud.rect);
         if aloud.clicked() {
             let all = speech.all();
-            *read = Some(match crate::read_aloud::selection(ui.ctx()) {
+            *read = Some(match crate::read_aloud_service::selection(ui.ctx()) {
                 Some(selected) if !*select_all => rustidian::speech_text::snap(&all, &selected),
                 _ => all,
             });
             ui.close();
         }
-        if crate::read_aloud::status().active {
+        if crate::read_aloud_service::status().active {
             let stop = ui.button("Stop reading");
             crate::ui_probe::record(ui.ctx(), "reading-menu:Stop reading", stop.rect);
             if stop.clicked() {
-                crate::read_aloud::stop(ui.ctx());
+                crate::read_aloud_service::stop(ui.ctx());
                 ui.close();
             }
         }
@@ -1365,7 +1465,7 @@ fn read_selection(
         ui.ctx().data_mut(|data| data.insert_temp(release, pos));
     }
     // A press clears the selection in this pass, so use the text saved when the speaker was drawn.
-    if let Some(text) = crate::read_aloud::selection_speaker_pressed(
+    if let Some(text) = crate::read_aloud_service::selection_speaker_pressed(
         ui,
         shown,
         document_id.with("read-aloud-selection"),
@@ -1374,7 +1474,7 @@ fn read_selection(
         return;
     }
     let all = speech.all();
-    let (anchor, text) = match crate::read_aloud::selection(ui.ctx()) {
+    let (anchor, text) = match crate::read_aloud_service::selection(ui.ctx()) {
         _ if select_all => (
             Some(egui::pos2(
                 area.right() - 40.0,
@@ -1391,7 +1491,7 @@ fn read_selection(
         None => (None, String::new()),
     };
     let clip = ui.clip_rect();
-    let rect = crate::read_aloud::floating_button_rect(clip, anchor);
+    let rect = crate::read_aloud_service::floating_button_rect(clip, anchor);
     let Some(rect) = rect else {
         ui.ctx()
             .data_mut(|data| data.remove::<(egui::Rect, String)>(shown));
@@ -1399,7 +1499,7 @@ fn read_selection(
     };
     let text = if anchor.is_none() { all } else { text };
     crate::ui_probe::record(ui.ctx(), "read-aloud-selection", rect);
-    crate::read_aloud::floating_speaker_button(
+    crate::read_aloud_service::floating_speaker_button(
         ui,
         rect,
         clip,
@@ -1550,10 +1650,14 @@ fn show_blocks(
             }
         }
     }
+    let step = ui
+        .ctx()
+        .data_mut(|d| d.remove_temp::<bool>(document_id.with("step-heading")));
+    let mut target = None;
     let mut folded_level = None;
     let mut speech = Speech::default();
     let heard = embedding.is_none().then(|| {
-        crate::read_aloud::heard_block(ui, document_id, blocks.len(), || {
+        crate::read_aloud_service::heard_block(ui, document_id, blocks.len(), || {
             blocks
                 .iter()
                 .map(|block| block.parts.iter().map(|part| part.text.as_str()).collect())
@@ -1989,7 +2093,7 @@ fn show_blocks(
             }
             let end = character + part.text.chars().count();
             if let Some(link) = &part.link {
-                destinations.push((character..end, link));
+                destinations.push((character..end, link, part.link_ordinal));
             }
             character = end;
         }
@@ -2087,7 +2191,7 @@ fn show_blocks(
         }
         crate::ui_probe::record(ui.ctx(), format!("reading-block:{index}"), response.rect);
         if heard == Some(Some(index)) {
-            crate::read_aloud::mark_heard_in(ui, &galley, response.rect.min);
+            crate::read_aloud_service::mark_heard_in(ui, &galley, response.rect.min);
         }
         if crate::ui_probe::enabled() {
             crate::ui_probe::record(
@@ -2104,7 +2208,12 @@ fn show_blocks(
                 let row = galley.rows.first().map_or(18.0, |row| row.height());
                 let clip = ui.clip_rect();
                 let x = if let Some(checkbox) = task_checkbox {
-                    (checkbox.left() - 16.0).max(clip.left() + 10.0)
+                    if checkbox.left() - 25.0 >= clip.left() {
+                        checkbox.left() - 16.0
+                    } else {
+                        let first_width = galley.rows.first().map_or(0.0, |row| row.size.x);
+                        (response.rect.left() + first_width + 14.0).min(clip.right() - 12.0)
+                    }
                 } else if block.heading > 0 {
                     if response.rect.left() - 44.0 >= clip.left() {
                         response.rect.left() - 34.0
@@ -2112,15 +2221,27 @@ fn show_blocks(
                         let first_width = galley.rows.first().map_or(0.0, |row| row.size.x);
                         (response.rect.left() + first_width + 14.0).min(clip.right() - 12.0)
                     }
+                } else if response.rect.left() - 25.0 >= clip.left() {
+                    response.rect.left() - 16.0
                 } else {
-                    (response.rect.left() - 16.0).max(clip.left() + 10.0)
+                    let first_width = galley.rows.first().map_or(0.0, |row| row.size.x);
+                    (response.rect.left() + first_width + 14.0).min(clip.right() - 12.0)
                 };
                 let rect = egui::Rect::from_center_size(
                     egui::pos2(x, response.rect.top() + row / 2.0),
                     egui::vec2(18.0, 18.0),
                 );
+                // A speaker never covers text: when neither the gutter nor the
+                // end of the first row has room, a packed paragraph shows none.
+                let first_width = galley.rows.first().map_or(0.0, |row| row.size.x);
+                let text_start = task_checkbox.map_or(response.rect.left(), |checkbox| {
+                    checkbox.left().min(response.rect.left())
+                });
+                let covers_text =
+                    rect.left() < response.rect.left() + first_width && rect.right() > text_start;
                 let pressing = ui.input(|input| input.pointer.primary_pressed());
                 if !crate::read_aloud::text_speakers_hidden()
+                    && !covers_text
                     && ui.rect_contains_pointer(
                         response.rect.union(rect).expand2(egui::vec2(6.0, 2.0)),
                     )
@@ -2132,7 +2253,7 @@ fn show_blocks(
                     } else {
                         "Read this paragraph aloud"
                     };
-                    if crate::read_aloud::speaker_button(
+                    if crate::read_aloud_service::speaker_button(
                         ui,
                         rect,
                         document_id.with(("read-aloud-block", index)),
@@ -2191,6 +2312,14 @@ fn show_blocks(
                 folded_level = Some(block.heading);
             }
         }
+        if block.heading > 0
+            && let Some(forward) = step
+        {
+            let offset = response.rect.top() - ui.clip_rect().top();
+            if (forward && target.is_none() && offset > 5.0) || (!forward && offset < -5.0) {
+                target = Some(response.rect);
+            }
+        }
         if anchor.is_some_and(|anchor| matches_anchor(block, anchor)) {
             ui.scroll_to_rect(response.rect, Some(egui::Align::Min));
         }
@@ -2231,23 +2360,29 @@ fn show_blocks(
         }
         if let Some(pointer) = response.hover_pos() {
             let cursor = galley.cursor_from_pos(pointer - response.rect.min).index.0;
-            if let Some((range, destination)) = destinations
+            if let Some((range, destination, ordinal)) = destinations
                 .iter()
-                .find(|(range, _)| range.contains(&cursor))
+                .find(|(range, _, _)| range.contains(&cursor))
             {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                let first = galley.pos_from_cursor(egui::text::CCursor::new(range.start));
+                let last = galley.pos_from_cursor(egui::text::CCursor::new(range.end));
+                let anchor_rect = first.union(last).translate(response.rect.min.to_vec2());
                 if let Some(target) = follow_destination(destination, native_links) {
-                    let first = galley.pos_from_cursor(egui::text::CCursor::new(range.start));
-                    let last = galley.pos_from_cursor(egui::text::CCursor::new(range.end));
-                    crate::page_preview::offer(
-                        ui,
-                        from,
-                        &target,
-                        first.union(last).translate(response.rect.min.to_vec2()),
-                    );
+                    crate::page_preview::offer(ui, from, &target, anchor_rect);
                 }
                 if crate::theme::link_clicked(&response) {
                     clicked = follow_destination(destination, native_links);
+                }
+                // Shared link and delete icons open the target or remove only
+                // its markup, keeping the visible text.
+                if let Some(ordinal) = ordinal {
+                    let target = follow_destination(destination, native_links)
+                        .unwrap_or_else(|| destination.to_string());
+                    let strip_key = document_id.with("reading-link-strip");
+                    ui.ctx().data_mut(|data| {
+                        data.insert_temp(strip_key, (target, anchor_rect, *ordinal));
+                    });
                 }
             }
         }
@@ -2260,6 +2395,9 @@ fn show_blocks(
     if embedding.is_none() {
         ui.ctx()
             .data_mut(|data| data.insert_temp(document_id.with("read-aloud"), Arc::new(speech)));
+    }
+    if let Some(rect) = target {
+        ui.scroll_to_rect(rect, Some(egui::Align::Min));
     }
     clicked
 }
@@ -2326,10 +2464,7 @@ fn inline_format(
     if part.html.script.is_some() {
         size *= 0.75;
     }
-    let want_bold = part
-        .html
-        .bold
-        .unwrap_or(part.bold || heading > 0 || table_header == Some(true));
+    let want_bold = part.html.bold.unwrap_or(part.bold || heading > 0);
     let want_italic = part.html.italic.unwrap_or(part.italic);
     let family = if part.code {
         egui::FontFamily::Monospace
@@ -2354,6 +2489,16 @@ fn inline_format(
     } else {
         ui.visuals().text_color()
     };
+    let color = if part.html.color.is_none() {
+        part.native_highlight
+            .map(|color| color.rgba(ui.visuals().dark_mode))
+            .or(part.highlight)
+            .map_or(color, |highlight| {
+                crate::theme::highlight_text(ui, color, highlight)
+            })
+    } else {
+        color
+    };
     egui::TextFormat {
         font_id: egui::FontId::new(size, family),
         color,
@@ -2367,7 +2512,7 @@ fn inline_format(
         extra_letter_spacing: if heading > 0 { -0.025 * size } else { 0.0 },
         line_height: Some(
             size * if table_header.is_some() {
-                1.3
+                1.45
             } else if heading > 0 {
                 1.2
             } else {
@@ -2557,6 +2702,7 @@ fn show_table(
     use egui::text::CCursor;
     let columns = table.alignments.len();
     let mut widths = vec![0.0_f32; columns];
+    let mut minimums = vec![56.0_f32; columns];
     let mut heights = Vec::new();
     let mut cells = Vec::new();
     for (row_index, row) in table.rows.iter().enumerate() {
@@ -2586,6 +2732,8 @@ fn show_table(
             let mut galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
             let line_height = table_line_height(&galley, !code_ranges.is_empty(), !math.is_empty());
             crate::theme::set_line_height(&mut galley, line_height);
+            minimums[column] =
+                minimums[column].max(crate::table_layout::minimum_word_width(&galley));
             let content_width = galley.size().x + if previous_code { INLINE_PADDING } else { 0.0 };
             if let Some(width) = widths.get_mut(column) {
                 *width = width.max(content_width + 17.0);
@@ -2604,7 +2752,8 @@ fn show_table(
         cells.push(shaped_row);
     }
     let available = ui.available_width();
-    let resized = crate::table_layout::widths(ui.ctx(), from, ordinal, &widths, available);
+    let resized =
+        crate::table_layout::widths(ui.ctx(), from, ordinal, &widths, &minimums, available);
     if resized != widths {
         widths = resized;
         for (row, cells) in cells.iter_mut().enumerate() {
@@ -2630,7 +2779,7 @@ fn show_table(
             heights[row] = height + 9.0;
         }
     }
-    let border = ui.visuals().widgets.noninteractive.bg_stroke;
+    let border = crate::theme::table_border(ui);
     let mut follow = None;
     let mut active_match_rect = None;
     egui::ScrollArea::horizontal()

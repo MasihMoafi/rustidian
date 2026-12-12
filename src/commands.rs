@@ -30,6 +30,8 @@ pub const OPEN_FILE_SHORTCUT: &str = "Ctrl+Shift+O";
 pub const OPEN_FOLDER_SHORTCUT: &str = "Ctrl+Alt+O";
 pub const OPEN_AGENT: &str = "Agent: Open agent tab";
 pub const OPEN_GRAPH: &str = "Graph view: Open graph view";
+pub const OPEN_HOME: &str = "Home note: Open home note";
+pub const OPEN_HOME_SHORTCUT: &str = "Ctrl+Alt+H";
 pub const OPEN_LOCAL_GRAPH: &str = "Graph view: Open local graph";
 pub const INCREASE_FONT_SIZE: &str = "Increase font size";
 pub const DECREASE_FONT_SIZE: &str = "Decrease font size";
@@ -46,7 +48,19 @@ impl AsRef<str> for Command {
     }
 }
 
+pub const PREVIOUS_SECTION: &str = "Go to previous heading";
+pub const NEXT_SECTION: &str = "Go to next heading";
 pub const ALL: &[Command] = &[
+    Command {
+        name: PREVIOUS_SECTION,
+        shortcut: "Alt+PageUp",
+        scope: Scope::Document,
+    },
+    Command {
+        name: NEXT_SECTION,
+        shortcut: "Alt+PageDown",
+        scope: Scope::Document,
+    },
     Command {
         name: "Read aloud: read selection",
         shortcut: "Ctrl+Shift+R",
@@ -200,6 +214,11 @@ pub const ALL: &[Command] = &[
     Command {
         name: "Daily notes: Open today's daily note",
         shortcut: "",
+        scope: Scope::Global,
+    },
+    Command {
+        name: OPEN_HOME,
+        shortcut: OPEN_HOME_SHORTCUT,
         scope: Scope::Global,
     },
     Command {
@@ -465,6 +484,21 @@ mod tests {
         ] {
             assert_eq!(ranked(name, Scope::Global)[0].name, name);
         }
+    }
+
+    #[test]
+    fn home_note_is_global_and_its_shortcut_does_not_conflict() {
+        let command = ranked(OPEN_HOME, Scope::Global)
+            .into_iter()
+            .find(|command| command.name == OPEN_HOME)
+            .unwrap();
+        assert_eq!(command.shortcut, OPEN_HOME_SHORTCUT);
+        assert_eq!(
+            ALL.iter()
+                .filter(|command| command.shortcut == OPEN_HOME_SHORTCUT)
+                .count(),
+            1
+        );
     }
 
     #[test]

@@ -72,6 +72,8 @@ def wait_autosave(state_root, enabled, timeout=3, *, session_path=None):
     while time.monotonic() < deadline:
         paths = [Path(session_path)] if session_path is not None else list((Path(state_root) / "rustidian").glob("*.json"))
         observed = [(path, json.loads(path.read_text())) for path in paths]
+        # Plugin preferences share this directory but are not vault sessions.
+        observed = [(path, state) for path, state in observed if "autosave_enabled" in state]
         if len(observed) == 1 and observed[0][1]["autosave_enabled"] is enabled:
             return observed[0][0]
         time.sleep(.01)

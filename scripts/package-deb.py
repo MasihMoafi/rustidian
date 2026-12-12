@@ -65,6 +65,8 @@ def main():
         for directory in ('DEBIAN', 'usr/bin', 'usr/lib/rustidian', 'usr/share/rustidian', 'usr/share/applications', 'usr/share/icons/hicolor/256x256/apps', 'usr/share/doc/rustidian'):
             (package / directory).mkdir(parents=True, exist_ok=True)
         shutil.copy2(binary, package / 'usr/lib/rustidian/rustidian')
+        if (binary.parent / 'plugins').is_dir():
+            shutil.copytree(binary.parent / 'plugins', package / 'usr/lib/rustidian/plugins')
         (package / 'usr/lib/rustidian/rustidian').chmod(0o755)
         launcher = package / 'usr/bin/rustidian'
         launcher.write_text(LAUNCHER)
@@ -76,6 +78,9 @@ def main():
         shutil.copy2(args.notices, documents / 'THIRD_PARTY_NOTICES.txt')
         for license in (root / 'assets/fonts').glob('LICENSE-*.txt'):
             shutil.copy2(license, documents / license.name)
+        licenses = root / 'docs/licenses'
+        if licenses.is_dir():
+            shutil.copytree(licenses, documents / 'licenses')
         desktop = package / 'usr/share/applications/rustidian.desktop'
         desktop.write_text('[Desktop Entry]\nType=Application\nName=Rustidian\nComment=Local Markdown notes and source code\nExec=rustidian %f\nIcon=rustidian\nTerminal=false\nCategories=Office;TextEditor;\nKeywords=Markdown;Notes;Code;\nStartupWMClass=rustidian\nStartupNotify=true\nMimeType=' + mime_types + '\n')
         subprocess.run(['desktop-file-validate', str(desktop)], check=True)

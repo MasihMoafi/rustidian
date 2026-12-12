@@ -1,0 +1,139 @@
+{
+  "source": "https://codeload.github.com/excalidraw/excalidraw/tar.gz/4372494df0805507ec302026cdc69ae76b9304dc",
+  "fonts": {
+    "Excalifont": {
+      "weight": 400,
+      "sources": [
+        {
+          "path": "packages/excalidraw/fonts/Excalifont/Excalifont-Regular-349fac6ca4700ffec595a7150a0d1e1d.woff2",
+          "sha256": "a0637cff365c7344d2f7a15905a1f74dceaf56b5ac2ff913d150358bed6921f0"
+        },
+        {
+          "path": "packages/excalidraw/fonts/Excalifont/Excalifont-Regular-3f2c5db56cc93c5a6873b1361d730c16.woff2",
+          "sha256": "18ea9be1dd6b5a67b057f44eba8e34cb290f88308c272bcf35c79c1a220d0d7b"
+        },
+        {
+          "path": "packages/excalidraw/fonts/Excalifont/Excalifont-Regular-41b173a47b57366892116a575a43e2b6.woff2",
+          "sha256": "c96649a5f96e2faa9143ee94e5b590b5afb08092f8d67c67f09cef332d66e4a7"
+        },
+        {
+          "path": "packages/excalidraw/fonts/Excalifont/Excalifont-Regular-623ccf21b21ef6b3a0d87738f77eb071.woff2",
+          "sha256": "b004007be100261e58188cf8a0f7e850e997702f35d57110915995cd880e49f1"
+        },
+        {
+          "path": "packages/excalidraw/fonts/Excalifont/Excalifont-Regular-a88b72a24fb54c9f94e3b5fdaa7481c9.woff2",
+          "sha256": "e4423b318e11432aff2e6e865e300b7ca270f92321a3f56632268fede01c1b48"
+        },
+        {
+          "path": "packages/excalidraw/fonts/Excalifont/Excalifont-Regular-b9dcf9d2e50a1eaf42fc664b50a3fd0d.woff2",
+          "sha256": "b424d16da4398be3e9852857a54ff70e043c8e2ec5c4444dbf7f88d7469b9859"
+        },
+        {
+          "path": "packages/excalidraw/fonts/Excalifont/Excalifont-Regular-be310b9bcd4f1a43f571c46df7809174.woff2",
+          "sha256": "4fb8ad69be9aeac5664d99e5aa3a68a27ea40c98943b80387f7cd55c034fcc93"
+        }
+      ],
+      "sha256": "4ab13961fa72aef486a53af0314e8ca73c68cf9888e405be02f08135676c31aa",
+      "glyphs": 561,
+      "family": "Rustidian Sketch"
+    },
+    "Nunito": {
+      "weight": 500,
+      "sources": [
+        {
+          "path": "packages/excalidraw/fonts/Nunito/Nunito-Regular-XRXI3I6Li01BKofiOc5wtlZ2di8HDIkhdTA3j6zbXWjgevT5.woff2",
+          "sha256": "e512f2d7c9fe062b1acf8f6ea64d4bfd89a77d26728150977627e445c7b6e937"
+        },
+        {
+          "path": "packages/excalidraw/fonts/Nunito/Nunito-Regular-XRXI3I6Li01BKofiOc5wtlZ2di8HDIkhdTQ3j6zbXWjgeg.woff2",
+          "sha256": "6d1626aac658786e37e78e0adce3ffffddbd75abc923d72e45a7168bd80053da"
+        },
+        {
+          "path": "packages/excalidraw/fonts/Nunito/Nunito-Regular-XRXI3I6Li01BKofiOc5wtlZ2di8HDIkhdTk3j6zbXWjgevT5.woff2",
+          "sha256": "3e7f76fcc8798b8bba4d6bcc06bdb0d788f6e89706c1d6e64ac81d65ca683c14"
+        },
+        {
+          "path": "packages/excalidraw/fonts/Nunito/Nunito-Regular-XRXI3I6Li01BKofiOc5wtlZ2di8HDIkhdTo3j6zbXWjgevT5.woff2",
+          "sha256": "7928f47b21192cb6fdb2f46b71a474a3bd2fd608945c5ad7d7ed6bde8b0ae24c"
+        },
+        {
+          "path": "packages/excalidraw/fonts/Nunito/Nunito-Regular-XRXI3I6Li01BKofiOc5wtlZ2di8HDIkhdTs3j6zbXWjgevT5.woff2",
+          "sha256": "5117398298dd0dba3c95a406ff12fbeb88289fa4e913e3a5cf482cafe7f7071a"
+        }
+      ],
+      "sha256": "fd89fde8c5e1a4fa3437445a6064f73f8fd5b04e8014df54a961df91f12a86f6",
+      "glyphs": 854,
+      "family": "Rustidian Rounded"
+    },
+    "ComicShanns": {
+      "weight": 400,
+      "sources": [
+        {
+          "path": "packages/excalidraw/fonts/ComicShanns/ComicShanns-Regular-279a7b317d12eb88de06167bd672b4b4.woff2",
+          "sha256": "fa930fceb529a4b51ba3055d590302722c27704f6a6357495873950136b1e2ea"
+        },
+        {
+          "path": "packages/excalidraw/fonts/ComicShanns/ComicShanns-Regular-6e066e8de2ac57ea9283adb9c24d7f0c.woff2",
+          "sha256": "782f24081b810b8de9f04da055007ce4f1445c18abbf096c831f8888d65935c1"
+        },
+        {
+          "path": "packages/excalidraw/fonts/ComicShanns/ComicShanns-Regular-dc6a8806fa96795d7b3be5026f989a17.woff2",
+          "sha256": "61c376d32e1773588f6163599aed24fe0387b5a5cb622bd200455f20c2b36a87"
+        },
+        {
+          "path": "packages/excalidraw/fonts/ComicShanns/ComicShanns-Regular-fcb0fc02dcbee4c9846b3e2508668039.woff2",
+          "sha256": "ee641c2e35730c3e6e3826855f1b6cc3b343a017c3e216e4e4a2e47010c53ad1"
+        }
+      ],
+      "sha256": "88173cf78e8683f56318219b3470cdd0fd5b014427dcf31df916df3e77ce4f43",
+      "glyphs": 333,
+      "family": "Rustidian Sketch Mono"
+    },
+    "Lilita": {
+      "weight": 400,
+      "sources": [
+        {
+          "path": "packages/excalidraw/fonts/Lilita/Lilita-Regular-i7dPIFZ9Zz-WBtRtedDbYE98RXi4EwSsbg.woff2",
+          "sha256": "2b6568c7a0f16300bc6c8d292bd426c361fcdb40699c2cbfab2bd3e9e6993dea"
+        },
+        {
+          "path": "packages/excalidraw/fonts/Lilita/Lilita-Regular-i7dPIFZ9Zz-WBtRtedDbYEF8RXi4EwQ.woff2",
+          "sha256": "8d6cd0f298738a92ca9bf6e13f54a9191afd06ce04ea00ebbf24499c017191b7"
+        }
+      ],
+      "sha256": "b59809deec02a35d366e8c1b4edc07f809c24a71da5bbf3e41770f616adb588e",
+      "glyphs": 220,
+      "family": "Rustidian Display"
+    },
+    "Cascadia": {
+      "weight": 400,
+      "sources": [
+        {
+          "path": "packages/excalidraw/fonts/Cascadia/CascadiaCode-Regular.woff2",
+          "sha256": "5bce041e0fcce617e35efbc335b1372d27a84acb65fb464c65ff80ab3424a885"
+        }
+      ],
+      "sha256": "aa5323cae6055a7eb803a98baa78395805f901f394a08617bea567317f801fee",
+      "glyphs": 1375,
+      "family": "Rustidian Legacy Mono"
+    },
+    "Assistant": {
+      "weight": 400,
+      "sources": [
+        {
+          "path": "packages/excalidraw/fonts/Assistant/Assistant-Regular.woff2",
+          "sha256": "76945f09225aae65bdbd204cb4ac40d4caa4ff67150e5074bab1a04d1b778fc3"
+        }
+      ],
+      "sha256": "6db6238dc71a41f2babb605d538c33eae0149bea75d4ce6eda7d81e670f92377",
+      "glyphs": 431,
+      "family": "Rustidian Interface"
+    },
+    "Liberation": {
+      "source": "https://github.com/liberationfonts/liberation-fonts",
+      "distribution": "Debian fonts-liberation, unmodified LiberationSans-Regular.ttf",
+      "sha256": "075e71be4c58beda172ecb574a799308f04c3d054c6a5b7434954d3b0f1b28d8",
+      "family": "Liberation Sans"
+    }
+  }
+}

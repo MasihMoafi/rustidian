@@ -92,7 +92,7 @@ https://github.com/user-attachments/assets/f63fccee-77ce-4d7c-96f2-584041b21f45
 <td width="33%" valign="top"><b>🔗 Follow your ideas</b><br>Wiki links, backlinks, tags, aliases, properties, bookmarks and vault-wide search.</td>
 </tr>
 <tr>
-<td valign="top"><b>📅 Return to your rhythm</b><br>Daily notes, templates, pinned tabs, named workspaces and tab restoration.</td>
+<td valign="top"><b>📅 Return to your rhythm</b><br>Daily notes, a configurable home note, templates, pinned tabs, named workspaces and tab restoration.</td>
 <td valign="top"><b>🤖 Work beside an agent</b><br>The Agent tab (Ctrl+Shift+A) runs Codex, Claude Code or Elpis in your vault folder.</td>
 <td valign="top"><b>🛡️ Keep control of your files</b><br>Plain Markdown, atomic saves, external-change protection, recovery snapshots and a recoverable Trash.</td>
 </tr>
@@ -139,16 +139,48 @@ The first launch opens a writable demo vault. To use your own notes, try a copy 
 | Ctrl+Shift+O | Open an existing file |
 | Ctrl+Alt+O | Open an existing folder as a vault |
 | Ctrl+N | New note |
+| Ctrl+Alt+H | Open the configured home note |
 | Ctrl+E | Switch reading/editing |
+| Alt+Page Up / Page Down | Jump to the previous or next heading |
+| F6 | Switch between the editor and the file list |
+| Up / Down, then Enter | Browse files and return to the note |
+| Ctrl+C / X / V | Copy, cut or paste text |
+| Alt+Left / Right or mouse Back / Forward | Return to a previous document or go forward |
+| Ctrl+H / Ctrl+J / Ctrl+K / Ctrl+L | Move left, down, up or right between table cells |
 | Ctrl+Shift+F | Search the vault |
 | Ctrl+S | Save |
+
+To change a key combination, open **Settings → Hotkeys**, click its shortcut
+and press the new keys. Escape cancels. Reset restores the default.
+Ctrl+Alt+Up and Ctrl+Alt+Down also jump between headings on desktops
+that leave those shortcuts available.
+
+Drag an icon within the left shortcut strip, either sidebar tab row or
+the file toolbar to move it. Right-click a button in that group to hide,
+restore or move items, or reset the layout. Choose **Add shortcut** on the
+left strip for quick access to Agent, Settings or a sidebar panel. If you
+hide a whole group, use its **…** button to bring items back.
+
+In Live Preview, a colored word keeps its formatting while you edit it.
+Switch to Source editing to see the underlying color markers.
+
+Drag a file or folder to a row boundary to reorder siblings. Drop it on a
+folder to move it inside.
+
+In Agent, select a reply and right-click to copy it. Use Shift while
+dragging if the terminal application handles mouse input. Each chat has
+its own editable draft. Right-click the draft for Cut, Copy, Paste and
+Select all. Send submits it. Click the terminal to use its own shortcuts.
+
+See [installing a plugin from a folder](docs/NATIVE_PLUGINS.md#install-update-and-roll-back)
+to add a package or update it independently.
 
 </details>
 
 <details>
 <summary><b>Coming from Obsidian?</b> Why plugins don't run, and how saving works</summary>
 
-Rustidian reads ordinary Markdown files and selected Obsidian settings. Its interface is native Rust (egui/eframe); Obsidian plugins need Obsidian's JavaScript API and often its browser DOM, so they do not run. Excalidraw-format drawings can be edited natively. Obsidian Canvas, Bases and other plugin workflows are still missing; keep Obsidian for those.
+Rustidian reads ordinary Markdown files and selected Obsidian settings. Its interface is native Rust (egui/eframe); Obsidian plugins need Obsidian's JavaScript API and often its browser DOM, so they do not run. Excalidraw-format drawings can be edited natively as a best-effort feature, but exact Excalidraw compatibility is not a goal. Obsidian Canvas, Bases and other plugin workflows are still missing; keep Obsidian for those.
 
 Edits autosave after 600 ms of inactivity; **Ctrl+S** saves at once. If another program changes a note, Rustidian keeps your buffer and refuses to overwrite the outside change; **Save a copy** keeps your version.
 
@@ -178,7 +210,7 @@ A work in progress toward full support for Obsidian-format vaults.
 | Markdown editing, links, tasks, tables, Mermaid, LaTeX math | ✅ Works; parity work continues |
 | Vaults, daily notes, templates, workspaces, recovery | ✅ Works, with gaps |
 | Global and local graph | ✅ Works; parity work continues |
-| Excalidraw-format drawings | ✅ Native editing; compatibility work continues |
+| Excalidraw-format drawings | ✅ Best-effort native editing; exact compatibility is not a goal |
 | Canvas, Bases, full settings and hotkeys | 🚧 Missing or incomplete |
 | Obsidian community plugins | ❌ Unsupported |
 

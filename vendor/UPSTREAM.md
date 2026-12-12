@@ -105,3 +105,10 @@ break points; explicit newlines still end rows. Rustidian sets it false for
 hidden inactive Markdown markers. Treating their spaces or punctuation as wrap
 candidates could put invisible markers alone on a first row, leaving what looked
 like a blank line before wrapped headings.
+
+Word selection line breaks (11 Dec 2026)
+
+`select_word_at` excludes a trailing LF/CRLF from the line it searches, so a
+double-clicked line-end word copies and cuts exactly the word. Triple-click
+line selection still owns the line break. This is a local correction, not an
+upstream release claim.

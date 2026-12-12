@@ -9,6 +9,7 @@ pub struct Manager {
     picker: Option<Picker>,
     trash: Option<Vec<PathBuf>>,
     trash_focus: bool,
+    trash_skip_confirmation: bool,
     updates: Option<LinkUpdates>,
     updates_focus: bool,
     error: Option<String>,
@@ -24,7 +25,10 @@ struct Picker {
 }
 
 pub enum Action {
-    Trash(Vec<PathBuf>),
+    Trash {
+        paths: Vec<PathBuf>,
+        skip_confirmation: bool,
+    },
     Move {
         sources: Vec<PathBuf>,
         folder: PathBuf,
@@ -82,6 +86,7 @@ impl Manager {
     pub fn ask_trash(&mut self, sources: Vec<PathBuf>) {
         self.trash = Some(sources);
         self.trash_focus = true;
+        self.trash_skip_confirmation = false;
         self.error = None;
     }
 
@@ -112,7 +117,11 @@ impl Manager {
                                 ui.label(path.display().to_string());
                             }
                         });
-                    ui.label("You can recover these items from system Trash.");
+                    ui.label(
+                        "Press Ctrl+Z to restore these items, or recover them from system Trash.",
+                    );
+                    let skip = ui.checkbox(&mut self.trash_skip_confirmation, "Don’t ask again");
+                    crate::ui_probe::record(ctx, "explorer-trash-dont-ask", skip.rect);
                     let (submit, cancel) = theme::dialog_actions(ui, "Move to Trash", true);
                     if focus {
                         cancel.request_focus();
@@ -126,7 +135,10 @@ impl Manager {
                 self.trash = None;
             } else if confirm {
                 self.trash = None;
-                return Some(Action::Trash(paths));
+                return Some(Action::Trash {
+                    paths,
+                    skip_confirmation: self.trash_skip_confirmation,
+                });
             }
             return None;
         }

@@ -14,6 +14,7 @@ dump is zlib-compressed bincode 1: two vectors of (u32 license enum, UTF-8 text,
 path), with u64 lengths. Its syntax/theme schema lives in src/acknowledgement/core_types.rs.
 """
 import argparse
+import gzip
 import hashlib
 import io
 import json
@@ -58,6 +59,13 @@ def crate_archive(name, version, checksum):
         if hashlib.sha256(data).hexdigest() == checksum:
             return data
     raise ValueError(f"{name} {version} with its locked checksum is not in the Cargo cache; run cargo fetch --locked")
+
+
+def local_crate_paths():
+    metadata = subprocess.check_output(
+        ["cargo", "metadata", "--locked", "--format-version", "1"], cwd=ROOT, text=True)
+    return {(package["name"], package["version"]): Path(package["manifest_path"]).parent
+            for package in json.loads(metadata)["packages"]}
 
 
 class Acknowledgements:
@@ -118,27 +126,25 @@ def font_notices(data):
     return notices
 
 
-def crate_notice(name, version, data):
+def crate_notice_from_files(name, version, files):
     """One section with the crate's license files, then its fonts' notices and grammars."""
-    prefix = f"{name}-{version}/"
-    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
-        files = {member.name.removeprefix(prefix): member for member in archive.getmembers()
-                 if member.isfile() and member.name.startswith(prefix)}
-
-        def read(path):
-            return archive.extractfile(files[path]).read()
-
-        manifest = tomllib.loads(read("Cargo.toml").decode("utf-8"))["package"]
-        names = sorted(path for path in files if "/" not in path and LICENSE_FILE.match(path))
-        names += sorted(path for path in files if path.startswith(LICENSE_DIRS.get(name, "\0")) and path.endswith(".txt"))
-        if manifest.get("license-file") in files and manifest["license-file"] not in names:
-            names.append(manifest["license-file"])
-        texts = [(path, read(path).decode("utf-8").rstrip()) for path in names]
-        fonts = {}
-        for path in sorted(files):
-            if path.lower().endswith((".ttf", ".otf")):
-                fonts.setdefault(tuple(font_notices(read(path))), []).append(Path(path).name)
-        grammars = grammar_licenses(read("generated/acknowledgements_full.bin")) if (name, version) == GRAMMARS else []
+    manifest = tomllib.loads(files["Cargo.toml"].decode("utf-8"))["package"]
+    names = sorted(path for path in files if "/" not in path and LICENSE_FILE.match(path))
+    names += sorted(path for path in files if path.startswith(LICENSE_DIRS.get(name, "\0")) and path.endswith(".txt"))
+    if manifest.get("license-file") in files and manifest["license-file"] not in names:
+        names.append(manifest["license-file"])
+    texts = [(path, files[path].decode("utf-8").rstrip()) for path in names]
+    fonts = {}
+    for path in sorted(files):
+        lower = path.lower()
+        data = None
+        if lower.endswith((".ttf", ".otf")):
+            data = files[path]
+        elif lower.endswith((".ttf.gz", ".otf.gz")):
+            data = gzip.decompress(files[path])
+        if data is not None:
+            fonts.setdefault(tuple(font_notices(data)), []).append(Path(path).name)
+    grammars = grammar_licenses(files["generated/acknowledgements_full.bin"]) if (name, version) == GRAMMARS else []
     fallback = next((path for start, path in FALLBACK.items() if name.startswith(start)), None)
     section = SEPARATOR + f"\n{name} {version} — {manifest.get('license', 'see license file')}\n"
     for path, text in texts:
@@ -152,6 +158,26 @@ def crate_notice(name, version, data):
                     "\nEmbedded grammar acknowledgements from two-face 0.5.2+bat-0.26.1\nhttps://codeberg.org/CosmicHarper/two-face/src/tag/v0.5.2+bat-0.26.1/generated/acknowledgements_full.md\n"
                     + "".join("\n" + "-" * 72 + "\n" + path + "\n\n" + text.rstrip() + "\n" for path, text in grammars))
     return section, len(grammars), bool(texts), fallback
+
+
+def crate_notice(name, version, data):
+    prefix = f"{name}-{version}/"
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
+        files = {member.name.removeprefix(prefix): archive.extractfile(member).read()
+                 for member in archive.getmembers() if member.isfile() and member.name.startswith(prefix)}
+    return crate_notice_from_files(name, version, files)
+
+
+def path_crate_notice(name, version, directory):
+    files = {}
+    for path in sorted(directory.rglob("*")):
+        if not path.is_file():
+            continue
+        relative = path.relative_to(directory)
+        if any(part in (".git", "target") for part in relative.parts):
+            continue
+        files[relative.as_posix()] = path.read_bytes()
+    return crate_notice_from_files(name, version, files)
 
 
 def main():
@@ -170,14 +196,18 @@ def main():
     locked = {(package["name"], package["version"]): package.get("checksum")
               for package in tomllib.loads((ROOT / "Cargo.lock").read_text())["package"]}
     crates = build_crates()
+    local_paths = local_crate_paths()
     if any(name == GRAMMARS[0] and (name, version) != GRAMMARS for name, version in crates - covered):
         parser.error("two-face changed version; update the pinned grammar acknowledgement reader")
     sections, fallbacks, added, without_file, grammar_count = [], {}, [], [], 0
     for name, version in sorted(crates - covered):
         checksum = locked.get((name, version))
-        if not checksum:
-            continue  # A path crate the baseline lacks is reported missing below.
-        section, grammars, has_file, fallback = crate_notice(name, version, crate_archive(name, version, checksum))
+        if checksum:
+            section, grammars, has_file, fallback = crate_notice(name, version, crate_archive(name, version, checksum))
+        elif (name, version) in local_paths:
+            section, grammars, has_file, fallback = path_crate_notice(name, version, local_paths[(name, version)])
+        else:
+            continue  # A crate with neither a checked archive nor a checkout is reported missing below.
         sections.append(section)
         grammar_count += grammars
         added.append(f"{name} {version}")
@@ -190,6 +220,10 @@ def main():
                         + path.read_text(encoding="utf-8").rstrip() + "\n")
     if sections:
         text = text.rstrip("\n") + "\n\n\nCrates added since the baseline notices\n\n" + "\n".join(sections)
+    text += "\n\n" + SEPARATOR + "\nExcalidraw laser-pointer — MIT; native constant stroke algorithm adapted from 4372494df0805507ec302026cdc69ae76b9304dc\n\n" + (ROOT / "vendor/LICENSE-excalidraw").read_text()
+    text += "\n\n" + SEPARATOR + "\nperfect-freehand — MIT; native stroke algorithm adapted from 176e00f2399f4969e1b0965c5921d96a3e50ce9f\n\n" + (ROOT / "vendor/LICENSE-perfect-freehand").read_text()
+    for notice in sorted((ROOT / "assets/fonts/drawing").glob("LICENSE-*.txt")):
+        text += "\n\n" + SEPARATOR + "\nDrawing font: " + notice.stem + "\n\n" + notice.read_text()
     output = text.encode("utf-8")
     missing = sorted(f"{name} {version}" for name, version in crates - set(COVERED.findall(text)))
     args.output.parent.mkdir(parents=True, exist_ok=True)

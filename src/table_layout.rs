@@ -94,11 +94,31 @@ fn fit(widths: &[f32], available: f32) -> Vec<f32> {
     widths
 }
 
+/// Keep ordinary words intact when automatically fitting a table. Explicit
+/// column resizing may still choose narrower columns.
+pub fn minimum_word_width(galley: &egui::Galley) -> f32 {
+    let mut longest = 0.0_f32;
+    for row in &galley.rows {
+        let mut word = 0.0_f32;
+        for glyph in &row.glyphs {
+            if glyph.chr.is_whitespace() {
+                longest = longest.max(word);
+                word = 0.0;
+            } else {
+                word += glyph.advance_width;
+            }
+        }
+        longest = longest.max(word);
+    }
+    longest + 19.0
+}
+
 pub fn widths(
     ctx: &Context,
     from: &Path,
     table: usize,
     natural: &[f32],
+    minimums: &[f32],
     available: f32,
 ) -> Vec<f32> {
     let saved: Option<Vec<f32>> = ctx.data_mut(|data| {
@@ -110,7 +130,27 @@ pub fn widths(
     });
     // Fit each rendering surface without changing the saved preference. A narrow
     // hover preview or split pane must not resize the main document's table.
-    fit(saved.as_deref().unwrap_or(natural), available)
+    if let Some(saved) = saved {
+        return fit(&saved, available);
+    }
+    let minimums: Vec<_> = minimums
+        .iter()
+        .map(|width| width.clamp(MIN_WIDTH, 320.0))
+        .collect();
+    let mut widths: Vec<_> = natural
+        .iter()
+        .zip(&minimums)
+        .map(|(width, minimum)| width.max(*minimum))
+        .collect();
+    let target = budget(available, widths.len()).max(minimums.iter().sum());
+    let total: f32 = widths.iter().sum();
+    let capacity = total - minimums.iter().sum::<f32>();
+    if total > target && capacity > 0.0 {
+        for (width, minimum) in widths.iter_mut().zip(minimums) {
+            *width = minimum + (*width - minimum) * (1.0 - (total - target) / capacity).max(0.0);
+        }
+    }
+    widths
 }
 
 pub fn relocate(ctx: &Context, from: &Path, to: &Path) {

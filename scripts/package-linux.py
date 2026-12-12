@@ -24,6 +24,9 @@ def main():
     with tempfile.TemporaryDirectory(prefix='rustidian-package-') as temporary:
         bundle = Path(temporary)
         shutil.copy2(args.binary, bundle / 'rustidian')
+        plugins = args.binary.resolve().parent / 'plugins'
+        if plugins.is_dir():
+            shutil.copytree(plugins, bundle / 'plugins')
         shutil.copy2(root / 'scripts/install-linux.py', bundle / 'install.py')
         shutil.copy2(root / 'docs/brand/store-icon.png', bundle / 'rustidian.png')
         shutil.copy2(root / 'LICENSE', bundle / 'LICENSE')
@@ -31,6 +34,9 @@ def main():
             shutil.copy2(args.notices, bundle / 'THIRD_PARTY_NOTICES.txt')
         for license in (root / 'assets/fonts').glob('LICENSE-*.txt'):
             shutil.copy2(license, bundle / license.name)
+        licenses = root / 'docs/licenses'
+        if licenses.is_dir():
+            shutil.copytree(licenses, bundle / 'licenses')
         shutil.copytree(root / 'demo-vault', bundle / 'demo-vault')
         (bundle / 'START_HERE.txt').write_text(
             version + '\n\nRun ./rustidian to try the included demo.\n'

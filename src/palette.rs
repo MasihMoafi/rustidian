@@ -32,8 +32,8 @@ impl Palette {
         let rgb = match (self, dark) {
             (Self::Teal, true) => [101, 183, 182],
             (Self::Teal, false) => [14, 117, 124],
-            (Self::LoveSpace, true) => [236, 87, 94],
-            (Self::LoveSpace, false) => [139, 16, 23],
+            (Self::LoveSpace, true) => [243, 121, 134],
+            (Self::LoveSpace, false) => [184, 50, 72],
             (Self::ElpisGold, true) => [242, 169, 59],
             (Self::ElpisGold, false) => [126, 76, 0],
             (Self::Signature, true) => [250, 118, 107],
@@ -52,6 +52,8 @@ impl Palette {
         let rgb = match (self, dark) {
             (Self::Teal, true) => [23, 27, 29],
             (Self::Teal, false) => [247, 246, 242],
+            // Love Space keeps its own quiet wine-tinted surface. The matchmaking
+            // reference supplies interaction behavior, not a wholesale neutral skin.
             (Self::LoveSpace, true) => [29, 23, 27],
             (Self::LoveSpace, false) => [251, 245, 245],
             (Self::ElpisGold, true) => [28, 27, 23],
@@ -69,6 +71,12 @@ impl Palette {
     }
 
     pub fn side(self, dark: bool) -> Color32 {
+        // Midnight Ice mirrors the Elpis Ice theme it is named for, whose
+        // sidebar sits closer to the page than a uniform dimming would put it.
+        if self == Self::MidnightIce {
+            let rgb = if dark { [12, 14, 17] } else { [238, 240, 244] };
+            return Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+        }
         let background = self.background(dark);
         let scale = if dark { 0.77 } else { 0.94 };
         Color32::from_rgb(
@@ -78,23 +86,42 @@ impl Palette {
         )
     }
 
+    /// Optional exact foreground (primary text) color. `None` keeps the shared
+    /// default; themes with a strong surface tint can ask for a matched ink.
+    pub fn foreground(self, _dark: bool) -> Option<Color32> {
+        None
+    }
+
+    /// Optional exact muted text color, paired with `foreground`.
+    pub fn muted(self, _dark: bool) -> Option<Color32> {
+        None
+    }
+
     pub fn logo(self) -> (&'static str, &'static [u8]) {
         match self {
-            Self::Teal | Self::MidnightIce | Self::Forest => (
+            Self::Forest => (
+                "bytes://rustidian/forest.png",
+                include_bytes!("../assets/brand/forest.png"),
+            ),
+            Self::Teal => (
                 "bytes://rustidian/original.png",
-                include_bytes!("../docs/brand/rustidian.png"),
+                include_bytes!("../assets/brand/rustidian.png"),
+            ),
+            Self::MidnightIce => (
+                "bytes://rustidian/midnight-ice.png",
+                include_bytes!("../assets/brand/midnight-ice.png"),
             ),
             Self::LoveSpace => (
                 "bytes://rustidian/love-space.png",
-                include_bytes!("../docs/brand/themes/love-space.png"),
+                include_bytes!("../assets/brand/love-space.png"),
             ),
             Self::ElpisGold | Self::Kanagawa => (
                 "bytes://rustidian/elpis-gold.png",
-                include_bytes!("../docs/brand/themes/elpis-gold.png"),
+                include_bytes!("../assets/brand/elpis-gold.png"),
             ),
             Self::Signature => (
                 "bytes://rustidian/signature.png",
-                include_bytes!("../docs/brand/themes/signature.png"),
+                include_bytes!("../assets/brand/signature.png"),
             ),
         }
     }
@@ -114,7 +141,7 @@ pub fn global_file(state_base: &std::path::Path) -> std::path::PathBuf {
     rustidian::paths::app_directory(state_base).join("palette")
 }
 
-fn state_base() -> Option<std::path::PathBuf> {
+pub(super) fn state_base() -> Option<std::path::PathBuf> {
     std::env::var_os("XDG_STATE_HOME")
         .map(std::path::PathBuf::from)
         .or_else(|| {
@@ -263,12 +290,13 @@ pub fn picker(ui: &mut egui::Ui, selected: &mut Palette, dark: bool) -> bool {
     let before = *selected;
     ui.strong("Palette");
     ui.add_space(crate::theme::space::S);
-    egui::ScrollArea::horizontal()
+    egui::ScrollArea::vertical()
         .id_salt("theme-cards")
+        .auto_shrink([false, true])
         .show(ui, |ui| {
             let width = ((ui.available_width() - 3.0 * ui.spacing().item_spacing.x) / 4.0)
                 .clamp(116.0, 210.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 for palette in [
                     Palette::Teal,
                     Palette::LoveSpace,
@@ -398,6 +426,41 @@ mod global_tests {
         assert_eq!(read_appearance(base.path()), Some(Appearance::Dark));
         write_appearance(base.path(), Appearance::Light).unwrap();
         assert_eq!(read_appearance(base.path()), Some(Appearance::Light));
+    }
+
+    #[test]
+    fn love_space_keeps_its_rose_readable_on_its_surfaces() {
+        fn contrast(first: Color32, second: Color32) -> f32 {
+            let luminance = |color: Color32| {
+                let linear = |channel: u8| {
+                    let value = f32::from(channel) / 255.0;
+                    if value <= 0.04045 {
+                        value / 12.92
+                    } else {
+                        ((value + 0.055) / 1.055).powf(2.4)
+                    }
+                };
+                0.2126 * linear(color.r()) + 0.7152 * linear(color.g()) + 0.0722 * linear(color.b())
+            };
+            let (high, low) = (
+                luminance(first).max(luminance(second)),
+                luminance(first).min(luminance(second)),
+            );
+            (high + 0.05) / (low + 0.05)
+        }
+        for dark in [false, true] {
+            let accent = Palette::LoveSpace.accent(dark);
+            for surface in [
+                Palette::LoveSpace.background(dark),
+                Palette::LoveSpace.side(dark),
+            ] {
+                assert!(
+                    contrast(accent, surface) >= 4.5,
+                    "Love Space accent on {surface:?}, dark {dark}: {}",
+                    contrast(accent, surface)
+                );
+            }
+        }
     }
 
     #[test]

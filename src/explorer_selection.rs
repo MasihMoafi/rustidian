@@ -169,7 +169,13 @@ pub fn menu(ui: &mut egui::Ui, action: &mut Option<crate::file_tree::FileAction>
 
 pub fn finish(ui: &egui::Ui) -> Option<crate::file_tree::FileAction> {
     let focus = update(ui.ctx(), |state| state.focus);
-    let focused = focus.is_some_and(|id| ui.memory(|memory| memory.has_focus(id)));
+    // Opening a file hands focus to the shared sidebar navigation control.
+    // Modified clicks and folders can keep focus on the individual row.
+    let focused = ui.is_enabled()
+        && ui.memory(|memory| {
+            memory.has_focus(crate::file_tree::note_list_id())
+                || focus.is_some_and(|id| memory.has_focus(id))
+        });
     let all = focused && ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::A));
     let trash = focused && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Delete));
     let count = update(ui.ctx(), |state| {

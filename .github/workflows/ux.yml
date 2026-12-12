@@ -47,6 +47,9 @@ jobs:
     if: ${{ inputs.publish_run == '' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 60
+    outputs:
+      gui_shards: ${{ steps.gui_plan.outputs.matrix }}
+      gui_shard_count: ${{ steps.gui_plan.outputs.count }}
     env:
       CARGO_INCREMENTAL: '0'
       CARGO_PROFILE_DEV_DEBUG: '0'
@@ -62,6 +65,18 @@ jobs:
           python-version: '3.11'
       - name: Install Python GUI-test libraries
         run: python3 -m pip install --user pillow python-xlib
+      - name: Allocate only the GUI workers the selected checks need
+        id: gui_plan
+        env:
+          GUI_SECTIONS: ${{ inputs.sections }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          count = min(8, max(1, len(os.environ['GUI_SECTIONS'].split())))
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              print('matrix=' + json.dumps(list(range(count))), file=output)
+              print('count=' + str(count), file=output)
+          PY
       - name: Install native test tools
         run: |
           sudo apt-get -o Acquire::http::Proxy=DIRECT -o Acquire::https::Proxy=DIRECT update -qq
@@ -82,6 +97,8 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: gui-only-${{ inputs.gui_only }}-keep-binary-${{ inputs.keep_binary }}
+          # Cached build scripts from 24.04 require a newer glibc than 22.04.
+          prefix-key: rust-ubuntu-22.04-v1
           cache-on-failure: true
       - name: Restore unchanged optimized candidate and native evidence
         if: ${{ inputs.reuse_run != '' }}
@@ -95,7 +112,9 @@ jobs:
           gh run view "$REUSE_RUN" --repo "$GITHUB_REPOSITORY" --json headSha,status,conclusion,url > "$RUNNER_TEMP/reused-run.json"
           source_commit=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["status"]=="completed"; print(d["headSha"])' "$RUNNER_TEMP/reused-run.json")
           python3 scripts/reuse-actions-candidate.py --source-commit "$source_commit" --check-source
-          gh run download "$REUSE_RUN" --repo "$GITHUB_REPOSITORY" --name "rustidian-candidate-$source_commit" --dir "$RUNNER_TEMP/reused-candidate"
+          if ! gh run download "$REUSE_RUN" --repo "$GITHUB_REPOSITORY" --name "rustidian-candidate-$source_commit" --dir "$RUNNER_TEMP/reused-candidate"; then
+            gh run download "$REUSE_RUN" --repo "$GITHUB_REPOSITORY" --name "rustidian-shard-bin-$REUSE_RUN" --dir "$RUNNER_TEMP/reused-candidate"
+          fi
           python3 scripts/reuse-actions-candidate.py --source-commit "$source_commit" --artifact-dir "$RUNNER_TEMP/reused-candidate" --run-metadata "$RUNNER_TEMP/reused-run.json"
       - name: Read aloud worker checks
         if: ${{ contains(inputs.sections, 'read-aloud') && inputs.reuse_run == '' }}
@@ -276,18 +295,21 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+        shard: ${{ fromJSON(needs.linux.outputs.gui_shards || '[0]') }}
     env:
       LIBGL_ALWAYS_SOFTWARE: '1'
       GUI_SECTIONS: ${{ inputs.sections }}
       SHARD_INDEX: ${{ matrix.shard }}
-      SHARD_TOTAL: '8'
+      SHARD_TOTAL: ${{ needs.linux.outputs.gui_shard_count }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Install native GUI tools
         run: |
           sudo apt-get -o Acquire::http::Proxy=DIRECT -o Acquire::https::Proxy=DIRECT update -qq
           sudo apt-get -o Acquire::http::Proxy=DIRECT -o Acquire::https::Proxy=DIRECT install -y --no-install-recommends libxkbcommon-x11-0 libgl1-mesa-dri libsonic0 xvfb xdotool xclip x11-utils x11-xserver-utils openbox zenity python3-pil python3-xlib fontconfig fonts-dejavu-core fonts-liberation
+      - name: Install the system player for HTML media verification
+        if: ${{ contains(inputs.sections, 'html-media') }}
+        run: sudo apt-get -o Acquire::http::Proxy=DIRECT -o Acquire::https::Proxy=DIRECT install -y --no-install-recommends ffmpeg
       - name: Download candidate binary
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:

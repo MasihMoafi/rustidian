@@ -299,6 +299,18 @@ fn selection_drag_id(id: egui::Id) -> egui::Id {
     id.with("selection-drag")
 }
 
+#[derive(Clone)]
+struct ActiveLineFreeze {
+    line: Option<Range<usize>>,
+    released_at: Option<f64>,
+}
+
+fn active_line_freeze_id(id: egui::Id) -> egui::Id {
+    id.with("active-line-freeze")
+}
+
+const ACTIVE_LINE_CLICK_FREEZE: f64 = 0.3;
+
 /// True while a primary drag that started inside the note editor is held, the
 /// gesture that extends a text selection. Read by the document scroller.
 pub fn selection_dragging(ctx: &egui::Context, id: egui::Id) -> bool {
@@ -963,13 +975,13 @@ pub fn find_bar(ui: &mut egui::Ui, find: &mut Find, tab: &mut Tab, id: egui::Id)
             .size(14.0)
             .weak(),
         );
-        let previous = ui.button("Previous");
+        let previous = crate::theme::icon_button(ui, crate::theme::Icon::Back, "Previous match");
         crate::ui_probe::record(ui.ctx(), "find-previous", previous.rect);
         if previous.clicked() && !matches.is_empty() {
             find.selected = (find.selected + matches.len() - 1) % matches.len();
             select = true;
         }
-        let next = ui.button("Next");
+        let next = crate::theme::icon_button(ui, crate::theme::Icon::Forward, "Next match");
         crate::ui_probe::record(ui.ctx(), "find-next", next.rect);
         if (next.clicked()
             || response.has_focus()
@@ -980,7 +992,7 @@ pub fn find_bar(ui: &mut egui::Ui, find: &mut Find, tab: &mut Tab, id: egui::Id)
             select = true;
         }
         ui.toggle_value(&mut find.replacing, "Replace");
-        if ui.button("×").clicked()
+        if crate::theme::icon_button(ui, crate::theme::Icon::Close, "Close find").clicked()
             || ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape))
         {
             find.open = false;
@@ -1479,7 +1491,7 @@ impl Editor {
             && let Some(text) = &selected
         {
             let text = rustidian::speech_text::snap(&tab.document.text, text);
-            crate::read_aloud::speak(ui.ctx(), rustidian::speech_text::chunks(&text));
+            crate::read_aloud_service::speak(ui.ctx(), rustidian::speech_text::chunks(&text));
             done = true;
         }
         ui.separator();
@@ -1924,12 +1936,23 @@ impl Editor {
                     if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
                         self.completion_dismissed = true;
                     }
-                    if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::ArrowDown)) {
-                        self.completion_selected =
-                            (self.completion_selected + 1).min(candidates.len().saturating_sub(1));
+                    if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::ArrowDown))
+                        && let Some(selected) = rustidian::shared_behavior::typeahead_move(
+                            self.completion_selected,
+                            candidates.len(),
+                            rustidian::shared_behavior::TypeaheadMove::Down,
+                        )
+                    {
+                        self.completion_selected = selected;
                     }
-                    if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::ArrowUp)) {
-                        self.completion_selected = self.completion_selected.saturating_sub(1);
+                    if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::ArrowUp))
+                        && let Some(selected) = rustidian::shared_behavior::typeahead_move(
+                            self.completion_selected,
+                            candidates.len(),
+                            rustidian::shared_behavior::TypeaheadMove::Up,
+                        )
+                    {
+                        self.completion_selected = selected;
                     }
                     if let Some(candidate) = candidates.get(self.completion_selected)
                         && consume_action(ui, egui::Modifiers::NONE, &[Key::Tab, Key::Enter])
@@ -2042,6 +2065,35 @@ impl Editor {
         }
         cp.at(1684);
         if ui.memory(|m| m.has_focus(id)) {
+            // VS Code line moves: Alt+Up/Down carries the touched lines with their selection.
+            let line_move = if ui.input_mut(|i| i.consume_key(egui::Modifiers::ALT, Key::ArrowUp)) {
+                Some(true)
+            } else if ui.input_mut(|i| i.consume_key(egui::Modifiers::ALT, Key::ArrowDown)) {
+                Some(false)
+            } else {
+                None
+            };
+            if let Some(up) = line_move {
+                let mut state = TextEditState::load(ui.ctx(), id).unwrap_or_default();
+                if let Some(selection) = state.cursor.char_range() {
+                    let sorted = selection.as_sorted_char_range();
+                    let characters = sorted.start.0..sorted.end.0;
+                    let mut undoer = state.undoer();
+                    let before = (selection, tab.document.text.clone());
+                    if let Some(range) =
+                        rustidian::editor::move_lines(&mut tab.document.text, characters, up)
+                    {
+                        undoer.add_undo(&before);
+                        let cursor =
+                            CCursorRange::two(CCursor::new(range.start), CCursor::new(range.end));
+                        state.cursor.set_char_range(Some(cursor));
+                        undoer.add_undo(&(cursor, tab.document.text.clone()));
+                        state.set_undoer(undoer);
+                        state.store(ui.ctx(), id);
+                        tab.edited();
+                    }
+                }
+            }
             let pending = self.pending_edit.take();
             // Typing `*`, `_`, a backtick, `~` or `=` over a selection wraps it instead of
             // replacing it, so `**` makes bold. The typed character never reaches TextEdit.
@@ -2220,7 +2272,31 @@ impl Editor {
             (first_byte, last_byte)
         });
         cp.at(1849);
-        let active_line = if live && ui.memory(|m| m.has_focus(id)) {
+        let mut active_line_freeze = if live {
+            ui.ctx()
+                .data(|data| data.get_temp::<ActiveLineFreeze>(active_line_freeze_id(id)))
+        } else {
+            ui.ctx().data_mut(|data| {
+                data.remove::<ActiveLineFreeze>(active_line_freeze_id(id));
+            });
+            None
+        };
+        if let Some(freeze) = &active_line_freeze {
+            let expired = !ui
+                .input(|input| input.pointer.button_down(egui::PointerButton::Primary))
+                && freeze.released_at.is_some_and(|released| {
+                    ui.input(|input| input.time) - released >= ACTIVE_LINE_CLICK_FREEZE
+                });
+            if expired {
+                ui.ctx().data_mut(|data| {
+                    data.remove::<ActiveLineFreeze>(active_line_freeze_id(id));
+                });
+                active_line_freeze = None;
+            }
+        }
+        let active_line = if let Some(freeze) = &active_line_freeze {
+            freeze.line.clone()
+        } else if live && ui.memory(|m| m.has_focus(id)) {
             cursor_bytes.map(|(first_byte, byte)| {
                 let start = tab.document.text[..first_byte]
                     .rfind('\n')
@@ -2507,7 +2583,8 @@ impl Editor {
             .size()
             .y;
         cp.at(2094);
-        let minimum_height = text_height + ui.clip_rect().height() / 2.0;
+        let minimum_height = (text_height + ui.clip_rect().height() / 2.0)
+            .max(ui.clip_rect().bottom() - ui.cursor().top());
         cp.at(2095);
         let selection = ui.visuals().selection.bg_fill;
         cp.at(2096);
@@ -2588,6 +2665,50 @@ impl Editor {
             .inner
         });
         cp.at(2162);
+        if live {
+            let now = ui.input(|input| input.time);
+            let primary_down =
+                ui.input(|input| input.pointer.button_down(egui::PointerButton::Primary));
+            if (primary_down && output.response.is_pointer_button_down_on())
+                || output.response.clicked()
+            {
+                ui.ctx().data_mut(|data| {
+                    data.insert_temp(
+                        active_line_freeze_id(id),
+                        ActiveLineFreeze {
+                            line: active_line.clone(),
+                            released_at: None,
+                        },
+                    );
+                });
+            } else if let Some(mut freeze) = ui
+                .ctx()
+                .data(|data| data.get_temp::<ActiveLineFreeze>(active_line_freeze_id(id)))
+            {
+                if primary_down {
+                    ui.ctx().data_mut(|data| {
+                        data.remove::<ActiveLineFreeze>(active_line_freeze_id(id));
+                    });
+                } else {
+                    let released_at = freeze.released_at.unwrap_or(now);
+                    freeze.released_at = Some(released_at);
+                    let elapsed = now - released_at;
+                    if elapsed >= ACTIVE_LINE_CLICK_FREEZE {
+                        ui.ctx().data_mut(|data| {
+                            data.remove::<ActiveLineFreeze>(active_line_freeze_id(id));
+                        });
+                    } else {
+                        ui.ctx().data_mut(|data| {
+                            data.insert_temp(active_line_freeze_id(id), freeze);
+                        });
+                        ui.ctx()
+                            .request_repaint_after(std::time::Duration::from_secs_f64(
+                                ACTIVE_LINE_CLICK_FREEZE - elapsed,
+                            ));
+                    }
+                }
+            }
+        }
         // The document scroller reads this to run edge auto-scroll while a
         // selection drag leaves the viewport (egui itself never scrolls for it).
         // Written only when the state flips: a same-value write every frame
@@ -3073,7 +3194,7 @@ impl Editor {
                 .translate(output.galley_pos.to_vec2());
             ui.scroll_to_rect(rect, Some(egui::Align::Center));
         }
-        crate::read_aloud::mark_heard(
+        crate::read_aloud_service::mark_heard(
             ui,
             id,
             &tab.document.text,
@@ -3101,6 +3222,7 @@ impl Editor {
             self.pressed_link = None;
         }
         cp.at(2551);
+        let mut hovered_link: Option<(String, egui::Rect, usize)> = None;
         if let Some(pointer) = output.response.hover_pos() {
             let character = output
                 .galley
@@ -3145,8 +3267,7 @@ impl Editor {
                 });
             if link && (rendered || ui.input(|input| input.modifiers.command)) && visible_hit {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                if ui.input(|input| input.modifiers.command)
-                    && let Some(target) = link_at(&tab.document.text, character)
+                if let Some(target) = link_at(&tab.document.text, character)
                     && let Some(span) = self.parsed.spans.get(index)
                 {
                     let start = tab.document.text[..span.range.start].chars().count();
@@ -3154,7 +3275,10 @@ impl Editor {
                     let first = output.galley.pos_from_cursor(CCursor::new(start));
                     let last = output.galley.pos_from_cursor(CCursor::new(end));
                     let anchor = first.union(last).translate(output.galley_pos.to_vec2());
-                    crate::page_preview::offer(ui, &tab.document.path, &target, anchor);
+                    hovered_link = Some((target.clone(), anchor, character));
+                    if ui.input(|input| input.modifiers.command) {
+                        crate::page_preview::offer(ui, &tab.document.path, &target, anchor);
+                    }
                 }
                 if let Some(button) = pressed_button
                     && let Some(target) = link_at(&tab.document.text, character)
@@ -3280,6 +3404,96 @@ impl Editor {
             self.completion_popup = Some((id, popup.response.rect));
             if let Some(candidate) = chosen.and_then(|index| candidates.get(index)) {
                 self.choose_link_candidate(ui.ctx(), tab, id, &completion, candidate);
+            }
+        }
+
+        // Notion-style link strip: hovering a rendered link offers its target,
+        // Open, and an x that strips the markup while keeping the visible text.
+        cp.at(2680);
+        let popup_key = id.with("link-hover-state");
+        if let Some((target, anchor, character)) = &hovered_link {
+            ui.ctx().data_mut(|data| {
+                data.insert_temp(popup_key, (target.clone(), *anchor, *character));
+            });
+        }
+        let stored_link = ui
+            .ctx()
+            .data_mut(|data| data.get_temp::<(String, egui::Rect, usize)>(popup_key));
+        if let Some((target, anchor, character)) = stored_link {
+            let screen = ui.ctx().content_rect();
+            let position = egui::pos2(
+                anchor.left().min(screen.right() - 250.0).max(screen.left()),
+                if anchor.top() - screen.top() >= 48.0 {
+                    anchor.top() - 48.0
+                } else {
+                    anchor.bottom() + 4.0
+                },
+            );
+            let mut open_clicked = false;
+            let mut unlink_clicked = false;
+            let popup = egui::Area::new(id.with("link-unlink"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(position)
+                .show(ui.ctx(), |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = crate::theme::space::S;
+                            let mut label =
+                                rustidian::paths::decode(&target).unwrap_or_else(|| target.clone());
+                            if label.chars().count() > 34 {
+                                label = label.chars().take(33).collect::<String>() + "…";
+                            }
+                            ui.label(RichText::new(label).size(12.5).weak());
+                            let (open, unlink) = crate::theme::link_actions(ui);
+                            crate::ui_probe::record(ui.ctx(), "editor-link-open", open.rect);
+                            open_clicked = open.clicked();
+                            crate::ui_probe::record(ui.ctx(), "editor-link-unlink", unlink.rect);
+                            crate::ui_probe::record(ui.ctx(), "editor-link-popup", ui.min_rect());
+                            if unlink.clicked() {
+                                unlink_clicked = true;
+                            }
+                        });
+                    });
+                });
+            crate::page_preview::reserve_link_controls(ui.ctx(), anchor, popup.response.rect);
+            if open_clicked {
+                follow = Some(target.clone());
+            }
+            if unlink_clicked {
+                let mut state = TextEditState::load(ui.ctx(), id).unwrap_or_default();
+                let previous = state
+                    .cursor
+                    .char_range()
+                    .unwrap_or_else(|| CCursorRange::one(CCursor::new(character)));
+                let mut undoer = state.undoer();
+                let before = (previous, tab.document.text.clone());
+                if let Some(range) = rustidian::editor::unlink_at(&mut tab.document.text, character)
+                {
+                    undoer.add_undo(&before);
+                    let cursor =
+                        CCursorRange::two(CCursor::new(range.start), CCursor::new(range.end));
+                    state.cursor.set_char_range(Some(cursor));
+                    undoer.add_undo(&(cursor, tab.document.text.clone()));
+                    state.set_undoer(undoer);
+                    state.store(ui.ctx(), id);
+                    tab.edited();
+                    self.focus = true;
+                    ui.memory_mut(|memory| memory.request_focus(id));
+                    ui.ctx().request_repaint();
+                }
+                ui.ctx().data_mut(|data| {
+                    data.remove::<(String, egui::Rect, usize)>(popup_key);
+                });
+            } else {
+                let pointer = ui.input(|input| input.pointer.interact_pos());
+                let over_link = pointer.is_some_and(|pos| anchor.expand(4.0).contains(pos));
+                let over_popup =
+                    pointer.is_some_and(|pos| popup.response.rect.expand(8.0).contains(pos));
+                if !over_link && !over_popup && hovered_link.is_none() {
+                    ui.ctx().data_mut(|data| {
+                        data.remove::<(String, egui::Rect, usize)>(popup_key);
+                    });
+                }
             }
         }
         // Finish source-indexed overlays before changing a marker's byte length.
@@ -4074,10 +4288,12 @@ fn editor_speakers(
             .then(|| input.pointer.interact_pos())
             .flatten()
     });
-    if let Some(text) =
-        crate::read_aloud::selection_speaker_pressed(ui, shown, id.with("read-aloud-selection"))
-    {
-        crate::read_aloud::speak(ui.ctx(), rustidian::speech_text::chunks(&text));
+    if let Some(text) = crate::read_aloud_service::selection_speaker_pressed(
+        ui,
+        shown,
+        id.with("read-aloud-selection"),
+    ) {
+        crate::read_aloud_service::speak(ui.ctx(), rustidian::speech_text::chunks(&text));
         return;
     }
     let clip = ui.clip_rect();
@@ -4101,14 +4317,14 @@ fn editor_speakers(
     } else {
         (None, String::new())
     };
-    if let Some(rect) = crate::read_aloud::floating_button_rect(clip, anchor) {
+    if let Some(rect) = crate::read_aloud_service::floating_button_rect(clip, anchor) {
         let text = if anchor.is_none() {
             source.to_owned()
         } else {
             text
         };
         crate::ui_probe::record(ui.ctx(), "read-aloud-selection", rect);
-        crate::read_aloud::floating_speaker_button(
+        crate::read_aloud_service::floating_speaker_button(
             ui,
             rect,
             clip,
@@ -4164,16 +4380,28 @@ fn editor_speakers(
             format!("editor-speech-block:{}", block.index),
             first,
         );
-        // The heading disclosure occupies the left gutter.
-        let x = if block.heading > 0 {
-            (first.right() + 12.0).min(clip.right() - 12.0)
+        // The heading disclosure occupies the left gutter. A paragraph speaker
+        // takes the gutter when it fits, else the end of the first or last row,
+        // and never covers text: a packed paragraph shows no speaker.
+        let (x, y) = if block.heading > 0 {
+            (
+                (first.right() + 12.0).min(clip.right() - 12.0),
+                first.center().y,
+            )
         } else if first.left() - 28.0 >= clip.left() {
-            first.left() - 20.0
+            (first.left() - 20.0, first.center().y)
+        } else if first.right() + 33.0 <= clip.right() {
+            (first.right() + 12.0, first.center().y)
+        } else if let Some(last) = rects
+            .last()
+            .copied()
+            .filter(|last| last != &first && last.right() + 33.0 <= clip.right())
+        {
+            (last.right() + 12.0, last.center().y)
         } else {
-            clip.left() + 10.0
+            continue;
         };
-        let speaker =
-            egui::Rect::from_center_size(egui::pos2(x, first.center().y), egui::vec2(18.0, 18.0));
+        let speaker = egui::Rect::from_center_size(egui::pos2(x, y), egui::vec2(18.0, 18.0));
         if !crate::read_aloud::text_speakers_hidden()
             && block_bounds
                 .union(speaker)
@@ -4191,13 +4419,13 @@ fn editor_speakers(
             } else {
                 "Read this paragraph aloud"
             };
-            if crate::read_aloud::speaker_button(
+            if crate::read_aloud_service::speaker_button(
                 ui,
                 speaker,
                 id.with(("read-aloud-block", block.index)),
                 hint,
             ) {
-                crate::read_aloud::speak(
+                crate::read_aloud_service::speak(
                     ui.ctx(),
                     rustidian::speech_text::chunks(&source[block.range.start..block.section_end]),
                 );
@@ -4445,7 +4673,7 @@ fn layout(
                 && (style.html_break
                     || style.task_marker
                     || style.property
-                    || style.hidden && !active && !style.image
+                    || style.hidden && (!active || style.color_marker) && !style.image
                     || style.quote_marker && !active
                     || style.fence && !code_active
                     || style.callout_header && !active
@@ -4499,6 +4727,17 @@ fn layout(
                 ui.visuals().weak_text_color()
             } else {
                 ui.visuals().text_color()
+            };
+            let color = if live && !hidden && !style.marker && style.html.color.is_none() {
+                style
+                    .native_highlight
+                    .map(|color| color.rgba(ui.visuals().dark_mode))
+                    .or(style.highlight)
+                    .map_or(color, |highlight| {
+                        crate::theme::highlight_text(ui, color, highlight)
+                    })
+            } else {
+                color
             };
             let count = if matched.is_some() {
                 section.chars().count()

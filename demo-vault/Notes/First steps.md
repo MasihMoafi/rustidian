@@ -16,6 +16,7 @@ Use the split-view button above the note to keep source and preview side by side
 | Ctrl+N | Create a note |
 | Ctrl+S | Save changes |
 | Ctrl+E | Switch reading and editing |
+| Ctrl+H/J/K/L | Move left, down, up or right in a table |
 | Ctrl+W | Close the current tab |
 | Ctrl+P | Open commands |
 

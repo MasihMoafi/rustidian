@@ -48,6 +48,8 @@ struct Session {
     autosave_enabled: bool,
     #[serde(default)]
     note_aids: Option<rustidian::note_aids::Config>,
+    #[serde(default)]
+    home_note: String,
     #[serde(default = "default_sidebars")]
     sidebar_widths: [f32; 2],
     #[serde(default)]
@@ -131,6 +133,10 @@ impl NotesApp {
         }
         crate::table_layout::restore(ctx, Default::default());
         self.graph.restore(Default::default());
+        let Some(vault_root) = self.vault.as_ref().map(|vault| vault.root.clone()) else {
+            return false;
+        };
+        self.restore_home_note(&vault_root, None);
         let Some(vault) = self.vault.as_mut() else {
             return false;
         };
@@ -143,6 +149,7 @@ impl NotesApp {
         let Ok(session) = serde_json::from_slice::<Session>(&bytes) else {
             return false;
         };
+        let legacy_home_note = session.home_note.clone();
         (self.tabs, self.active) = session.restore_tabs(vault);
         self.appearance = theme::palette::open_appearance_with(session.appearance());
         self.graph.restore(session.graph.unwrap_or_default());
@@ -158,7 +165,7 @@ impl NotesApp {
             default_sidebars()
         };
         self.restore_sidebars = [true; 2];
-        self.right_tab = session.right_tab.min(3);
+        self.right_tab = session.right_tab.min(self.plugins.max_right_tab());
         self.palette = theme::palette::open_with(session.palette);
         theme::palette::select(ctx, self.palette);
         self.ui_zoom = if session.ui_zoom.is_finite() {
@@ -180,6 +187,7 @@ impl NotesApp {
         if let Some(config) = session.note_aids {
             self.note_aids = config;
         }
+        self.restore_home_note(&vault_root, Some(&legacy_home_note));
         if let Some(config) = session.recovery_config
             && config.validate().is_ok()
         {
@@ -260,6 +268,7 @@ impl NotesApp {
             editor_preferences: Some(self.editor_preferences.clone()),
             autosave_enabled: self.autosave_enabled,
             note_aids: Some(self.note_aids.clone()),
+            home_note: self.home_note.clone(),
             sidebar_widths: self.sidebar_widths,
             recovery_config: Some(self.recovery_config.clone()),
             always_update_links: Some(self.always_update_links),
@@ -370,6 +379,7 @@ mod tests {
         assert!(state.bookmarks.items.is_empty());
         assert!(!state.bookmarks_open);
         assert!(state.note_aids.is_none());
+        assert!(state.home_note.is_empty());
         assert!(state.graph.is_none());
         assert_eq!(state.document_font_size, None);
         assert!(state.pinned.is_empty());

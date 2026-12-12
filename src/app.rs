@@ -1,5 +1,12 @@
 #[path = "deletion_undo.rs"]
 mod deletion_undo;
+#[path = "hotkeys.rs"]
+mod hotkeys;
+#[path = "plugin_import.rs"]
+mod plugin_import;
+#[path = "sidebar_layout.rs"]
+mod sidebar_layout;
+use sidebar_layout::Strip;
 #[path = "settings_ui.rs"]
 pub(crate) mod settings_ui;
 #[path = "standalone_html.rs"]
@@ -161,7 +168,8 @@ pub struct NotesApp {
     pub(crate) show_left: bool,
     pub(crate) show_right: bool,
     pub(crate) dark: bool,
-    agent: crate::terminal_ui::Panel,
+    pub(crate) plugins: crate::plugins::PluginHost,
+    pub(crate) removed_plugins: Vec<String>,
     page_pan: crate::page_pan::PagePan,
     /// Target scroll offset while a selection drag auto-scrolls the document.
     selection_scroll: Option<f32>,
@@ -181,9 +189,7 @@ pub struct NotesApp {
     /// Read aloud's voice choice and OpenRouter accounts (app-wide).
     voice: rustidian::voice_account::Settings,
     voice_form: voice_ui::VoiceForm,
-    recording: Option<crate::dictation::Recording>,
     dictation_target: Option<DictationTarget>,
-    dictation_result: Option<Receiver<Result<String, String>>>,
     files: rustidian::search::FileMatcher,
     /// Files outside the vault for Ctrl+O, with the vault they were listed for.
     elsewhere: Option<(PathBuf, rustidian::elsewhere::Index)>,
@@ -228,7 +234,6 @@ pub struct NotesApp {
     vault_for_file: bool,
     find: crate::editor_ui::Find,
     editor: crate::editor_ui::Editor,
-    drawings: std::collections::HashMap<(u64, PathBuf), crate::excalidraw_ui::ExcalidrawViewState>,
     title: crate::title_ui::Title,
     pending_anchor: Option<String>,
     new_tab_gesture: bool,
@@ -258,10 +263,13 @@ pub struct NotesApp {
     vault_manager: crate::vault_manager::Manager,
     pub(crate) saved_default_vault: Option<PathBuf>,
     pub(crate) env_default_vault: Option<PathBuf>,
+    plugin_import: plugin_import::Import,
     open_picker: rustidian::native_picker::Picker,
     reveal_result: Option<Receiver<Result<(), String>>>,
     html_browser: standalone_html::Browser,
     pub(crate) note_aids: rustidian::note_aids::Config,
+    pub(crate) home_note: String,
+    pub(crate) home_note_vault: Option<PathBuf>,
     template_source: Option<(u64, String)>,
     template_choices: Result<rustidian::search::FileMatcher, String>,
     workspace_manager: crate::workspace_ui::Manager,
@@ -292,7 +300,16 @@ impl NotesApp {
         crate::window::disable_builtin_quit(&cc.egui_ctx);
         theme::install_fonts(&cc.egui_ctx);
         theme::install_icons(&cc.egui_ctx);
-        cc.egui_ctx.add_plugin(crate::read_aloud::SelectionWatch);
+        let removed_plugins = crate::plugin_settings::removed_plugins();
+        let plugins = crate::plugins::PluginHost::built_in(
+            &removed_plugins,
+            &crate::plugin_settings::disabled_plugins(),
+        )
+        .unwrap_or_else(|error| {
+            eprintln!("A built-in feature plugin did not start: {error}");
+            Default::default()
+        });
+        crate::read_aloud_service::install(&cc.egui_ctx);
         crate::syntax::prepare();
         let mut app = Self {
             vault: None,
@@ -310,7 +327,8 @@ impl NotesApp {
             show_left: true,
             show_right: false,
             dark: cc.egui_ctx.theme() == egui::Theme::Dark,
-            agent: Default::default(),
+            plugins,
+            removed_plugins,
             page_pan: Default::default(),
             selection_scroll: None,
             appearance: theme::palette::app_wide_appearance(),
@@ -330,9 +348,7 @@ impl NotesApp {
                 .map(|base| rustidian::voice_account::Settings::load(&base))
                 .unwrap_or_default(),
             voice_form: Default::default(),
-            recording: None,
             dictation_target: None,
-            dictation_result: None,
             files: rustidian::search::FileMatcher::new(Vec::new()),
             elsewhere: None,
             open_history: rustidian::voice_account::state_base()
@@ -367,7 +383,6 @@ impl NotesApp {
             startup_document,
             find: Default::default(),
             editor: Default::default(),
-            drawings: Default::default(),
             title: Default::default(),
             pending_anchor: None,
             new_tab_gesture: false,
@@ -393,10 +408,13 @@ impl NotesApp {
             vault_manager: Default::default(),
             saved_default_vault: rustidian::vaults::saved_default_vault(),
             env_default_vault: rustidian::vaults::env_default_vault(),
+            plugin_import: Default::default(),
             open_picker: Default::default(),
             reveal_result: None,
             html_browser: Default::default(),
             note_aids: Default::default(),
+            home_note: String::new(),
+            home_note_vault: None,
             template_source: None,
             template_choices: Err(String::new()),
             workspace_manager: Default::default(),
@@ -415,7 +433,7 @@ impl NotesApp {
             graph: Default::default(),
             always_update_links: false,
         };
-        crate::read_aloud::sync_read_aloud_config(&app.voice);
+        crate::read_aloud_service::sync_floating_config(&app.voice);
         theme::palette::select(&cc.egui_ctx, app.palette);
         app.load_vault(root);
         app
@@ -559,7 +577,8 @@ impl NotesApp {
         {
             copying.cancelled.store(true, Ordering::Release);
         }
-        self.agent = Default::default();
+        self.plugins
+            .dispatch(&crate::plugins::PluginEvent::VaultClosed);
         self.page_pan = Default::default();
         self.persist_session();
         self.loading_root = Some(root.to_owned());
@@ -697,7 +716,7 @@ impl NotesApp {
 
     fn background(&mut self, ctx: &egui::Context) {
         self.poll_html_browser();
-        if let Some(cfg) = crate::read_aloud::take_floating_config_changed() {
+        if let Some(cfg) = crate::read_aloud_service::take_floating_config_changed() {
             let before = self.voice.clone();
             self.voice.floating_button_hidden = cfg.hidden;
             self.voice.floating_button_pinned = cfg.pinned;
@@ -709,8 +728,8 @@ impl NotesApp {
                 self.voice = before;
             }
         }
-        crate::read_aloud::sync_read_aloud_config(&self.voice);
-        if let Some(error) = crate::read_aloud::take_error() {
+        crate::read_aloud_service::sync_floating_config(&self.voice);
+        if let Some(error) = crate::read_aloud_service::take_error() {
             crate::notices::report(ctx, error);
         }
         crate::ui_probe::metric(
@@ -1231,7 +1250,7 @@ impl NotesApp {
     }
 
     fn restore_snapshot(&mut self, request: crate::recovery_ui::Restore) {
-        if self.autosave.any_busy() || self.storage.creating() {
+        if self.autosave.any_busy() {
             self.defer_saves(self.tab_ids(), false, None, false, move |app| {
                 app.restore_snapshot(request)
             });
@@ -1464,8 +1483,8 @@ impl NotesApp {
             .is_some_and(|vault| vault.resolve_destination(from, target).is_none())
             && let Some(date) = self.note_aids.linked_daily_date(from, target)
         {
-            // A day in prod-dash links to a note not written yet: create it from
-            // the daily template for that day, not as an empty note.
+            // A dashboard link to a day not written yet creates it from the
+            // daily template for that day, not as an empty note.
             self.open_created_note(move |config, vault, now| {
                 let at = date
                     .and_time(now.time())
@@ -1971,7 +1990,7 @@ impl NotesApp {
     }
 
     fn run_pending(&mut self, pending: Pending, ctx: &egui::Context) {
-        if self.autosave.any_busy() || self.storage.creating() {
+        if self.autosave.any_busy() {
             let ctx = ctx.clone();
             self.defer_saves(self.tab_ids(), false, None, false, move |app| {
                 app.run_pending(pending, &ctx)
@@ -2017,7 +2036,7 @@ impl NotesApp {
     fn on_close_request(&mut self, ctx: &egui::Context) {
         let source = crate::window::take_close_source(ctx);
         self.open_picker.cancel();
-        if self.autosave.any_busy() || self.storage.creating() {
+        if self.autosave.any_busy() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             let wake = ctx.clone();
             self.defer_saves(self.tab_ids(), false, None, false, move |app| {
@@ -2049,7 +2068,7 @@ impl NotesApp {
         };
         let full = &tab.document.text;
         let selected = if selection {
-            crate::read_aloud::selection(ctx).or_else(|| {
+            crate::read_aloud_service::selection(ctx).or_else(|| {
                 (tab.view != View::Read)
                     .then(|| self.editor.selected_text(tab))
                     .flatten()
@@ -2060,10 +2079,47 @@ impl NotesApp {
         let text = selected
             .map(|text| rustidian::speech_text::snap(full, &text))
             .unwrap_or_else(|| full.clone());
-        crate::read_aloud::speak(ctx, rustidian::speech_text::chunks(&text));
+        crate::read_aloud_service::speak(ctx, rustidian::speech_text::chunks(&text));
+    }
+
+    fn section(&mut self, forward: bool) {
+        let Some(tab) = self.tabs.get(self.active) else {
+            return;
+        };
+        if tab.document.is_image() || tab.view == View::Graph {
+            return;
+        }
+        if tab.view == View::Read {
+            preview::step_heading(&self.ctx, tab, forward);
+            return;
+        }
+        let at = self
+            .editor
+            .dictation_selection(tab)
+            .map_or(0, |r| r.primary.index.0);
+        let mut headings = rustidian::structure::outline(&tab.document.text)
+            .into_iter()
+            .map(|h| h.character);
+        let target = if forward {
+            headings.find(|&i| i > at)
+        } else {
+            headings.rfind(|&i| i < at)
+        };
+        if let Some(target) = target {
+            self.editor.jump = Some(target);
+            self.focus_editor();
+        }
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
+        if hotkeys::capture(
+            ctx,
+            self.dialog == Some(Dialog::Settings)
+                && self.settings_page == settings_ui::Page::Hotkeys,
+            &self.voice.toggle_floating_button_shortcut,
+        ) {
+            return;
+        }
         if self.pending.is_some() {
             return;
         }
@@ -2077,31 +2133,92 @@ impl NotesApp {
             return;
         }
         if self.dialog.is_none() {
-            crate::read_aloud::space_shortcut(ctx);
+            if !ctx.memory(|m| m.has_focus(crate::plugins::agent_focus_id())) {
+                hotkeys::translate(ctx);
+                if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::F6)) {
+                    let list = crate::file_tree::note_list_id();
+                    if ctx.memory(|m| m.has_focus(list)) {
+                        ctx.memory_mut(|m| m.surrender_focus(list));
+                        self.focus_editor();
+                    } else {
+                        self.show_left = true;
+                        self.searching = false;
+                        self.show_bookmarks = false;
+                        self.editor.focus = false;
+                        ctx.memory_mut(|m| m.request_focus(list));
+                        ctx.request_repaint();
+                    }
+                }
+                let section = ctx.input_mut(|input| {
+                    let index = input.events.iter().position(|event| match event {
+                        egui::Event::Key {
+                            key: Key::ArrowUp | Key::ArrowDown,
+                            modifiers,
+                            pressed: true,
+                            ..
+                        } => {
+                            modifiers.matches_exact(egui::Modifiers::COMMAND | egui::Modifiers::ALT)
+                        }
+                        egui::Event::Key {
+                            key: Key::PageUp | Key::PageDown,
+                            modifiers,
+                            pressed: true,
+                            ..
+                        } => modifiers.matches_exact(egui::Modifiers::ALT),
+                        _ => false,
+                    })?;
+                    Some(matches!(
+                        input.events.remove(index),
+                        egui::Event::Key {
+                            key: Key::ArrowDown | Key::PageDown,
+                            ..
+                        }
+                    ))
+                });
+                if let Some(forward) = section {
+                    self.section(forward);
+                }
+            }
+            crate::read_aloud_service::space_shortcut(ctx);
             self.deletion_shortcut(ctx);
-            if ctx.input_mut(|input| {
-                input.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::R)
-            }) {
+            if self.plugins.is_loaded("read-aloud")
+                && ctx.input_mut(|input| {
+                    input.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::R)
+                })
+            {
                 self.read_aloud(ctx, true);
             }
-            if consume_configured_shortcut(ctx, &self.voice.toggle_floating_button_shortcut) {
+            if self.plugins.is_loaded("read-aloud")
+                && consume_configured_shortcut(ctx, &self.voice.toggle_floating_button_shortcut)
+            {
                 self.toggle_floating_button(ctx);
             }
             if ctx.input_mut(|input| {
                 input.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::A)
             }) {
+                let agent_tab = self.plugins.panel_tab("agent").unwrap_or(u8::MAX);
+                let agent_fullscreen = self.agent_fullscreen();
                 if self.show_right
-                    && self.right_tab == 3
-                    && ctx.memory(|memory| memory.has_focus(crate::terminal_ui::focus_id()))
+                    && self.right_tab == agent_tab
+                    && ctx.memory(|memory| memory.has_focus(crate::plugins::agent_focus_id()))
                 {
-                    self.show_right = false;
-                    self.focus_editor();
+                    if agent_fullscreen {
+                        self.plugins.focus_panel("agent");
+                    } else {
+                        self.show_right = false;
+                        self.focus_editor();
+                    }
                 } else {
                     self.open_agent();
                 }
             }
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Comma)) {
                 self.ask(Dialog::Settings);
+            }
+            if ctx.input_mut(|i| {
+                i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::ALT, Key::H)
+            }) {
+                self.open_home();
             }
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Semicolon)) {
                 self.ask(Dialog::AddProperty);
@@ -2116,13 +2233,22 @@ impl NotesApp {
                 self.ask_file(Dialog::RenameNote, path);
             }
 
+            let mouse_back = ctx.input(|i| i.pointer.button_pressed(egui::PointerButton::Extra1));
+            let browser_back =
+                ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::BrowserBack));
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, Key::ArrowLeft))
-                || ctx.input(|i| i.pointer.button_clicked(egui::PointerButton::Extra1))
+                || mouse_back
+                || browser_back
             {
                 self.navigate(true);
             }
+            let mouse_forward =
+                ctx.input(|i| i.pointer.button_pressed(egui::PointerButton::Extra2));
+            let browser_forward =
+                ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::BrowserForward));
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, Key::ArrowRight))
-                || ctx.input(|i| i.pointer.button_clicked(egui::PointerButton::Extra2))
+                || mouse_forward
+                || browser_forward
             {
                 self.navigate(false);
             }
@@ -2209,76 +2335,138 @@ impl NotesApp {
                     .inner_margin(theme::space::margin(theme::space::S, theme::space::XS)),
             )
             .show(ui, |ui| {
-                if icon_button(ui, Icon::SidebarLeft, "Toggle left sidebar").clicked() {
-                    self.show_left = !self.show_left;
+                let mut items = theme::preferences::SHORTCUTS.to_vec();
+                items.extend(theme::preferences::EXTRA_SHORTCUTS);
+                if !self.plugins.is_loaded("agent") {
+                    items.retain(|(key, _)| *key != "agent");
                 }
-
-                let new_note = theme::icon_toggle(ui, Icon::NewNote, "New note · Ctrl+N", false);
-                crate::ui_probe::record(ui.ctx(), "ribbon-new-note", new_note.rect);
-                if new_note.clicked() {
-                    self.create_note();
+                if !self.plugins.is_loaded("drawing") {
+                    items.retain(|(key, _)| *key != "drawing");
                 }
-                let graph = ui.add_enabled_ui(self.vault.is_some(), |ui| {
-                    theme::icon_toggle(
-                        ui,
-                        Icon::Graph,
-                        "Open graph view",
-                        self.tabs
-                            .get(self.active)
-                            .is_some_and(|tab| tab.view == View::Graph),
-                    )
-                    .on_disabled_hover_text("Open a vault first.")
-                });
-                if graph.inner.clicked() {
-                    self.open_global_graph();
-                }
-                if icon_button(ui, Icon::DailyNote, "Open today's daily note").clicked() {
-                    self.open_daily();
-                }
-                if theme::icon_toggle(
-                    ui,
-                    Icon::Recovery,
-                    "Open local history",
-                    self.recovery_manager.active(),
-                )
-                .clicked()
-                {
-                    self.open_recovery(true);
-                }
-                if theme::icon_toggle(
-                    ui,
-                    Icon::Templates,
-                    "Insert template",
-                    self.dialog == Some(Dialog::InsertTemplate),
-                )
-                .clicked()
-                {
-                    if self.editable_note() {
-                        self.ask(Dialog::InsertTemplate);
-                    } else {
-                        self.error = Some("Open a note to insert a template.".into());
-                    }
-                }
-                if icon_button(ui, Icon::Edit, "New Excalidraw drawing").clicked() {
-                    self.create_drawing();
-                }
-                ui.allocate_ui_with_layout(
-                    ui.available_size(),
-                    Layout::bottom_up(Align::Center),
-                    |ui| {
-                        if theme::icon_toggle(
-                            ui,
-                            Icon::Commands,
-                            "Command palette · Ctrl+P",
-                            self.dialog == Some(Dialog::Commands),
-                        )
-                        .clicked()
-                        {
-                            self.ask(Dialog::Commands);
+                let strip = Strip::new(ui.ctx(), "ribbon", items);
+                strip.restore_if_empty(self, ui);
+                egui::ScrollArea::vertical()
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                    .show(ui, |ui| {
+                        for &id in &strip.visible {
+                            let (icon, tip, selected) = match id {
+                                "files" => (
+                                    Icon::Files,
+                                    "Files",
+                                    self.show_left && !self.searching && !self.show_bookmarks,
+                                ),
+                                "search" => {
+                                    (Icon::Search, "Search", self.show_left && self.searching)
+                                }
+                                "bookmarks" => (
+                                    Icon::Bookmark,
+                                    "Bookmarks",
+                                    self.show_left && self.show_bookmarks,
+                                ),
+                                "new-folder" => (Icon::NewFolder, "New folder", false),
+                                "outline" => (
+                                    Icon::Outline,
+                                    "Outline",
+                                    self.show_right && self.right_tab == 0,
+                                ),
+                                "backlinks" => (
+                                    Icon::Back,
+                                    "Backlinks",
+                                    self.show_right && self.right_tab == 1,
+                                ),
+                                "outgoing" => (
+                                    Icon::OpenLink,
+                                    "Outgoing links",
+                                    self.show_right && self.right_tab == 2,
+                                ),
+                                "agent" => (
+                                    Icon::Agent,
+                                    "Agent · Ctrl+Shift+A",
+                                    self.show_right
+                                        && self.plugins.panel_tab("agent") == Some(self.right_tab),
+                                ),
+                                "settings" => (
+                                    Icon::Settings,
+                                    "Settings",
+                                    self.dialog == Some(Dialog::Settings),
+                                ),
+                                "sidebar" => (Icon::SidebarLeft, "Toggle left sidebar", false),
+                                "new-note" => (Icon::NewNote, "New note · Ctrl+N", false),
+                                "graph" => {
+                                    (Icon::Graph, "Open graph view", self.view() == View::Graph)
+                                }
+                                "daily-note" => (Icon::DailyNote, "Open today's daily note", false),
+                                "home-note" => (Icon::Home, "Open home note · Ctrl+Alt+H", false),
+                                "history" => (
+                                    Icon::Recovery,
+                                    "Open local history",
+                                    self.recovery_manager.active(),
+                                ),
+                                "templates" => (
+                                    Icon::Templates,
+                                    "Insert template",
+                                    self.dialog == Some(Dialog::InsertTemplate),
+                                ),
+                                "drawing" => (Icon::Edit, "New Excalidraw drawing", false),
+                                "commands" => (
+                                    Icon::Commands,
+                                    "Command palette · Ctrl+P",
+                                    self.dialog == Some(Dialog::Commands),
+                                ),
+                                _ => continue,
+                            };
+                            if id == "commands" && strip.visible.last() == Some(&id) {
+                                ui.add_space(
+                                    (ui.available_height() - theme::space::CONTROL).max(0.0),
+                                );
+                            }
+                            let button = theme::icon_toggle(ui, icon, tip, selected);
+                            crate::ui_probe::record(ui.ctx(), format!("ribbon-{id}"), button.rect);
+                            strip.attach(self, ui, &button, id);
+                            if button.clicked() {
+                                match id {
+                                    "sidebar" => self.show_left = !self.show_left,
+                                    "new-note" => self.create_note(),
+                                    "graph" if self.vault.is_some() => self.open_global_graph(),
+                                    "daily-note" => self.open_daily(),
+                                    "home-note" => self.open_home(),
+                                    "history" => self.open_recovery(true),
+                                    "templates" if self.editable_note() => {
+                                        self.ask(Dialog::InsertTemplate)
+                                    }
+                                    "templates" => {
+                                        self.error =
+                                            Some("Open a note to insert a template.".into())
+                                    }
+                                    "drawing" => self.create_drawing(),
+                                    "files" | "search" | "bookmarks" => {
+                                        self.show_left = true;
+                                        self.select_explorer(id);
+                                    }
+                                    "new-folder" => self.ask(Dialog::NewFolder),
+                                    "outline" | "backlinks" | "outgoing" => {
+                                        self.show_right = true;
+                                        self.right_tab = match id {
+                                            "outline" => 0,
+                                            "backlinks" => 1,
+                                            _ => 2,
+                                        };
+                                    }
+                                    "agent" => self.open_agent(),
+                                    "settings" => self.ask(Dialog::Settings),
+                                    "commands" => self.ask(Dialog::Commands),
+                                    _ => {}
+                                }
+                            }
                         }
-                    },
-                );
+                    });
             });
+    }
+
+    fn select_explorer(&mut self, id: &str) {
+        self.searching = id == "search";
+        self.show_bookmarks = id == "bookmarks";
+        self.search_focus = self.searching;
     }
 
     fn change_vault(&mut self) {
@@ -2365,9 +2553,9 @@ impl NotesApp {
     /// Remember which note a reading started in; after a click on the player, bring that
     /// note's tab forward so its editor can scroll to the sentence being heard.
     fn follow_reading(&mut self, ctx: &egui::Context) {
-        let status = crate::read_aloud::status();
+        let status = crate::read_aloud_service::status();
         if !status.active {
-            crate::read_aloud::take_jump();
+            crate::read_aloud_service::take_jump();
             return;
         }
         let id = egui::Id::unique("read-aloud-from");
@@ -2382,7 +2570,7 @@ impl NotesApp {
                 path
             }
         };
-        if crate::read_aloud::jump_pending()
+        if crate::read_aloud_service::jump_pending()
             && self
                 .tabs
                 .get(self.active)
@@ -2532,6 +2720,10 @@ impl NotesApp {
         let exact = |path: &PathBuf| {
             path.file_name()
                 .is_some_and(|name| name.to_string_lossy().to_lowercase() == lower)
+                || rustidian::vault::is_markdown(path)
+                    && path
+                        .file_stem()
+                        .is_some_and(|name| name.to_string_lossy().to_lowercase() == lower)
         };
         let (vault_exact, vault_rest): (Vec<_>, Vec<_>) =
             vault_matches.into_iter().partition(exact);
@@ -2850,7 +3042,7 @@ impl NotesApp {
                 self.active = restored.active;
                 self.show_left = layout.left;
                 self.show_right = layout.right;
-                self.right_tab = layout.right_tab.min(3);
+                self.right_tab = layout.right_tab.min(self.plugins.max_right_tab());
                 self.sidebar_widths = [
                     layout.left_width.clamp(180.0, 450.0),
                     layout.right_width.clamp(170.0, 420.0),
@@ -2947,48 +3139,42 @@ impl NotesApp {
                     Layout::left_to_right(Align::Center),
                     |ui| {
                         ui.set_min_height(40.0);
-                        let files = theme::icon_toggle(
-                            ui,
-                            Icon::Files,
-                            "File explorer",
-                            !self.searching && !self.show_bookmarks,
+                        let strip = Strip::new(
+                            ui.ctx(),
+                            "explorer-tabs",
+                            vec![
+                                ("files", "Files"),
+                                ("search", "Search"),
+                                ("bookmarks", "Bookmarks"),
+                            ],
                         );
-                        if files.clicked() {
-                            self.searching = false;
-                            self.show_bookmarks = false;
-                        }
-                        let search = theme::icon_toggle(
-                            ui,
-                            Icon::Search,
-                            "Search notes",
-                            self.searching && !self.show_bookmarks,
-                        );
-                        if search.clicked() {
-                            self.searching = true;
-                            self.show_bookmarks = false;
-                            self.search_focus = true;
-                        }
-                        let bookmarks = theme::icon_toggle(
-                            ui,
-                            Icon::Bookmark,
-                            "Bookmarks",
-                            self.show_bookmarks,
-                        );
-                        crate::ui_probe::record(ui.ctx(), "bookmarks-tab", bookmarks.rect);
-                        if bookmarks.clicked() {
-                            self.show_bookmarks = true;
-                        }
-                        let selected = if self.show_bookmarks {
-                            &bookmarks
+                        strip.restore_if_empty(self, ui);
+                        let current = if self.show_bookmarks {
+                            "bookmarks"
                         } else if self.searching {
-                            &search
+                            "search"
                         } else {
-                            &files
+                            "files"
                         };
-                        ui.painter().line_segment(
-                            [selected.rect.left_bottom(), selected.rect.right_bottom()],
-                            Stroke::new(1.5, theme::accent(ui)),
-                        );
+                        for &id in &strip.visible {
+                            let (icon, tip) = match id {
+                                "files" => (Icon::Files, "File explorer"),
+                                "search" => (Icon::Search, "Search notes"),
+                                _ => (Icon::Bookmark, "Bookmarks"),
+                            };
+                            let button = theme::icon_toggle(ui, icon, tip, id == current);
+                            crate::ui_probe::record(ui.ctx(), format!("{id}-tab"), button.rect);
+                            strip.attach(self, ui, &button, id);
+                            if button.clicked() {
+                                self.select_explorer(id);
+                            }
+                            if id == current {
+                                ui.painter().line_segment(
+                                    [button.rect.left_bottom(), button.rect.right_bottom()],
+                                    Stroke::new(1.5, theme::accent(ui)),
+                                );
+                            }
+                        }
                     },
                 );
                 if !self.show_bookmarks {
@@ -2998,69 +3184,92 @@ impl NotesApp {
                         |ui| {
                             ui.set_min_height(40.0);
                             ui.spacing_mut().item_spacing.x = theme::space::XS;
-                            // Keep all four controls inside even the minimum-width pane.
-                            let controls_width =
-                                4.0 * theme::space::CONTROL + 3.0 * theme::space::XS;
-                            ui.add_space((ui.available_width() - controls_width).max(0.0));
-                            if theme::icon_toggle(ui, Icon::NewNote, "New note · Ctrl+N", false)
-                                .clicked()
-                            {
-                                self.create_note();
-                            }
-                            let new_folder = theme::icon_toggle(
-                                ui,
-                                Icon::NewFolder,
-                                "New folder",
-                                self.dialog == Some(Dialog::NewFolder),
+                            let strip = Strip::new(
+                                ui.ctx(),
+                                "file-tools",
+                                vec![
+                                    ("file-new-note", "New note"),
+                                    ("new-folder", "New folder"),
+                                    ("file-sort", "Sort"),
+                                    ("file-collapse", "Collapse folders"),
+                                ],
                             );
-                            crate::ui_probe::record(ui.ctx(), "new-folder", new_folder.rect);
-                            if new_folder.clicked() {
-                                self.ask(Dialog::NewFolder);
-                            }
-                            let sort = icon_button(ui, Icon::Sort, "Change sort order");
-                            crate::ui_probe::record(ui.ctx(), "file-sort", sort.rect);
-                            egui::Popup::menu(&sort).show(|ui| {
-                                theme::menu_style(ui);
-                                for (descending, label, probe) in [
-                                    (false, "File name (A to Z)", "sort-ascending"),
-                                    (true, "File name (Z to A)", "sort-descending"),
-                                ] {
-                                    let response = ui.selectable_label(
-                                        !self.custom_order && self.sort_descending == descending,
-                                        label,
-                                    );
-                                    crate::ui_probe::record(ui.ctx(), probe, response.rect);
-                                    if response.clicked() {
-                                        self.sort_descending = descending;
-                                        self.custom_order = false;
-                                        self.reset_tree_scroll = true;
-                                        self.persist_session();
-                                        ui.close();
+                            strip.restore_if_empty(self, ui);
+                            let controls_width = strip.visible.len().max(1) as f32
+                                * (theme::space::CONTROL + theme::space::XS)
+                                - theme::space::XS;
+                            ui.add_space((ui.available_width() - controls_width).max(0.0));
+                            for &id in &strip.visible {
+                                let (icon, tip) = match id {
+                                    "file-new-note" => (Icon::NewNote, "New note · Ctrl+N"),
+                                    "new-folder" => (Icon::NewFolder, "New folder"),
+                                    "file-sort" => (Icon::Sort, "Change sort order"),
+                                    _ if self.any_folder_open => {
+                                        (Icon::CollapseAll, "Collapse all folders")
+                                    }
+                                    _ => (Icon::ExpandAll, "Expand all folders"),
+                                };
+                                let button = theme::icon_toggle(
+                                    ui,
+                                    icon,
+                                    tip,
+                                    id == "new-folder" && self.dialog == Some(Dialog::NewFolder),
+                                );
+                                crate::ui_probe::record(ui.ctx(), id, button.rect);
+                                strip.attach(self, ui, &button, id);
+                                if button.clicked() {
+                                    match id {
+                                        "file-new-note" => self.create_note(),
+                                        "new-folder" => self.ask(Dialog::NewFolder),
+                                        "file-collapse" => {
+                                            self.folder_toggle.set_open(!self.any_folder_open);
+                                            self.reveal_folder = None;
+                                            ui.ctx().request_repaint();
+                                        }
+                                        _ => {}
                                     }
                                 }
-                                let custom = ui
+                                if id == "file-sort" {
+                                    // The secondary click opens the toolbar layout menu.
+                                    let sort_menu =
+                                        egui::Popup::menu(&button).id(button.id.with("sort-order"));
+                                    sort_menu.show(|ui| {
+                                        theme::menu_style(ui);
+                                        for (descending, label, probe) in [
+                                            (false, "File name (A to Z)", "sort-ascending"),
+                                            (true, "File name (Z to A)", "sort-descending"),
+                                        ] {
+                                            let response = ui.selectable_label(
+                                                !self.custom_order
+                                                    && self.sort_descending == descending,
+                                                label,
+                                            );
+                                            crate::ui_probe::record(ui.ctx(), probe, response.rect);
+                                            if response.clicked() {
+                                                self.sort_descending = descending;
+                                                self.custom_order = false;
+                                                self.reset_tree_scroll = true;
+                                                self.persist_session();
+                                                ui.close();
+                                            }
+                                        }
+                                        let custom = ui
                                     .selectable_label(self.custom_order, "Custom order")
                                     .on_hover_text(
                                         "Drag files and folders between rows to arrange them",
                                     );
-                                crate::ui_probe::record(ui.ctx(), "sort-custom", custom.rect);
-                                if custom.clicked() {
-                                    self.custom_order = true;
-                                    self.persist_session();
-                                    ui.close();
+                                        crate::ui_probe::record(
+                                            ui.ctx(),
+                                            "sort-custom",
+                                            custom.rect,
+                                        );
+                                        if custom.clicked() {
+                                            self.custom_order = true;
+                                            self.persist_session();
+                                            ui.close();
+                                        }
+                                    });
                                 }
-                            });
-                            let (icon, tooltip) = if self.any_folder_open {
-                                (Icon::CollapseAll, "Collapse all folders")
-                            } else {
-                                (Icon::ExpandAll, "Expand all folders")
-                            };
-                            let toggle = icon_button(ui, icon, tooltip);
-                            crate::ui_probe::record(ui.ctx(), "file-collapse", toggle.rect);
-                            if toggle.clicked() {
-                                self.folder_toggle.set_open(!self.any_folder_open);
-                                self.reveal_folder = None;
-                                ui.ctx().request_repaint();
                             }
                         },
                     );
@@ -3471,8 +3680,12 @@ impl NotesApp {
                     }
                 }
                 FileAction::TrashMany(paths) => {
-                    self.file_move.ask_trash(paths);
-                    self.editor.focus = false;
+                    if self.confirm_trash {
+                        self.file_move.ask_trash(paths);
+                        self.editor.focus = false;
+                    } else {
+                        self.trash_entries(ui.ctx(), &paths);
+                    }
                 }
                 FileAction::MoveManyInto { sources, folder } => {
                     self.move_entries(&sources, &folder, false)
@@ -3498,14 +3711,18 @@ impl NotesApp {
     }
 
     fn details(&mut self, ui: &mut egui::Ui) {
-        let agent_tab = self.right_tab == 3;
-        // The user opened the Agent on purpose; it stays until the editor would lose its minimum.
-        let minimum = if agent_tab { 480.0 } else { 700.0 };
+        let plugin_specs = self.plugins.panel_specs();
+        let plugin_ordinal =
+            (self.right_tab as usize).checked_sub(crate::plugins::CORE_PANEL_COUNT);
+        let plugin_panel = plugin_ordinal.is_some_and(|ordinal| ordinal < plugin_specs.len());
+        let minimum = plugin_ordinal
+            .and_then(|ordinal| plugin_specs.get(ordinal))
+            .map_or(700.0, |spec| spec.minimum_editor_width);
         if !self.show_right || ui.available_width() < minimum || self.view() == View::Graph {
             return;
         }
         let document = self.tabs.get(self.active).map(|tab| &tab.document);
-        if document.is_none() && !agent_tab {
+        if document.is_none() && !plugin_panel {
             return;
         }
         let outline = document
@@ -3528,9 +3745,6 @@ impl NotesApp {
                 vault.backlink_mentions(&document.path, &open)
             })
             .unwrap_or_default();
-        let root = agent_tab
-            .then(|| self.vault.as_ref().map(|vault| vault.root.clone()))
-            .flatten();
         let mut selected_backlink = None;
         let mut follow = None;
         let mut jump = None;
@@ -3549,21 +3763,35 @@ impl NotesApp {
                 ui.set_max_width(ui.available_width());
                 ui.horizontal(|ui| {
                     let mut active_rect = None;
-                    for (tab, icon, tip, key) in [
-                        (0, Icon::Outline, "Outline", "outline"),
-                        (1, Icon::Back, "Backlinks", "backlinks"),
-                        (2, Icon::OpenLink, "Outgoing links", "outgoing"),
-                        (3, Icon::Agent, "Agent · Ctrl+Shift+A", "agent"),
-                    ] {
-                        let selected = self.right_tab == tab;
+                    let mut tabs = vec![
+                        ("outline", Icon::Outline, "Outline"),
+                        ("backlinks", Icon::Back, "Backlinks"),
+                        ("outgoing", Icon::OpenLink, "Outgoing links"),
+                    ];
+                    tabs.extend(
+                        plugin_specs
+                            .iter()
+                            .map(|spec| (spec.id, spec.icon, spec.tooltip)),
+                    );
+                    let strip = Strip::new(
+                        ui.ctx(),
+                        "detail-tabs",
+                        tabs.iter().map(|&(id, _, tip)| (id, tip)).collect(),
+                    );
+                    strip.restore_if_empty(self, ui);
+                    for &key in &strip.visible {
+                        let tab = tabs.iter().position(|(id, _, _)| *id == key).unwrap();
+                        let (_, icon, tip) = tabs[tab];
+                        let selected = self.right_tab == tab as u8;
                         let response = theme::icon_toggle(ui, icon, tip, selected);
                         if response.clicked() {
-                            self.right_tab = tab;
+                            self.right_tab = tab as u8;
                         }
                         if selected {
                             active_rect = Some(response.rect);
                         }
                         crate::ui_probe::record(ui.ctx(), format!("panel:{key}"), response.rect);
+                        strip.attach(self, ui, &response, key);
                     }
                     if let Some(rect) = active_rect {
                         ui.painter().line_segment(
@@ -3573,22 +3801,19 @@ impl NotesApp {
                     }
                 });
                 ui.add_space(theme::space::S);
-                if agent_tab {
-                    match &root {
-                        Some(root) => {
-                            // The editor's code font.
-                            let font = ui
-                                .scope(|ui| {
-                                    theme::document_style(ui, self.document_font_size);
-                                    egui::TextStyle::Monospace.resolve(ui.style())
-                                })
-                                .inner;
-                            self.agent.show(ui, root, &font);
-                        }
-                        None => {
-                            ui.label(RichText::new("Open a vault to use the agent").weak());
-                        }
-                    }
+                if plugin_panel && let Some(ordinal) = plugin_ordinal {
+                    // The editor's code font.
+                    let font = ui
+                        .scope(|ui| {
+                            theme::document_style(ui, self.document_font_size);
+                            egui::TextStyle::Monospace.resolve(ui.style())
+                        })
+                        .inner;
+                    let context = crate::plugins::PanelContext {
+                        vault_root: self.vault.as_ref().map(|vault| vault.root.as_path()),
+                        monospace_font: font,
+                    };
+                    self.plugins.show_panel(ordinal, ui, context);
                     return;
                 }
                 theme::sidebar_scroll().show(ui, |ui| {
@@ -3921,7 +4146,7 @@ impl NotesApp {
                     local_graph_resize = Some((resize_id, resize_rect));
                 }
                 egui::Frame::NONE
-                    .inner_margin(theme::space::margin(theme::space::M, 0.0))
+                    .inner_margin(theme::space::margin(theme::space::S, 0.0))
                     .show(ui, |ui| {
                         ui.allocate_ui_with_layout(
                             egui::vec2(
@@ -3962,250 +4187,289 @@ impl NotesApp {
                                     &self.tabs[self.active].document.path,
                                 )
                                 .replace('/', " / ");
-                                let available = ui.available_width();
-                                let icons = 4.0;
-                                let actions_width = icons * theme::space::CONTROL
-                                    + (icons - 1.0) * theme::space::S
-                                    + theme::space::S;
-                                ui.allocate_ui_with_layout(
-                                    egui::vec2(
-                                        (available - actions_width).max(20.0),
-                                        theme::space::CONTROL,
-                                    ),
-                                    Layout::left_to_right(Align::Center)
-                                        .with_main_align(Align::Center),
-                                    |ui| {
-                                        let (rect, _) = ui.allocate_exact_size(
-                                            egui::vec2(
-                                                (available - actions_width).max(20.0),
-                                                theme::space::CONTROL,
-                                            ),
-                                            egui::Sense::hover(),
-                                        );
-                                        let galley = egui::WidgetText::from(
-                                            RichText::new(path).size(13.0).weak(),
-                                        )
-                                        .into_galley(
-                                            ui,
-                                            Some(egui::TextWrapMode::Truncate),
-                                            rect.width(),
-                                            FontId::proportional(13.0),
-                                        );
-                                        let position = rect.center() - galley.size() / 2.0;
-                                        ui.painter().galley(
-                                            position,
-                                            galley,
-                                            ui.visuals().weak_text_color(),
-                                        );
-                                    },
-                                );
-                                if self.tabs[self.active].document.is_image() {
-                                    use rustidian::tab::ImageScale;
-                                    for (label, scale) in
-                                        [("Fit", ImageScale::Fit), ("100%", ImageScale::Actual)]
-                                    {
-                                        let response = ui.selectable_label(
-                                            self.tabs[self.active].image_scale == scale,
-                                            label,
-                                        );
-                                        crate::ui_probe::record(
-                                            ui.ctx(),
-                                            format!("image-scale:{label}"),
-                                            response.rect,
-                                        );
-                                        if response.clicked() {
-                                            self.tabs[self.active].image_scale = scale;
-                                        }
-                                    }
-                                    let more = icon_button(ui, Icon::More, "More options");
-                                    egui::Popup::menu(&more).show(|ui| {
-                                        theme::menu_style(ui);
-                                        for (label, dialog) in [
-                                            ("Rename or move…", Dialog::RenameNote),
-                                            ("Delete file", Dialog::TrashNote),
-                                        ] {
-                                            let activated = if dialog == Dialog::TrashNote {
-                                                theme::delete_menu_item(ui, label).1
-                                            } else {
-                                                ui.button(label).clicked()
-                                            };
-                                            if activated {
-                                                self.ask_file(
-                                                    dialog,
-                                                    self.tabs[self.active].document.path.clone(),
-                                                );
-                                                ui.close();
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if self.tabs[self.active].document.is_image() {
+                                        let more = icon_button(ui, Icon::More, "More options");
+                                        egui::Popup::menu(&more).show(|ui| {
+                                            theme::menu_style(ui);
+                                            for (label, dialog) in [
+                                                ("Rename or move…", Dialog::RenameNote),
+                                                ("Delete file", Dialog::TrashNote),
+                                            ] {
+                                                let activated = if dialog == Dialog::TrashNote {
+                                                    theme::delete_menu_item(ui, label).1
+                                                } else {
+                                                    ui.button(label).clicked()
+                                                };
+                                                if activated {
+                                                    self.ask_file(
+                                                        dialog,
+                                                        self.tabs[self.active]
+                                                            .document
+                                                            .path
+                                                            .clone(),
+                                                    );
+                                                    ui.close();
+                                                }
+                                            }
+                                        });
+                                        use rustidian::tab::ImageScale;
+                                        for (label, scale) in
+                                            [("100%", ImageScale::Actual), ("Fit", ImageScale::Fit)]
+                                        {
+                                            let response = ui.selectable_label(
+                                                self.tabs[self.active].image_scale == scale,
+                                                label,
+                                            );
+                                            crate::ui_probe::record(
+                                                ui.ctx(),
+                                                format!("image-scale:{label}"),
+                                                response.rect,
+                                            );
+                                            if response.clicked() {
+                                                self.tabs[self.active].image_scale = scale;
                                             }
                                         }
-                                    });
-                                    return;
-                                }
-                                let (speaker_rect, speaker) = ui.allocate_exact_size(
-                                    egui::Vec2::splat(theme::space::CONTROL),
-                                    egui::Sense::click(),
-                                );
-                                if speaker.hovered() {
-                                    crate::read_aloud::warm_up();
-                                }
-                                theme::control_feedback(ui, &speaker);
-                                let speaker_color = if speaker.hovered() {
-                                    ui.visuals().text_color()
-                                } else {
-                                    ui.visuals().weak_text_color()
-                                };
-                                crate::read_aloud::paint_speaker(
-                                    ui.painter(),
-                                    egui::Rect::from_center_size(
-                                        speaker_rect.center(),
-                                        egui::Vec2::splat(theme::space::ICON),
-                                    ),
-                                    speaker_color,
-                                );
-                                crate::ui_probe::record(
-                                    ui.ctx(),
-                                    "read-aloud-toolbar",
-                                    speaker_rect,
-                                );
-                                if speaker
-                                    .on_hover_text("Read selection or note aloud · Ctrl+Shift+R")
-                                    .clicked()
-                                {
-                                    self.read_aloud(ui.ctx(), true);
-                                }
-                                let (mic_rect, mic) = ui.allocate_exact_size(
-                                    egui::Vec2::splat(theme::space::CONTROL),
-                                    egui::Sense::click(),
-                                );
-                                theme::control_feedback(ui, &mic);
-                                let color = if self.recording.is_some() {
-                                    theme::accent(ui)
-                                } else if mic.hovered() {
-                                    ui.visuals().text_color()
-                                } else {
-                                    ui.visuals().weak_text_color()
-                                };
-                                let center = mic_rect.center();
-                                let painter = ui.painter();
-                                painter.rect_stroke(
-                                    egui::Rect::from_center_size(
-                                        center + egui::vec2(0.0, -3.0),
-                                        egui::vec2(7.0, 10.0),
-                                    ),
-                                    3.0,
-                                    Stroke::new(1.5, color),
-                                    egui::StrokeKind::Middle,
-                                );
-                                painter.line_segment(
-                                    [
-                                        center + egui::vec2(-5.5, 0.0),
-                                        center + egui::vec2(-5.5, 2.0),
-                                    ],
-                                    Stroke::new(1.5, color),
-                                );
-                                painter.line_segment(
-                                    [center + egui::vec2(5.5, 0.0), center + egui::vec2(5.5, 2.0)],
-                                    Stroke::new(1.5, color),
-                                );
-                                painter.line_segment(
-                                    [
-                                        center + egui::vec2(-5.5, 2.0),
-                                        center + egui::vec2(0.0, 5.5),
-                                    ],
-                                    Stroke::new(1.5, color),
-                                );
-                                painter.line_segment(
-                                    [center + egui::vec2(0.0, 5.5), center + egui::vec2(5.5, 2.0)],
-                                    Stroke::new(1.5, color),
-                                );
-                                painter.line_segment(
-                                    [center + egui::vec2(0.0, 5.5), center + egui::vec2(0.0, 8.0)],
-                                    Stroke::new(1.5, color),
-                                );
-                                crate::ui_probe::record(ui.ctx(), "dictation-toolbar", mic_rect);
-                                let tip = if self.recording.is_some() {
-                                    "Stop recording and transcribe"
-                                } else {
-                                    "Start dictation"
-                                };
-                                if mic.on_hover_text(tip).clicked() {
-                                    self.toggle_dictation();
-                                }
-                                let reading = self.view() == View::Read;
-                                if icon_button(
-                                    ui,
-                                    if reading { Icon::Edit } else { Icon::Reading },
-                                    if reading {
-                                        "Current view: reading\nClick to edit · Ctrl+E"
                                     } else {
-                                        "Current view: editing\nClick to read · Ctrl+E"
-                                    },
-                                )
-                                .clicked()
-                                {
-                                    self.toggle_reading();
-                                }
-                                let more = icon_button(ui, Icon::More, "More options");
-                                egui::Popup::menu(&more).show(|ui| {
-                                    theme::menu_style(ui);
-                                    if ui.button("Save · Ctrl+S").clicked() {
-                                        self.save(self.active);
-                                        ui.close();
-                                    }
-                                    if ui.button("Save a copy…").clicked() {
-                                        self.ask(Dialog::SaveCopy);
-                                        ui.close();
-                                    }
-                                    ui.separator();
-                                    for (label, dialog) in [
-                                        ("Rename or move…", Dialog::RenameNote),
-                                        ("Delete file", Dialog::TrashNote),
-                                    ] {
-                                        let (response, activated) = if dialog == Dialog::TrashNote {
-                                            theme::delete_menu_item(ui, label)
-                                        } else {
-                                            let response = ui.button(label);
-                                            let activated = response.clicked();
-                                            (response, activated)
-                                        };
-                                        crate::ui_probe::record(
-                                            ui.ctx(),
-                                            format!("note-menu:{label}"),
-                                            response.rect,
-                                        );
-                                        if activated {
-                                            self.ask_file(
-                                                dialog,
-                                                self.tabs[self.active].document.path.clone(),
-                                            );
-                                            ui.close();
-                                        }
-                                    }
-                                    ui.separator();
-                                    for (label, view) in [
-                                        ("Reading view", View::Read),
-                                        ("Live preview", View::Live),
-                                        ("Source editing", View::Source),
-                                        ("Split source and preview", View::Split),
-                                    ] {
-                                        if ui.selectable_label(self.view() == view, label).clicked()
+                                        let more = icon_button(ui, Icon::More, "More options");
+                                        egui::Popup::menu(&more).show(|ui| {
+                                            theme::menu_style(ui);
+                                            if ui.button("Save · Ctrl+S").clicked() {
+                                                self.save(self.active);
+                                                ui.close();
+                                            }
+                                            if ui.button("Save a copy…").clicked() {
+                                                self.ask(Dialog::SaveCopy);
+                                                ui.close();
+                                            }
+                                            ui.separator();
+                                            for (label, dialog) in [
+                                                ("Rename or move…", Dialog::RenameNote),
+                                                ("Delete file", Dialog::TrashNote),
+                                            ] {
+                                                let (response, activated) =
+                                                    if dialog == Dialog::TrashNote {
+                                                        theme::delete_menu_item(ui, label)
+                                                    } else {
+                                                        let response = ui.button(label);
+                                                        let activated = response.clicked();
+                                                        (response, activated)
+                                                    };
+                                                crate::ui_probe::record(
+                                                    ui.ctx(),
+                                                    format!("note-menu:{label}"),
+                                                    response.rect,
+                                                );
+                                                if activated {
+                                                    self.ask_file(
+                                                        dialog,
+                                                        self.tabs[self.active]
+                                                            .document
+                                                            .path
+                                                            .clone(),
+                                                    );
+                                                    ui.close();
+                                                }
+                                            }
+                                            ui.separator();
+                                            for (label, view) in [
+                                                ("Reading view", View::Read),
+                                                ("Live preview", View::Live),
+                                                ("Source editing", View::Source),
+                                                ("Split source and preview", View::Split),
+                                            ] {
+                                                if ui
+                                                    .selectable_label(self.view() == view, label)
+                                                    .clicked()
+                                                {
+                                                    self.set_view(view);
+                                                    ui.close();
+                                                }
+                                            }
+                                            ui.separator();
+                                            if ui.button(rustidian::commands::OPEN_GRAPH).clicked()
+                                            {
+                                                self.open_global_graph();
+                                                ui.close();
+                                            }
+                                            if self.local_graph_available()
+                                                && ui
+                                                    .button(rustidian::commands::OPEN_LOCAL_GRAPH)
+                                                    .clicked()
+                                            {
+                                                self.graph.local_open = true;
+                                                ui.close();
+                                            }
+                                        });
+                                        let reading = self.view() == View::Read;
+                                        if icon_button(
+                                            ui,
+                                            if reading { Icon::Edit } else { Icon::Reading },
+                                            if reading {
+                                                "Current view: reading\nClick to edit · Ctrl+E"
+                                            } else {
+                                                "Current view: editing\nClick to read · Ctrl+E"
+                                            },
+                                        )
+                                        .clicked()
                                         {
-                                            self.set_view(view);
-                                            ui.close();
+                                            self.toggle_reading();
+                                        }
+                                        let dictation_enabled = self.plugins.is_loaded("dictation");
+                                        if dictation_enabled {
+                                            let (mic_rect, mic) = {
+                                                ui.allocate_exact_size(
+                                                    egui::Vec2::splat(theme::space::CONTROL),
+                                                    egui::Sense::click(),
+                                                )
+                                            };
+                                            if dictation_enabled {
+                                                theme::control_feedback(ui, &mic);
+                                                let color = if crate::dictation_service::recording()
+                                                {
+                                                    theme::accent(ui)
+                                                } else if mic.hovered() {
+                                                    ui.visuals().text_color()
+                                                } else {
+                                                    ui.visuals().weak_text_color()
+                                                };
+                                                let center = mic_rect.center();
+                                                let painter = ui.painter();
+                                                painter.rect_stroke(
+                                                    egui::Rect::from_center_size(
+                                                        center + egui::vec2(0.0, -3.0),
+                                                        egui::vec2(7.0, 10.0),
+                                                    ),
+                                                    3.0,
+                                                    Stroke::new(1.5, color),
+                                                    egui::StrokeKind::Middle,
+                                                );
+                                                painter.line_segment(
+                                                    [
+                                                        center + egui::vec2(-5.5, 0.0),
+                                                        center + egui::vec2(-5.5, 2.0),
+                                                    ],
+                                                    Stroke::new(1.5, color),
+                                                );
+                                                painter.line_segment(
+                                                    [
+                                                        center + egui::vec2(5.5, 0.0),
+                                                        center + egui::vec2(5.5, 2.0),
+                                                    ],
+                                                    Stroke::new(1.5, color),
+                                                );
+                                                painter.line_segment(
+                                                    [
+                                                        center + egui::vec2(-5.5, 2.0),
+                                                        center + egui::vec2(0.0, 5.5),
+                                                    ],
+                                                    Stroke::new(1.5, color),
+                                                );
+                                                painter.line_segment(
+                                                    [
+                                                        center + egui::vec2(0.0, 5.5),
+                                                        center + egui::vec2(5.5, 2.0),
+                                                    ],
+                                                    Stroke::new(1.5, color),
+                                                );
+                                                painter.line_segment(
+                                                    [
+                                                        center + egui::vec2(0.0, 5.5),
+                                                        center + egui::vec2(0.0, 8.0),
+                                                    ],
+                                                    Stroke::new(1.5, color),
+                                                );
+                                                crate::ui_probe::record(
+                                                    ui.ctx(),
+                                                    "dictation-toolbar",
+                                                    mic_rect,
+                                                );
+                                                let tip = if crate::dictation_service::recording() {
+                                                    "Stop recording and transcribe"
+                                                } else {
+                                                    "Start dictation"
+                                                };
+                                                let mic = mic.on_hover_text(tip);
+                                                if mic.clicked() {
+                                                    self.toggle_dictation();
+                                                }
+                                                self.plugin_menu_action(&mic, "dictation");
+                                            }
+                                        }
+                                        let read_aloud_enabled =
+                                            self.plugins.is_loaded("read-aloud");
+                                        if read_aloud_enabled {
+                                            let (speaker_rect, speaker) = {
+                                                ui.allocate_exact_size(
+                                                    egui::Vec2::splat(theme::space::CONTROL),
+                                                    egui::Sense::click(),
+                                                )
+                                            };
+                                            if speaker.hovered() {
+                                                crate::read_aloud_service::warm_up();
+                                            }
+                                            theme::control_feedback(ui, &speaker);
+                                            let speaker_color = if speaker.hovered() {
+                                                ui.visuals().text_color()
+                                            } else {
+                                                ui.visuals().weak_text_color()
+                                            };
+                                            crate::read_aloud_service::paint_speaker(
+                                                ui.painter(),
+                                                egui::Rect::from_center_size(
+                                                    speaker_rect.center(),
+                                                    egui::Vec2::splat(theme::space::ICON),
+                                                ),
+                                                speaker_color,
+                                            );
+                                            if read_aloud_enabled {
+                                                crate::ui_probe::record(
+                                                    ui.ctx(),
+                                                    "read-aloud-toolbar",
+                                                    speaker_rect,
+                                                );
+                                            }
+                                            let speaker = speaker.on_hover_text(
+                                                "Read selection or note aloud · Ctrl+Shift+R",
+                                            );
+                                            if read_aloud_enabled && speaker.clicked() {
+                                                self.read_aloud(ui.ctx(), true);
+                                            }
+                                            if read_aloud_enabled {
+                                                self.plugin_menu_action(&speaker, "read-aloud");
+                                            }
                                         }
                                     }
-                                    ui.separator();
-                                    if ui.button(rustidian::commands::OPEN_GRAPH).clicked() {
-                                        self.open_global_graph();
-                                        ui.close();
-                                    }
-                                    if self.local_graph_available()
-                                        && ui
-                                            .button(rustidian::commands::OPEN_LOCAL_GRAPH)
-                                            .clicked()
-                                    {
-                                        self.graph.local_open = true;
-                                        ui.close();
-                                    }
+                                    let available = ui.available_width();
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(available.max(0.0), theme::space::CONTROL),
+                                        Layout::left_to_right(Align::Center)
+                                            .with_main_align(Align::Center),
+                                        |ui| {
+                                            let (rect, _) = ui.allocate_exact_size(
+                                                egui::vec2(
+                                                    available.max(0.0),
+                                                    theme::space::CONTROL,
+                                                ),
+                                                egui::Sense::hover(),
+                                            );
+                                            let galley = egui::WidgetText::from(
+                                                RichText::new(path).size(13.0).weak(),
+                                            )
+                                            .into_galley(
+                                                ui,
+                                                Some(egui::TextWrapMode::Truncate),
+                                                rect.width(),
+                                                FontId::proportional(13.0),
+                                            );
+                                            let position = rect.center() - galley.size() / 2.0;
+                                            ui.painter().galley(
+                                                position,
+                                                galley,
+                                                ui.visuals().weak_text_color(),
+                                            );
+                                        },
+                                    );
                                 });
                             },
                         );
@@ -4223,11 +4487,10 @@ impl NotesApp {
     }
 
     fn toggle_dictation(&mut self) {
-        if let Some(recording) = self.recording.take() {
-            self.dictation_result = Some(recording.finish(self.ctx.clone()));
+        if crate::dictation_service::finish(self.ctx.clone()) {
             return;
         }
-        if self.dictation_result.is_some() {
+        if crate::dictation_service::transcribing() {
             self.error = Some("Transcription is still in progress.".into());
             return;
         }
@@ -4239,7 +4502,7 @@ impl NotesApp {
         };
         let transcriber = match choose_engine(
             preferred,
-            crate::dictation::available(),
+            crate::dictation_service::available(),
             self.voice.selected_account().is_some(),
         ) {
             VoiceChoice::Setup => {
@@ -4251,11 +4514,11 @@ impl NotesApp {
                 return;
             }
             VoiceChoice::Local => {
-                crate::dictation::Transcriber::WhisperType(self.voice.dictation_backend)
+                crate::dictation_service::Transcriber::WhisperType(self.voice.dictation_backend)
             }
             VoiceChoice::Hosted => {
                 match self.voice.route(rustidian::voice_account::Stores::app()) {
-                    Ok(route) => crate::dictation::Transcriber::OpenRouter {
+                    Ok(route) => crate::dictation_service::Transcriber::OpenRouter {
                         route,
                         model: self.voice.transcription_model.clone(),
                     },
@@ -4286,9 +4549,8 @@ impl NotesApp {
             source: tab.document.text.clone(),
             selection,
         };
-        match crate::dictation::Recording::start(transcriber) {
-            Ok(recording) => {
-                self.recording = Some(recording);
+        match crate::dictation_service::start(transcriber) {
+            Ok(()) => {
                 self.dictation_target = Some(target);
             }
             Err(error) => self.error = Some(error),
@@ -4329,7 +4591,9 @@ impl NotesApp {
                 self.error = None;
                 match fallback {
                     VoiceFallback::Dictation => self.toggle_dictation(),
-                    VoiceFallback::Speech(chunks) => crate::read_aloud::speak(&self.ctx, chunks),
+                    VoiceFallback::Speech(chunks) => {
+                        crate::read_aloud_service::speak(&self.ctx, chunks)
+                    }
                 }
             }
             Err(error) => {
@@ -4349,6 +4613,10 @@ impl NotesApp {
         if self.active >= self.tabs.len() {
             return;
         }
+        let drawing_root = self
+            .vault
+            .as_ref()
+            .map_or_else(|| Path::new("."), |vault| vault.root.as_path());
         let (before, after) = self.tabs.split_at_mut(self.active);
         let (tab, after) = after.split_first_mut().expect("active tab was checked");
         let open_notes: Vec<_> = before
@@ -4368,20 +4636,19 @@ impl NotesApp {
             }
             return;
         }
-        if rustidian::excalidraw::is_drawing(&tab.document.path, &tab.document.text) {
-            let state = self
-                .drawings
-                .entry((tab.id(), tab.document.path.clone()))
-                .or_default();
-            if !state.show_markdown {
-                if crate::excalidraw_ui::show(ui, &mut tab.document, state) {
+        let document_key = (tab.id(), tab.document.path.clone());
+        match self
+            .plugins
+            .render_document(ui, &document_key, &mut tab.document, drawing_root)
+        {
+            crate::plugins::DocumentRender::Handled { changed } => {
+                if changed {
                     tab.edited();
                 }
                 return;
             }
-            if ui.button("Drawing").clicked() {
-                state.show_markdown = false;
-            }
+            crate::plugins::DocumentRender::Fallthrough => {}
+            crate::plugins::DocumentRender::NotHandled => {}
         }
         let id = ui
             .scope_id()
@@ -4393,13 +4660,12 @@ impl NotesApp {
             let mut state =
                 egui::widgets::text_edit::TextEditState::load(ui.ctx(), id).unwrap_or_default();
             state.share_undoer_with(&shared);
-            crate::terminal_ui::note_context(
-                ui.ctx(),
-                &vault.root,
-                &tab.document.path,
-                &tab.document.text,
-                state.cursor.char_range(),
-            );
+            self.plugins
+                .dispatch(&crate::plugins::PluginEvent::NoteContext {
+                    path: &tab.document.path,
+                    text: &tab.document.text,
+                    cursor: state.cursor.char_range(),
+                });
             crate::table_layout::replay_input(ui.ctx(), &tab.document.path);
             let history_key =
                 ui.input(|input| input.key_pressed(Key::Z) || input.key_pressed(Key::Y));
@@ -4423,6 +4689,39 @@ impl NotesApp {
                 &mut state,
                 shortcuts,
             ) {}
+            if view == View::Read && shortcuts {
+                let request = ui.input_mut(|input| {
+                    if input.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::Z)
+                        || input.consume_key(egui::Modifiers::COMMAND, Key::Y)
+                    {
+                        Some(true)
+                    } else if input.consume_key(egui::Modifiers::COMMAND, Key::Z) {
+                        Some(false)
+                    } else {
+                        None
+                    }
+                });
+                if let Some(redo) = request {
+                    let mut history = state.undoer();
+                    let current = (
+                        state.cursor.char_range().unwrap_or_default(),
+                        tab.document.text.clone(),
+                    );
+                    let restored = if redo {
+                        history.redo(&current)
+                    } else {
+                        history.undo(&current)
+                    }
+                    .cloned();
+                    if let Some((cursor, text)) = restored {
+                        tab.document.text = text;
+                        state.cursor.set_char_range(Some(cursor));
+                        tab.edited();
+                        ui.ctx().request_repaint();
+                    }
+                    state.set_undoer(history);
+                }
+            }
             state.store(ui.ctx(), id);
         }
         crate::editor_ui::find_bar(ui, &mut self.find, tab, id);
@@ -4444,9 +4743,10 @@ impl NotesApp {
         if let Some(offset) = self.selection_scroll.take() {
             area = area.vertical_scroll_offset(offset);
         }
-        if crate::read_aloud::player_visible() {
-            area =
-                area.max_height((ui.available_height() - crate::read_aloud::PLAYER_STRIP).max(0.0));
+        if crate::read_aloud_service::player_visible() {
+            area = area.max_height(
+                (ui.available_height() - crate::read_aloud_service::PLAYER_STRIP).max(0.0),
+            );
         }
         let home_pressed = ui.input(|input| {
             input.events.iter().any(|event| {
@@ -4470,12 +4770,15 @@ impl NotesApp {
             theme::document_style(ui, self.document_font_size);
             let width = ui.available_width();
             ui.set_min_width(width);
+            // Obsidian's readable column is narrow (about 40rem) and always
+            // keeps a comfortable gutter: when the pane is close to the cap the
+            // margin must not collapse, or the text jams against the edge.
             let content_width = if self.editor_preferences.readable_line_length {
-                width.min(920.0)
+                width.min(820.0)
             } else {
                 width
             }
-            .min((width - 48.0).max(100.0));
+            .min((width - 96.0).max(100.0));
             crate::ui_probe::metric(ui.ctx(), "document-content-width", content_width);
             let margin = ((width - content_width) / 2.0).max(0.0);
             if view == View::Split {
@@ -4568,7 +4871,8 @@ impl NotesApp {
         });
         crate::ui_probe::record(ui.ctx(), "document-viewport", scroll.inner_rect);
         let previous_speed = self.voice.speed;
-        if crate::read_aloud::player_bar(ui.ctx(), scroll.inner_rect, &mut self.voice.speed) {
+        if crate::read_aloud_service::player_bar(ui.ctx(), scroll.inner_rect, &mut self.voice.speed)
+        {
             let result = rustidian::voice_account::state_base()
                 .ok_or_else(|| "No voice settings folder is available.".to_string())
                 .and_then(|base| self.voice.save(&base));
@@ -4576,7 +4880,7 @@ impl NotesApp {
                 if !voice_ui::reload_voice_settings_on_conflict(&mut self.voice, &error) {
                     self.voice.speed = previous_speed;
                 }
-                crate::read_aloud::set_speed(self.voice.speed);
+                crate::read_aloud_service::set_speed(self.voice.speed);
                 self.error = Some(format!("Voice speed was not saved: {error}. Try again."));
             }
         }
@@ -4656,7 +4960,7 @@ impl NotesApp {
         ctx: &egui::Context,
         request: crate::editor_ui::BlockCompletion,
     ) -> Result<(), String> {
-        if self.autosave.any_busy() || self.storage.creating() {
+        if self.autosave.any_busy() {
             let ctx = ctx.clone();
             self.defer_saves(self.tab_ids(), false, None, false, move |app| {
                 if let Err(error) = app.complete_block_link(&ctx, request) {
@@ -5277,25 +5581,30 @@ impl NotesApp {
                         if toggle.clicked() {
                             self.show_right = !self.show_right;
                         }
-                        let showing = self.show_right && self.right_tab == 3;
-                        let agent = ui
-                            .add_enabled_ui(self.vault.is_some(), |ui| {
-                                theme::icon_toggle(
-                                    ui,
-                                    Icon::Agent,
-                                    "Agent terminal · Ctrl+Shift+A",
-                                    showing,
-                                )
-                                .on_disabled_hover_text("Open a vault first.")
-                            })
-                            .inner;
-                        crate::ui_probe::record(ui.ctx(), "toggle-agent", agent.rect);
-                        if agent.clicked() {
-                            if showing {
-                                self.show_right = false;
-                            } else {
-                                self.open_agent();
+                        let panel_specs = self.plugins.panel_specs();
+                        for (ordinal, spec) in panel_specs.iter().enumerate() {
+                            let tab = (crate::plugins::CORE_PANEL_COUNT + ordinal) as u8;
+                            let showing = self.show_right && self.right_tab == tab;
+                            let enabled = !spec.requires_vault || self.vault.is_some();
+                            let panel = ui
+                                .add_enabled_ui(enabled, |ui| {
+                                    theme::icon_toggle(ui, spec.icon, spec.action_tooltip, showing)
+                                        .on_disabled_hover_text("Open a vault first.")
+                                })
+                                .inner;
+                            crate::ui_probe::record(
+                                ui.ctx(),
+                                format!("toggle-{}", spec.id),
+                                panel.rect,
+                            );
+                            if panel.clicked() {
+                                if showing {
+                                    self.show_right = false;
+                                } else {
+                                    self.open_panel(spec.id);
+                                }
                             }
+                            self.plugin_menu_action(&panel, spec.id);
                         }
                     });
                 });
@@ -5451,8 +5760,10 @@ impl NotesApp {
                         if self.storage.conflict_writing(*id) { ui.label("Saving…"); }
                 }
                 ui.horizontal(|ui| {
-                    if !conflict {
-                        let save = ui.button("Save & continue");
+                    // A retry still performs the normal external-change check.
+                    // Only the explicit Overwrite action can bypass that check.
+                    if !conflict || !self.storage.writing() {
+                        let save = ui.button(if conflict { "Retry save" } else { "Save & continue" });
                         crate::ui_probe::record(ctx, "pending-save", save.rect);
                         if save.clicked() { self.save_pending(pending.clone(), ctx); }
                     }
@@ -5509,7 +5820,15 @@ impl NotesApp {
                             self.move_entries(&sources, &folder, create);
                         }
                     }
-                    crate::file_move_ui::Action::Trash(paths) => self.trash_entries(ctx, &paths),
+                    crate::file_move_ui::Action::Trash {
+                        paths,
+                        skip_confirmation,
+                    } => {
+                        if skip_confirmation {
+                            self.remember_skip_trash();
+                        }
+                        self.trash_entries(ctx, &paths);
+                    }
                     crate::file_move_ui::Action::Update { updates, always } => {
                         if always {
                             self.always_update_links = true;
@@ -5603,13 +5922,52 @@ impl NotesApp {
             Dialog::QuickOpen | Dialog::Commands | Dialog::InsertTemplate
         ) && ctx
             .input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::ArrowUp));
+        let navigate_home = matches!(
+            dialog,
+            Dialog::QuickOpen | Dialog::Commands | Dialog::InsertTemplate
+        ) && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Home));
+        let navigate_end = matches!(
+            dialog,
+            Dialog::QuickOpen | Dialog::Commands | Dialog::InsertTemplate
+        ) && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::End));
+        let navigate_typeahead = |index, count| {
+            if navigate_down {
+                rustidian::shared_behavior::typeahead_move(
+                    index,
+                    count,
+                    rustidian::shared_behavior::TypeaheadMove::Down,
+                )
+            } else if navigate_up {
+                rustidian::shared_behavior::typeahead_move(
+                    index,
+                    count,
+                    rustidian::shared_behavior::TypeaheadMove::Up,
+                )
+            } else if navigate_home {
+                rustidian::shared_behavior::typeahead_move(
+                    index,
+                    count,
+                    rustidian::shared_behavior::TypeaheadMove::Home,
+                )
+            } else if navigate_end {
+                rustidian::shared_behavior::typeahead_move(
+                    index,
+                    count,
+                    rustidian::shared_behavior::TypeaheadMove::End,
+                )
+            } else {
+                None
+            }
+        };
+        let navigate_moved = navigate_down || navigate_up || navigate_home || navigate_end;
         let mut select = None;
         let mut create_note = false;
         let mut run_command = None;
         let mut recovery_action = None;
         let mut configure_templates = false;
-        let mut modal =
-            egui::Modal::new(egui::Id::unique("main-dialog")).frame(theme::dialog_frame(ctx));
+        let modal_id = egui::Id::unique("main-dialog");
+        let previous_size = egui::AreaState::load(ctx, modal_id).and_then(|state| state.size);
+        let mut modal = egui::Modal::new(modal_id).frame(theme::dialog_frame(ctx));
         if dialog == Dialog::Settings {
             modal = modal.frame(theme::dialog_frame(ctx).inner_margin(0));
         }
@@ -5722,12 +6080,8 @@ impl NotesApp {
                     if input.changed() {
                         self.dialog_selected = 0;
                     }
-                    if navigate_down {
-                        self.dialog_selected =
-                            (self.dialog_selected + 1).min(matches.len().saturating_sub(1));
-                    }
-                    if navigate_up {
-                        self.dialog_selected = self.dialog_selected.saturating_sub(1);
+                    if let Some(selected) = navigate_typeahead(self.dialog_selected, matches.len()) {
+                        self.dialog_selected = selected;
                     }
                     self.dialog_selected =
                         self.dialog_selected.min(matches.len().saturating_sub(1));
@@ -5765,8 +6119,8 @@ impl NotesApp {
                             if row.clicked() {
                                 select = Some(path.clone());
                             }
-                            if is_selected && (enter || navigate_down || navigate_up) {
-                                row.scroll_to_me(Some(Align::Center));
+                            if is_selected && (enter || navigate_moved) {
+                                rustidian::shared_behavior::reveal_row(&row, ui.clip_rect());
                             }
                         }
                     });
@@ -5801,12 +6155,10 @@ impl NotesApp {
                             if input.changed() {
                                 self.dialog_selected = 0;
                             }
-                            if navigate_down {
-                                self.dialog_selected =
-                                    (self.dialog_selected + 1).min(matches.len().saturating_sub(1));
-                            }
-                            if navigate_up {
-                                self.dialog_selected = self.dialog_selected.saturating_sub(1);
+                            if let Some(selected) =
+                                navigate_typeahead(self.dialog_selected, matches.len())
+                            {
+                                self.dialog_selected = selected;
                             }
                             self.dialog_selected =
                                 self.dialog_selected.min(matches.len().saturating_sub(1));
@@ -5833,10 +6185,8 @@ impl NotesApp {
                                     {
                                         select = Some(path.clone());
                                     }
-                                    if index == self.dialog_selected
-                                        && (navigate_down || navigate_up)
-                                    {
-                                        row.scroll_to_me(Some(Align::Center));
+                                    if index == self.dialog_selected && navigate_moved {
+                                        rustidian::shared_behavior::reveal_row(&row, ui.clip_rect());
                                     }
                                 }
                             });
@@ -5863,6 +6213,7 @@ impl NotesApp {
                         Scope::Document
                     };
                     let mut matches = rustidian::commands::ranked(&self.dialog_input, scope);
+                    matches.retain(|command| self.plugin_command_available(command.name));
                     if !self.local_graph_available() {
                         matches.retain(|command| {
                             command.name != rustidian::commands::OPEN_LOCAL_GRAPH
@@ -5892,12 +6243,8 @@ impl NotesApp {
                     if input.changed() {
                         self.dialog_selected = 0;
                     }
-                    if navigate_down {
-                        self.dialog_selected =
-                            (self.dialog_selected + 1).min(matches.len().saturating_sub(1));
-                    }
-                    if navigate_up {
-                        self.dialog_selected = self.dialog_selected.saturating_sub(1);
+                    if let Some(selected) = navigate_typeahead(self.dialog_selected, matches.len()) {
+                        self.dialog_selected = selected;
                     }
                     self.dialog_selected =
                         self.dialog_selected.min(matches.len().saturating_sub(1));
@@ -5907,7 +6254,7 @@ impl NotesApp {
                             let is_selected = index == self.dialog_selected;
                             let row = ui.add(
                                 egui::Button::new(command.name)
-                                    .shortcut_text(command.shortcut)
+                                    .shortcut_text(hotkeys::label(ui.ctx(),command))
                                     .selected(is_selected)
                                     .frame_when_inactive(is_selected)
                                     .min_size(egui::vec2(ui.available_width(), theme::space::CONTROL)),
@@ -5920,8 +6267,8 @@ impl NotesApp {
                             if row.clicked() {
                                 run_command = Some(command.name);
                             }
-                            if index == self.dialog_selected && (navigate_down || navigate_up) {
-                                row.scroll_to_me(Some(Align::Center));
+                            if index == self.dialog_selected && navigate_moved {
+                                rustidian::shared_behavior::reveal_row(&row, ui.clip_rect());
                             }
                         }
                     });
@@ -5980,6 +6327,11 @@ impl NotesApp {
                 }
             }
         });
+        // egui centers the dialog using the previous size. After resizing the
+        // window, draw once more with the measured size even if input stops.
+        if previous_size.is_some_and(|size| (size - response.response.rect.size()).length() > 0.5) {
+            ctx.request_repaint();
+        }
         crate::ui_probe::record(ctx, "dialog-bounds", response.response.rect);
         if response.should_close() {
             close = true;
@@ -6224,6 +6576,17 @@ impl NotesApp {
             self.error = Some(error);
         }
         crate::explorer_selection::reset(ctx);
+    }
+
+    fn remember_skip_trash(&mut self) {
+        let previous = self.confirm_trash;
+        self.confirm_trash = false;
+        if let Err(error) = self.write_session() {
+            self.confirm_trash = previous;
+            self.error = Some(format!(
+                "Trash confirmation preference wasn’t saved: {error}"
+            ));
+        }
     }
 
     fn reveal_in_file_manager(&mut self, relative: PathBuf) {
@@ -6480,7 +6843,7 @@ impl NotesApp {
                 return match self.trash_for_undo(std::slice::from_ref(&source)) {
                     Ok(()) => {
                         if self.dialog_skip_trash {
-                            self.confirm_trash = false;
+                            self.remember_skip_trash();
                         }
                         true
                     }
@@ -6589,6 +6952,10 @@ impl NotesApp {
     }
 
     fn command(&mut self, command: &str, ctx: &egui::Context) {
+        if !self.plugin_command_available(command) {
+            self.error = Some("That plugin is not installed or enabled.".into());
+            return;
+        }
         if let Some(color) = rustidian::highlight::NativeColor::ALL
             .into_iter()
             .find(|color| command == color.command())
@@ -6623,9 +6990,11 @@ impl NotesApp {
             return;
         }
         match command {
+            rustidian::commands::PREVIOUS_SECTION => self.section(false),
+            rustidian::commands::NEXT_SECTION => self.section(true),
             "Read aloud: read selection" => self.read_aloud(ctx, true),
             "Read aloud: read note" => self.read_aloud(ctx, false),
-            "Read aloud: stop" => crate::read_aloud::stop(ctx),
+            "Read aloud: stop" => crate::read_aloud_service::stop(ctx),
             "Read aloud: toggle floating button" => self.toggle_floating_button(ctx),
             rustidian::commands::OPEN_AGENT => self.open_agent(),
             rustidian::commands::OPEN_GRAPH => self.open_global_graph(),
@@ -6685,6 +7054,7 @@ impl NotesApp {
                 }
             }
             "Daily notes: Open today's daily note" => self.open_daily(),
+            rustidian::commands::OPEN_HOME => self.open_home(),
             "Unique note creator: Create new unique note" => {
                 self.open_created_note(rustidian::note_aids::Config::create_unique);
             }
@@ -6788,7 +7158,9 @@ impl NotesApp {
             "Source editing" => self.set_view(View::Source),
             "Split source and preview" => self.set_view(View::Split),
             "Toggle left sidebar" => self.show_left = !self.show_left,
-            "Toggle right sidebar" => self.show_right = !self.show_right,
+            "Toggle right sidebar" if !self.agent_fullscreen() => {
+                self.show_right = !self.show_right;
+            }
             "Switch appearance" => {
                 self.dark = !self.dark;
                 self.appearance = theme::Appearance::from_dark(self.dark);
@@ -6958,6 +7330,87 @@ impl NotesApp {
         }
     }
 
+    fn open_home(&mut self) {
+        let configured = match rustidian::home_note::configured_path(&self.home_note) {
+            Ok(configured) => configured,
+            Err(error) => {
+                self.error = Some(error);
+                return;
+            }
+        };
+        let Some(path) = configured else {
+            self.ask(Dialog::Settings);
+            self.settings_page = settings_ui::Page::Home;
+            self.error =
+                Some("Choose the one home note once; it then opens from every vault.".into());
+            return;
+        };
+        let Some(vault) = &self.vault else {
+            self.error = Some("Open a vault first.".into());
+            return;
+        };
+        let home_vault = self
+            .home_note_vault
+            .clone()
+            .unwrap_or_else(|| vault.root.clone());
+        let file = home_vault.join(&path);
+        if !file.is_file() {
+            self.error = Some(format!(
+                "Home note not found: {} in {}",
+                rustidian::paths::display_path(&path),
+                home_vault.display()
+            ));
+            return;
+        }
+        self.error = None;
+        let same_vault = vault.root.canonicalize().ok() == home_vault.canonicalize().ok();
+        if same_vault {
+            self.open_note(&path);
+        } else {
+            self.open_guest_tab(&file);
+        }
+    }
+
+    pub(crate) fn restore_home_note(&mut self, vault_root: &Path, legacy: Option<&str>) {
+        match rustidian::home_note::load() {
+            Ok(rustidian::home_note::State::Note(home)) => {
+                self.home_note = home.note;
+                self.home_note_vault = Some(home.vault);
+            }
+            Ok(rustidian::home_note::State::Empty) => {
+                self.home_note.clear();
+                self.home_note_vault = None;
+            }
+            Ok(rustidian::home_note::State::Missing) => {
+                if self.home_note_vault.is_none()
+                    && let Some(legacy) = legacy.filter(|value| !value.trim().is_empty())
+                {
+                    self.home_note = legacy.to_owned();
+                    self.home_note_vault = Some(vault_root.to_owned());
+                    let _ = rustidian::home_note::save(vault_root, legacy);
+                }
+            }
+            Err(error) => self.error = Some(error),
+        }
+    }
+
+    pub(crate) fn save_home_note(&mut self) {
+        let Some(vault) = &self.vault else {
+            return;
+        };
+        match rustidian::home_note::save(&vault.root, &self.home_note) {
+            Ok(()) => {
+                self.home_note_vault = (!self.home_note.trim().is_empty()).then(|| {
+                    vault
+                        .root
+                        .canonicalize()
+                        .unwrap_or_else(|_| vault.root.clone())
+                });
+            }
+            Err(error) => self.error = Some(error),
+        }
+    }
+
     fn open_daily(&mut self) {
         use rustidian::note_aids::Config;
         // A vault without daily notes of its own opens the default vault's day page.
@@ -7042,7 +7495,12 @@ impl NotesApp {
 
 impl eframe::App for NotesApp {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
-        self.agent.raw_input(ctx, raw);
+        if self.show_right
+            && let Some(ordinal) =
+                (self.right_tab as usize).checked_sub(crate::plugins::CORE_PANEL_COUNT)
+        {
+            self.plugins.raw_input_panel(ordinal, ctx, raw);
+        }
         self.system_theme.update(ctx, raw, self.appearance);
         self.page_pan.raw_input(
             ctx,
@@ -7064,10 +7522,10 @@ impl eframe::App for NotesApp {
     /// Runs before every `ui` pass and alone while the window is hidden, so
     /// hand-offs, signals and close requests never wait for a drawn frame.
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        self.poll_created_note();
         let finished = self.autosave.finished();
         self.commit_saves(finished);
         self.poll_save_actions(ctx);
+        self.poll_import(ctx);
         self.poll_folder_copy();
         self.poll_deletions();
         let setup = ctx.data_mut(|data| {
@@ -7089,18 +7547,8 @@ impl eframe::App for NotesApp {
         if let Some(chunks) = speech_fallback {
             self.offer_voice_fallback(VoiceFallback::Speech(chunks));
         }
-        let dictated =
-            self.dictation_result
-                .as_ref()
-                .and_then(|receiver| match receiver.try_recv() {
-                    Ok(result) => Some(result),
-                    Err(mpsc::TryRecvError::Empty) => None,
-                    Err(mpsc::TryRecvError::Disconnected) => {
-                        Some(Err("Transcription was interrupted.".into()))
-                    }
-                });
+        let dictated = crate::dictation_service::take_result();
         if let Some(result) = dictated {
-            self.dictation_result = None;
             let target = self.dictation_target.take();
             match (result, target, self.tabs.get(self.active)) {
                 (Ok(text), Some(target), Some(tab))
@@ -7216,14 +7664,14 @@ impl eframe::App for NotesApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let frame_started = Instant::now();
         let ctx = ui.ctx().clone();
-        // Only an agent reads the context file, so a vault without one gets no
-        // `.rustidian` folder (on 3 Nov it appeared in ~/Desktop and changed notes
-        // the GUI checks protect).
-        if let Some(vault) = &self.vault
-            && self.agent.running()
-        {
-            crate::terminal_ui::write_note_context(&ctx, &vault.root);
-        }
+        // Only a running feature consumes frame context; plugins decide that
+        // themselves so a vault without an agent gets no `.rustidian` folder.
+        self.plugins
+            .dispatch(&crate::plugins::PluginEvent::FrameBegin {
+                ctx: &ctx,
+                vault_root: self.vault.as_ref().map(|vault| vault.root.as_path()),
+                input_blocked: self.interaction_blocked(),
+            });
         if let Some(due) = self.attention_check {
             let now = Instant::now();
             if now < due {
@@ -7312,7 +7760,10 @@ impl eframe::App for NotesApp {
         let status = egui::Panel::bottom("status")
             .exact_size(28.0)
             .resizable(false)
+            .frame(egui::Frame::NONE.fill(ui.visuals().panel_fill))
             .show(ui, |ui| {
+                ui.spacing_mut().interact_size.y = 20.0;
+                ui.spacing_mut().button_padding.y = 0.0;
                 ui.horizontal_centered(|ui| {
                     ui.add_space(theme::space::S);
                     let message = ui
@@ -7405,17 +7856,22 @@ impl eframe::App for NotesApp {
             self.active = index;
             self.ask(Dialog::SaveCopy);
         }
-        if self.agent.fullscreen && self.show_right && self.right_tab == 3 {
-            let root = self.vault.as_ref().map(|vault| vault.root.clone());
+        if self.plugins.fullscreen_panel_tab() == Some(self.right_tab) && self.show_right {
             egui::CentralPanel::default().show(ui, |ui| {
-                if let Some(root) = root {
+                if let Some(ordinal) =
+                    (self.right_tab as usize).checked_sub(crate::plugins::CORE_PANEL_COUNT)
+                {
                     let font = ui
                         .scope(|ui| {
                             theme::document_style(ui, self.document_font_size);
                             egui::TextStyle::Monospace.resolve(ui.style())
                         })
                         .inner;
-                    self.agent.show(ui, &root, &font);
+                    let context = crate::plugins::PanelContext {
+                        vault_root: self.vault.as_ref().map(|vault| vault.root.as_path()),
+                        monospace_font: font,
+                    };
+                    self.plugins.show_panel(ordinal, ui, context);
                 }
             });
         } else {
@@ -7516,7 +7972,7 @@ impl NotesApp {
             self.voice = before;
             return;
         }
-        crate::read_aloud::sync_read_aloud_config(&self.voice);
+        crate::read_aloud_service::sync_floating_config(&self.voice);
         self.status = if self.voice.floating_button_hidden {
             "Floating read aloud button hidden".into()
         } else {
@@ -7525,23 +7981,92 @@ impl NotesApp {
         ctx.request_repaint();
     }
 
+    fn plugin_command_available(&self, command: &str) -> bool {
+        if command == rustidian::commands::OPEN_AGENT {
+            return self.plugins.is_loaded("agent");
+        }
+        if command == "Excalidraw: Create new drawing" {
+            return self.plugins.is_loaded("drawing");
+        }
+        if command.starts_with("Read aloud:") {
+            return self.plugins.is_loaded("read-aloud");
+        }
+        true
+    }
+
+    /// Open a plugin panel in the right sidebar beside the open note.
+    fn open_panel(&mut self, id: &str) -> bool {
+        let Some(panel_tab) = self.plugins.panel_tab(id) else {
+            return false;
+        };
+        self.show_right = true;
+        self.right_tab = panel_tab;
+        if self.sidebar_widths[1] < 360.0 {
+            self.sidebar_widths[1] = 380.0;
+            self.restore_sidebars[1] = true;
+        }
+        self.plugins.focus_panel(id);
+        self.editor.focus = false;
+        self.page_preview.close();
+        self.ctx.request_repaint();
+        true
+    }
+
+    /// Whether the Agent panel currently owns the whole central area.
+    fn agent_fullscreen(&mut self) -> bool {
+        let agent_tab = self.plugins.panel_tab("agent");
+        agent_tab.is_some() && self.plugins.fullscreen_panel_tab() == agent_tab
+    }
+
     /// The Agent terminal lives in the right sidebar beside the open note.
     fn open_agent(&mut self) {
         if self.vault.is_none() {
             self.error = Some("Open a vault before using the agent.".into());
             return;
         }
-        self.show_right = true;
-        self.right_tab = 3;
-        if self.sidebar_widths[1] < 360.0 {
-            self.sidebar_widths[1] = 380.0;
-            self.restore_sidebars[1] = true;
+        if !self.open_panel("agent") {
+            self.error = Some("The Agent feature is not available.".into());
         }
-        self.agent.focus();
-        self.editor.focus = false;
-        self.page_preview.close();
-        self.ctx.request_repaint();
     }
+
+    fn plugin_menu_action(&mut self, response: &egui::Response, id: &str) {
+        match plugin_menu(response, id) {
+            Some(PluginAction::Disable) => self.set_plugin_enabled(id, false),
+            Some(PluginAction::Remove) => self.set_plugin_installed(id, false),
+            None => {}
+        }
+    }
+}
+
+enum PluginAction {
+    Disable,
+    Remove,
+}
+
+fn plugin_menu(response: &egui::Response, id: &str) -> Option<PluginAction> {
+    let mut action = None;
+    response.context_menu(|ui| {
+        theme::menu_style(ui);
+        action = plugin_items(ui, id);
+    });
+    action
+}
+
+fn plugin_items(ui: &mut egui::Ui, id: &str) -> Option<PluginAction> {
+    let mut action = None;
+    let item = theme::compact_text_button(ui, "Disable");
+    crate::ui_probe::record(ui.ctx(), format!("plugin-disable:{id}"), item.rect);
+    if item.clicked() {
+        action = Some(PluginAction::Disable);
+        ui.close();
+    }
+    let item = theme::compact_text_button(ui, "Uninstall");
+    crate::ui_probe::record(ui.ctx(), format!("plugin-remove:{id}"), item.rect);
+    if item.clicked() {
+        action = Some(PluginAction::Remove);
+        ui.close();
+    }
+    action
 }
 
 fn shortcut_key(key: &str) -> Option<Key> {

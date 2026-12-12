@@ -1,8 +1,10 @@
 //! The Agent tab: a coding agent's own terminal interface, live, in the vault.
+#[path = "chat_draft.rs"]
+mod draft;
 use crate::{theme, ui_probe};
 use eframe::egui::{
-    self, Align, Align2, Color32, Event, FontId, Key, Layout, Modifiers, MouseWheelUnit, Pos2,
-    Rect, RichText, Sense, Stroke, StrokeKind, Vec2,
+    self, Align2, Color32, Event, FontId, Key, Modifiers, MouseWheelUnit, Pos2, Rect, RichText,
+    Sense, Stroke, StrokeKind, Vec2,
     emath::GuiRounding as _,
     text::{LayoutJob, TextFormat},
 };
@@ -61,6 +63,13 @@ impl Selection {
     }
 }
 
+/// Whether a chat starts a fresh conversation or the agent's own history picker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Launch {
+    New,
+    Resume,
+}
+
 /// One conversation: an agent on its own terminal. A chat keeps running while
 /// another is shown, so switching back finds it where it was.
 struct Chat {
@@ -70,22 +79,40 @@ struct Chat {
     /// The agent picked for this chat; `None` follows the vault's choice.
     backend: Option<Backend>,
     session: Option<Session>,
-    /// Start at its next show: a new chat, Restart or another agent.
+    launch: Launch,
+    /// Start at its next show: a new chat, a history picker or another agent.
     start: bool,
+    /// Input has reached this agent, so replacing it would discard a conversation.
+    used: bool,
+    /// A launch failure kept visible in the terminal area after its notice expires.
+    start_error: Option<String>,
     wheel: f32,
+    mouse_pressed: bool,
     selection: Option<Selection>,
+    draft: String,
+    draft_selection: Option<egui::text::CCursorRange>,
 }
 
 impl Chat {
     fn new(number: usize, backend: Option<Backend>) -> Self {
+        Self::launch(number, backend, Launch::New)
+    }
+
+    fn launch(number: usize, backend: Option<Backend>, launch: Launch) -> Self {
         Self {
             number,
             name: None,
             backend,
             session: None,
+            launch,
             start: true,
+            used: false,
+            start_error: None,
             wheel: 0.0,
+            mouse_pressed: false,
             selection: None,
+            draft: String::new(),
+            draft_selection: None,
         }
     }
 
@@ -180,7 +207,7 @@ pub struct Panel {
     /// The chat on screen.
     active: usize,
     pub fullscreen: bool,
-    rename: Option<(usize, String)>,
+    rename: Option<Rename>,
     rename_focus: bool,
     /// Chats opened in this vault, which numbers the next one.
     opened: usize,
@@ -194,6 +221,12 @@ pub struct Panel {
     copy: Option<String>,
     /// Re-armed by every draw: output asks for one frame, none while the tab is hidden.
     awake: Arc<AtomicBool>,
+}
+
+struct Rename {
+    index: usize,
+    value: String,
+    initial: String,
 }
 
 impl Panel {
@@ -224,11 +257,46 @@ impl Panel {
     }
 
     /// Open a chat with the vault's agent and show it.
-    fn new_chat(&mut self) {
+    fn open_chat(&mut self, launch: Launch) {
         self.opened += 1;
-        self.chats.push(Chat::new(self.opened, self.chosen));
+        let chat = match launch {
+            Launch::New => Chat::new(self.opened, self.chosen),
+            Launch::Resume => Chat::launch(self.opened, self.chosen, launch),
+        };
+        self.chats.push(chat);
         self.active = self.chats.len() - 1;
         self.focus = true;
+    }
+
+    fn new_chat(&mut self) {
+        self.open_chat(Launch::New);
+    }
+
+    /// Open the agent's own previous-conversation picker. An untouched fresh
+    /// chat is reused; a conversation in progress is never replaced.
+    fn history_chat(&mut self) {
+        let index = self.active;
+        let (launch, used) = self
+            .chats
+            .get(index)
+            .map(|chat| (chat.launch, chat.used))
+            .unwrap_or((Launch::New, false));
+        if launch == Launch::Resume && !used {
+            self.focus = true;
+            return;
+        }
+        if self.chats.len() == 1 && !used {
+            let active = &mut self.chats[index];
+            active.session = None;
+            active.mouse_pressed = false;
+            active.selection = None;
+            active.start_error = None;
+            active.launch = Launch::Resume;
+            active.start = true;
+            self.focus = true;
+        } else {
+            self.open_chat(Launch::Resume);
+        }
     }
 
     /// Close a chat, ending its agent; closing the last one opens a fresh chat.
@@ -282,7 +350,11 @@ impl Panel {
     /// has focus; Ctrl+Shift+A and the chat keys stay with the app. This runs
     /// before egui reads the input, so Tab, arrows and Escape do not move focus.
     pub fn raw_input(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
-        if !ctx.memory(|memory| memory.has_focus(focus_id())) {
+        let editing = self
+            .chats
+            .get(self.active)
+            .is_some_and(|chat| ctx.memory(|m| m.has_focus(draft::id(chat.number))));
+        if !editing && !ctx.memory(|memory| memory.has_focus(focus_id())) {
             return;
         }
         let Self {
@@ -305,9 +377,13 @@ impl Panel {
         if pending.len() > before {
             ctx.request_repaint();
         }
+        if editing {
+            return;
+        }
         let Some(Chat {
             session: Some(session),
             selection,
+            used,
             ..
         }) = chats.get_mut(*active)
         else {
@@ -345,13 +421,13 @@ impl Panel {
             // Typing brings the view back to the bottom and ends a selection.
             session.lock().screen_mut().set_scrollback(0);
             *selection = None;
+            *used = true;
             session.write(bytes);
         }
     }
 
-    /// The chat tabs, each with its close button, and the button for a new chat.
-    fn chat_tabs(&mut self, ui: &mut egui::Ui) {
-        let names = chat_names(
+    fn displayed_chat_names(&self) -> Vec<String> {
+        chat_names(
             &self
                 .chats
                 .iter()
@@ -369,16 +445,46 @@ impl Panel {
                     (chat.number, name)
                 })
                 .collect::<Vec<_>>(),
-        );
+        )
+    }
+
+    fn begin_rename(&mut self, index: usize, value: String) {
+        self.rename = Some(Rename {
+            index,
+            initial: value.clone(),
+            value,
+        });
+        self.rename_focus = true;
+    }
+
+    fn accept_rename(&mut self, rename: Rename) {
+        let name = rename.value.trim();
+        if name != rename.initial
+            && let Some(chat) = self.chats.get_mut(rename.index)
+        {
+            chat.name = (!name.is_empty()).then(|| name.to_owned());
+        }
+    }
+
+    /// The chat tabs, each with its close button, and the button for a new chat.
+    fn chat_tabs(&mut self, ui: &mut egui::Ui) {
+        let names = self.displayed_chat_names();
         let several = self.chats.len() > 1;
         let (mut show, mut close, mut new) = (None, None, false);
         let mut begin_rename = None;
         let strip = ui.horizontal_wrapped(|ui| {
+            theme::tab_style(ui);
             ui.spacing_mut().item_spacing.x = crate::theme::space::XS;
             for (index, name) in names.iter().enumerate() {
                 let tab = ui
                     .selectable_label(index == self.active, RichText::new(short(name)).size(12.0))
                     .on_hover_text(name);
+                if index == self.active {
+                    ui.painter().line_segment(
+                        [tab.rect.left_bottom(), tab.rect.right_bottom()],
+                        egui::Stroke::new(theme::space::HAIRLINE, theme::accent(ui)),
+                    );
+                }
                 ui_probe::record(ui.ctx(), format!("agent-chat:{index}:{name}"), tab.rect);
                 if tab.clicked() {
                     show = Some(index);
@@ -387,6 +493,7 @@ impl Panel {
                     begin_rename = Some(index);
                 }
                 tab.context_menu(|ui| {
+                    theme::menu_style(ui);
                     if ui.button("Rename").clicked() {
                         begin_rename = Some(index);
                         ui.close();
@@ -396,13 +503,11 @@ impl Panel {
                     close = Some(index);
                 }
                 if several {
-                    let cross = ui
-                        .add(
-                            egui::Button::new(RichText::new("×").size(12.0).weak())
-                                .frame(false)
-                                .small(),
-                        )
-                        .on_hover_text("Close chat (Ctrl+Shift+W)");
+                    let cross = theme::compact_icon_button(
+                        ui,
+                        theme::Icon::Close,
+                        "Close chat (Ctrl+Shift+W)",
+                    );
                     ui_probe::record(ui.ctx(), format!("agent-chat-close:{index}"), cross.rect);
                     if cross.clicked() {
                         close = Some(index);
@@ -415,41 +520,43 @@ impl Panel {
         });
         ui_probe::record(ui.ctx(), "agent-chats", strip.response.rect);
         if let Some(index) = begin_rename {
-            self.rename = Some((index, names[index].clone()));
-            self.rename_focus = true;
+            self.begin_rename(index, names[index].clone());
         }
-        if let Some((index, mut value)) = self.rename.take() {
+        if let Some(mut rename) = self.rename.take() {
             let mut accept = false;
             let mut cancel = false;
-            egui::Window::new("Rename chat")
-                .id(egui::Id::unique("agent-rename-dialog"))
-                .collapsible(false)
-                .resizable(false)
-                .show(ui.ctx(), |ui| {
-                    let response = ui
-                        .add(egui::TextEdit::singleline(&mut value).id_salt("agent-rename-input"));
-                    ui_probe::record(ui.ctx(), "agent-rename-input", response.rect);
+            let ctx = ui.ctx().clone();
+            let response = egui::Modal::new(egui::Id::unique("agent-rename-dialog"))
+                .frame(theme::dialog_frame(&ctx))
+                .show(&ctx, |ui| {
+                    ui.set_width(360.0f32.min((ctx.content_rect().width() - 48.0).max(220.0)));
+                    theme::dialog_style(ui);
+                    cancel = theme::dialog_header(ui, "Rename chat", "Cancel").clicked();
+                    ui.add_space(theme::space::S);
+                    ui.label("Chat name");
+                    let input = ui.add(theme::text_field(
+                        egui::TextEdit::singleline(&mut rename.value)
+                            .id_salt("agent-rename-input")
+                            .desired_width(f32::INFINITY),
+                    ));
+                    ui_probe::record(ui.ctx(), "agent-rename-input", input.rect);
                     if std::mem::take(&mut self.rename_focus) {
-                        response.request_focus();
+                        input.request_focus();
                     }
-                    accept = (response.has_focus() || response.lost_focus())
-                        && ui.input(|i| i.key_pressed(Key::Enter));
-                    cancel = ui.input(|i| i.key_pressed(Key::Escape));
-                    ui.horizontal(|ui| {
-                        accept |= ui.button("Rename").clicked();
-                        cancel |= ui.button("Cancel").clicked();
-                    });
+                    let (submit, cancel_button) = theme::dialog_actions(ui, "Rename", false);
+                    accept = submit.clicked()
+                        || (input.has_focus() || input.lost_focus())
+                            && ui.input(|i| i.key_pressed(Key::Enter));
+                    cancel |= cancel_button.clicked();
                 });
+            cancel |= response.should_close();
             if accept {
-                if let Some(chat) = self.chats.get_mut(index) {
-                    let name = value.trim();
-                    chat.name = (!name.is_empty()).then(|| name.to_owned());
-                }
+                self.accept_rename(rename);
                 self.focus = true;
             } else if cancel {
                 self.focus = true;
             } else {
-                self.rename = Some((index, value));
+                self.rename = Some(rename);
             }
         }
         if let Some(index) = show {
@@ -499,12 +606,13 @@ impl Panel {
             "Stopped".to_owned()
         };
         let mut picked = current;
-        let mut restart = false;
+        let mut replace = false;
         let header = ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = theme::space::XS;
             ui.set_min_height(28.0);
             ui.add_enabled_ui(!self.installed.is_empty(), |ui| {
                 let combo = egui::ComboBox::from_id_salt("agent-backend")
+                    .width(0.0)
                     .icon(theme::combo_chevron)
                     .selected_text(current.map_or("No agent", Backend::label))
                     .show_ui(ui, |ui| {
@@ -523,20 +631,15 @@ impl Panel {
             });
             let rename = theme::icon_button(ui, theme::Icon::Edit, "Rename chat");
             ui_probe::record(ui.ctx(), "agent-rename", rename.rect);
-            if rename.clicked() {
-                self.rename_focus = true;
-                self.rename = Some((
-                    active,
-                    self.chats[active]
-                        .name
-                        .clone()
-                        .unwrap_or_else(|| self.chats[active].agent_title()),
-                ));
+            if rename.clicked()
+                && let Some(value) = self.displayed_chat_names().get(active).cloned()
+            {
+                self.begin_rename(active, value);
             }
             let (icon, tip) = if self.fullscreen {
-                (theme::Icon::Restore, "Exit full screen")
+                (theme::Icon::FullscreenExit, "Exit full screen")
             } else {
-                (theme::Icon::Maximize, "Full screen")
+                (theme::Icon::Fullscreen, "Full screen")
             };
             let expand = theme::icon_button(ui, icon, tip);
             ui_probe::record(ui.ctx(), "agent-fullscreen", expand.rect);
@@ -544,22 +647,13 @@ impl Panel {
                 self.fullscreen = !self.fullscreen;
                 self.focus = true;
             }
-            let button = theme::icon_button(ui, theme::Icon::Recovery, "Restart");
-            ui_probe::record(ui.ctx(), "agent-restart", button.rect);
-            restart = button.clicked();
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let (dot_rect, dot) =
-                    ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
-                let dot_color = match status.as_str() {
-                    "Running" => theme::accent(ui),
-                    "Starting" | "Stopped" => ui.visuals().weak_text_color(),
-                    _ => ui.visuals().error_fg_color,
-                };
-                ui.painter()
-                    .circle_filled(dot_rect.center(), 4.0, dot_color);
-                dot.on_hover_text(&status);
-                ui_probe::record(ui.ctx(), format!("agent-status:{status}"), dot_rect);
-            });
+            let history = theme::icon_button(ui, theme::Icon::Recovery, "Chat history");
+            ui_probe::record(ui.ctx(), "agent-history", history.rect);
+            if history.clicked() {
+                self.history_chat();
+                ui.ctx().request_repaint();
+            }
+            ui_probe::record(ui.ctx(), format!("agent-status:{status}"), history.rect);
         });
         ui_probe::record(ui.ctx(), "agent-header", header.response.rect);
         if picked != current
@@ -571,13 +665,16 @@ impl Panel {
             if let Err(error) = save(root, backend) {
                 eprintln!("Cannot save the agent choice: {error}");
             }
-            restart = true;
+            replace = true;
         }
-        if restart {
+        if replace {
             // The old agent ends off this thread; the new one starts with the next frame.
             let chat = &mut self.chats[active];
             chat.session = None;
+            chat.mouse_pressed = false;
             chat.selection = None;
+            chat.used = false;
+            chat.start_error = None;
             chat.start = true;
             self.focus = true;
             ui.ctx().request_repaint();
@@ -587,17 +684,24 @@ impl Panel {
             ui.fonts_mut(|fonts| egui::vec2(fonts.glyph_width(font, 'M'), fonts.row_height(font)));
         // Column 0 lines up with the header's text (the backend picker and the tabs above
         // are buttons padded by `M`), and the right edge keeps the same inset.
-        let area = ui
+        let mut area = ui
             .available_rect_before_wrap()
             .shrink2(egui::vec2(crate::theme::space::M, 0.0));
+        let compose = area.height() > 90.0 && matches!(status.as_str(), "Running" | "Starting");
+        if compose {
+            area.max.y -= 38.0;
+        }
         let size = (
             (area.height() / cell.y).floor().clamp(1.0, 500.0) as u16,
             (area.width() / cell.x).floor().clamp(2.0, 1000.0) as u16,
         );
+        if starting {
+            self.chats[active].start_error = None;
+        }
         if starting && current.is_none() {
             crate::notices::report(
                 ui.ctx(),
-                "No agent CLI found. Choose an installed agent, then Restart.",
+                "No agent CLI found. Notes and editing still work; install Elpis, Codex or Claude, then open a new chat.",
             );
         }
         if starting && let Some((backend, program)) = self.backend(current).cloned() {
@@ -607,14 +711,16 @@ impl Panel {
                     ctx.request_repaint();
                 }
             };
-            let args = backend.context_args(root);
+            let args = match self.chats[active].launch {
+                Launch::New => backend.context_args(root),
+                Launch::Resume => backend.resume_args(root),
+            };
             match Session::start(&program, &args, root, size, repaint) {
                 Ok(session) => self.chats[active].session = Some(session),
                 Err(error) => {
-                    crate::notices::report(
-                        ui.ctx(),
-                        format!("Couldn’t start {}: {error}", backend.label()),
-                    );
+                    let message = format!("Couldn’t start {}: {error}", backend.label());
+                    self.chats[active].start_error = Some(message.clone());
+                    crate::notices::report(ui.ctx(), message);
                 }
             }
         }
@@ -628,7 +734,9 @@ impl Panel {
         let Chat {
             session,
             wheel,
+            mouse_pressed,
             selection,
+            used,
             ..
         } = &mut chats[active];
         if let Some(session) = session
@@ -657,9 +765,32 @@ impl Panel {
                 let mut parser = session.lock();
                 parser.callbacks_mut().colors = [colors.foreground, colors.background].map(rgb);
                 let screen_size = parser.screen().size();
-                // A drag always selects text. Only the wheel is reported to the agent, so
-                // an agent asking for mouse reports (Elpis does) must not disable selection.
-                if let Some(pointer) = response.interact_pointer_pos() {
+                // A fullscreen TUI owns its mouse gestures. Shift-drag still selects
+                // terminal cells, as does a plain drag in a line-oriented chat.
+                let screen = parser.screen();
+                let interactive_mouse = screen.alternate_screen()
+                    && screen.mouse_protocol_mode() == vt100::MouseProtocolMode::AnyMotion
+                    && screen.mouse_protocol_encoding() == vt100::MouseProtocolEncoding::Sgr;
+                let local_selection = if interactive_mouse {
+                    let routed = forward_pointer(
+                        ui,
+                        &response,
+                        area,
+                        cell,
+                        screen_size,
+                        mouse_pressed,
+                        session,
+                    );
+                    if routed {
+                        *selection = None;
+                        *used = true;
+                    }
+                    !routed && !*mouse_pressed
+                } else {
+                    *mouse_pressed = false;
+                    true
+                };
+                if local_selection && let Some(pointer) = response.interact_pointer_pos() {
                     let at = |point| cell_at(point, area, cell, screen_size);
                     if response.drag_started() {
                         // egui starts a drag once the pointer has moved: anchor where it was pressed.
@@ -679,8 +810,35 @@ impl Panel {
                 }
                 if response.hovered() && scroll(ui, wheel, &mut parser, area, cell, session) {
                     *selection = None;
+                    *used = true;
                 }
                 let screen = parser.screen();
+                response.context_menu(|ui| {
+                    theme::menu_style(ui);
+                    ui.weak("Chat output");
+                    if draft::item(ui, "Copy", "Ctrl+C", selection.is_some())
+                        && let Some(chosen) = selection.take()
+                    {
+                        ui.ctx().copy_text(chosen.text(screen));
+                        response.request_focus();
+                    }
+                    draft::item(ui, "Cut", "Draft only", false);
+                    if draft::item(ui, "Paste", "Ctrl+V", true) {
+                        response.request_focus();
+                        ui.ctx()
+                            .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                    }
+                    if draft::item(ui, "Select visible text", "", true) {
+                        *selection = Some(Selection {
+                            anchor: (0, 0),
+                            end: (
+                                screen_size.0.saturating_sub(1),
+                                screen_size.1.saturating_sub(1),
+                            ),
+                        });
+                        response.request_focus();
+                    }
+                });
                 paint(
                     &painter,
                     area.min,
@@ -732,11 +890,19 @@ impl Panel {
                 }
             }
             None => {
-                let message = if current.is_none() {
+                let message = if let Some(error) = &self.chats[active].start_error {
+                    error.clone()
+                } else if self.installed.is_empty() {
+                    "No agent CLI found. Notes, editing, drawing, read aloud and dictation still work. Install Elpis, Codex or Claude, then open a new chat.".to_owned()
+                } else if current.is_none() {
                     "Choose an installed agent to begin.".to_owned()
                 } else {
                     String::new()
                 };
+                if !message.is_empty() {
+                    ui_probe::record(ui.ctx(), "agent-empty-state", area);
+                    ui_probe::record(ui.ctx(), format!("agent-empty:{message}"), area);
+                }
                 let color = ui.visuals().weak_text_color();
                 let galley = painter.layout(
                     message,
@@ -746,6 +912,9 @@ impl Panel {
                 );
                 painter.galley(area.left_top(), galley, color);
             }
+        }
+        if compose {
+            draft::show(ui, &mut self.chats[active]);
         }
         ui_probe::metric(ui.ctx(), "terminal-rows", f32::from(size.0));
         ui_probe::metric(ui.ctx(), "terminal-cols", f32::from(size.1));
@@ -775,6 +944,60 @@ fn cell_at(point: Pos2, area: Rect, cell: Vec2, (rows, cols): (u16, u16)) -> (u1
         clamp(offset.y / cell.y, rows),
         clamp(offset.x / cell.x, cols),
     )
+}
+
+/// Forward the primary pointer to a fullscreen application using SGR mouse mode.
+fn forward_pointer(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    area: Rect,
+    cell: Vec2,
+    size: (u16, u16),
+    pressed: &mut bool,
+    session: &Session,
+) -> bool {
+    let mut bytes = Vec::new();
+    let mut gesture = *pressed;
+    ui.input(|input| {
+        for event in &input.events {
+            let (pos, code, suffix, modifiers) = match event {
+                Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: down,
+                    modifiers,
+                } => {
+                    if *down {
+                        if modifiers.shift || !response.contains_pointer() || !area.contains(*pos) {
+                            continue;
+                        }
+                        *pressed = true;
+                    } else if !std::mem::take(pressed) {
+                        continue;
+                    }
+                    gesture = true;
+                    (*pos, 0, if *down { 'M' } else { 'm' }, *modifiers)
+                }
+                Event::PointerMoved(pos) if *pressed => (*pos, 32, 'M', input.modifiers),
+                Event::PointerMoved(pos)
+                    if response.hovered()
+                        && !input.pointer.primary_down()
+                        && !input.modifiers.shift
+                        && area.contains(*pos) =>
+                {
+                    (*pos, 35, 'M', input.modifiers)
+                }
+                _ => continue,
+            };
+            let (row, column) = cell_at(pos, area, cell, size);
+            let code = code + u8::from(modifiers.alt) * 8 + u8::from(modifiers.ctrl) * 16;
+            write!(bytes, "\x1b[<{code};{};{}{suffix}", column + 1, row + 1).expect("write to Vec");
+        }
+    });
+    if !bytes.is_empty() {
+        session.write(bytes);
+    }
+    gesture
 }
 
 /// The mouse wheel scrolls back through the output, or goes to an agent that
@@ -880,7 +1103,7 @@ fn route(
             }
         }
         // egui turns Ctrl+C into a copy: it copies a selection, else interrupts.
-        Event::Copy if selecting => Routed::CopySelection,
+        Event::Copy | Event::Cut if selecting => Routed::CopySelection,
         // Ctrl+V with text pastes it; with an image the agent reads the clipboard itself.
         Event::Paste(text) => Routed::Send(pasted(text, bracketed)),
         Event::PasteImage(_) => Routed::Send(vec![0x16]),
@@ -1616,6 +1839,35 @@ mod tests {
     }
 
     #[test]
+    fn history_reuses_only_an_untouched_chat_and_never_replaces_a_conversation() {
+        let mut panel = Panel::default();
+        panel.new_chat();
+        panel.history_chat();
+        assert_eq!(panel.chats.len(), 1);
+        assert_eq!(panel.chats[0].number, 1);
+        assert_eq!(panel.chats[0].launch, Launch::Resume);
+        assert!(panel.chats[0].start);
+
+        // Opening history again while the picker is still unused does not pile up chats.
+        panel.chats[0].start = false;
+        panel.history_chat();
+        assert_eq!(panel.chats.len(), 1);
+        assert!(!panel.chats[0].start);
+
+        // Once input has reached a fresh agent, history opens beside it instead
+        // of replacing its conversation.
+        let mut panel = Panel::default();
+        panel.new_chat();
+        panel.chats[0].used = true;
+        panel.history_chat();
+        assert_eq!(panel.chats.len(), 2);
+        assert_eq!(panel.active, 1);
+        assert_eq!(panel.chats[0].launch, Launch::New);
+        assert_eq!(panel.chats[1].launch, Launch::Resume);
+        assert!(panel.chats[1].start);
+    }
+
+    #[test]
     fn chats_with_the_same_name_take_their_numbers() {
         let names = chat_names(&[
             (1, "Elpis".into()),
@@ -1627,6 +1879,47 @@ mod tests {
             short("A very long chat title for a tab"),
             "A very long chat titl…"
         );
+    }
+
+    #[test]
+    fn rename_starts_with_the_displayed_name_and_keeps_unchanged_names_dynamic() {
+        let mut panel = Panel {
+            installed: vec![(Backend::Elpis, PathBuf::from("elpis"))],
+            chats: vec![
+                Chat::new(1, Some(Backend::Elpis)),
+                Chat::new(2, Some(Backend::Elpis)),
+            ],
+            active: 1,
+            ..Default::default()
+        };
+        let begin = |panel: &mut Panel| {
+            let value = panel.displayed_chat_names()[1].clone();
+            panel.begin_rename(1, value);
+        };
+        assert_eq!(panel.displayed_chat_names(), ["Elpis 1", "Elpis 2"]);
+        begin(&mut panel);
+        let rename = panel.rename.take().unwrap();
+        assert_eq!(rename.value, "Elpis 2");
+        panel.accept_rename(rename);
+        assert!(panel.chats[1].name.is_none());
+        assert_eq!(panel.displayed_chat_names(), ["Elpis 1", "Elpis 2"]);
+
+        begin(&mut panel);
+        let mut rename = panel.rename.take().unwrap();
+        rename.value.push_str(" notes");
+        panel.accept_rename(rename);
+        assert_eq!(panel.chats[1].name.as_deref(), Some("Elpis 2 notes"));
+        begin(&mut panel);
+        let rename = panel.rename.take().unwrap();
+        assert_eq!(rename.value, "Elpis 2 notes");
+        // Cancel drops the pending edit without changing the saved name.
+        assert_eq!(panel.chats[1].name.as_deref(), Some("Elpis 2 notes"));
+        begin(&mut panel);
+        let mut rename = panel.rename.take().unwrap();
+        rename.value.clear();
+        panel.accept_rename(rename);
+        assert!(panel.chats[1].name.is_none());
+        assert_eq!(panel.displayed_chat_names(), ["Elpis 1", "Elpis 2"]);
     }
 
     #[test]

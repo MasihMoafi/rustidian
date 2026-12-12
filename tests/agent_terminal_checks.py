@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import time
 from types import SimpleNamespace
+from PIL import ImageGrab
 
 
 AGENT = r'''#!/bin/bash
@@ -24,6 +25,7 @@ AGENT = r'''#!/bin/bash
 name=${0##*/}
 launch_args="$*"
 printf 'FAKE %s ready pid %s\n' "$name" "$$"
+if [[ $launch_args == *resume* ]]; then printf 'RESUME PICKER\n'; fi
 trap 'printf "interrupted\n"' INT
 trap '' HUP
 reports=0
@@ -38,7 +40,17 @@ while :; do
     lines) for ((i = 1; i <= 1200; i++)); do printf 'line %s\n' "$i"; done ;;
     ticks) (for i in 1 2 3 4 5 6 7 8 9 10; do sleep 0.3; printf 'tick %s\n' "$i"; done) & ;;
     flood) head -c 50000000 /dev/zero | tr '\0' 'x' | fold -w 100; printf 'flood done\n' ;;
-    args) case $launch_args in *agent-context.md*) printf 'ARGS NAME THE CONTEXT FILE\n' ;; *) printf 'ARGS MISSING CONTEXT\n' ;; esac ;;
+    args) if [[ $launch_args == *agent-context.md* && $launch_args == *"do not leave new loose files in the vault root"* ]]; then printf 'ARGS NAME THE CONTEXT FILE\n'; else printf 'ARGS MISSING CONTEXT\n'; fi ;;
+    pointer) stty -echo; printf '\033[?1049h\033[?1003h\033[?1006h\033[HPOINTER READY\n'
+        IFS= read -r sequence
+        stty echo
+        printf '\033[?1006l\033[?1003l\033[?1049l'
+        python3 -c 'import re,sys
+events=re.findall(r"\x1b\[<(\d+);(\d+);(\d+)([Mm])",sys.argv[1])
+down=next((i for i,e in enumerate(events) if e[0]=="0" and e[3]=="M"),None)
+up=next((i for i,e in enumerate(events) if e[0]=="0" and e[3]=="m"),None)
+ok=down is not None and up is not None and down < up and any(e[0]=="32" and e[1]!=events[down][1] for e in events[down+1:up])
+print("POINTER GESTURE OK" if ok else "POINTER GESTURE MISSING")' "$sequence" ;;
     mouse) printf '\033[?1000h\033[?1006hMOUSE ON\n' ;;
     nomouse) printf '\033[?1000l\033[?1006lMOUSE OFF\n' ;;
     alt) printf '\033[?1049h\033[?1007h\033[HALT SCREEN\n' ;;
@@ -216,6 +228,87 @@ def run(scope):
     h.results.append(f"Ctrl+Shift+A showed the Agent tab; the Elpis stand-in's banner appeared after {elapsed:.2f} s, "
                      "in the vault root, with TERM=xterm-256color, without CLAUDE*/AI_AGENT*/CODEX_SANDBOX/TMUX/TERM_PROGRAM/WT_SESSION, with CODEX_HOME")
 
+    if h.args.section == "chat-clipboard":
+        def copied(value):
+            wait(lambda: subprocess.run(["xclip", "-selection", "clipboard", "-out"], env=h.environment,
+                 capture_output=True, text=True, timeout=3).stdout == value, f"Clipboard did not contain {value}")
+        first = next(bounds for name, bounds in sorted(controls().items()) if name.startswith("terminal-row:00:"))
+        terminal = h.control_bounds("agent-terminal")
+        cell = (terminal[2] - terminal[0]) / metric("terminal-cols")
+        y = str(round((first[1] + first[3]) / 2))
+        h.xdo("mousemove", str(round(terminal[0]+cell/2)), y, "mousedown", "1")
+        h.pause()
+        for span in (2,3.5):
+            h.xdo("mousemove", str(round(terminal[0]+cell*span)), y)
+            h.pause()
+        h.xdo("mouseup","1")
+        h.pause()
+        h.xdo("click","3")
+        h.control_bounds("chat-menu:Copy")
+        h.pause()
+        h.capture("chat-output-menu.png")
+        h.click_control("chat-menu:Copy")
+        copied("FAKE")
+        h.results.append("Selected Agent output copied through its right-click menu")
+        h.click_control("chat-draft")
+        h.type_text("draft one")
+        h.key("ctrl+a")
+        h.capture("chat-selection.png")
+        wait(lambda: metric("draft-selected")==9, "Control+A did not select the draft")
+        h.click_control("chat-draft","3")
+        h.control_bounds("chat-menu:Cut")
+        h.capture("chat-draft-menu.png")
+        h.click_control("chat-menu:Cut")
+        copied("draft one")
+        h.click_control("chat-draft","3")
+        h.click_control("chat-menu:Paste")
+        h.pause()
+        h.click_control("chat-send")
+        shows("you said: draft one")
+        h.results.append("Menu Cut moved the draft to the clipboard. Paste and Send delivered the original text")
+        h.click_control("chat-draft")
+        h.type_text("kept draft")
+        h.key("ctrl+shift+t")
+        wait(lambda: metric("agent-chat-count")==2, "New chat shortcut from draft")
+        h.click_control("chat-draft")
+        h.type_text("other chat")
+        h.key("ctrl+a")
+        h.key("ctrl+x")
+        copied("other chat")
+        h.key("ctrl+Tab")
+        wait(lambda: metric("agent-chat-active")==0, "Return to draft")
+        h.click_control("chat-draft")
+        h.key("ctrl+a")
+        h.key("ctrl+c")
+        copied("kept draft")
+        h.results.append("Chat switching preserved separate drafts and keyboard Cut and Copy")
+        return
+
+    # A failed settings write must leave the existing agent process running.
+    plugin_state = base / "state/rustidian/plugins.json"
+    plugin_state.parent.mkdir(parents=True, exist_ok=True)
+    previous_state = plugin_state.read_bytes() if plugin_state.exists() else None
+    plugin_state.write_bytes(b"{invalid plugin settings")
+    try:
+        for control, message in (("settings-plugin:agent", "disable alive"),
+                                 ("settings-plugin-delete:agent", "uninstall alive")):
+            h.click_control("editor")
+            h.command("Open settings")
+            click("settings-page:Plugins")
+            click(control)
+            h.key("Escape")
+            assert plugin_state.read_bytes() == b"{invalid plugin settings"
+            wait(lambda: pid() == agent and agent in stand_ins(), "Agent survived a failed plugin state write")
+            focus_terminal()
+            enter(message)
+            shows(f"you said: {message}")
+    finally:
+        if previous_state is None:
+            plugin_state.unlink(missing_ok=True)
+        else:
+            plugin_state.write_bytes(previous_state)
+    h.results.append("Failed disable and remove writes preserved both the plugin settings bytes and the running Agent process")
+
     # 2. The menu lists only the agents on PATH, in menu order.
     click("agent-backend")
     wait(lambda: "agent-backend:Elpis" in controls(), "The agent menu did not open")
@@ -302,6 +395,20 @@ def run(scope):
     enter("nomouse")  # later steps scroll with the wheel, which reports would send to the agent
     shows("MOUSE OFF")
     h.results.append("With mouse reports on, as in Elpis, a plain drag still selected text")
+
+    enter("pointer")
+    shows("POINTER READY")
+    x = round((terminal[0] + terminal[2]) / 2)
+    y = round((terminal[1] + terminal[3]) / 2)
+    h.xdo("mousemove", "--sync", str(x), str(y), "mousedown", "1")
+    h.pause()
+    h.xdo("mousemove", "--sync", str(round(x + 4 * cell)), str(y))
+    h.pause()
+    h.xdo("mouseup", "1")
+    h.pause()
+    h.key("Return")
+    shows("POINTER GESTURE OK")
+    h.results.append("The fullscreen agent received the mouse press, cell movement, and release")
 
     # 5c. Column 0 lines up with the header text (pane inset 12 + button padding 12), and
     # the right edge keeps the same inset (Masih, 1 Nov: "the lack of horizontal alignment").
@@ -413,16 +520,24 @@ def run(scope):
     assert len(saved) == 1 and json.loads(saved[0].read_text()) == {"backend": "claude"}, saved
     h.results.append("Choosing Claude ended the Elpis stand-in, started Claude and saved the choice for the vault")
 
-    # 14. Restart starts a fresh process on a fresh screen.
-    before_restart = pid()
+    # 14. Chat history opens the agent's own resume picker beside the active
+    # conversation; it never restarts or replaces that conversation.
+    before_history = pid()
     focus_terminal()
-    enter("before restart")
-    shows("you said: before restart")
-    click("agent-restart")
-    wait(lambda: banner() and banner()[1] != before_restart, "Restart did not start a fresh agent")
-    assert not any("before restart" in row for row in rows()), rows()
-    wait(lambda: before_restart not in stand_ins(), "The restarted agent's old process remained")
-    h.results.append("Restart ended the old process and showed a fresh banner on a fresh screen")
+    enter("before history")
+    shows("you said: before history")
+    click("agent-history")
+    wait(lambda: metric("agent-chat-count") == 2 and pid() != before_history, "History did not open a separate resume chat")
+    shows("RESUME PICKER")
+    assert before_history in stand_ins(), "History replaced the active conversation"
+    assert "agent-restart" not in controls(), "The unwanted Restart control is still present"
+    enter("chosen earlier chat")
+    shows("you said: chosen earlier chat")
+    click("agent-chat-close:1")
+    wait(lambda: metric("agent-chat-count") == 1 and pid() == before_history,
+         "Closing the history picker did not return to the original conversation")
+    shows("you said: before history")
+    h.results.append("Chat history opened a resume picker in its own chat while the active conversation and process stayed intact; there is no Restart control")
 
     # 14a. Several chats, as Elpis's chat tabs (Masih, 13 Nov: "switch between the two
     #      chats ... seamless"): + opens one beside the first, each keeps its agent and
@@ -443,14 +558,171 @@ def run(scope):
     two = pid()
     wait(lambda: len(stand_ins()) == 2, "The second chat did not start its own agent")
     assert one in stand_ins() and not any("in chat one" in row for row in rows()), rows()
-    assert chats() == [["0", "Claude 1"], ["1", "Claude 2"]], chats()
+    assert chats() == [["0", "Claude 1"], ["1", "Claude 3"]], chats()
     wait(lambda: metric("terminal-focused") == 1, "A new chat takes keyboard focus")
     enter("in chat two")
     shows("you said: in chat two")
+    # Before the agent supplies a title, header Rename starts with the same
+    # numbered fallback as the tab. Enter without editing keeps it dynamic.
+    click("agent-rename")
+    wait(lambda: "agent-rename-input" in controls(), "Rename input did not open")
+    h.key("Return")
+    wait(lambda: chats() == [["0", "Claude 1"], ["1", "Claude 3"]], "Accepting the unchanged name changed the chat labels")
+    click("agent-rename")
+    wait(lambda: "agent-rename-input" in controls(), "Rename input did not reopen")
+    h.key("End")
+    enter(" notes")
+    wait(lambda: chats() == [["0", "Claude"], ["1", "Claude 3 notes"]], "The header did not prefill the displayed fallback name")
+    click("agent-rename")
+    wait(lambda: "agent-rename-input" in controls(), "Rename input did not reopen for cancel")
+    h.key("ctrl+a")
+    h.xdo("type", "--clearmodifiers", "--", "Discarded")
+    h.key("Escape")
+    assert chats() == [["0", "Claude"], ["1", "Claude 3 notes"]], chats()
+    click("agent-rename")
+    wait(lambda: "agent-rename-input" in controls(), "Rename input did not reopen to clear")
+    h.key("ctrl+a");h.key("BackSpace");h.key("Return")
+    wait(lambda: chats() == [["0", "Claude 1"], ["1", "Claude 3"]], "Clearing the name did not restore the fallback")
+    assert set(stand_ins()) == {one, two} and pid() == two
+    focus_terminal()
+    h.results.append("Header Rename prefilled the numbered fallback, kept unchanged and canceled names intact, and restored the fallback when cleared")
     enter("title")
     shows("TITLE SET")
     wait(lambda: chats() == [["0", "Claude"], ["1", "Fix the build"]], f"The agent's title did not name its chat: {chats()}")
+    click("agent-rename")
+    wait(lambda: "agent-rename-input" in controls(), "Rename input did not open for the agent title")
+    h.key("End");enter(" ok")
+    wait(lambda: chats() == [["0", "Claude"], ["1", "Fix the build ok"]], "The header did not prefill the agent title")
+    click("agent-rename")
+    wait(lambda: "agent-rename-input" in controls(), "Rename input did not reopen for the custom name")
+    h.key("ctrl+a");h.key("BackSpace");h.key("Return")
+    wait(lambda: chats() == [["0", "Claude"], ["1", "Fix the build"]], "Clearing the custom name did not restore the agent title")
+    assert set(stand_ins()) == {one, two} and pid() == two
     h.capture("native-agent-terminal-chats.png")
+    # Record both pointer states without switching or restarting the chat.
+    inactive_chat = h.control_bounds(next(name for name in controls() if name.startswith("agent-chat:0:")))
+    h.xdo("mousemove", "--sync", str(round((inactive_chat[0] + inactive_chat[2]) / 2)), str(round((inactive_chat[1] + inactive_chat[3]) / 2)))
+    time.sleep(.2)
+    h.capture("native-agent-chat-hover.png")
+    assert pid() == two
+    h.xdo("mousemove", "--sync", "0", "0")
+    time.sleep(.2)
+    h.capture("native-agent-chat-idle.png")
+    assert pid() == two
+
+    # Compare the same two running chats and rename dialog in the approved
+    # palettes, in both light and dark. These are native screenshots for review.
+    palette_file = base / "state/rustidian/palette"
+    appearance_file = base / "state/rustidian/appearance"
+    old_palette = json.loads(palette_file.read_text()) if palette_file.exists() else "teal"
+    old_appearance = json.loads(appearance_file.read_text()) if appearance_file.exists() else "system"
+    palette_names = {"teal": "Original teal", "love-space": "Love Space", "elpis-gold": "Elpis Gold",
+                     "signature": "Signature", "kanagawa": "Kanagawa", "midnight-ice": "Midnight Ice", "forest": "Forest"}
+    home_before = (fixture / "Home.md").read_bytes()
+
+    def choose_appearance(palette, scheme):
+        h.click_control("editor")
+        h.command("Open settings")
+        click("settings-page:Appearance")
+        click("settings-palette:" + palette)
+        click("settings-dark")
+        click("settings-theme:" + scheme)
+        h.key("Escape")
+        wait(lambda: set(stand_ins()) == {one, two} and pid() == two and metric("agent-chat-active") == 1,
+             "Changing appearance restarted or switched a chat")
+
+    def point_at(control):
+        rect = h.control_bounds(control)
+        h.xdo("mousemove", "--sync", str(round((rect[0] + rect[2]) / 2)), str(round((rect[1] + rect[3]) / 2)))
+        time.sleep(.2)
+
+    def matching_chat_accent():
+        picture = ImageGrab.grab(xdisplay=h.display).convert("RGB")
+        active = next(name for name in controls() if name.startswith("agent-chat:1:"))
+        directions = []
+        for name in ("button:Agent · Ctrl+Shift+A", active):
+            left, top, right, bottom = h.control_bounds(name)
+            x, y = round((left + right) / 2), round(bottom)
+            background = picture.getpixel((x, y - 3))
+            samples = [picture.getpixel((x, y + offset)) for offset in (-1, 0)]
+            ink = max(samples, key=lambda p: sum((a-b)**2 for a,b in zip(p,background)))
+            direction = [a-b for a,b in zip(ink, background)]
+            length = sum(v*v for v in direction)**.5
+            assert length > 15, ("Selected chat must have a visible accent", name, ink, background)
+            directions.append([v/length for v in direction])
+        similarity = sum(a*b for a,b in zip(*directions))
+        assert similarity > .98, ("Agent chat accent differs from the host's selected Agent tab", similarity, directions)
+
+    for scheme in ("Light", "Dark"):
+        for palette, value in (("Signature", "signature"), ("Elpis Gold", "elpis-gold"), ("Love Space", "love-space"), ("Midnight Ice", "midnight-ice")):
+            choose_appearance(palette, scheme)
+            wait(lambda: json.loads(palette_file.read_text()) == value and
+                 json.loads(appearance_file.read_text()) == scheme.lower(), "Appearance did not persist")
+            prefix = "native-agent-" + scheme.lower() + "-" + value
+            h.xdo("mousemove", "--sync", "0", "0");time.sleep(.2)
+            h.capture(prefix + "-idle.png")
+            matching_chat_accent()
+            inactive = next(name for name in controls() if name.startswith("agent-chat:0:"))
+            active = next(name for name in controls() if name.startswith("agent-chat:1:"))
+            point_at(inactive);h.capture(prefix + "-hover.png")
+            point_at(active);h.capture(prefix + "-selected-hover.png")
+            click("agent-rename")
+            wait(lambda: "agent-rename-input" in controls(), "Rename input did not open")
+            h.capture(prefix + "-rename.png")
+            h.key("Escape")
+            wait(lambda: "agent-rename-input" not in controls(), "Rename did not close")
+            assert chats() == [["0", "Claude"], ["1", "Fix the build"]], chats()
+            assert set(stand_ins()) == {one, two} and pid() == two
+            assert (fixture / "Home.md").read_bytes() == home_before
+
+    outline_file = base / "state/rustidian/button-outlines"
+    old_outlines = json.loads(outline_file.read_text()) if outline_file.exists() else True
+
+    def outlines(enabled):
+        h.click_control("editor");h.command("Open settings");click("settings-page:Appearance")
+        current = json.loads(outline_file.read_text()) if outline_file.exists() else True
+        if current != enabled:
+            click("settings-button-outlines")
+        h.key("Escape")
+        wait(lambda: set(stand_ins()) == {one, two} and pid() == two,
+             "Changing button outlines restarted a chat")
+
+    for scheme in ("Light", "Dark"):
+        choose_appearance("Midnight Ice", scheme)
+        cancel_size = None
+        for enabled in (True, False, True):
+            outlines(enabled);click("agent-rename")
+            wait(lambda: "agent-rename-input" in controls(), "Rename did not open for outline review")
+            h.xdo("mousemove", "--sync", "0", "0");time.sleep(.2)
+            picture = ImageGrab.grab(xdisplay=h.display).convert("RGB")
+            left, top, right, bottom = h.control_bounds("dialog-cancel")
+            size = (right-left, bottom-top)
+            if cancel_size is None:
+                cancel_size = size
+            assert size == cancel_size, ("Hiding button outlines shifted the dialog layout", size, cancel_size)
+            x, y = round((left+right)/2), round(top)
+            inside = picture.getpixel((x, y+3))
+            strength = max(max(abs(a-b) for a,b in zip(picture.getpixel((x,y+d)),inside)) for d in (-1,0,1))
+            assert strength >= 10 if enabled else strength <= 3, ("Plugin Rename did not follow button outlines", scheme, enabled, strength)
+            h.control_bounds("agent-rename-input")
+            h.capture(f"native-agent-{scheme.lower()}-outlines-{enabled}.png")
+            if not enabled:
+                h.key("Tab");h.key("Tab")
+                left, top, right, bottom = h.control_bounds("button-focused:Cancel")
+                picture = ImageGrab.grab(xdisplay=h.display).convert("RGB")
+                x, y = round((left+right)/2), round(top)
+                ring, background = picture.getpixel((x,y-2)), picture.getpixel((x,y-5))
+                assert max(abs(a-b) for a,b in zip(ring,background)) > 15, ("Keyboard focus disappeared with button outlines off", ring, background)
+                h.capture(f"native-agent-{scheme.lower()}-outline-free-keyboard-cancel.png")
+                h.key("Return")
+                wait(lambda: "agent-rename-input" not in controls(), "Keyboard Cancel did not close Rename")
+            else:
+                h.key("Escape")
+            assert chats() == [["0", "Claude"], ["1", "Fix the build"]]
+            assert (fixture / "Home.md").read_bytes() == home_before
+    outlines(old_outlines)
+    choose_appearance(palette_names.get(old_palette, "Original teal"), old_appearance.capitalize())
+    h.results.append("Selected chat accent matches the host in four palettes; light/dark Rename outlines toggle off and back on without restarting chats or changing Home; idle, hover and Rename captures retained")
     show_chat(0)
     shows("you said: in chat one")
     assert pid() == one and not any("in chat two" in row for row in rows()), rows()
@@ -479,6 +751,7 @@ def run(scope):
     # Rename and expand the same running chat without losing its process or screen.
     click("agent-rename")
     wait(lambda: "agent-rename-input" in controls(), "Rename input did not open")
+    h.capture("native-agent-rename-dialog.png")
     h.key("ctrl+a")
     enter("Research notes")
     wait(lambda: chats() == [["0", "Research notes"]], "The chat was not renamed")
@@ -494,22 +767,45 @@ def run(scope):
     wait(lambda: metric("terminal-cols") > narrow_cols, "Full screen did not expand the chat")
     assert pid() == one, "Full screen restarted the agent"
     shows("you said: in chat one")
+    h.capture("native-agent-terminal-fullscreen.png")
+    # The agent toggle shortcut must not throw a focused full-screen terminal
+    # back into the sidebar; only the explicit full-screen control exits.
+    focus_terminal()
+    h.key("ctrl+shift+a")
+    time.sleep(.5)
+    assert "agent-terminal" in controls() and metric("terminal-cols") > narrow_cols, "Ctrl+Shift+A exited full screen"
+    assert pid() == one, "Ctrl+Shift+A restarted the full-screen agent"
     click("agent-fullscreen")
     wait(lambda: metric("terminal-cols") == narrow_cols, "Chat did not return to its original width")
     assert pid() == one and chats() == [["0", "Research notes"]]
-    h.results.append("Rename, cancel and full screen preserve the running chat")
+    h.results.append("Rename, cancel and full screen preserve the running chat; Ctrl+Shift+A does not exit full screen")
 
-    # 15. An agent that exits leaves its last screen and "Exited (code 0)"; Restart works again.
+    # 15. An agent that exits leaves its last screen and "Exited (code 0)".
     focus_terminal()
     enter("exit")
     wait(lambda: status() == "Exited (code 0)", "Exit did not show Exited (code 0)")
     shows("bye")
     h.capture("native-agent-terminal-exited.png")
     exited = pid()
-    click("agent-restart")
-    wait(lambda: banner() and banner()[1] != exited, "Restart after exit did not start a fresh agent")
+
+    # Without any agent executable the rest of the app remains usable and the
+    # tab explains the optional dependency instead of looking broken.
+    backup = base / "agent-terminal" / "bin-backup"
+    shutil.copytree(folder, backup)
+    for program in folder.iterdir():
+        program.unlink()
+    h.key("ctrl+shift+w")
+    wait(lambda: any(name.startswith("agent-empty:No agent CLI found") and "still work" in name and "Install Elpis, Codex or Claude" in name
+                     for name in controls()), "The no-agent empty state did not explain the optional dependency")
+    h.capture("native-agent-terminal-no-agent.png")
+    for program in backup.iterdir():
+        shutil.move(str(program), folder / program.name)
+    shutil.rmtree(backup)
+    h.key("ctrl+shift+w")
+    wait(lambda: banner() and banner()[1] != exited, "A fresh chat after exit did not start a fresh agent")
     wait(lambda: status() == "Running", "The status did not return to Running")
-    h.results.append("After exit the last screen stayed with Exited (code 0); Restart started a fresh agent")
+    h.results.append("Without Elpis, Codex or Claude the Agent tab explains that notes and editing still work and how to enable it; restoring an agent and opening a fresh chat starts it again")
+    h.results.append("After exit the last screen stayed with Exited (code 0); opening a fresh chat started a fresh agent")
 
     # 16. Ctrl+Shift+A hides the tab from the terminal; the top-right button shows and hides it.
     running = pid()
@@ -524,6 +820,13 @@ def run(scope):
     wait(lambda: "agent-terminal" not in controls(), "The Agent button did not hide the tab")
     h.key("ctrl+shift+a")
     wait(lambda: "agent-terminal" in controls(), "Ctrl+Shift+A did not show the tab again")
+    focus_terminal()
+    h.queued_steps(("key", "ctrl+shift+a"))
+    wait(lambda: "agent-terminal" not in controls(), "A queued Ctrl+Shift+A did not hide the focused terminal")
+    assert running in stand_ins(), "Queued hiding ended the running agent"
+    h.key("ctrl+shift+a")
+    wait(lambda: "agent-terminal" in controls(), "The shortcut did not restore the queued-hidden terminal")
+    assert pid() == running
     h.results.append("Ctrl+Shift+A hid the tab from the focused terminal; the Agent button showed and hid it; the agent kept running")
 
     # 17. Both themes at two sizes: header and terminal inside the sidebar, nothing overlapping.
@@ -540,7 +843,7 @@ def run(scope):
             wait(lambda: metric("terminal-cols"), "The terminal did not draw after resizing")
             layout(h, controls, width, height)
             h.capture(f"native-agent-terminal-{'dark' if dark else 'light'}-{width}x{height}.png", (width, height))
-    h.results.append("Light and dark at 900×640 and 1440×960: tab, chat tabs and +, header, menu, Restart, status and terminal rows fit the sidebar without overlap")
+    h.results.append("Light and dark at 900×640 and 1440×960: Agent header controls fit without overlap, and status shares the history control's bounds instead of a separate dot")
 
     # 18. Ctrl+Q in the terminal goes to the agent; from the editor it asks, and Quit ends the agent.
     focus_terminal()
@@ -583,10 +886,15 @@ def layout(h, controls, width, height):
         inside(rect, pane, name)
     status = [rect for name, rect in current.items() if name.startswith("agent-status:")]
     assert len(status) == 1, status
-    backend, restart = bounds("agent-backend"), bounds("agent-restart")
-    for name, rect in (("agent-backend", backend), ("agent-restart", restart), ("agent-status", status[0])):
+    backend, rename = bounds("agent-backend"), bounds("agent-rename")
+    fullscreen, history = bounds("agent-fullscreen"), bounds("agent-history")
+    for name, rect in (("agent-backend", backend), ("agent-rename", rename),
+                       ("agent-fullscreen", fullscreen), ("agent-history", history), ("agent-status", status[0])):
         inside(rect, header, name)
-    assert backend[2] <= restart[0] + 1 and restart[2] <= status[0][0] + 1, (backend, restart, status)
+    for left, right in ((backend, rename), (rename, fullscreen), (fullscreen, history)):
+        assert left[2] <= right[0] + 1, (left, right)
+    assert status[0] == history, ("Status must use the history control's bounds", status[0], history)
+    assert abs(header[2] - history[2]) <= 1, ("Header should end at Chat history", header, history)
     assert header[3] <= terminal[1] + 1, (header, terminal)
     strip, plus = bounds("agent-chats"), bounds("agent-new-chat")
     inside(strip, pane, "agent-chats")

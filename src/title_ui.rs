@@ -48,8 +48,22 @@ impl Title {
                         .line_height(Some(crate::theme::document_size(ui, 38.9232))),
                 )
                 .selectable(false)
-                .sense(egui::Sense::click()),
+                .sense(egui::Sense::hover()),
             );
+            // The whole title line is editable, including the blank area after
+            // a short name. Its hit area matches the inline editor that opens.
+            let rect = egui::Rect::from_min_max(
+                response.rect.min,
+                egui::pos2(ui.max_rect().right(), response.rect.bottom()),
+            );
+            let response = ui.interact(
+                rect,
+                ui.make_persistent_id(("note-title-click", path)),
+                egui::Sense::click(),
+            );
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), "Rename note")
+            });
             crate::ui_probe::record(ui.ctx(), "note-title", response.rect);
             if response.clicked() {
                 self.draft = title.to_owned();

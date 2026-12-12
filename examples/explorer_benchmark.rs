@@ -6,6 +6,9 @@ mod explorer_selection;
 #[path = "../src/file_tree.rs"]
 mod file_tree;
 #[allow(dead_code, unused_imports)]
+#[path = "../src/font_assets.rs"]
+mod font_assets;
+#[allow(dead_code, unused_imports)]
 #[path = "../src/svg_loader.rs"]
 mod svg_loader;
 #[allow(dead_code, unused_imports)]
