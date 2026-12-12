@@ -158,6 +158,71 @@ def capture_constraints(browser, reports):
     return observed
 
 
+
+def capture_diagram(browser, reports):
+    context = browser.new_context(viewport={"width": 1440, "height": 960}, device_scale_factor=1)
+    try:
+        page = fresh_board(context)
+
+        def record(name):
+            page.wait_for_timeout(900)
+            page.screenshot(path=str(reports / f"reference-{name}.png"))
+            scene = page.evaluate("JSON.parse(localStorage.getItem('excalidraw') || '[]')")
+            (reports / f"reference-{name}.json").write_text(json.dumps(scene, indent=2))
+            return [element for element in scene if not element.get("isDeleted")]
+
+        def drag(start, end):
+            page.mouse.move(*start)
+            page.mouse.down()
+            page.mouse.move(*end, steps=8)
+            page.mouse.up()
+
+        page.keyboard.press("r")
+        drag((420, 260), (640, 380))
+        page.mouse.dblclick(530, 320)
+        page.locator("textarea:visible").wait_for()
+        page.keyboard.type("Vault API")
+        page.keyboard.press("Escape")
+        page.get_by_test_id("font-family-normal").click()
+        page.mouse.dblclick(530, 320)
+        page.locator("textarea:visible").wait_for()
+        page.keyboard.type("Vault files and plugins")
+        page.keyboard.press("Escape")
+        label = record("font-normal")
+        assert label[1]["originalText"] == "Vault files and plugins", label
+        page.keyboard.press("Control+z")
+        undone = record("font-undo")
+        assert undone[1]["originalText"] == "Vault API", undone
+        page.mouse.click(530, 320, button="right")
+        page.get_by_text("Add to library", exact=True).first.click()
+        record("library-add")
+        page.mouse.click(960, 650)
+        page.keyboard.press("a")
+        page.get_by_test_id("round-arrow").locator("..").click()
+        for x, y in ((520, 332), (520, 470), (790, 620)):
+            page.mouse.click(x, y)
+        page.keyboard.press("Enter")
+        page.mouse.click(960, 650)
+        original = record("bound")
+        drag((530, 320), (610, 380))
+        moved = record("bound-moved")
+        page.keyboard.press("Control+z")
+        restored = record("bound-undo")
+        page.reload(wait_until="domcontentloaded")
+        page.get_by_role("button", name="Arrow", exact=True).wait_for()
+        reopened = record("bound-reopened")
+        assert len(original) == len(moved) == len(restored) == len(reopened) == 3
+        assert moved[0]["x"] != original[0]["x"]
+        assert original[0]["x"] == restored[0]["x"] == reopened[0]["x"]
+        page.mouse.click(1406, 34)
+        record("library-reopened")
+    except Exception:
+        context.pages[-1].screenshot(path=str(reports / "failed-diagram.png"))
+        raise
+    finally:
+        context.close()
+
+
 def main():
     reports = Path("reports/drawing-reference")
     reports.mkdir(parents=True, exist_ok=True)
@@ -305,6 +370,7 @@ def main():
                         })
                 finally:
                     context.close()
+            capture_diagram(browser, reports)
         finally:
             browser.close()
     (reports / "observations.json").write_text(json.dumps(observations, indent=2) + "\n")
