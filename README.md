@@ -4,10 +4,12 @@
 
 # Rustidian
 
-**A fast Markdown notebook for Linux.**<br>
-Link notes, sketch ideas and open Obsidian vaults. No import or account needed.
+**Open your Markdown vault on Linux. Keep your folders and links.**<br>
+Rustidian reads Obsidian-format notes where they are. No account or import required.
 
-[**Download .deb**](https://github.com/MasihMoafi/rustidian/releases/latest/download/rustidian-linux-amd64.deb) · [Install guide](#quick-start)
+[**Try the sample notebook in your browser**](https://masihmoafi.com/rustidian/draw/index.html) · [Check compatibility](#compatibility)
+
+[**Ubuntu package**](https://github.com/MasihMoafi/rustidian/releases/latest/download/rustidian-linux-amd64.deb) · [**AppImage**](https://github.com/MasihMoafi/rustidian/releases/latest) · [All install options](#quick-start)
 
 [First note](#your-first-note) · [Drawboard](#drawboard) · [Shortcuts](#shortcuts)
 
@@ -19,6 +21,8 @@ Link notes, sketch ideas and open Obsidian vaults. No import or account needed.
 </picture>
 
 I built Rustidian because every note editor I tried felt too slow. Your notes stay on your computer as plain Markdown files. You can open them in another editor at any time.
+
+**Try a link before you install.** In the [sample notebook](https://masihmoafi.com/rustidian/draw/index.html), follow **Field recording** to read about the eight seconds of silence. Follow **The Listening Sea** back, then choose **Edit drawing** to move the lantern boat. Or [watch the 27-second tour](https://masihmoafi.com/rustidian/draw/index.html#tour). Both demos use sample files.
 
 ## Quick start
 
@@ -65,6 +69,8 @@ Rustidian opens a demo notebook on first launch. Try this before you bring in yo
 Press **Ctrl+P** and choose **Open local graph** to see the notes linked to **Home**.
 
 **Ready for your notes?** Choose **File → Open folder…** or press **Ctrl+Alt+O**. Start with a copy of your notes folder, also called a *vault*.
+
+**How did it go?** If a step was confusing, [tell me where you got stuck](https://github.com/MasihMoafi/rustidian/issues/new?title=First%20note%20feedback). GitHub issues are public. Use the sample notebook and leave out personal notes and file paths.
 
 ## Organize notes
 
