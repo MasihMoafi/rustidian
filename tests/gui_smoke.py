@@ -314,6 +314,7 @@ def main():
             environment["RUSTIDIAN_FRAME_LOG"] = str(base / "frames.log")
             for number in range(6000):
                 (fixture / f"Wide {number:04}").mkdir()
+            (fixture / "Wide 0000/First sibling.md").write_text("# First sibling\n")
             (fixture / "Wide 5999/Last sibling.md").write_text("# Last sibling\n\nOriginal.\n")
         if args.section == "speed":
             environment["RUSTIDIAN_FRAME_LOG"] = str(base / "frames.log")
@@ -6480,7 +6481,9 @@ int rename(const char *source, const char *destination) {
             # Dedicated section: its tall tree must not leak into the all-suite vault.
             def large_folder_checks():
                 click_control("button:File explorer")
-                control_bounds("folder:Wide 0000")
+                open_note("First sibling")
+                control_bounds("file:Wide 0000/First sibling.md")
+                pause()
                 frames = base / "frames.log"
                 start = frames.stat().st_size
                 left, top, _, _ = control_bounds("file-tree-viewport")
