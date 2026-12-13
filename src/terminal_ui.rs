@@ -688,8 +688,10 @@ impl Panel {
             .available_rect_before_wrap()
             .shrink2(egui::vec2(crate::theme::space::M, 0.0));
         let compose = area.height() > 90.0 && matches!(status.as_str(), "Running" | "Starting");
-        if compose {
-            area.max.y -= 38.0;
+        let send_size = compose.then(|| draft::send_size(ui));
+        if let Some(send) = send_size {
+            let row = send.y.max(theme::space::CONTROL);
+            area.max.y -= ui.spacing().item_spacing.y + row + theme::space::S;
         }
         let size = (
             (area.height() / cell.y).floor().clamp(1.0, 500.0) as u16,
@@ -913,8 +915,12 @@ impl Panel {
                 painter.galley(area.left_top(), galley, color);
             }
         }
-        if compose {
-            draft::show(ui, &mut self.chats[active]);
+        if let Some(send) = send_size {
+            let mut bounds = ui.available_rect_before_wrap();
+            bounds.min.x = area.left();
+            bounds.max.x = area.right();
+            let mut row = ui.new_child(egui::UiBuilder::new().max_rect(bounds));
+            draft::show(&mut row, &mut self.chats[active], send.x);
         }
         ui_probe::metric(ui.ctx(), "terminal-rows", f32::from(size.0));
         ui_probe::metric(ui.ctx(), "terminal-cols", f32::from(size.1));
