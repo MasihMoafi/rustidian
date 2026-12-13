@@ -17638,6 +17638,28 @@ int rename(const char *source, const char *destination) {
                 nonlocal app, window
                 set_theme(True)
                 close_tabs()
+                # Restoring two views loads independent revisions of the same saved note.
+                open_note("Home")
+                file_menu("Home.md")
+                click_control("menu:Open in new tab")
+                assert control_bounds("tab-count")[0] == 2
+                confirm_quit()
+                app.wait(timeout=5)
+                app = launch_app(launch_command)
+                window = ready_window()
+                title_contains("Home")
+                assert control_bounds("tab-count")[0] == 2
+                store, = (base / "state/rustidian/recovery").glob("*.redb")
+                time.sleep(1)
+                before = store.stat().st_mtime_ns
+                for _ in range(4):
+                    key("ctrl+Tab")
+                    time.sleep(.25)
+                assert store.stat().st_mtime_ns == before, "Unchanged restored tabs keep rewriting recovery history"
+                assert control_bounds("tab-count")[0] == 2
+                capture("native-recovery-duplicate-tabs.png")
+                results.append("Two restored views of Home stayed idle across tab switches without writing history")
+                close_tabs()
                 originals = {p.relative_to(fixture).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in fixture.rglob("*.md")}
                 target = fixture / "Recovery target.md"
                 second = fixture / "Recovery second.md"
