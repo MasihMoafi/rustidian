@@ -3072,7 +3072,10 @@ int rename(const char *source, const char *destination) {
                     assert json.loads((base/"state/rustidian/ui-preferences/math-percent").read_text()) == percent
 
                 command("Reading view");font(18)
-                default_name, default_box = sample("reading", "default", "120-percent")
+                default_name, default_box = sample("reading", "default", "130-percent")
+                math_size(120)
+                _, previous_default = sample("reading", "default", "120-percent")
+                assert default_box[2]-default_box[0] > (previous_default[2]-previous_default[0])*1.04
                 math_size(100)
                 _, normal_box = sample("reading", "default", "100-percent")
                 assert default_box[2]-default_box[0] > (normal_box[2]-normal_box[0])*1.1
@@ -3084,7 +3087,7 @@ int rename(const char *source, const char *destination) {
                     assert larger[2]-larger[0] > (smaller[2]-smaller[0])*1.2
                     assert control_bounds("document-font-size")[0] == 18
                     math_size(100)
-                math_size(120)
+                math_size(130)
                 results.append("Math starts visibly larger and its independent size control changes real inline/display glyph bounds in Reading and Live without changing prose size or Markdown")
 
                 for dark in (True, False):
@@ -3099,6 +3102,10 @@ int rename(const char *source, const char *destination) {
                         if mode == "live": key("ctrl+Home")
                         _, enlarged = sample(mode, appearance, "19")
                         assert enlarged[2]-enlarged[0] > initial[2]-initial[0]+.2, ("Math must follow document font size", mode, initial, enlarged)
+                        before, after = observations[-2:]
+                        for name, box in before["formula_bounds"].items():
+                            larger = after["formula_bounds"][name]
+                            assert larger[2]-larger[0] > box[2]-box[0], ("Every painted formula must follow text size", mode, name)
                         font(18)
                         if mode == "live": key("ctrl+Home")
                         xdo("windowsize",window,"900","960");pause()
@@ -17668,6 +17675,28 @@ int rename(const char *source, const char *destination) {
             def recovery_checks():
                 nonlocal app, window
                 set_theme(True)
+                close_tabs()
+                # Restoring two views loads independent revisions of the same saved note.
+                open_note("Home")
+                file_menu("Home.md")
+                click_control("menu:Open in new tab")
+                assert control_bounds("tab-count")[0] == 2
+                confirm_quit()
+                app.wait(timeout=5)
+                app = launch_app(launch_command)
+                window = ready_window()
+                title_contains("Home")
+                assert control_bounds("tab-count")[0] == 2
+                store, = (base / "state/rustidian/recovery").glob("*.redb")
+                time.sleep(1)
+                before = store.stat().st_mtime_ns
+                for _ in range(4):
+                    key("ctrl+Tab")
+                    time.sleep(.25)
+                assert store.stat().st_mtime_ns == before, "Unchanged restored tabs keep rewriting recovery history"
+                assert control_bounds("tab-count")[0] == 2
+                capture("native-recovery-duplicate-tabs.png")
+                results.append("Two restored views of Home stayed idle across tab switches without writing history")
                 close_tabs()
                 originals = {p.relative_to(fixture).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in fixture.rglob("*.md")}
                 target = fixture / "Recovery target.md"

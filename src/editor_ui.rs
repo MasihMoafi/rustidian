@@ -2634,6 +2634,16 @@ impl Editor {
             save_undo(ui.ctx(), &tab.document.text);
         }
         cp.at(2134);
+        // TextEdit paints before the task overlays. Use the previous widget's
+        // current hit test so only a caret under the hovered box disappears.
+        let task_caret_id = id.with("task-caret");
+        let hide_task_caret = live
+            && caret.is_some_and(|byte| {
+                ui.data(|data| data.get_temp::<(usize, egui::Id)>(task_caret_id))
+                    .filter(|(at, _)| *at == byte)
+                    .and_then(|(_, widget)| ui.ctx().read_response(widget))
+                    .is_some_and(|response| response.hovered())
+            });
         let output = slow("text edit", tab.document.text.len(), || {
             ui.scope(|ui| {
                 if active_image {
@@ -2641,6 +2651,9 @@ impl Editor {
                     ui.visuals_mut().text_cursor.stroke.color = Color32::TRANSPARENT;
                     // The image line paints its own caret below.
                     ui.visuals_mut().text_cursor.blink = false;
+                }
+                if hide_task_caret {
+                    ui.visuals_mut().text_cursor.stroke.color = Color32::TRANSPARENT;
                 }
                 TextEdit::multiline(&mut tab.document.text)
                     .id(id)
@@ -2877,6 +2890,9 @@ impl Editor {
                 child.set_clip_rect(task_clip);
                 let mut checked = task.checked;
                 let response = crate::theme::checkbox(&mut child, &mut checked);
+                if let Some(byte) = caret.filter(|byte| task.prefix.contains(byte)) {
+                    ui.data_mut(|data| data.insert_temp(task_caret_id, (byte, response.id)));
+                }
                 crate::ui_probe::record(ui.ctx(), format!("task-live:{ordinal}"), response.rect);
                 if response.clicked() {
                     crate::table_ui::checkpoint(ui.ctx(), id, &tab.document.text);

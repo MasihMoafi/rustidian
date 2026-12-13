@@ -16,7 +16,19 @@ pub(super) fn id(number: usize) -> egui::Id {
     egui::Id::unique(("chat-draft", number))
 }
 
-pub(super) fn show(ui: &mut egui::Ui, chat: &mut Chat) {
+const SEND: &str = "Send";
+
+pub(super) fn send_size(ui: &mut egui::Ui) -> egui::Vec2 {
+    let mut measure = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("measure-send")
+            .invisible()
+            .sizing_pass(),
+    );
+    measure.button(SEND).rect.size()
+}
+
+pub(super) fn show(ui: &mut egui::Ui, chat: &mut Chat, send_width: f32) {
     let Some(session) = chat.session.as_mut() else {
         return;
     };
@@ -27,7 +39,7 @@ pub(super) fn show(ui: &mut egui::Ui, chat: &mut Chat) {
     ui.horizontal(|ui| {
         let field = egui::TextEdit::singleline(&mut chat.draft)
             .id(id)
-            .desired_width((ui.available_width() - 64.0).max(46.0))
+            .desired_width(ui.available_width() - ui.spacing().item_spacing.x - send_width)
             .hint_text("Write a message…")
             .show(ui);
         let response = field.response;
@@ -102,7 +114,7 @@ pub(super) fn show(ui: &mut egui::Ui, chat: &mut Chat) {
                 response.request_focus();
             }
         });
-        let send = ui.add_enabled(!chat.draft.trim().is_empty(), egui::Button::new("Send"));
+        let send = ui.add_enabled(!chat.draft.trim().is_empty(), egui::Button::new(SEND));
         ui_probe::record(ui.ctx(), "chat-send", send.rect);
         if (send.clicked() || response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)))
             && !chat.draft.trim().is_empty()

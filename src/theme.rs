@@ -1225,7 +1225,7 @@ pub fn checkbox(ui: &mut egui::Ui, checked: &mut bool) -> egui::Response {
             );
         }
     }
-    response
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 pub fn dialog_style(ui: &mut egui::Ui) {

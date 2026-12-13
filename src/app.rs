@@ -1199,10 +1199,14 @@ impl NotesApp {
         }
         for tab in &self.tabs {
             let document = &tab.document;
-            // A guest file lives outside the vault, so local history cannot store it.
+            // Restored tabs can hold different revisions of one path. Once a newer
+            // save is queued, an older tab must never enqueue its stale copy again.
             if document.path.is_absolute()
                 || !rustidian::vault::is_markdown(&document.path)
-                || self.recovery_revisions.get(&document.path) == Some(&document.saved_revision())
+                || self
+                    .recovery_revisions
+                    .get(&document.path)
+                    .is_some_and(|&queued| queued >= document.saved_revision())
             {
                 continue;
             }
