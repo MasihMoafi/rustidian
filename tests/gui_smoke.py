@@ -6508,7 +6508,8 @@ int rename(const char *source, const char *destination) {
                 title_contains("Last sibling")
                 assert (fixture / path).read_bytes() == b"# Last sibling\n\nOriginal.\n"
                 capture("native-last-sibling.png")
-                assert median < 30, results[-1]
+                # Keep the median layout time inside one frame at 60 Hz.
+                assert median < 1000 / 60, results[-1]
 
             def tree_scroll_checks():
                 notes = {}
