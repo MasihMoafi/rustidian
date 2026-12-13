@@ -231,17 +231,36 @@ impl Vault {
         for_file: bool,
         cancelled: impl Fn() -> bool,
     ) -> Result<Self> {
+        Self::open_with_snapshot(root, for_file, &[], cancelled)
+    }
+
+    /// Reuse parsed Markdown on refresh only after comparing the actual saved bytes.
+    pub fn open_with_snapshot(
+        root: &Path,
+        for_file: bool,
+        previous: &[Note],
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Self> {
         let default = for_file
             .then(crate::vaults::default_vault)
             .flatten()
             .and_then(|vault| vault.canonicalize().ok());
-        Self::open_beside(root, default.as_deref(), cancelled)
+        Self::scan(root, default.as_deref(), previous, cancelled)
     }
 
     /// Open `root` where `default` is the default vault.
     pub fn open_beside(
         root: &Path,
         default: Option<&Path>,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Self> {
+        Self::scan(root, default, &[], cancelled)
+    }
+
+    fn scan(
+        root: &Path,
+        default: Option<&Path>,
+        previous: &[Note],
         cancelled: impl Fn() -> bool,
     ) -> Result<Self> {
         let root = root
@@ -264,7 +283,7 @@ impl Vault {
             incoming: std::sync::OnceLock::new(),
             revision: next_vault_revision(),
         };
-        vault.refresh_cancellable(cancelled)?;
+        vault.refresh_cancellable(previous, cancelled)?;
         Ok(vault)
     }
 
@@ -276,12 +295,23 @@ impl Vault {
             .into_owned()
     }
 
-    fn refresh_cancellable(&mut self, cancelled: impl Fn() -> bool) -> Result<()> {
+    fn refresh_cancellable(
+        &mut self,
+        previous: &[Note],
+        cancelled: impl Fn() -> bool,
+    ) -> Result<()> {
         if !self.root.is_dir() {
             return Err("The vault folder is no longer available.".into());
         }
         let start = Instant::now();
-        let mut notes = Vec::new();
+        let mut saved = HashMap::with_capacity(previous.len());
+        for note in previous {
+            if cancelled() {
+                return Err("Opening cancelled.".into());
+            }
+            saved.insert(note.path.as_os_str(), note);
+        }
+        let mut notes = Vec::with_capacity(previous.len());
         let mut attachments = Vec::new();
         let mut folders = Vec::new();
         let mut warnings = Vec::new();
@@ -316,18 +346,30 @@ impl Vault {
                 continue;
             }
             match fs::read_to_string(entry.path()) {
-                Ok(text) => notes.push(Note::new(
-                    entry.path().strip_prefix(&self.root).unwrap().into(),
-                    text,
-                )),
+                Ok(text) => {
+                    let path = entry.path().strip_prefix(&self.root).unwrap();
+                    if let Some(&note) = saved.get(path.as_os_str())
+                        && note.text == text
+                    {
+                        notes.push(note.clone());
+                    } else {
+                        notes.push(Note::new(path.into(), text));
+                    }
+                }
                 Err(error) => warnings.push(format!("{}: {error}", entry.path().display())),
             }
         }
-        notes.sort_by_key(|note| note.path.to_string_lossy().to_lowercase());
+        if cancelled() {
+            return Err("Opening cancelled.".into());
+        }
+        notes.sort_by_cached_key(|note| note.path.to_string_lossy().to_lowercase());
         self.notes = notes;
         self.attachments = attachments;
         folders.sort();
         self.folders = folders;
+        if cancelled() {
+            return Err("Opening cancelled.".into());
+        }
         self.rebuild_lookup();
         self.warnings = warnings;
         self.index_time = start.elapsed();
@@ -732,6 +774,12 @@ impl Vault {
             }
         }
         Err("Cannot find an available copy name.".into())
+    }
+
+    pub fn indexed_text(&self, path: &Path) -> Option<&str> {
+        self.paths
+            .get(path)
+            .map(|&index| self.notes[index].text.as_str())
     }
 
     pub(crate) fn rebuild_lookup(&mut self) {

@@ -603,23 +603,32 @@ impl NotesApp {
             .is_some()
             .then(|| self.startup_document.clone())
             .flatten();
-        let current_watch = self
-            .loading_root
-            .is_none()
-            .then(|| self.watcher.clone())
-            .flatten()
-            .filter(|_| self.vault.as_ref().is_some_and(|vault| vault.root == root));
+        let refreshing = self
+            .vault
+            .as_ref()
+            .filter(|vault| self.loading_root.is_none() && vault.root == root);
+        let previous = refreshing
+            .map(|vault| vault.notes.clone())
+            .unwrap_or_default();
+        let current_watch = refreshing.and_then(|_| self.watcher.clone());
         let spawned = std::thread::Builder::new()
             .name("rustidian-index".into())
             .spawn(move || {
                 let prepare = || -> Result<_, String> {
-                    let vault = Vault::open_cancellable(&root, for_file, || {
+                    let vault = Vault::open_with_snapshot(&root, for_file, &previous, || {
                         cancelled.load(Ordering::Relaxed)
                     })?;
+                    drop(previous);
                     if let Some(path) = &document {
                         vault.open_document(path)?;
                     }
+                    if cancelled.load(Ordering::Relaxed) {
+                        return Err("Opening cancelled.".into());
+                    }
                     let tree = Tree::from_vault(&vault);
+                    if cancelled.load(Ordering::Relaxed) {
+                        return Err("Opening cancelled.".into());
+                    }
                     let files = rustidian::search::FileMatcher::from_vault(&vault);
                     let update = |watch: &mut rustidian::watcher::Watch| {
                         watch.update(&vault.folders, || cancelled.load(Ordering::Relaxed))
@@ -1003,13 +1012,11 @@ impl NotesApp {
                     } else {
                         // Indexing already read these saved bytes off the UI thread.
                         // Capture changed files even when they have no editor tab.
-                        for note in &vault.notes {
-                            if self.recovery_index_paths.remove(&note.path) {
-                                self.recovery_saved
-                                    .insert(note.path.clone(), note.text.clone());
+                        for path in self.recovery_index_paths.drain() {
+                            if let Some(text) = vault.indexed_text(&path) {
+                                self.recovery_saved.insert(path, text.to_owned());
                             }
                         }
-                        self.recovery_index_paths.clear();
                         // A rescan must not forget files opened from outside the vault.
                         if let Some(old) = &self.vault {
                             vault.keep_guests(old);
@@ -1141,17 +1148,12 @@ impl NotesApp {
         if rustidian::vault::is_ignored_path(relative) {
             return true;
         }
-        let known = vault
-            .notes
-            .iter()
-            .find(|note| note.path == relative)
-            .map(|note| note.text.as_str())
-            .or_else(|| {
-                self.tabs
-                    .iter()
-                    .find(|tab| tab.document.path == relative)
-                    .and_then(|tab| tab.document.saved_text())
-            });
+        let known = vault.indexed_text(relative).or_else(|| {
+            self.tabs
+                .iter()
+                .find(|tab| tab.document.path == relative)
+                .and_then(|tab| tab.document.saved_text())
+        });
         known.is_some_and(|text| std::fs::read(path).is_ok_and(|bytes| bytes == text.as_bytes()))
     }
 

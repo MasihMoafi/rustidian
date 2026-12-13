@@ -391,6 +391,7 @@ pub struct Tree {
     folders: BTreeMap<String, Tree>,
     files: Vec<PathBuf>,
     duplicate_titles: Arc<BTreeSet<String>>,
+    index: Option<PathBuf>,
 }
 
 pub fn file_row(ui: &mut egui::Ui, path: &Path, title: &str, selected: bool) -> egui::Response {
@@ -611,14 +612,16 @@ impl Tree {
                 .map(|(title, _)| title)
                 .collect::<BTreeSet<_>>(),
         );
-        tree.set_duplicate_titles(&duplicates);
+        tree.prepare_rows(&duplicates);
         tree
     }
 
-    fn set_duplicate_titles(&mut self, duplicates: &Arc<BTreeSet<String>>) {
+    fn prepare_rows(&mut self, duplicates: &Arc<BTreeSet<String>>) {
         self.duplicate_titles = duplicates.clone();
-        for folder in self.folders.values_mut() {
-            folder.set_duplicate_titles(duplicates);
+        for (name, folder) in &mut self.folders {
+            folder.index =
+                rustidian::explorer_order::index_note(Path::new(name), &folder.files).cloned();
+            folder.prepare_rows(duplicates);
         }
     }
 
@@ -665,9 +668,7 @@ impl Tree {
         let now = ui.input(|input| input.time);
         // The rows in display order: the user's own order, else by name (Z to A reversed).
         let mut folders: Vec<(&String, &Tree)> = self.folders.iter().collect();
-        let index = (!root)
-            .then(|| rustidian::explorer_order::index_note(&here, &self.files))
-            .flatten();
+        let index = self.index.as_ref();
         let mut files: Vec<&PathBuf> = self
             .files
             .iter()
@@ -680,8 +681,14 @@ impl Tree {
             folders.reverse();
             files.reverse();
         }
-        let folder_names: Vec<String> = folders.iter().map(|(name, _)| (*name).clone()).collect();
-        let file_names: Vec<String> = files.iter().map(|path| name_of(path)).collect();
+        let (folder_names, file_names): (Vec<_>, Vec<_>) = if dragging.is_some() {
+            (
+                folders.iter().map(|(name, _)| (*name).clone()).collect(),
+                files.iter().map(|path| name_of(path)).collect(),
+            )
+        } else {
+            Default::default()
+        };
         // A folder's index note sits first, above its subfolders, and stays there.
         if let Some(index) = index {
             selection::record(ui.ctx(), [index.clone()]);
@@ -696,10 +703,14 @@ impl Tree {
                 reveal_note_row(ui, index, response.rect);
             }
         }
+        // Measure a real closed header at this zoom and spacing. Open branches
+        // still recurse so their children contribute the correct scroll extent.
+        let mut closed_stride = None;
+        let clip = ui.clip_rect();
         for (name, folder) in folders {
             let id = format!("{prefix}/{name}");
             let entry = Path::new(id.trim_start_matches('/'));
-            let folder_index = rustidian::explorer_order::index_note(entry, &folder.files);
+            let folder_index = folder.index.as_ref();
             let persistent = ui.make_persistent_id(&id);
             let selection_len = selection::record(ui.ctx(), [entry.to_owned()]);
             let (selection_changed, toggle_folder) = ui.ctx().data_mut(|data| {
@@ -729,6 +740,22 @@ impl Tree {
                         && active.is_some_and(|path| path.starts_with(id.trim_start_matches('/'))))
                     .then_some(true)
                 };
+            // Whether the folder was open before this pass, as the last pass left it.
+            let open_key = persistent.with("open");
+            let was_open = reveal.unwrap_or_else(|| {
+                ui.ctx()
+                    .data(|data| data.get_temp::<bool>(open_key))
+                    .unwrap_or(false)
+            });
+            let start = ui.cursor().top();
+            if !was_open
+                && reveal.is_none()
+                && let Some(stride) = closed_stride
+                && (start + stride < clip.top() || start > clip.bottom())
+            {
+                ui.add_space(stride);
+                continue;
+            }
             let framed = ui.visuals().collapsing_header_frame;
             let idle_fill = ui.visuals().widgets.inactive.bg_fill;
             let idle_stroke = ui.visuals().widgets.inactive.bg_stroke;
@@ -754,13 +781,6 @@ impl Tree {
             let highlight = dragging
                 .is_some()
                 .then(|| ui.painter().add(egui::Shape::Noop));
-            // Whether the folder was open before this pass, as the last pass left it.
-            let open_key = persistent.with("open");
-            let was_open = reveal.unwrap_or_else(|| {
-                ui.ctx()
-                    .data(|data| data.get_temp::<bool>(open_key))
-                    .unwrap_or(false)
-            });
             let previous_wrap = ui.style().wrap_mode;
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
             let header = egui::CollapsingHeader::new(
@@ -824,6 +844,9 @@ impl Tree {
             start_drag(&header.header_response, entry, name);
             let is_open = egui::collapsing_header::CollapsingState::load(ui.ctx(), state_id)
                 .is_some_and(|state| state.is_open());
+            if !is_open && header.body_response.is_none() {
+                closed_stride = Some(ui.cursor().top() - start);
+            }
             any_open |= is_open;
             ui.ctx()
                 .data_mut(|data| data.insert_temp(open_key, is_open));

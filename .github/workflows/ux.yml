@@ -170,6 +170,11 @@ jobs:
           BASELINE
           cp "$RUNNER_TEMP/rustidian-fixed-app.rs" src/app.rs
           git diff --exit-code -- src/app.rs
+      - name: Vault refresh and explorer ordering
+        if: ${{ inputs.gui_only && contains(inputs.sections, 'large-folders') && !inputs.package_after_checks }}
+        run: |
+          CARGO_PROFILE_RELEASE_LTO=false cargo test --locked --release --test vault_behavior
+          CARGO_PROFILE_RELEASE_LTO=false cargo test --locked --release --lib explorer_order::tests
       - name: Graph filter behavior and saved preferences
         if: ${{ inputs.gui_only && contains(inputs.sections, 'graph-relationships') && !inputs.package_after_checks }}
         run: cargo test --locked --release --test graph_behavior

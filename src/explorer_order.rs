@@ -20,11 +20,16 @@ impl Order {
         let Some(saved) = self.0.get(&key(folder)) else {
             return;
         };
-        items.sort_by_key(|item| {
-            let name = name(item);
-            saved
-                .iter()
-                .position(|entry| *entry == name)
+        let positions: std::collections::HashMap<_, _> = saved
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(index, name)| (name.as_str(), index))
+            .collect();
+        items.sort_by_cached_key(|item| {
+            positions
+                .get(name(item).as_str())
+                .copied()
                 .unwrap_or(usize::MAX)
         });
     }

@@ -245,6 +245,38 @@ fn discovers_markdown_without_indexing_dependencies_or_hidden_data() {
 }
 
 #[test]
+fn refresh_reads_same_size_rewrites_and_drops_missing_notes() {
+    let dir = tempdir().unwrap();
+    let write = |name: &str, body: &str| fs::write(dir.path().join(name), body).unwrap();
+    write("Stable.md", "unchanged");
+    write("Changed.md", "old #red");
+    write("Removed.md", "gone");
+    let original = Vault::open(dir.path()).unwrap();
+    write("Changed.md", "new #sky");
+    fs::rename(dir.path().join("Removed.md"), dir.path().join("Moved.md")).unwrap();
+    let current = Vault::open_with_snapshot(dir.path(), false, &original.notes, || false).unwrap();
+    assert_eq!(
+        current.indexed_text(Path::new("Stable.md")),
+        Some("unchanged")
+    );
+    assert_eq!(current.indexed_text(Path::new("Removed.md")), None);
+    assert_eq!(current.indexed_text(Path::new("Moved.md")), Some("gone"));
+    assert_eq!(
+        current.indexed_text(Path::new("Changed.md")),
+        Some("new #sky")
+    );
+    assert_eq!(
+        original.indexed_text(Path::new("Changed.md")),
+        Some("old #red")
+    );
+    let fresh = Vault::open(dir.path()).unwrap();
+    for (note, expected) in current.notes.iter().zip(&fresh.notes) {
+        assert_eq!(note.path, expected.path);
+        assert_eq!(note.tags, expected.tags);
+    }
+}
+
+#[test]
 fn edits_and_reopens_unicode_without_changing_other_files() {
     let dir = tempdir().unwrap();
     fs::write(dir.path().join("Note.md"), "# Original\n").unwrap();
