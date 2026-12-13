@@ -63,7 +63,7 @@ def main():
     parser.add_argument("--default-vault", action="store_true", help="Test an extracted executable beside its sample vault, without a vault argument")
     parser.add_argument("--open-file", choices=["md", "txt", "rs", "py", "html", "json", "toml"], help="Check opening and saving an individual document")
     parser.add_argument("--scroll-document", type=Path, help="Read-only source copied into the private scrolling fixture")
-    parser.add_argument("--section", choices=["all", "html-media", "view-modes", "narrow-html", "html-import", "system-open", "system-theme", "graph", "graph-relationships", "graph-state", "graph-animation", "sidebar-boundary", "toolbar-fill", "middle-pan", "agent-terminal", "chat-clipboard", "lifecycle", "quit", "idle-cpu", "emoji", "properties", "images", "tasks", "large-search", "folders", "folder-create", "watch-limit", "instance", "speed", "explorer", "explorer-multi", "reveal", "vault-switch", "vaults", "desktop-vault", "tab-state", "file-toolbar", "folding", "typography", "font-controls", "font-families", "visual-controls", "home-note", "settings", "code", "tab-overflow", "tab-drag", "list-indent", "list-enter", "external-rename", "customize", "rename-unsupported", "delimiter-pairs", "image-import", "note-dialogs", "syntax", "sidebar-keys", "tree-scroll", "context-menu", "keyboard-focus", "reading-code", "tables", "inline-styles", "table-edit", "table-links", "table-input", "table-resize", "table-edges", "table-select", "chrome-spacing", "find-navigation", "trash-options", "palettes", "callouts", "persian", "attachments", "bookmarks", "essential", "colors", "native-highlights", "page-preview", "quick-ranking", "quick-create", "navigation", "hover", "title", "scrolling", "diagrams", "math", "chrome", "note-aids", "note-creators", "tab-actions", "tab-restore", "tab-close-menu", "link-fragments", "block-completion", "note-embeds", "backlink-context", "file-copy", "folder-copy", "file-move", "drag-move", "explorer-order", "read-aloud", "dictation", "voice-account", "workspaces", "recovery", "palette-queued", "unicode-queued", "undo", "drawing", "drawing-gestures", "drawing-library", "drawing-tools"], default="all")
+    parser.add_argument("--section", choices=["all", "html-media", "view-modes", "narrow-html", "html-import", "system-open", "system-theme", "graph", "graph-relationships", "graph-state", "graph-animation", "sidebar-boundary", "toolbar-fill", "middle-pan", "agent-terminal", "chat-clipboard", "lifecycle", "quit", "idle-cpu", "emoji", "properties", "images", "tasks", "large-search", "folders", "folder-create", "watch-limit", "instance", "speed", "explorer", "explorer-multi", "reveal", "vault-switch", "vaults", "desktop-vault", "tab-state", "file-toolbar", "folding", "typography", "font-controls", "font-families", "visual-controls", "home-note", "settings", "code", "tab-overflow", "tab-drag", "list-indent", "list-enter", "external-rename", "customize", "rename-unsupported", "delimiter-pairs", "image-import", "note-dialogs", "syntax", "sidebar-keys", "large-folders", "tree-scroll", "context-menu", "keyboard-focus", "reading-code", "tables", "inline-styles", "table-edit", "table-links", "table-input", "table-resize", "table-edges", "table-select", "chrome-spacing", "find-navigation", "trash-options", "palettes", "callouts", "persian", "attachments", "bookmarks", "essential", "colors", "native-highlights", "page-preview", "quick-ranking", "quick-create", "navigation", "hover", "title", "scrolling", "diagrams", "math", "chrome", "note-aids", "note-creators", "tab-actions", "tab-restore", "tab-close-menu", "link-fragments", "block-completion", "note-embeds", "backlink-context", "file-copy", "folder-copy", "file-move", "drag-move", "explorer-order", "read-aloud", "dictation", "voice-account", "workspaces", "recovery", "palette-queued", "unicode-queued", "undo", "drawing", "drawing-gestures", "drawing-library", "drawing-tools"], default="all")
     parser.add_argument("--report-dir", type=Path, help="Retain this run in a separate evidence directory")
     parser._option_string_actions["--section"].choices += ["everyday", "background-io", "quiet-warning", "html-standalone", "deletion-undo", "deletion-storage", "quiet-errors"]
     args = parser.parse_args()
@@ -310,6 +310,11 @@ def main():
             launch_command = [str(bundled_binary)]
         watch_folders = 1 + sum(path.is_dir() and not any(part.startswith(".") for part in path.relative_to(fixture).parts)
                                 for path in fixture.rglob("*"))
+        if args.section == "large-folders":
+            environment["RUSTIDIAN_FRAME_LOG"] = str(base / "frames.log")
+            for number in range(6000):
+                (fixture / f"Wide {number:04}").mkdir()
+            (fixture / "Wide 5999/Last sibling.md").write_text("# Last sibling\n\nOriginal.\n")
         if args.section == "speed":
             environment["RUSTIDIAN_FRAME_LOG"] = str(base / "frames.log")
             # The shape of the measured note: prose with headings, inline code, bold,
@@ -6473,6 +6478,35 @@ int rename(const char *source, const char *destination) {
 
 
             # Dedicated section: its tall tree must not leak into the all-suite vault.
+            def large_folder_checks():
+                click_control("button:File explorer")
+                control_bounds("folder:Wide 0000")
+                frames = base / "frames.log"
+                start = frames.stat().st_size
+                left, top, _, _ = control_bounds("file-tree-viewport")
+                for step in range(24):
+                    xdo("mousemove", str(round(left + 40)), str(round(top + 50 + step * 6)))
+                    time.sleep(.06)
+                pause()
+                with frames.open() as log:
+                    log.seek(start)
+                    samples = sorted(int(line.split()[1]) / 1000 for line in log if line.strip())
+                assert len(samples) >= 3, samples
+                median = samples[len(samples) // 2]
+                digest = hashlib.sha256((ROOT / args.binary).read_bytes()).hexdigest()
+                results.append(f"6000 sibling folders, {len(samples)} hover frames, median {median} ms, binary {digest}")
+                print(results[-1], flush=True)
+                open_note("Last sibling")
+                path = "Wide 5999/Last sibling.md"
+                row = control_bounds("file:" + path)
+                viewport = control_bounds("file-tree-viewport")
+                assert viewport[1] <= row[1] < row[3] <= viewport[3], (row, viewport)
+                click_control("file:" + path)
+                title_contains("Last sibling")
+                assert (fixture / path).read_bytes() == b"# Last sibling\n\nOriginal.\n"
+                capture("native-last-sibling.png")
+                assert median < 30, results[-1]
+
             def tree_scroll_checks():
                 notes = {}
                 for folder in range(1, 9):
@@ -19496,8 +19530,8 @@ int rename(const char *source, const char *destination) {
                 (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
                 print(json.dumps({"status": "passed", "checks": len(results), "section": "sidebar-keys"}))
                 return
-            if args.section in ("tree-scroll", "context-menu"):
-                {"tree-scroll": tree_scroll_checks, "context-menu": context_menu_checks}[args.section]()
+            if args.section in ("large-folders", "tree-scroll", "context-menu"):
+                {"large-folders": large_folder_checks, "tree-scroll": tree_scroll_checks, "context-menu": context_menu_checks}[args.section]()
                 (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
                 print(json.dumps({"status": "passed", "checks": len(results), "section": args.section}))
                 return
