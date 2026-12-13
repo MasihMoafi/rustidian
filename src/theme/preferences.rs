@@ -68,7 +68,7 @@ where
 }
 
 pub fn math_percent(ctx: &egui::Context) -> u16 {
-    read(ctx, "math-percent", 120_u16).clamp(80, 200)
+    read(ctx, "math-percent", 130_u16).clamp(80, 200)
 }
 
 pub fn set_math_percent(ctx: &egui::Context, value: u16) -> std::io::Result<()> {
