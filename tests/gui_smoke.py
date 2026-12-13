@@ -1915,6 +1915,26 @@ int rename(const char *source, const char *destination) {
                 assert control_bounds("embed:0")
                 assert image_note.read_text() == source + "\nWRITING_AROUND_IMAGES"
                 results.append("Live images stayed visible while writing; clicking an embed exposed its source and returning to the body restored the image without changing bytes")
+
+                # Exercise both axes of the real texture limit without a massive fixture.
+                for name, size in [("Tall scan.png", (768, 23738)), ("Wide scan.png", (23738, 768))]:
+                    path = fixture / "Assets" / name
+                    color = (211, 73, 132)
+                    Image.new("RGB", size, color).save(path)
+                    original = path.read_bytes()
+                    command("Refresh vault")
+                    open_note(name)
+                    left, top, right, bottom = control_bounds("attachment-image")
+                    assert math.isclose((right-left) / (bottom-top), size[0] / size[1], rel_tol=.06)
+                    frame = ImageGrab.grab(xdisplay=display).convert("RGB")
+                    assert frame.getpixel((round((left+right)/2), round((top+bottom)/2))) == color
+                    click_control("image-scale:100%")
+                    left, top, right, bottom = control_bounds("attachment-image")
+                    assert abs(right-left-size[0]) < 2 and abs(bottom-top-size[1]) < 2
+                    click_control("image-scale:Fit")
+                    assert path.read_bytes() == original
+                    results.append(f"{name} rendered in Fit and retained original dimensions at 100% without modifying the file")
+
             def attachment_tab_checks():
                 nonlocal app, window
                 home_before = fixture.joinpath("Home.md").read_bytes()
