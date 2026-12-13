@@ -9,7 +9,6 @@ from types import SimpleNamespace
 
 def prepare(base, environment, fixture):
     desktop = base / "home/Desktop"
-    desktop.parent.mkdir()
     fixture.rename(desktop)
     environment["HOME"] = str(desktop.parent)
     environment["RUSTIDIAN_DEFAULT_VAULT"] = str(desktop)
