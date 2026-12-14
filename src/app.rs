@@ -7,12 +7,12 @@ mod plugin_import;
 #[path = "sidebar_layout.rs"]
 mod sidebar_layout;
 use sidebar_layout::Strip;
+#[path = "app_rename.rs"]
+mod rename;
 #[path = "settings_ui.rs"]
 pub(crate) mod settings_ui;
 #[path = "standalone_html.rs"]
 mod standalone_html;
-#[path = "app_rename.rs"]
-mod rename;
 #[path = "app_storage.rs"]
 mod storage;
 #[path = "voice_ui.rs"]
