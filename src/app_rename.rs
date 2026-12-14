@@ -7,7 +7,7 @@ use std::{path::PathBuf, sync::mpsc};
 #[derive(Clone, Copy)]
 pub(super) enum Origin {
     Dialog,
-    Title,
+    Title { enter: bool },
     Drop,
 }
 
@@ -16,6 +16,11 @@ pub(super) struct Rename {
     source: PathBuf,
     result: mpsc::Receiver<Result<Renamed, String>>,
     close: bool,
+}
+
+pub(super) struct BodyInput {
+    tab: u64,
+    events: Vec<egui::Event>,
 }
 
 struct Renamed {
@@ -27,6 +32,32 @@ struct Renamed {
 }
 
 impl NotesApp {
+    // Enter in an inline title commits the name and hands typing to the body.
+    // A closing modal still owns focus for one pass. Preserve input in order
+    // until the original editor has actually reclaimed the keyboard.
+    pub(super) fn route_rename_input(&mut self, raw: &mut egui::RawInput, tab: Option<u64>) {
+        let Some(mut pending) = self.rename_input.take() else {
+            return;
+        };
+        if Some(pending.tab) != tab {
+            return;
+        }
+        if self.rename_job.is_none() && !self.editor.focus {
+            raw.events.splice(0..0, pending.events);
+            return;
+        }
+        for event in std::mem::take(&mut raw.events) {
+            match event {
+                egui::Event::Text(_)
+                | egui::Event::Paste(_)
+                | egui::Event::Ime(_)
+                | egui::Event::Key { .. } => pending.events.push(event),
+                _ => raw.events.push(event),
+            }
+        }
+        self.rename_input = Some(pending);
+    }
+
     pub(super) fn rename(&mut self, source: PathBuf, target: PathBuf, origin: Origin) {
         if self.rename_job.is_some() {
             return;
@@ -92,6 +123,15 @@ impl NotesApp {
             self.rename_failed(origin, format!("Cannot start rename: {error}"));
             return;
         }
+        if matches!(origin, Origin::Title { enter: true })
+            && let Some(tab) = self.tabs.get(self.active)
+            && tab.document.path == source
+        {
+            self.rename_input = Some(BodyInput {
+                tab: tab.id(),
+                events: Vec::new(),
+            });
+        }
         self.rename_job = Some(Rename {
             origin,
             source,
@@ -103,7 +143,10 @@ impl NotesApp {
 
     fn rename_failed(&mut self, origin: Origin, error: String) {
         match origin {
-            Origin::Title => self.title.reject(),
+            Origin::Title { .. } => {
+                self.rename_input = None;
+                self.title.reject();
+            }
             Origin::Dialog => self.dialog_focus = true,
             Origin::Drop => {}
         }
@@ -157,6 +200,8 @@ impl NotesApp {
                 }
                 if matches!(job.origin, Origin::Dialog) {
                     self.dialog = None;
+                }
+                if matches!(job.origin, Origin::Dialog | Origin::Title { enter: true }) {
                     self.focus_editor();
                 }
                 self.status = format!(

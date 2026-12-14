@@ -210,6 +210,7 @@ pub struct NotesApp {
     pub(crate) ctx: egui::Context,
     loading: Option<Loading>,
     rename_job: Option<rename::Rename>,
+    rename_input: Option<rename::BodyInput>,
     /// Files and folders from later launches; see `instance`.
     #[cfg(unix)]
     pub(crate) launches: Option<Receiver<crate::instance::Request>>,
@@ -371,6 +372,7 @@ impl NotesApp {
             ctx: cc.egui_ctx.clone(),
             loading: None,
             rename_job: None,
+            rename_input: None,
             #[cfg(unix)]
             launches: None,
             #[cfg(unix)]
@@ -4862,13 +4864,15 @@ impl NotesApp {
                         |ui| {
                             ui.set_width(content_width);
                             ui.add_space(32.0); // obsidian metric: document top
-                            if self.editor_preferences.inline_title
-                                && let Some(name) = self.title.show(ui, &tab.document.path, &title)
-                            {
-                                renamed_title = Some((tab.document.path.clone(), name));
-                            }
-                            if self.title.take_body_focus() {
-                                self.editor.focus = true;
+                            if self.editor_preferences.inline_title {
+                                let name = self.title.show(ui, &tab.document.path, &title);
+                                let enter = self.title.take_body_focus();
+                                if let Some(name) = name {
+                                    renamed_title = Some((tab.document.path.clone(), name, enter));
+                                }
+                                if enter {
+                                    self.editor.focus = true;
+                                }
                             }
                             if self.editor_preferences.inline_title {
                                 ui.add_space(16.218); // obsidian metric: inline title gap
@@ -4963,7 +4967,7 @@ impl NotesApp {
         );
         // Remembered for the session file, so a restart returns to this spot.
         tab.scroll_y = scroll.state.clamped_offset().y;
-        if let Some((source, name)) = renamed_title {
+        if let Some((source, name, enter)) = renamed_title {
             if name.is_empty() || name.contains(['/', '\\']) || matches!(name.as_str(), "." | "..")
             {
                 self.error = Some("Enter a file name without folder separators.".into());
@@ -4974,7 +4978,7 @@ impl NotesApp {
                     .and_then(|value| value.to_str())
                     .unwrap_or("md");
                 let target = source.with_file_name(format!("{name}.{extension}"));
-                self.rename(source, target, rename::Origin::Title);
+                self.rename(source, target, rename::Origin::Title { enter });
             }
         }
         if add_property {
@@ -7537,6 +7541,7 @@ impl eframe::App for NotesApp {
                     && !tab.document.is_image()
             })
             .map(Tab::id);
+        self.route_rename_input(raw, editing_tab);
         self.editor
             .raw_input(ctx, raw, editing_tab, self.view() == View::Live);
     }

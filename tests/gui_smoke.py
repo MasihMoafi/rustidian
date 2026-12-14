@@ -13495,6 +13495,19 @@ int rename(const char *source, const char *destination) {
                 open_note("Unsupported moved", title="Unsupported moved")
                 results.append("A colliding rename under the same failure stayed visible without overwriting either file, and the window kept accepting input afterwards")
 
+                # Fast typing can arrive while a slow inline rename still owns focus.
+                key("ctrl+n")
+                control_bounds("note-title-input")
+                type_text("Slow title")
+                xdo("key", "--clearmodifiers", "Return")
+                xdo("type", "--clearmodifiers", "--delay", "1", "--", "Keep this first line.")
+                control_bounds("rename-pending")
+                title_contains("Slow title")
+                pause()
+                key("ctrl+s")
+                assert (fixture / "Slow title.md").read_text() == "Keep this first line."
+                results.append("Typing during a delayed title rename reached the new note exactly once")
+
             def external_rename_checks():
                 nonlocal app, window
                 folder = fixture / "Outside moves/Inner"
