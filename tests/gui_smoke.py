@@ -343,11 +343,11 @@ def main():
                               f'echo {2 * watch_folders - 1} > /proc/sys/user/max_inotify_watches && exec "$@"',
                               "sh", *launch_command]
         if args.section == "rename-unsupported":
-            # ntfs-3g, fuse exFAT, sshfs and NFSv3 mounts reject renameat2 flags
+            # Simulate a slow mount that rejects renameat2 flags
             # with EINVAL while plain renaming works; inject exactly that failure
             # so every guarded rename in this section takes the fallback.
             launch_command = ["strace", "-qq", "-f", "-e", "trace=renameat2",
-                              "-e", "inject=renameat2:error=EINVAL", "-o", "/dev/null", *launch_command]
+                              "-e", "inject=renameat2:error=EINVAL:delay_enter=1800000", "-o", "/dev/null", *launch_command]
         def launch_app(command):
             (base / "ui-probe.json").unlink(missing_ok=True)
             return subprocess.Popen(command, cwd=base, env=environment, stdout=log, stderr=log)
@@ -13438,7 +13438,17 @@ int rename(const char *source, const char *destination) {
                 control_bounds("dialog-input-focused")
                 key("ctrl+a")
                 type_text("Unsupported moved")
+                # Movement must still produce a new frame while the syscall is blocked.
                 key("Return")
+                time.sleep(.25)
+                probe = base / "ui-probe.json"
+                before = probe.stat().st_mtime_ns
+                xdo("mousemove", "100", "120")
+                deadline = time.monotonic() + .75
+                while probe.stat().st_mtime_ns == before and time.monotonic() < deadline:
+                    time.sleep(.02)
+                assert probe.stat().st_mtime_ns != before, "Rename blocked repaint during slow storage"
+                assert source.exists(), "The delayed rename should still be pending"
                 moved = fixture / "Unsupported moved.md"
                 title_contains("Unsupported moved")
                 assert moved.read_bytes() == original and not source.exists()
