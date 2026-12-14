@@ -7,7 +7,7 @@ on:
     branches: ['work/public-release-sync-*']
     paths: ['.github/workflows/npm-publish.yml', 'npm/**']
   workflow_run:
-    workflows: ['Release AppImage']
+    workflows: ['Release AppImage', 'Rustidian UX candidate']
     types: [completed]
 permissions:
   contents: read
@@ -16,7 +16,14 @@ concurrency:
   cancel-in-progress: false
 jobs:
   verify:
-    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.event != 'pull_request')
+    permissions:
+      actions: read
+      contents: read
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       github.event.workflow_run.event == 'workflow_dispatch')
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.latest.outputs.tag }}
@@ -26,17 +33,31 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # The release workflow also runs ordinary builds. Only its publish job
+          # creates a release, and its repository token cannot trigger release events.
+          if [[ "$GITHUB_EVENT_NAME" == workflow_run ]] &&
+             [[ "$(jq -r .workflow_run.path "$GITHUB_EVENT_PATH")" == .github/workflows/ux.yml ]]; then
+            run=$(jq -r .workflow_run.id "$GITHUB_EVENT_PATH")
+            jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100")
+            if ! jq -e 'any(.jobs[]; .name == "publish" and .conclusion == "success")' <<<"$jobs" >/dev/null; then
+              echo "No release published by this run."
+              exit 0
+            fi
+          fi
           tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - if: steps.latest.outputs.tag != ''
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: refs/tags/${{ steps.latest.outputs.tag }}
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - if: steps.latest.outputs.tag != ''
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '24'
       - name: Verify the launcher against the released downloads
+        if: steps.latest.outputs.tag != ''
         working-directory: npm
         env:
           TAG: ${{ steps.latest.outputs.tag }}
@@ -50,7 +71,9 @@ jobs:
           npm pack --ignore-scripts --dry-run
   publish:
     needs: verify
-    if: github.event_name == 'release' || (github.ref == 'refs/heads/main' && github.event_name != 'push')
+    if: >-
+      needs.verify.outputs.tag != '' &&
+      (github.event_name == 'release' || (github.ref == 'refs/heads/main' && github.event_name != 'push'))
     runs-on: ubuntu-latest
     permissions:
       contents: read
