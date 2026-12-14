@@ -13449,6 +13449,9 @@ int rename(const char *source, const char *destination) {
                     time.sleep(.02)
                 assert probe.stat().st_mtime_ns != before, "Rename blocked repaint during slow storage"
                 assert source.exists(), "The delayed rename should still be pending"
+                control_bounds("rename-pending")
+                capture("native-rename-pending.png")
+                xdo("key", "Return")
                 moved = fixture / "Unsupported moved.md"
                 title_contains("Unsupported moved")
                 assert moved.read_bytes() == original and not source.exists()

@@ -11,6 +11,8 @@ use sidebar_layout::Strip;
 pub(crate) mod settings_ui;
 #[path = "standalone_html.rs"]
 mod standalone_html;
+#[path = "app_rename.rs"]
+mod rename;
 #[path = "app_storage.rs"]
 mod storage;
 #[path = "voice_ui.rs"]
@@ -207,6 +209,7 @@ pub struct NotesApp {
     window_title: String,
     pub(crate) ctx: egui::Context,
     loading: Option<Loading>,
+    rename_job: Option<rename::Rename>,
     /// Files and folders from later launches; see `instance`.
     #[cfg(unix)]
     pub(crate) launches: Option<Receiver<crate::instance::Request>>,
@@ -367,6 +370,7 @@ impl NotesApp {
             window_title: String::new(),
             ctx: cc.egui_ctx.clone(),
             loading: None,
+            rename_job: None,
             #[cfg(unix)]
             launches: None,
             #[cfg(unix)]
@@ -847,7 +851,7 @@ impl NotesApp {
         }
         if !renamed.is_empty() {
             for (source, destination) in renamed {
-                self.relocate_tabs(&source, &destination);
+                self.relocate_paths(&source, &destination);
             }
             self.persist_session();
         }
@@ -4055,7 +4059,8 @@ impl NotesApp {
     }
 
     fn interaction_blocked(&self) -> bool {
-        self.dialog.is_some()
+        self.rename_job.is_some()
+            || self.dialog.is_some()
             || self.open_picker.active()
             || self.pending.is_some()
             || self.loading_root.is_some()
@@ -4969,14 +4974,7 @@ impl NotesApp {
                     .and_then(|value| value.to_str())
                     .unwrap_or("md");
                 let target = source.with_file_name(format!("{name}.{extension}"));
-                let previous = self.dialog_path.replace(source);
-                let previous_input =
-                    std::mem::replace(&mut self.dialog_input, target.display().to_string());
-                if !self.submit_dialog(Dialog::RenameNote) {
-                    self.title.reject();
-                }
-                self.dialog_path = previous;
-                self.dialog_input = previous_input;
+                self.rename(source, target, rename::Origin::Title);
             }
         }
         if add_property {
@@ -5712,6 +5710,19 @@ impl NotesApp {
     }
 
     fn dialogs(&mut self, ctx: &egui::Context) {
+        if self.rename_job.is_some() {
+            egui::Modal::new(egui::Id::unique("main-dialog"))
+                .frame(theme::dialog_frame(ctx))
+                .show(ctx, |ui| {
+                    theme::dialog_style(ui);
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label("Renaming and updating links…");
+                    });
+                    crate::ui_probe::record(ctx, "rename-pending", ui.max_rect());
+                });
+            return;
+        }
         if self.open_picker.active() {
             let kind = self.open_picker.kind();
             if let Some(result) = self.open_picker.poll() {
@@ -6444,7 +6455,7 @@ impl NotesApp {
         }
     }
 
-    fn relocate_tabs(&mut self, source: &Path, destination: &Path) {
+    fn relocate_paths(&mut self, source: &Path, destination: &Path) {
         crate::explorer_selection::moved(&self.ctx, source, destination);
         self.explorer_order.renamed(source, destination);
         self.page_preview.close();
@@ -6459,6 +6470,12 @@ impl NotesApp {
             tab.history.rename_path(source, destination);
             tab.document.path =
                 rustidian::paths::moved_path(&tab.document.path, source, destination, true);
+        }
+    }
+
+    fn relocate_tabs(&mut self, source: &Path, destination: &Path) {
+        self.relocate_paths(source, destination);
+        for tab in &mut self.tabs {
             if let Some(vault) = &self.vault
                 && !tab.document.is_blank()
                 && !tab.document.dirty()
@@ -6758,12 +6775,7 @@ impl NotesApp {
                 counter += 1;
                 target = folder.join(format!("{name} {counter}"));
             }
-            let previous = self.dialog_path.replace(source.to_owned());
-            let previous_input =
-                std::mem::replace(&mut self.dialog_input, target.display().to_string());
-            self.submit_dialog(Dialog::RenameNote);
-            self.dialog_path = previous;
-            self.dialog_input = previous_input;
+            self.rename(source.to_owned(), target, rename::Origin::Drop);
         } else {
             self.move_file(source, folder, false);
         }
@@ -6848,6 +6860,10 @@ impl NotesApp {
                 self.error = Some("Choose a file first.".into());
                 return false;
             };
+            if dialog == Dialog::RenameNote {
+                self.rename(source, PathBuf::from(input), rename::Origin::Dialog);
+                return false;
+            }
             let next_input = self.dialog_input.clone();
             let next_path = self.dialog_path.clone();
             if self.defer_saves(self.tab_ids(), true, None, false, move |app| {
@@ -6860,79 +6876,18 @@ impl NotesApp {
             }) {
                 return false;
             }
-            let result = if dialog == Dialog::RenameNote {
-                let mut target = PathBuf::from(&input);
-                if target.extension().is_none()
-                    && !self
-                        .vault
-                        .as_ref()
-                        .is_some_and(|vault| vault.folders.contains(&source))
-                {
-                    target.set_extension(
-                        source
-                            .extension()
-                            .unwrap_or_else(|| std::ffi::OsStr::new("md")),
-                    );
-                }
-                self.vault
-                    .as_mut()
-                    .ok_or_else(|| "Open a vault first.".to_owned())
-                    .and_then(|vault| {
-                        let plan = vault.plan_rename(&source, &target)?;
-                        vault.rename_note(plan)
-                    })
-            } else {
-                return match self.trash_for_undo(std::slice::from_ref(&source)) {
-                    Ok(()) => {
-                        if self.dialog_skip_trash {
-                            self.remember_skip_trash();
-                        }
-                        true
+            return match self.trash_for_undo(std::slice::from_ref(&source)) {
+                Ok(()) => {
+                    if self.dialog_skip_trash {
+                        self.remember_skip_trash();
                     }
-                    Err(error) => {
-                        self.error = Some(error);
-                        false
-                    }
-                };
-            };
-            match result {
-                Ok(outcome) => {
-                    self.relocate_tabs(&source, &outcome.path);
-                    self.status = format!(
-                        "Renamed to {} · updated {} notes",
-                        outcome.path.display(),
-                        outcome.updated_notes
-                    );
-                    self.reveal_folder = self
-                        .vault
-                        .as_ref()
-                        .is_some_and(|vault| vault.folders.contains(&outcome.path))
-                        .then(|| outcome.path.clone());
-                    self.error = if outcome.warnings.is_empty() {
-                        None
-                    } else {
-                        Some(format!(
-                            "File renamed. Some links need review: {}",
-                            outcome.warnings.join("; ")
-                        ))
-                    };
+                    true
                 }
                 Err(error) => {
                     self.error = Some(error);
-                    return false;
+                    false
                 }
-            }
-            if let Some(vault) = &self.vault {
-                self.tree = Tree::from_vault(vault);
-                self.files = rustidian::search::FileMatcher::from_vault(vault);
-                self.search_cache.invalidate();
-            }
-            self.cache = CommonMarkCache::default();
-            if let Err(error) = self.write_session() {
-                self.error = Some(error);
-            }
-            self.ctx.request_repaint();
-            return true;
+            };
         }
         if input.is_empty() {
             self.error = Some("Enter a name or folder path first.".into());
@@ -7589,9 +7544,16 @@ impl eframe::App for NotesApp {
     /// Runs before every `ui` pass and alone while the window is hidden, so
     /// hand-offs, signals and close requests never wait for a drawn frame.
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        // Defer watcher results, hand-offs and other writes until the move commits.
+        if self.poll_rename(ctx) {
+            return;
+        }
         let finished = self.autosave.finished();
         self.commit_saves(finished);
         self.poll_save_actions(ctx);
+        if self.rename_job.is_some() {
+            return;
+        }
         self.poll_import(ctx);
         self.poll_folder_copy();
         self.poll_deletions();
@@ -7783,13 +7745,17 @@ impl eframe::App for NotesApp {
                 _ => false,
             })
         });
-        self.background(&ctx);
+        if self.rename_job.is_none() {
+            self.background(&ctx);
+        }
         if crate::table_layout::take_changed(&ctx)
             && let Err(error) = self.write_session()
         {
             self.error = Some(format!("Table widths weren’t saved: {error}"));
         }
-        self.shortcuts(&ctx);
+        if self.rename_job.is_none() {
+            self.shortcuts(&ctx);
+        }
         let title = format!(
             "{} — {} — {}",
             self.tabs
@@ -7968,7 +7934,8 @@ impl eframe::App for NotesApp {
         }
         // Apply this frame's text events before saving. Ctrl+S can arrive in
         // the same frame as the final characters of a fast typing burst.
-        if self.pending.is_none()
+        if self.rename_job.is_none()
+            && self.pending.is_none()
             && !self.open_picker.active()
             && self.loading_root.is_none()
             && !self.vault_manager.open

@@ -852,7 +852,10 @@ impl Vault {
         #[cfg(not(target_os = "linux"))]
         return Err("Guarded renaming is currently available on Linux.".into());
         for note in &mut self.notes {
-            note.path = moved_path(&note.path, &plan.from, &plan.to, folder);
+            // Mutating an unchanged path would copy the entire shared note.
+            if note.path == plan.from || (folder && note.path.starts_with(&plan.from)) {
+                note.path = moved_path(&note.path, &plan.from, &plan.to, folder);
+            }
         }
         if folder {
             for path in &mut self.folders {
