@@ -1,0 +1,25 @@
+name: Graph film
+on:
+  push:
+    branches: [work/graphfilm]
+permissions:
+  contents: read
+jobs:
+  film:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: |
+          mkdir out
+          sudo apt-get -qq update
+          sudo apt-get -qq install --no-install-recommends xvfb xauth xdotool python3-pil libsonic0 libxkbcommon-x11-0 ffmpeg
+          curl -fsSL https://github.com/MasihMoafi/rustidian/releases/download/v0.1.14/rustidian-linux-x86_64.tar.gz | tar xz rustidian
+          sha256sum rustidian
+          xvfb-run -a -s '-screen 0 1700x1024x24' /usr/bin/python3 film.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: film
+          path: out
+          retention-days: 1
