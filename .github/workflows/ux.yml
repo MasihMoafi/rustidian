@@ -92,10 +92,7 @@ jobs:
         run: sudo apt-get -o Acquire::http::Proxy=DIRECT -o Acquire::https::Proxy=DIRECT install -y --no-install-recommends ffmpeg
       # Before the cache (see native.yml): a formatting failure must not save an empty cache.
       - name: Formatting
-        run: |
-          cargo fmt --all
-          git diff | base64 -w 0
-          echo
+        run: cargo fmt --all -- --check
       - name: Restore the Rust build cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -272,7 +269,7 @@ jobs:
           done
           exit "$gui_status"
       - name: Large file safety and source colors
-        if: ${{ always() && inputs.gui_only && contains(inputs.sections, 'large-files') }}
+        if: ${{ inputs.gui_only && contains(inputs.sections, 'large-files') && !inputs.package_after_checks }}
         env:
           CARGO_PROFILE_RELEASE_LTO: 'false'
         run: |

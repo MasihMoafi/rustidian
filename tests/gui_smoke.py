@@ -6515,9 +6515,13 @@ int rename(const char *source, const char *destination) {
                 def open_file(name, editor):
                     key("ctrl+o")
                     type_text(name)
-                    control_bounds("quick-open:" + name)
+                    left, top, right, bottom = control_bounds("quick-open:" + name)
+                    # Successive results can occupy the same pixel. A synchronized
+                    # mousemove then waits for motion that will never occur.
+                    xdo("mousemove", str(round((left + right) / 2)), str(round((top + bottom) / 2)))
                     started = time.monotonic()
-                    click_control("quick-open:" + name)
+                    xdo("click", "1")
+                    pause()
                     title_contains(name + " —")
                     control_bounds(editor)
                     key("ctrl+o")
@@ -6568,7 +6572,8 @@ int rename(const char *source, const char *destination) {
                     assert path.read_bytes() == expected, f"{name} did not preserve all bytes between edits"
                     results.append(f"{name} ({len(original)} bytes) opened in {elapsed:.2f}s, paged and saved both edits exactly")
 
-                    open_file(css.name, "editor")
+                    css_time = open_file(css.name, "editor")
+                    results.append(f"Ordinary CSS opened and responded in {css_time:.2f}s")
                     assert not control_bounds("large-file-editor", required=False)
                     assert css.read_bytes() == stylesheet
                 results.append("Ordinary CSS returned to the regular editor after each large file")

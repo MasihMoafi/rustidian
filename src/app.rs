@@ -1519,7 +1519,11 @@ impl NotesApp {
                 return;
             }
         }
-        if let Some(path) = self.vault.as_ref().and_then(|vault| vault.resolve_destination(from, target)) {
+        if let Some(path) = self
+            .vault
+            .as_ref()
+            .and_then(|vault| vault.resolve_destination(from, target))
+        {
             self.open_note_at(&path, new_tab);
             self.jump_to_link_fragment(target);
             return;
