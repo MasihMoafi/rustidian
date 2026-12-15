@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/brand/rustidian.png" width="104" height="104" alt="Rustidian’s pink split stone">
+<img src="docs/brand/themes/signature.png" width="104" height="104" alt="Rustidian’s pink split stone">
 
 # Rustidian
 
