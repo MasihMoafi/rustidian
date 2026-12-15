@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   negative:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-22.04
     timeout-minutes: 3
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -22,7 +22,7 @@ jobs:
           sudo apt-get -qq update
           sudo apt-get -qq install --no-install-recommends xvfb xauth xdotool
           xvfb-run -a bash -ec '
-            xdotool mousemove 250 250
-            time xdotool mousemove --sync 250 250
-            time xdotool mousemove 250 250
+            xdotool mousemove 250 250 click 1
+            time xdotool mousemove --sync 250 250 click 1
+            time xdotool mousemove 250 250 click 1
           '
