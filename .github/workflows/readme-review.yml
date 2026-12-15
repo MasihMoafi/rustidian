@@ -1,0 +1,42 @@
+name: Review the rendered notebook page
+on:
+  push:
+    branches: [work/showcase-review]
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: |
+          python3 -m pip install playwright
+          python3 - <<'PY'
+          from playwright.sync_api import sync_playwright
+          with sync_playwright() as pw:
+              browser = pw.chromium.launch(channel="chrome")
+              for width, scheme in [(1360, "light"), (390, "dark")]:
+                  page = browser.new_page(viewport={"width":width, "height":920}, color_scheme=scheme)
+                  page.goto("https://github.com/MasihMoafi/rustidian/tree/work/showcase", wait_until="domcontentloaded")
+                  article = page.locator("article.markdown-body").first
+                  article.wait_for(timeout=25000)
+                  for name, selector in [("art","img[src*='in-your-hands']"), ("graph","img[src*='rustidian-graph']"), ("voice","video"), ("architecture","img[src*='rustidian-architecture']")]:
+                      item = article.locator(selector).first
+                      item.scroll_into_view_if_needed()
+                      page.wait_for_timeout(1700)
+                      if name == "art":
+                          article.evaluate("a => a.scrollIntoView()")
+                      page.screenshot(path=f"{name}-{width}.png")
+                      print(name, width, item.bounding_box())
+                      if name != "voice":
+                          assert item.evaluate("a=>a.naturalWidth>0")
+                  assert article.locator("video").count() == 2
+                  page.close()
+              browser.close()
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: preview
+          path: '*.png'
+          retention-days: 1
