@@ -1,6 +1,14 @@
 //! Canvas context actions share the editor's selection and history operations.
 use super::*;
 
+fn icon_slot(artwork: Option<&'static str>) -> egui::Atom<'static> {
+    egui::Atom::paint(Vec2::splat(space::ICON), move |ui, slot| {
+        if let Some(artwork) = artwork {
+            icons::paint(ui, artwork, slot.rect, slot.fallback_text_color);
+        }
+    })
+}
+
 fn item(ui: &mut egui::Ui, label: &str, shortcut: &str, name: &str) -> bool {
     let artwork = match name {
         "copy" | "duplicate" => Some("duplicate"),
@@ -14,13 +22,8 @@ fn item(ui: &mut egui::Ui, label: &str, shortcut: &str, name: &str) -> bool {
         "back" => Some("send-to-back"),
         _ => None,
     };
-    let icon = egui::Atom::paint(Vec2::splat(space::ICON), |ui, slot| {
-        if let Some(artwork) = artwork {
-            icons::paint(ui, artwork, slot.rect, ui.visuals().text_color());
-        }
-    });
     let response = ui.add(
-        egui::Button::new((icon, label))
+        egui::Button::new((icon_slot(artwork), label))
             .shortcut_text(shortcut)
             .gap(space::S)
             .min_size(egui::vec2(240.0, space::ROW)),
@@ -192,7 +195,7 @@ pub(super) fn show(
             } else if elements.iter().any(|e| {
                 selected(e, &state.selected) && xelements::shape(e) && e["type"] != "stickynote"
             }) {
-                ui.menu_button("        Change shape", |ui| {
+                ui.menu_button((icon_slot(None), "Change shape"), |ui| {
                     for (title, kind) in [
                         ("Rectangle", "rectangle"),
                         ("Diamond", "diamond"),
@@ -263,7 +266,7 @@ pub(super) fn show(
             {
                 changed |= ungroup_selection(elements, drawing, state);
             }
-            ui.menu_button("        Arrange", |ui| {
+            ui.menu_button((icon_slot(None), "Arrange"), |ui| {
                 for (label, shortcut, action) in [
                     ("Bring to front", "Ctrl+Shift+]", "front"),
                     ("Bring forward", "Ctrl+]", "forward"),

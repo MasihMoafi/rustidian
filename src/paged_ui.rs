@@ -33,7 +33,9 @@ pub fn show(ui: &mut egui::Ui, tab: &mut Tab) -> bool {
         *pages = Pages::new(text);
     }
     let last = pages.ends.len() - 1;
+    ui.add_space(crate::theme::space::S);
     ui.horizontal_wrapped(|ui| {
+        ui.add_space(crate::theme::space::S);
         let current = pages.index;
         for (name, label, target) in [
             ("first", "First", 0),
@@ -53,6 +55,7 @@ pub fn show(ui: &mut egui::Ui, tab: &mut Tab) -> bool {
             last + 1
         ));
     });
+    ui.add_space(crate::theme::space::S);
     let index = pages.index;
     let start = if index == 0 { 0 } else { pages.ends[index - 1] };
     let end = pages.ends[index];
@@ -70,7 +73,7 @@ pub fn show(ui: &mut egui::Ui, tab: &mut Tab) -> bool {
                 TextEdit::multiline(&mut page)
                     .id(id.with(("text", index)))
                     .font(font)
-                    .frame(egui::Frame::NONE)
+                    .frame(egui::Frame::NONE.inner_margin(crate::theme::space::S))
                     .desired_rows(12)
                     .desired_width(f32::INFINITY),
             );
