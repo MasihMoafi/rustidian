@@ -20,12 +20,13 @@ jobs:
                   page.goto("https://github.com/MasihMoafi/rustidian/tree/work/showcase", wait_until="domcontentloaded")
                   article = page.locator("article.markdown-body").first
                   article.wait_for(timeout=25000)
+                  page.wait_for_timeout(4500)
                   for name, selector in [("art","img[src*='in-your-hands']"), ("graph","img[src*='rustidian-graph']"), ("voice","video"), ("architecture","img[src*='rustidian-architecture']")]:
                       item = article.locator(selector).first
-                      item.scroll_into_view_if_needed()
+                      item.evaluate("i => i.scrollIntoView({block: 'center'})")
                       page.wait_for_timeout(1700)
                       if name == "art":
-                          article.evaluate("a => a.scrollIntoView()")
+                          article.evaluate("a => window.scrollBy(0, a.getBoundingClientRect().top - 70)")
                       page.screenshot(path=f"{name}-{width}.png")
                       print(name, width, item.bounding_box())
                       if name != "voice":
