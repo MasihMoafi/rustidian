@@ -80,11 +80,11 @@ try:
     l,t,r,b=wait(prefix+'canvas')
     crop=tuple(map(round,(l,t-56,r+10,b)))
     print('crop',crop,flush=True)
-    go('fit');count(45);go('animate',False);snap('full')
+    go('fit');count(45);go('section:display',False);snap('full')
     left,top,right,bottom=crop
     cmd=['ffmpeg','-loglevel','error','-f','x11grab','-framerate','20','-video_size',f'{right-left}x{bottom-top}','-i',os.environ['DISPLAY']+f'+{left},{top}','-c:v','ffv1','film.mkv']
     rec=sp.Popen(cmd)
-    sleep(.36);x('click',1);wait(prefix+'animate-stop');go('section:display');go('section:filters')
+    sleep(.22);go('animate');wait(prefix+'animate-stop');go('section:display');go('section:filters')
     seen=[]
     while ui().get(prefix+'animation-running',[0])[0]:
         size=sum(k.startswith(prefix+'node:') for k in ui())
@@ -96,9 +96,15 @@ try:
     go('focus:Folder:Forest');count(9);x('key','Escape');sleep(.2);snap('forest')
     go('node:Forest/Tree Rings.md',False);sleep(.04);snap('hover')
     go('focus:Folder');go('focus:Folder:Coast');count(18);x('key','Escape');sleep(.35);snap('two')
-    go('focus-clear');count(45);go('section:filters');go('section:display');go('animate',False)
+    go('focus-clear');count(45);go('section:filters');go('section:display');sleep(.08)
     rec.send_signal(signal.SIGINT);rec.wait()
-    sp.run(['ffmpeg','-loglevel','error','-i','film.mkv','-filter_complex',r'setpts=if(lt(T\,8.7)\,PTS*0.36\,(PTS-8.7/TB)*0.82+3.132/TB),fps=20,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle','out/graph.gif'],check=True)
+    sp.run(['ffmpeg','-loglevel','error','-i','film.mkv','-filter_complex',r'setpts=if(lt(T\,9.1)\,PTS*0.36\,(PTS-9.1/TB)*0.82+3.276/TB),fps=20,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle','out/graph.gif'],check=True)
+    from PIL import Image,ImageChops
+    gif=Image.open('out/graph.gif');first=gif.convert('RGB')
+    print('Frames',gif.n_frames,flush=True)
+    for i in [0,20,50,80,100,130,gif.n_frames-1]:
+        gif.seek(i);gif.convert('RGB').save('out/check'+str(i)+'.png')
+    print('Loop difference',ImageChops.difference(first,gif.convert('RGB')).getbbox(),flush=True)
 finally:
     snap('last')
-    if 'app' in globals():app.terminate()
+    if 'app' in globals():app.terminate();app.wait(timeout=8)
