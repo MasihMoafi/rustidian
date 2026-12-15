@@ -19616,11 +19616,14 @@ int rename(const char *source, const char *destination) {
                 for filename in ["Ordinary.css", "Bundle.min.js"]:
                     key("ctrl+o")
                     type_text(filename)
-                    control_bounds("quick-open:" + filename)
+                    left, top, right, bottom = control_bounds("quick-open:" + filename)
+                    xdo("mousemove", str(round((left + right) / 2)), str(round((top + bottom) / 2)))
                     started = time.monotonic()
-                    click_control("quick-open:" + filename)
+                    xdo("click", "1")
+                    pause()
                     try:
                         title_contains(filename + " —")
+                        control_bounds("editor")
                         key("ctrl+o")
                         control_bounds("dialog-input-focused")
                     finally:
