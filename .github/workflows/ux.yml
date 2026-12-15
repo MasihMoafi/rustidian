@@ -32,7 +32,7 @@ on:
       sections:
         description: 'Space-separated native GUI sections'
         type: string
-        default: 'palette-queued table-resize table-edges table-edit undo graph graph-state graph-relationships visual-controls note-dialogs workspaces recovery page-preview font-controls font-families palettes file-move vaults scrolling properties drawing-tools drawing-gestures drawing-library drawing'
+        default: 'large-files drawing-menu palette-queued table-resize table-edges table-edit undo graph graph-state graph-relationships visual-controls note-dialogs workspaces recovery page-preview font-controls font-families palettes file-move vaults scrolling properties drawing-tools drawing-gestures drawing-library drawing'
 
 permissions:
   contents: read
@@ -234,7 +234,7 @@ jobs:
         if: ${{ !inputs.gui_only }}
         run: |
           gui_status=0
-          for section in graph-animation graph-relationships sidebar-boundary tab-drag table-resize table-edges trash-options palettes tab-actions tab-overflow table-edit essential undo settings folders code reading-code visual-controls; do
+          for section in large-files drawing-menu graph-animation graph-relationships sidebar-boundary tab-drag table-resize table-edges trash-options palettes tab-actions tab-overflow table-edit essential undo settings folders code reading-code visual-controls; do
             if ! python3 tests/gui_smoke.py --binary target/release/rustidian --default-vault --section "$section" > "reports/gui-$section.log" 2>&1; then
               gui_status=1
               tail -n 80 "reports/gui-$section.log"
@@ -271,6 +271,13 @@ jobs:
             fi
           done
           exit "$gui_status"
+      - name: Large file safety and source colors
+        if: ${{ always() && inputs.gui_only && contains(inputs.sections, 'large-files') }}
+        env:
+          CARGO_PROFILE_RELEASE_LTO: 'false'
+        run: |
+          cargo test --locked --release --test vault_behavior
+          cargo test --locked --release --bin rustidian syntax::tests
       - name: Keep layout evidence
         if: ${{ always() && inputs.gui_only && contains(inputs.sections, 'large-files') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

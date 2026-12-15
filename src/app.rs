@@ -1519,6 +1519,11 @@ impl NotesApp {
                 return;
             }
         }
+        if let Some(path) = self.vault.as_ref().and_then(|vault| vault.resolve_destination(from, target)) {
+            self.open_note_at(&path, new_tab);
+            self.jump_to_link_fragment(target);
+            return;
+        }
         let result = self
             .vault
             .as_mut()
@@ -1588,6 +1593,9 @@ impl NotesApp {
         let Some(tab) = self.tabs.get(index) else {
             return false;
         };
+        if tab.document.loading().is_some() {
+            return true;
+        }
         if self.autosave.busy(tab.id()) {
             self.storage.requests.insert(tab.id());
             return false;
@@ -7271,6 +7279,8 @@ impl NotesApp {
         self.tabs.get(self.active).is_some_and(|tab| {
             !tab.document.is_blank()
                 && !tab.document.is_image()
+                && tab.document.loading().is_none()
+                && tab.pages.is_none()
                 && !matches!(tab.view, View::Read | View::Graph)
         })
     }

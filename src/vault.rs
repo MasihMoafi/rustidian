@@ -182,6 +182,7 @@ impl Document {
         let DocumentKind::Loading(load) = &mut self.kind else {
             return;
         };
+        load.start();
         if !matches!(load.result.get(), Some(Ok(_))) {
             return;
         }
@@ -413,7 +414,12 @@ impl Vault {
 
     pub fn read(&self, path: &Path) -> Result<Document> {
         let absolute = self.document_path(path, false)?;
-        let text = fs::read_to_string(absolute).map_err(|e| format!("Cannot read note: {e}"))?;
+        let file = fs::File::open(absolute).map_err(|e| format!("Cannot read note: {e}"))?;
+        Self::read_text(path, file)
+    }
+
+    fn read_text(path: &Path, file: fs::File) -> Result<Document> {
+        let text = std::io::read_to_string(file).map_err(|e| format!("Cannot read note: {e}"))?;
         if text.contains('\0') {
             return Err("This file contains binary data and cannot be edited as text.".into());
         }
@@ -440,9 +446,10 @@ impl Vault {
                     text: String::new(),
                     original: None,
                     saved_revision: Document::next_revision(),
-                    kind: DocumentKind::Loading(crate::paged::Loading::start(file)?),
+                    kind: DocumentKind::Loading(crate::paged::Loading::deferred(file)),
                 });
             }
+            return Self::read_text(path, file);
         }
         self.open_document(path)
     }

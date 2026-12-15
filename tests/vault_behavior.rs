@@ -650,3 +650,47 @@ fn a_save_revalidates_parent_symlinks_on_the_writer_not_only_when_prepared() {
         "original"
     );
 }
+
+#[test]
+fn large_tab_never_saves_a_preview_or_overwrites_a_concurrent_change() {
+    let dir = tempdir().unwrap();
+    let name = Path::new("source.js");
+    let file = dir.path().join(name);
+    let source = "let token = 'سلام';\r\n".repeat(20_000);
+    fs::write(&file, &source).unwrap();
+    let mut vault = Vault::open(dir.path()).unwrap();
+    let mut tab = vault.open_tab(name).unwrap();
+    assert!(tab.loading().unwrap().preview.get().is_none());
+    assert!(!tab.dirty());
+    assert!(vault.prepare_save(&tab).is_err());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while tab.loading().is_some() {
+        tab.finish_loading();
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    assert_eq!(tab.text, source);
+    assert_eq!(tab.saved_text(), Some(source.as_str()));
+    tab.text.push_str("edited");
+    fs::write(&file, "other editor").unwrap();
+    assert!(vault.save(&mut tab).is_err());
+    assert_eq!(fs::read_to_string(file).unwrap(), "other editor");
+}
+
+#[test]
+fn invalid_tail_never_becomes_an_editable_prefix() {
+    let dir = tempdir().unwrap();
+    let name = Path::new("source.txt");
+    let mut bytes = vec![b'a'; rustidian::paged::THRESHOLD];
+    bytes.push(0xff);
+    fs::write(dir.path().join(name), &bytes).unwrap();
+    let vault = Vault::open(dir.path()).unwrap();
+    let mut tab = vault.open_tab(name).unwrap();
+    tab.finish_loading();
+    let load = tab.loading().unwrap();
+    assert!(load.result.wait().is_err());
+    tab.finish_loading();
+    assert!(tab.text.is_empty());
+    assert!(vault.prepare_save(&tab).is_err());
+    assert_eq!(fs::read(dir.path().join(name)).unwrap(), bytes);
+}

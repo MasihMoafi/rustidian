@@ -2,7 +2,7 @@
 use std::{
     fs::File,
     io::Read,
-    sync::{Arc, OnceLock, Weak},
+    sync::{Arc, Mutex, OnceLock, Weak},
 };
 
 pub const THRESHOLD: usize = 256 * 1024;
@@ -10,18 +10,27 @@ const PAGE: usize = 16 * 1024;
 
 #[derive(Debug)]
 pub struct Loading {
+    file: Mutex<Option<File>>,
     pub preview: OnceLock<String>,
     pub result: OnceLock<Result<(String, String), String>>,
 }
 
 impl Loading {
-    pub fn start(mut file: File) -> Result<Arc<Self>, String> {
-        let state = Arc::new(Self {
+    pub fn deferred(file: File) -> Arc<Self> {
+        Arc::new(Self {
+            file: Mutex::new(Some(file)),
             preview: OnceLock::new(),
             result: OnceLock::new(),
-        });
-        let owner = Arc::downgrade(&state);
-        std::thread::Builder::new()
+        })
+    }
+
+    /// Session restore can create many tabs. Start only when one becomes visible.
+    pub fn start(self: &Arc<Self>) {
+        let Some(mut file) = self.file.lock().unwrap().take() else {
+            return;
+        };
+        let owner = Arc::downgrade(self);
+        if let Err(error) = std::thread::Builder::new()
             .name("rustidian-file".into())
             .spawn(move || {
                 let result = read(&mut file, &owner);
@@ -29,8 +38,9 @@ impl Loading {
                     let _ = state.result.set(result);
                 }
             })
-            .map_err(|error| error.to_string())?;
-        Ok(state)
+        {
+            let _ = self.result.set(Err(error.to_string()));
+        }
     }
 }
 
