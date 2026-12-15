@@ -46,9 +46,12 @@ fn read(file: &mut File, owner: &Weak<Loading>) -> Result<(String, String), Stri
         if buffer[..n].contains(&0) {
             return Err("This file contains binary data and cannot be edited as text.".into());
         }
-        if bytes.is_empty() && let Some(state) = owner.upgrade() {
-            let prefix = std::str::from_utf8(&buffer[..n])
-                .unwrap_or_else(|error| std::str::from_utf8(&buffer[..error.valid_up_to()]).unwrap());
+        if bytes.is_empty()
+            && let Some(state) = owner.upgrade()
+        {
+            let prefix = std::str::from_utf8(&buffer[..n]).unwrap_or_else(|error| {
+                std::str::from_utf8(&buffer[..error.valid_up_to()]).unwrap()
+            });
             let _ = state.preview.set(prefix.to_owned());
         }
         bytes.try_reserve(n).map_err(|error| error.to_string())?;

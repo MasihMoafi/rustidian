@@ -575,7 +575,10 @@ mod tests {
                 }
                 colored = color == Color32::from_rgb(68, 207, 110);
             });
-            assert!(Instant::now() < deadline, "latest source colors never arrived");
+            assert!(
+                Instant::now() < deadline,
+                "latest source colors never arrived"
+            );
             if !colored {
                 std::thread::sleep(Duration::from_millis(5));
             }

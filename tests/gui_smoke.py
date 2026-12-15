@@ -65,7 +65,7 @@ def main():
     parser.add_argument("--scroll-document", type=Path, help="Read-only source copied into the private scrolling fixture")
     parser.add_argument("--section", choices=["all", "html-media", "view-modes", "narrow-html", "html-import", "system-open", "system-theme", "graph", "graph-relationships", "graph-state", "graph-animation", "sidebar-boundary", "toolbar-fill", "middle-pan", "agent-terminal", "chat-clipboard", "lifecycle", "quit", "idle-cpu", "emoji", "properties", "images", "tasks", "large-search", "folders", "folder-create", "watch-limit", "instance", "speed", "explorer", "explorer-multi", "reveal", "vault-switch", "vaults", "desktop-vault", "tab-state", "file-toolbar", "folding", "typography", "font-controls", "font-families", "visual-controls", "home-note", "settings", "code", "tab-overflow", "tab-drag", "list-indent", "list-enter", "external-rename", "customize", "rename-unsupported", "delimiter-pairs", "image-import", "note-dialogs", "syntax", "sidebar-keys", "large-folders", "tree-scroll", "context-menu", "keyboard-focus", "reading-code", "tables", "inline-styles", "table-edit", "table-links", "table-input", "table-resize", "table-edges", "table-select", "chrome-spacing", "find-navigation", "trash-options", "palettes", "callouts", "persian", "attachments", "bookmarks", "essential", "colors", "native-highlights", "page-preview", "quick-ranking", "quick-create", "navigation", "hover", "title", "scrolling", "diagrams", "math", "chrome", "note-aids", "note-creators", "tab-actions", "tab-restore", "tab-close-menu", "link-fragments", "block-completion", "note-embeds", "backlink-context", "file-copy", "folder-copy", "file-move", "drag-move", "explorer-order", "read-aloud", "dictation", "voice-account", "workspaces", "recovery", "palette-queued", "unicode-queued", "undo", "drawing", "drawing-gestures", "drawing-library", "drawing-tools"], default="all")
     parser.add_argument("--report-dir", type=Path, help="Retain this run in a separate evidence directory")
-    parser._option_string_actions["--section"].choices += ["large-files", "everyday", "background-io", "quiet-warning", "html-standalone", "deletion-undo", "deletion-storage", "quiet-errors"]
+    parser._option_string_actions["--section"].choices += ["drawing-menu", "large-files", "everyday", "background-io", "quiet-warning", "html-standalone", "deletion-undo", "deletion-storage", "quiet-errors"]
     args = parser.parse_args()
     reports = (args.report_dir or ROOT / "reports").resolve()
     reports.mkdir(parents=True, exist_ok=True)
@@ -97,7 +97,7 @@ def main():
         # Ctrl+O also lists files outside the vault; it searches this private home, never the real one.
         (base / "home/p").mkdir(parents=True, exist_ok=True)
         (base / "home/p/AGENTS.md").write_text("# Agent rules\n\nOUTSIDE_THE_VAULT\n")
-        if args.section in ("drawing", "drawing-gestures", "drawing-library", "drawing-tools"):
+        if args.section in ("drawing", "drawing-gestures", "drawing-library", "drawing-tools", "drawing-menu"):
             # Diagnostic geometry, not user artwork: verify installed SVG bytes
             # become visible pixels in the separate canvas process.
             icons = base / "data/rustidian/plugins/drawing/icons"
@@ -6520,6 +6520,9 @@ int rename(const char *source, const char *destination) {
                     click_control("quick-open:" + name)
                     title_contains(name + " —")
                     control_bounds(editor)
+                    key("ctrl+o")
+                    control_bounds("dialog-input-focused")
+                    key("Escape")
                     elapsed = time.monotonic() - started
                     assert elapsed < 3, f"{name} took {elapsed:.2f}s to show its editor"
                     return elapsed
@@ -14586,6 +14589,38 @@ int rename(const char *source, const char *destination) {
                 assert payload(path)["elements"] == []
                 control_bounds("drawing-canvas")
                 control_bounds("drawing-tool:rectangle")
+                if args.section == "drawing-menu":
+                    def check_menu(name, point, action):
+                        xdo("mousemove", "--sync", *map(str, point), "click", "3")
+                        control_bounds("drawing-context:" + action)
+                        pause()
+                        capture("native-drawing-" + name + ".png")
+                        controls = json.loads((base / "ui-probe.json").read_text())
+                        left, top, right, bottom = controls["drawing-canvas"]
+                        rows = sorted((rect for key, rect in controls.items()
+                                       if key.startswith("drawing-context:")), key=lambda r: r[1])
+                        assert len(rows) >= 5
+                        for x, y, r, b in rows:
+                            assert left <= x < r <= right and top <= y < b <= bottom, (name, rows)
+                            assert abs(x - rows[0][0]) <= 1 and abs(r - rows[0][2]) <= 1, rows
+                        assert all(a[3] <= b[1] for a, b in zip(rows, rows[1:])), rows
+                        click_control("drawing-context:" + action)
+
+                    for name in ("zoom-out", "zoom-reset", "zoom-in", "undo", "redo", "help"):
+                        left, top, right, bottom = control_bounds("drawing-canvas")
+                        x, y, r, b = control_bounds("drawing-" + name)
+                        assert left <= x < r <= right and top <= y < b <= bottom, (name, x, y, r, b)
+                    check_menu("empty", canvas_point(450, 300), "grid")
+                    click_control("drawing-tool:rectangle")
+                    drag(canvas_point(400, 250), canvas_point(600, 400))
+                    wait_elements(path, 1)
+                    check_menu("shape", canvas_point(400, 300), "duplicate")
+                    wait_elements(path, 2)
+                    check_menu("corner", (round(right - 55), round(bottom - 80)), "select-all")
+                    assert drawing_metric("selection-count") == 2
+                    results.append("Drawboard menus fit the canvas for an empty scene, a shape and a corner click")
+                    return
+
                 def choose_drawing_file(title, filename):
                     def visible_chooser():
                         found = subprocess.run(["xdotool", "search", "--onlyvisible", "--name", f"^{title}$"],
@@ -15151,7 +15186,7 @@ int rename(const char *source, const char *destination) {
                     capture("native-drawing-library-reopened.png")
                     results.append("Library saved a bound-label selection, dismissed on canvas click, cancelled placement with Escape, inserted independent bound copies with individual Undo, exported/imported through a real chooser, undid removal, and survived a real restart without changing the board")
                     return
-                if args.section in ("drawing", "drawing-gestures", "drawing-library", "drawing-tools"):
+                if args.section in ("drawing", "drawing-gestures", "drawing-library", "drawing-tools", "drawing-menu"):
                     xdo("mousemove", "--sync", "600", "800")
                     pause()
                     capture("native-drawing-installed-svg.png")
@@ -19512,7 +19547,7 @@ int rename(const char *source, const char *destination) {
                 (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
                 print(json.dumps({"status": "passed", "checks": len(results), "section": "tab-actions"}))
                 return
-            if args.section in ("drawing", "drawing-gestures", "drawing-library", "drawing-tools"):
+            if args.section in ("drawing", "drawing-gestures", "drawing-library", "drawing-tools", "drawing-menu"):
                 drawing_checks()
                 (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
                 print(json.dumps({"status": "passed", "checks": len(results), "section": args.section}))

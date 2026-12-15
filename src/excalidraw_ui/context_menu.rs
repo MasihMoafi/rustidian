@@ -2,11 +2,6 @@
 use super::*;
 
 fn item(ui: &mut egui::Ui, label: &str, shortcut: &str, name: &str) -> bool {
-    let response = ui.add(
-        egui::Button::new(format!("        {label}"))
-            .shortcut_text(shortcut)
-            .min_size(egui::vec2(240.0, 28.0)),
-    );
     let artwork = match name {
         "copy" | "duplicate" => Some("duplicate"),
         "delete" => Some("delete"),
@@ -19,17 +14,17 @@ fn item(ui: &mut egui::Ui, label: &str, shortcut: &str, name: &str) -> bool {
         "back" => Some("send-to-back"),
         _ => None,
     };
-    if let Some(artwork) = artwork {
-        icons::paint(
-            ui,
-            artwork,
-            Rect::from_center_size(
-                egui::pos2(response.rect.left() + 13.0, response.rect.center().y),
-                Vec2::splat(16.0),
-            ),
-            ui.visuals().text_color(),
-        );
-    }
+    let icon = egui::Atom::paint(Vec2::splat(space::ICON), |ui, slot| {
+        if let Some(artwork) = artwork {
+            icons::paint(ui, artwork, slot.rect, ui.visuals().text_color());
+        }
+    });
+    let response = ui.add(
+        egui::Button::new((icon, label))
+            .shortcut_text(shortcut)
+            .gap(space::S)
+            .min_size(egui::vec2(240.0, space::ROW)),
+    );
     crate::ui_probe::record(ui.ctx(), format!("drawing-context:{name}"), response.rect);
     if response.clicked() {
         ui.close();
@@ -47,8 +42,9 @@ pub(super) fn show(
 ) -> bool {
     chrome::compact(ui);
     ui.spacing_mut().item_spacing.y = 2.0;
-    ui.spacing_mut().interact_size.y = 28.0;
+    ui.spacing_mut().interact_size.y = space::ROW;
     ui.set_min_width(240.0);
+    ui.spacing_mut().button_padding.x = space::S;
     let mut changed = false;
     let selection = state.context_selection && !state.selected.is_empty();
     let locked = selection && !xelements::should_lock(elements, &state.selected);

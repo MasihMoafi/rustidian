@@ -179,7 +179,9 @@ impl Document {
     }
 
     pub fn finish_loading(&mut self) {
-        let DocumentKind::Loading(load) = &mut self.kind else { return };
+        let DocumentKind::Loading(load) = &mut self.kind else {
+            return;
+        };
         if !matches!(load.result.get(), Some(Ok(_))) {
             return;
         }

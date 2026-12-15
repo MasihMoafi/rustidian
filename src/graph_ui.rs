@@ -752,7 +752,9 @@ fn focus_choice<T: Ord>(
     let trigger = ui.add_sized(
         [width, trigger_height],
         egui::Button::new(format!("{label}: {summary}"))
-            .right_text("▾")
+            .right_text(egui::Atom::paint(Vec2::splat(theme::space::ICON), |ui, slot| {
+                theme::combo_chevron(ui, slot.rect, &ui.visuals().widgets.inactive, false);
+            }))
             .truncate(),
     );
     ui_probe::record(ui.ctx(), format!("focus:{label}"), trigger.rect);
