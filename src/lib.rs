@@ -22,6 +22,7 @@ pub mod native_picker;
 pub mod navigation;
 pub mod note_aids;
 pub mod operations;
+pub mod paged;
 pub mod paths;
 pub mod query;
 pub mod recovery;

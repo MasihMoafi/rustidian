@@ -626,7 +626,7 @@ impl NotesApp {
                     })?;
                     drop(previous);
                     if let Some(path) = &document {
-                        vault.open_document(path)?;
+                        vault.open_tab(path)?;
                     }
                     if cancelled.load(Ordering::Relaxed) {
                         return Err("Opening cancelled.".into());
@@ -1370,7 +1370,7 @@ impl NotesApp {
             .iter()
             .find(|tab| tab.document.path == path)
             .map(|tab| Ok(tab.document.clone()))
-            .unwrap_or_else(|| vault.open_document(path));
+            .unwrap_or_else(|| vault.open_tab(path));
         match document {
             Ok(document) => {
                 if new_tab || self.tabs.is_empty() {
@@ -1410,7 +1410,7 @@ impl NotesApp {
         if let Some(path) = path
             && let Some(vault) = &self.vault
         {
-            match vault.open_document(&path) {
+            match vault.open_tab(&path) {
                 Ok(document) => {
                     tab.replace(document);
                     tab.show_document();
@@ -1939,7 +1939,7 @@ impl NotesApp {
                 self.vault
                     .as_ref()
                     .ok_or_else(|| "Open a vault before reopening a tab.".to_owned())
-                    .and_then(|vault| vault.open_document(closed.path()))
+                    .and_then(|vault| vault.open_tab(closed.path()))
             });
         match document {
             Ok(document) => {
@@ -4684,6 +4684,11 @@ impl NotesApp {
             }
             return;
         }
+        if crate::paged_ui::show(ui, tab) {
+            self.pending_anchor = None;
+            self.editor.focus = false;
+            return;
+        }
         let document_key = (tab.id(), tab.document.path.clone());
         match self
             .plugins
@@ -6483,7 +6488,7 @@ impl NotesApp {
             if let Some(vault) = &self.vault
                 && !tab.document.is_blank()
                 && !tab.document.dirty()
-                && let Ok(document) = vault.open_document(&tab.document.path)
+                && let Ok(document) = vault.open_tab(&tab.document.path)
             {
                 tab.replace(document);
             }
@@ -6692,7 +6697,7 @@ impl NotesApp {
         for tab in &mut self.tabs {
             if !tab.document.is_blank()
                 && !tab.document.dirty()
-                && let Ok(document) = vault.open_document(&tab.document.path)
+                && let Ok(document) = vault.open_tab(&tab.document.path)
             {
                 tab.replace(document);
             }
@@ -7834,6 +7839,13 @@ impl eframe::App for NotesApp {
                             .is_some_and(|tab| tab.document.is_image() && tab.view != View::Graph)
                         {
                             ui.label(RichText::new("Image").size(11.0).weak());
+                            status_controls_left = ui.cursor().right();
+                            return;
+                        }
+                        if let Some(tab) = self.tabs.get(self.active)
+                            && (tab.pages.is_some() || tab.document.loading().is_some())
+                        {
+                            ui.weak(format!("{} bytes", tab.document.text.len()));
                             status_controls_left = ui.cursor().right();
                             return;
                         }

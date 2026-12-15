@@ -65,7 +65,7 @@ def main():
     parser.add_argument("--scroll-document", type=Path, help="Read-only source copied into the private scrolling fixture")
     parser.add_argument("--section", choices=["all", "html-media", "view-modes", "narrow-html", "html-import", "system-open", "system-theme", "graph", "graph-relationships", "graph-state", "graph-animation", "sidebar-boundary", "toolbar-fill", "middle-pan", "agent-terminal", "chat-clipboard", "lifecycle", "quit", "idle-cpu", "emoji", "properties", "images", "tasks", "large-search", "folders", "folder-create", "watch-limit", "instance", "speed", "explorer", "explorer-multi", "reveal", "vault-switch", "vaults", "desktop-vault", "tab-state", "file-toolbar", "folding", "typography", "font-controls", "font-families", "visual-controls", "home-note", "settings", "code", "tab-overflow", "tab-drag", "list-indent", "list-enter", "external-rename", "customize", "rename-unsupported", "delimiter-pairs", "image-import", "note-dialogs", "syntax", "sidebar-keys", "large-folders", "tree-scroll", "context-menu", "keyboard-focus", "reading-code", "tables", "inline-styles", "table-edit", "table-links", "table-input", "table-resize", "table-edges", "table-select", "chrome-spacing", "find-navigation", "trash-options", "palettes", "callouts", "persian", "attachments", "bookmarks", "essential", "colors", "native-highlights", "page-preview", "quick-ranking", "quick-create", "navigation", "hover", "title", "scrolling", "diagrams", "math", "chrome", "note-aids", "note-creators", "tab-actions", "tab-restore", "tab-close-menu", "link-fragments", "block-completion", "note-embeds", "backlink-context", "file-copy", "folder-copy", "file-move", "drag-move", "explorer-order", "read-aloud", "dictation", "voice-account", "workspaces", "recovery", "palette-queued", "unicode-queued", "undo", "drawing", "drawing-gestures", "drawing-library", "drawing-tools"], default="all")
     parser.add_argument("--report-dir", type=Path, help="Retain this run in a separate evidence directory")
-    parser._option_string_actions["--section"].choices += ["everyday", "background-io", "quiet-warning", "html-standalone", "deletion-undo", "deletion-storage", "quiet-errors"]
+    parser._option_string_actions["--section"].choices += ["large-files", "everyday", "background-io", "quiet-warning", "html-standalone", "deletion-undo", "deletion-storage", "quiet-errors"]
     args = parser.parse_args()
     reports = (args.report_dir or ROOT / "reports").resolve()
     reports.mkdir(parents=True, exist_ok=True)
@@ -310,6 +310,12 @@ def main():
             launch_command = [str(bundled_binary)]
         watch_folders = 1 + sum(path.is_dir() and not any(part.startswith(".") for part in path.relative_to(fixture).parts)
                                 for path in fixture.rglob("*"))
+        if args.section == "large-files":
+            (fixture / "Ordinary.css").write_bytes(b"body { color: red; }\n")
+            (fixture / "Bundle.min.js").write_bytes(b'const data="' + b'x' * 2_200_000 + b'";')
+            (fixture / "Multilingual.txt").write_bytes(
+                "".join(f"{line:06d} — سلام دنیا 🌍 東京 café\r\n" for line in range(60_000)).encode()
+            )
         if args.section == "large-folders":
             environment["RUSTIDIAN_FRAME_LOG"] = str(base / "frames.log")
             for number in range(6000):
@@ -6504,6 +6510,65 @@ int rename(const char *source, const char *destination) {
                 assert all(path.read_text() == source for path, source in sources.items())
                 results.append("At the minimum sidebar width, a long Search title stays on one line and adjacent-note arrows preserve every source byte")
 
+
+            def large_file_checks():
+                def open_file(name, editor):
+                    key("ctrl+o")
+                    type_text(name)
+                    control_bounds("quick-open:" + name)
+                    started = time.monotonic()
+                    click_control("quick-open:" + name)
+                    title_contains(name + " —")
+                    control_bounds(editor)
+                    elapsed = time.monotonic() - started
+                    assert elapsed < 3, f"{name} took {elapsed:.2f}s to show its editor"
+                    return elapsed
+
+                def copy_page():
+                    click_control("large-file-editor")
+                    key("ctrl+a")
+                    key("ctrl+c")
+                    page = subprocess.check_output(
+                        ["xclip", "-selection", "clipboard", "-out", "-target", "UTF8_STRING"],
+                        env=environment, timeout=3,
+                    )
+                    assert page, "The active page was empty"
+                    return page.replace(b"\r\n", b"\n")
+
+                css = fixture / "Ordinary.css"
+                stylesheet = css.read_bytes()
+                for name in ("Bundle.min.js", "Multilingual.txt"):
+                    path = fixture / name
+                    original = path.read_bytes()
+                    source = original.replace(b"\r\n", b"\n")
+                    elapsed = open_file(name, "large-file-editor")
+                    capture("native-large-" + name + ".png")
+                    first = copy_page()
+                    assert source.startswith(first), f"{name} did not open at the beginning"
+                    click_control("large-file-next")
+                    second = copy_page()
+                    assert source.startswith(first + second), f"{name} skipped or repeated text on Next"
+                    click_control("large-file-last")
+                    last = copy_page()
+                    assert source.endswith(last) and len(first + second + last) < len(source), name
+                    key("ctrl+End")
+                    type_text("TAIL")
+                    click_control("large-file-first")
+                    click_control("large-file-editor")
+                    key("ctrl+Home")
+                    type_text("HEAD")
+                    key("ctrl+s")
+                    expected = b"HEAD" + original + b"TAIL"
+                    deadline = time.monotonic() + 3
+                    while path.read_bytes() != expected and time.monotonic() < deadline:
+                        time.sleep(.05)
+                    assert path.read_bytes() == expected, f"{name} did not preserve all bytes between edits"
+                    results.append(f"{name} ({len(original)} bytes) opened in {elapsed:.2f}s, paged and saved both edits exactly")
+
+                    open_file(css.name, "editor")
+                    assert not control_bounds("large-file-editor", required=False)
+                    assert css.read_bytes() == stylesheet
+                results.append("Ordinary CSS returned to the regular editor after each large file")
 
             # Dedicated section: its tall tree must not leak into the all-suite vault.
             def large_folder_checks():
@@ -19609,8 +19674,8 @@ int rename(const char *source, const char *destination) {
                 (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
                 print(json.dumps({"status": "passed", "checks": len(results), "section": "sidebar-keys"}))
                 return
-            if args.section in ("large-folders", "tree-scroll", "context-menu"):
-                {"large-folders": large_folder_checks, "tree-scroll": tree_scroll_checks, "context-menu": context_menu_checks}[args.section]()
+            if args.section in ("large-files", "large-folders", "tree-scroll", "context-menu"):
+                {"large-files": large_file_checks, "large-folders": large_folder_checks, "tree-scroll": tree_scroll_checks, "context-menu": context_menu_checks}[args.section]()
                 (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
                 print(json.dumps({"status": "passed", "checks": len(results), "section": args.section}))
                 return

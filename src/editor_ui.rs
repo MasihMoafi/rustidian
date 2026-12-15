@@ -216,6 +216,8 @@ pub struct Editor {
     source: String,
     /// Bumped whenever `source` is replaced, so a cached layout can name its text.
     source_version: u64,
+    plain_text: bool,
+    source_colors: crate::syntax::SourceColors,
     parsed: Markdown,
     sections: rustidian::folding::Sections,
     layout_cache: Option<LayoutCache>,
@@ -2202,12 +2204,19 @@ impl Editor {
             }
         }
         cp.at(1792);
-        if self.source != tab.document.text {
-            let bytes = tab.document.text.len();
-            self.parsed = slow("parse", bytes, || Markdown::parse(&tab.document.text));
-            self.sections = slow("sections", bytes, || {
-                rustidian::folding::Sections::new(&tab.document.text, &self.parsed)
-            });
+        let plain_text = tab.document.is_plain_text();
+        if self.plain_text != plain_text || self.source != tab.document.text {
+            self.plain_text = plain_text;
+            if plain_text {
+                self.parsed = Markdown::default();
+                self.sections = Default::default();
+            } else {
+                let bytes = tab.document.text.len();
+                self.parsed = slow("parse", bytes, || Markdown::parse(&tab.document.text));
+                self.sections = slow("sections", bytes, || {
+                    rustidian::folding::Sections::new(&tab.document.text, &self.parsed)
+                });
+            }
             self.source.clone_from(&tab.document.text);
             self.source_version += 1;
         }
@@ -2338,7 +2347,7 @@ impl Editor {
         cp.at(1879);
         let from = &tab.document.path;
         cp.at(1880);
-        let plain_text = tab.document.is_plain_text();
+        let source_colors = &self.source_colors;
         cp.at(1881);
         let mut images = if live {
             live_images(
@@ -2388,7 +2397,7 @@ impl Editor {
                 Some(line) if text != source => Some(edited_line(source, text, line)),
                 line => line.clone(),
             };
-            let parsed = if text == source {
+            let parsed = if plain_text || text == source {
                 parsed
             } else {
                 updated_parsed = Some(Markdown::parse(text));
@@ -2406,7 +2415,7 @@ impl Editor {
                 updated_parsed.as_ref().unwrap()
             };
             let updated_sections;
-            let current_sections = if text != source && !collapsed.is_empty() {
+            let current_sections = if !plain_text && text != source && !collapsed.is_empty() {
                 updated_sections = rustidian::folding::Sections::new(text, parsed);
                 &updated_sections
             } else {
@@ -2505,7 +2514,11 @@ impl Editor {
                 hidden,
                 tables: table_placements.clone(),
                 theme: ThemeKey::new(ui),
-                syntax: crate::syntax::generation(),
+                syntax: if plain_text {
+                    source_colors.generation()
+                } else {
+                    crate::syntax::generation()
+                },
                 fonts: (
                     ui.fonts(|fonts| fonts.layout_generation()),
                     ui.ctx().pixels_per_point(),
@@ -2520,7 +2533,14 @@ impl Editor {
             let hidden = &key.hidden;
             let job = if plain_text {
                 slow("source job", text.len(), || {
-                    crate::syntax::source_job(ui, text, from, width, selected_match.as_ref())
+                    crate::syntax::source_job(
+                        source_colors,
+                        ui,
+                        text,
+                        from,
+                        width,
+                        selected_match.as_ref(),
+                    )
                 })
             } else {
                 slow("layout job", text.len(), || {
@@ -2817,9 +2837,12 @@ impl Editor {
             updated_parsed = None;
         }
         cp.at(2235);
+        let edited = updated_parsed.is_some() || (plain_text && self.source != tab.document.text);
         if let Some(parsed) = updated_parsed {
             self.sections = rustidian::folding::Sections::new(&tab.document.text, &parsed);
             self.parsed = parsed;
+        }
+        if edited {
             self.source.clone_from(&tab.document.text);
             // The layouter's last call laid out this text under the next version.
             self.source_version += 1;

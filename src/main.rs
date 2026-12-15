@@ -21,6 +21,7 @@ mod note_embed_ui;
 mod notices;
 mod page_pan;
 mod page_preview;
+mod paged_ui;
 #[allow(dead_code)] // Shared subprocess support; service binaries use Job.
 mod plugin_job;
 mod plugin_packages;

@@ -121,8 +121,9 @@ pub struct Document {
     kind: DocumentKind,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 enum DocumentKind {
+    Loading(std::sync::Arc<crate::paged::Loading>),
     Note,
     Image,
 }
@@ -168,10 +169,31 @@ impl Document {
     }
 
     pub fn dirty(&self) -> bool {
-        !self.is_image() && self.original.as_deref() != Some(&self.text)
+        matches!(self.kind, DocumentKind::Note) && self.original.as_deref() != Some(&self.text)
     }
+    pub fn loading(&self) -> Option<&crate::paged::Loading> {
+        match &self.kind {
+            DocumentKind::Loading(load) => Some(load),
+            _ => None,
+        }
+    }
+
+    pub fn finish_loading(&mut self) {
+        let DocumentKind::Loading(load) = &mut self.kind else { return };
+        if !matches!(load.result.get(), Some(Ok(_))) {
+            return;
+        }
+        let (text, original) = match std::sync::Arc::get_mut(load) {
+            Some(load) => load.result.take().unwrap().unwrap(),
+            None => load.result.get().unwrap().as_ref().unwrap().clone(),
+        };
+        self.text = text;
+        self.original = Some(original);
+        self.kind = DocumentKind::Note;
+    }
+
     pub fn is_image(&self) -> bool {
-        self.kind == DocumentKind::Image
+        matches!(self.kind, DocumentKind::Image)
     }
 
     pub fn is_plain_text(&self) -> bool {
@@ -402,6 +424,27 @@ impl Vault {
         })
     }
 
+    /// Only interactive opens may defer the read. Callers that transform a file
+    /// must always receive its complete contents.
+    pub fn open_tab(&self, path: &Path) -> Result<Document> {
+        if is_text_document(path) && !crate::excalidraw::is_drawing(path, "") {
+            let absolute = self.document_path(path, false)?;
+            let file = fs::File::open(absolute).map_err(|error| error.to_string())?;
+            if file.metadata().map_err(|error| error.to_string())?.len()
+                >= crate::paged::THRESHOLD as u64
+            {
+                return Ok(Document {
+                    path: path.into(),
+                    text: String::new(),
+                    original: None,
+                    saved_revision: Document::next_revision(),
+                    kind: DocumentKind::Loading(crate::paged::Loading::start(file)?),
+                });
+            }
+        }
+        self.open_document(path)
+    }
+
     pub fn open_document(&self, path: &Path) -> Result<Document> {
         if is_text_document(path) {
             return self.read(path);
@@ -616,6 +659,9 @@ impl Vault {
     /// Capture save bytes without disk work. The writer validates paths and performs
     /// an atomic create or conflict-checked replacement before the UI commits it.
     pub fn prepare_save(&self, document: &Document) -> Result<PendingSave> {
+        if document.loading().is_some() {
+            return Err("Wait for the file to finish opening.".into());
+        }
         if document.is_image() {
             return Err("Images cannot be edited as Markdown.".into());
         }
@@ -678,7 +724,7 @@ impl Vault {
             return Err("Choose a supported Markdown, text or source-code file.".into());
         }
         self.guests.insert(absolute.clone());
-        let document = self.read(&absolute);
+        let document = self.open_tab(&absolute);
         if document.is_err() {
             self.guests.remove(&absolute);
         }

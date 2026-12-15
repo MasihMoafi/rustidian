@@ -267,31 +267,119 @@ fn finish(job: &Job) {
     cache.insert(job.key, tokens, job.pass);
 }
 
-/// Highlight `job` off the UI thread and repaint once it is ready.
-fn queue(job: Job) {
-    if !cache().queued.insert(job.key) {
-        return;
+enum Work {
+    Block(Job),
+    Source(SourceColors),
+}
+
+impl Work {
+    fn run(self) -> egui::Context {
+        match self {
+            Self::Block(job) => {
+                finish(&job);
+                job.ctx
+            }
+            Self::Source(colors) => {
+                let job = {
+                    let mut state = colors.lock();
+                    let job = state.pending.take().expect("one wake per pending source");
+                    state.running = Some(job.key);
+                    job
+                };
+                let tokens = Arc::new(compute(&job.code, &job.language, job.dark, false));
+                let mut state = colors.lock();
+                state.running = None;
+                if state.pending.is_none() {
+                    state.ready = Some((job.key, tokens));
+                    state.generation += 1;
+                }
+                job.ctx
+            }
+        }
     }
-    static WORKER: OnceLock<mpsc::Sender<Job>> = OnceLock::new();
-    let worker = WORKER.get_or_init(|| {
-        let (sender, jobs) = mpsc::channel::<Job>();
+}
+
+fn worker() -> &'static mpsc::Sender<Work> {
+    static WORKER: OnceLock<mpsc::Sender<Work>> = OnceLock::new();
+    WORKER.get_or_init(|| {
+        let (sender, jobs) = mpsc::channel::<Work>();
         let _ = std::thread::Builder::new()
             .name("rustidian-highlight".into())
             .spawn(move || {
                 while let Ok(job) = jobs.recv() {
-                    finish(&job);
-                    let mut ctx = job.ctx;
+                    let mut ctx = job.run();
                     for job in jobs.try_iter() {
-                        finish(&job);
-                        ctx = job.ctx;
+                        ctx = job.run();
                     }
                     ctx.request_repaint();
                 }
             });
         sender
-    });
-    if let Err(mpsc::SendError(job)) = worker.send(job) {
+    })
+}
+
+/// Highlight `job` off the UI thread and repaint once it is ready.
+fn queue(job: Job) {
+    if !cache().queued.insert(job.key) {
+        return;
+    }
+    if let Err(mpsc::SendError(Work::Block(job))) = worker().send(Work::Block(job)) {
         finish(&job);
+    }
+}
+
+/// Keep only the latest waiting edit and one completed set of source colors.
+/// Full files would otherwise accumulate in the shared code-block cache.
+#[derive(Clone, Default)]
+pub struct SourceColors(Arc<Mutex<SourceState>>);
+
+#[derive(Default)]
+struct SourceState {
+    pending: Option<Job>,
+    running: Option<u64>,
+    ready: Option<(u64, Arc<Vec<Token>>)>,
+    generation: u64,
+}
+
+impl SourceColors {
+    fn lock(&self) -> MutexGuard<'_, SourceState> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.lock().generation
+    }
+
+    fn tokens(&self, ui: &egui::Ui, text: &str, extension: &str) -> Arc<Vec<Token>> {
+        let Some(language) = grammar(extension) else {
+            return Arc::default();
+        };
+        let dark = ui.visuals().dark_mode;
+        let pass = ui.ctx().cumulative_pass_nr();
+        let key = key(text, &language, dark, false);
+        if let Some(tokens) = cache().lookup(key, pass) {
+            return tokens;
+        }
+        let mut state = self.lock();
+        if let Some((ready, tokens)) = &state.ready
+            && *ready == key
+        {
+            return tokens.clone();
+        }
+        if state.pending.as_ref().map(|job| job.key).or(state.running) != Some(key) {
+            let previous = state.pending.replace(Job {
+                key,
+                code: text.to_owned(),
+                language,
+                dark,
+                pass,
+                ctx: ui.ctx().clone(),
+            });
+            if previous.is_none() && worker().send(Work::Source(self.clone())).is_err() {
+                state.pending = None;
+            }
+        }
+        Arc::default()
     }
 }
 
@@ -396,6 +484,7 @@ pub fn code_tokens(ui: &egui::Ui, body: &str, language: &str, reading: bool) -> 
 }
 
 pub fn source_job(
+    colors: &SourceColors,
     ui: &egui::Ui,
     text: &str,
     path: &std::path::Path,
@@ -406,7 +495,7 @@ pub fn source_job(
         .extension()
         .and_then(|value| value.to_str())
         .unwrap_or("");
-    let tokens = code_tokens(ui, text, extension, false);
+    let tokens = colors.tokens(ui, text, extension);
     let byte = |character| {
         text.char_indices()
             .nth(character)
@@ -414,7 +503,7 @@ pub fn source_job(
     };
     let matched = matched.map(|range| byte(range.start)..byte(range.end));
     let mut boundaries = vec![0, text.len()];
-    for token in &tokens {
+    for token in tokens.iter() {
         boundaries.extend([token.range.start, token.range.end]);
     }
     if let Some(range) = &matched {
@@ -457,6 +546,41 @@ pub fn source_job(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cold_source_keeps_literal_text_and_eventually_colors_the_latest_edit() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, true);
+        let colors = SourceColors::default();
+        let path = std::path::Path::new("edited.rs");
+        let text = "let latest = \"سلام\";\r\n";
+        let byte = egui::text::ByteIndex(text.find("سلام").unwrap());
+        let mut colored = false;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut first = true;
+        while !colored {
+            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+                if first {
+                    for old in ["let old = 1;", "let middle = 2;"] {
+                        let job = source_job(&colors, ui, old, path, 800.0, None);
+                        assert_eq!(job.text, old);
+                    }
+                }
+                let job = source_job(&colors, ui, text, path, 800.0, None);
+                assert_eq!(job.text, text);
+                let color = job.format_at_byte(byte).color;
+                if first {
+                    assert_eq!(color, ui.visuals().text_color());
+                    first = false;
+                }
+                colored = color == Color32::from_rgb(68, 207, 110);
+            });
+            assert!(Instant::now() < deadline, "latest source colors never arrived");
+            if !colored {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
 
     #[test]
     fn reading_and_editing_keep_their_measured_function_and_primitive_colors() {
@@ -660,7 +784,8 @@ mod tests {
                             "example.{}",
                             alias.to_ascii_uppercase()
                         ));
-                        let job = source_job(ui, body, &path, 800.0, None);
+                        let colors = SourceColors::default();
+                        let job = source_job(&colors, ui, body, &path, 800.0, None);
                         assert_eq!(
                             job.text, body,
                             "{alias}: CRLF/Unicode source must stay literal"

@@ -27,6 +27,7 @@ pub enum ImageScale {
 pub struct Tab {
     id: u64,
     pub document: Document,
+    pub pages: Option<crate::paged::Pages>,
     pub history: History,
     pub view: View,
     pub pinned: bool,
@@ -140,6 +141,7 @@ impl Tab {
         Self {
             id: NEXT_TAB_ID.fetch_add(1, Ordering::Relaxed),
             document,
+            pages: None,
             history,
             view,
             pinned: false,
@@ -234,6 +236,7 @@ impl Tab {
         } else if self.document.is_image() {
             self.view = self.editing_view;
         }
+        self.pages = None;
         self.document = document;
         if graph {
             self.view = View::Graph;

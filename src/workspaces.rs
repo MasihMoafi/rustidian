@@ -65,7 +65,7 @@ impl Layout {
             let document = if saved.path.as_os_str().is_empty() {
                 Document::blank()
             } else {
-                match vault.open_document(&saved.path) {
+                match vault.open_tab(&saved.path) {
                     Ok(document) => document,
                     Err(_) => continue,
                 }

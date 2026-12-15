@@ -98,7 +98,7 @@ impl Session {
                 let opened = if path.is_absolute() {
                     vault.open_guest(path)
                 } else {
-                    vault.open_document(path)
+                    vault.open_tab(path)
                 };
                 let Ok(document) = opened else {
                     continue;
