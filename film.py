@@ -4,16 +4,16 @@ from PIL import ImageGrab
 sleep=time.sleep
 root=Path('Field Notes').resolve()
 chapters={
-'Ocean':'Open Ocean|Blue Whales|Whale Song|Coral Reefs|Trade Winds|Tides|Sea Ice|Kelp Forests|Deep Currents|Sea Turtles|Plankton|Driftwood',
+'Coast':'Open Ocean|Blue Whales|Whale Song|Coral Reefs|Trade Winds|Tides|Sea Ice|Kelp Forests|Deep Currents|Sea Turtles|Plankton|Driftwood',
 'Forest':'Old Growth|Tree Rings|Redwoods|River Birch|Canopy|Fern Beds|Moss|Root Networks|Lichens|Fungi|Pine Needles|Wild Garlic',
 'Night Sky':'Milky Way|Star Trails|North Star|Orion|Moonlight|Eclipses|Sirius|Aurora|Comets|Stardust|Nebulae|Night Vision',
 'Mountains':'Alpine Lakes|Glaciers|Snow Line|Rockfall|Granite|Ice Caves|Cirques|Meltwater|Boulders|Wildflowers|Summits|Ridge Walk',
 'Desert':'Sand Dunes|Oasis|Canyons|Mirages|Dry Rivers|Sandstone|Dust Storms|Salt Flats|Desert Rain|Cacti|Wind Patterns|Heat Haze'}
 groups=[]
 for k,(folder,names) in enumerate(chapters.items()):
-    groups.append(dict(query='path:"'+folder+'"',color=[[28,146,193],[24,157,122],[136,92,205],[222,83,98],[231,147,42]][k]+[255]))
+    groups.append(dict(query='path:"'+folder+'"',color=[[62,181,245],[50,211,167],[178,126,255],[252,105,124],[248,171,60]][k]+[255]))
     (root/folder).mkdir(parents=True)
-    names=names.split('|')
+    names=names.split('|')[:9]
     for n,name in enumerate(names):
         links=[names[0]] if n else [list(chapters.values())[k-1].split('|')[0]]
         if n>1 and n%3:links.append(names[n-1])
@@ -61,21 +61,21 @@ try:
     app.terminate();app.wait()
     p=next(p for p in Path('state/rustidian').glob('*.json') if json.loads(p.read_text()).get('graph'))
     obj=json.loads(p.read_text())
-    obj['graph']['global']=dict(options=dict(groups=groups),sections=[True,False,False,False],display=dict(colors='Groups',size=1.35,thickness=1.5))
+    obj['graph']['global']=dict(options=dict(groups=groups),sections=[True,False,False,False],display=dict(colors='Groups',size=1.25,thickness=1.22,fade=-0.2),forces=dict(center=.16,repel=18,link=1,distance=95))
     p.write_text(json.dumps(obj))
     app=start()
     l,t,r,b=wait(prefix+'canvas')
-    crop=tuple(map(round,(l,t-36,r,b)))
+    crop=tuple(map(round,(l,t-56,r+10,b)))
     print('crop',crop,flush=True)
-    go('fit');count(60);snap('full')
+    go('fit');count(45);snap('full')
     left,top,right,bottom=crop
     cmd=['ffmpeg','-loglevel','error','-f','x11grab','-framerate','20','-video_size',f'{right-left}x{bottom-top}','-i',os.environ['DISPLAY']+f'+{left},{top}','-c:v','ffv1','film.mkv']
     rec=sp.Popen(cmd)
     sleep(.55);go('focus:Folder');snap('menu')
-    go('focus:Folder:Forest');count(12);x('key','Escape');sleep(.2);snap('forest')
-    go('node:Forest/Old Growth.md',False);sleep(.38);snap('hover')
-    go('focus:Folder');go('focus:Folder:Ocean');count(24);x('key','Escape');sleep(.35);snap('two')
-    go('focus-clear');count(60);go('fit');sleep(.3)
+    go('focus:Folder:Forest');count(9);x('key','Escape');sleep(.2);snap('forest')
+    go('node:Forest/Tree Rings.md',False);sleep(.38);snap('hover')
+    go('focus:Folder');go('focus:Folder:Coast');count(18);x('key','Escape');sleep(.35);snap('two')
+    go('focus-clear');count(45);go('fit');sleep(.3)
     rec.send_signal(signal.SIGINT);rec.wait()
     sp.run(['ffmpeg','-loglevel','error','-i','film.mkv','-filter_complex','split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=3:diff_mode=rectangle','out/graph.gif'],check=True)
 finally:
