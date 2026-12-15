@@ -65,7 +65,7 @@ def main():
     parser.add_argument("--scroll-document", type=Path, help="Read-only source copied into the private scrolling fixture")
     parser.add_argument("--section", choices=["all", "html-media", "view-modes", "narrow-html", "html-import", "system-open", "system-theme", "graph", "graph-relationships", "graph-state", "graph-animation", "sidebar-boundary", "toolbar-fill", "middle-pan", "agent-terminal", "chat-clipboard", "lifecycle", "quit", "idle-cpu", "emoji", "properties", "images", "tasks", "large-search", "folders", "folder-create", "watch-limit", "instance", "speed", "explorer", "explorer-multi", "reveal", "vault-switch", "vaults", "desktop-vault", "tab-state", "file-toolbar", "folding", "typography", "font-controls", "font-families", "visual-controls", "home-note", "settings", "code", "tab-overflow", "tab-drag", "list-indent", "list-enter", "external-rename", "customize", "rename-unsupported", "delimiter-pairs", "image-import", "note-dialogs", "syntax", "sidebar-keys", "large-folders", "tree-scroll", "context-menu", "keyboard-focus", "reading-code", "tables", "inline-styles", "table-edit", "table-links", "table-input", "table-resize", "table-edges", "table-select", "chrome-spacing", "find-navigation", "trash-options", "palettes", "callouts", "persian", "attachments", "bookmarks", "essential", "colors", "native-highlights", "page-preview", "quick-ranking", "quick-create", "navigation", "hover", "title", "scrolling", "diagrams", "math", "chrome", "note-aids", "note-creators", "tab-actions", "tab-restore", "tab-close-menu", "link-fragments", "block-completion", "note-embeds", "backlink-context", "file-copy", "folder-copy", "file-move", "drag-move", "explorer-order", "read-aloud", "dictation", "voice-account", "workspaces", "recovery", "palette-queued", "unicode-queued", "undo", "drawing", "drawing-gestures", "drawing-library", "drawing-tools"], default="all")
     parser.add_argument("--report-dir", type=Path, help="Retain this run in a separate evidence directory")
-    parser._option_string_actions["--section"].choices += ["everyday", "background-io", "quiet-warning", "html-standalone", "deletion-undo", "deletion-storage", "quiet-errors"]
+    parser._option_string_actions["--section"].choices += ["large-files", "everyday", "background-io", "quiet-warning", "html-standalone", "deletion-undo", "deletion-storage", "quiet-errors"]
     args = parser.parse_args()
     reports = (args.report_dir or ROOT / "reports").resolve()
     reports.mkdir(parents=True, exist_ok=True)
@@ -310,6 +310,9 @@ def main():
             launch_command = [str(bundled_binary)]
         watch_folders = 1 + sum(path.is_dir() and not any(part.startswith(".") for part in path.relative_to(fixture).parts)
                                 for path in fixture.rglob("*"))
+        if args.section == "large-files":
+            (fixture / "Ordinary.css").write_bytes(b"body { color: red; }\n")
+            (fixture / "Bundle.min.js").write_bytes(b'const data="' + b'x' * 2_200_000 + b'";')
         if args.section == "large-folders":
             environment["RUSTIDIAN_FRAME_LOG"] = str(base / "frames.log")
             for number in range(6000):
@@ -19608,6 +19611,24 @@ int rename(const char *source, const char *destination) {
                 sidebar_keys_checks()
                 (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
                 print(json.dumps({"status": "passed", "checks": len(results), "section": "sidebar-keys"}))
+                return
+            if args.section == "large-files":
+                for filename in ["Ordinary.css", "Bundle.min.js"]:
+                    key("ctrl+o")
+                    type_text(filename)
+                    control_bounds("quick-open:" + filename)
+                    started = time.monotonic()
+                    click_control("quick-open:" + filename)
+                    try:
+                        title_contains(filename + " —")
+                        key("ctrl+o")
+                        control_bounds("dialog-input-focused")
+                    finally:
+                        print(filename, "elapsed seconds", time.monotonic()-started,
+                              "title", xdo("getwindowname", window), "exit", app.poll(), flush=True)
+                    key("Escape")
+                    results.append(f"{filename} opened and responded in {time.monotonic()-started:.2f} seconds")
+                (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}))
                 return
             if args.section in ("large-folders", "tree-scroll", "context-menu"):
                 {"large-folders": large_folder_checks, "tree-scroll": tree_scroll_checks, "context-menu": context_menu_checks}[args.section]()
