@@ -1,15 +1,19 @@
 //! Canvas context actions share the editor's selection and history operations.
 use super::*;
 
-fn icon_slot(artwork: Option<&'static str>) -> egui::Atom<'static> {
-    egui::Atom::paint(Vec2::splat(space::ICON), move |ui, slot| {
+fn row_label<'a>(icons: bool, label: &'a str, artwork: Option<&'static str>) -> egui::Atoms<'a> {
+    if !icons {
+        return egui::Atoms::new(label);
+    }
+    let slot = egui::Atom::paint(Vec2::splat(space::ICON), move |ui, slot| {
         if let Some(artwork) = artwork {
             icons::paint(ui, artwork, slot.rect, slot.fallback_text_color);
         }
-    })
+    });
+    egui::Atoms::new((slot, label))
 }
 
-fn item(ui: &mut egui::Ui, label: &str, shortcut: &str, name: &str) -> bool {
+fn menu_item(icons: bool, ui: &mut egui::Ui, label: &str, shortcut: &str, name: &str) -> bool {
     let artwork = match name {
         "copy" | "duplicate" => Some("duplicate"),
         "delete" => Some("delete"),
@@ -23,7 +27,7 @@ fn item(ui: &mut egui::Ui, label: &str, shortcut: &str, name: &str) -> bool {
         _ => None,
     };
     let response = ui.add(
-        egui::Button::new((icon_slot(artwork), label))
+        egui::Button::new(row_label(icons, label, artwork))
             .shortcut_text(shortcut)
             .gap(space::S)
             .min_size(egui::vec2(240.0, space::ROW)),
@@ -51,6 +55,17 @@ pub(super) fn show(
     let mut changed = false;
     let selection = state.context_selection && !state.selected.is_empty();
     let locked = selection && !xelements::should_lock(elements, &state.selected);
+    let icons = selection
+        && !state.view_mode
+        && (icons::available(ui, &["duplicate", if locked { "unlock" } else { "lock" }])
+            || (!locked
+                && (icons::available(ui, &["delete"])
+                    || (state.selected.len() == 1 && icons::available(ui, &["link"]))
+                    || (frame_actions::available(elements, &state.selected)
+                        && icons::available(ui, &["frame"])))));
+    let item = |ui: &mut egui::Ui, label: &str, shortcut: &str, name: &str| {
+        menu_item(icons, ui, label, shortcut, name)
+    };
     if selection && !state.view_mode {
         let cut = !locked && item(ui, "Cut", "Ctrl+X", "cut");
         let copy = item(ui, "Copy", "Ctrl+C", "copy");
@@ -195,13 +210,13 @@ pub(super) fn show(
             } else if elements.iter().any(|e| {
                 selected(e, &state.selected) && xelements::shape(e) && e["type"] != "stickynote"
             }) {
-                ui.menu_button((icon_slot(None), "Change shape"), |ui| {
+                ui.menu_button(row_label(icons, "Change shape", None), |ui| {
                     for (title, kind) in [
                         ("Rectangle", "rectangle"),
                         ("Diamond", "diamond"),
                         ("Ellipse", "ellipse"),
                     ] {
-                        if item(ui, title, "", kind) {
+                        if menu_item(false, ui, title, "", kind) {
                             changed |=
                                 labels::change_shape(ui.ctx(), elements, drawing, state, kind);
                         }
@@ -266,14 +281,23 @@ pub(super) fn show(
             {
                 changed |= ungroup_selection(elements, drawing, state);
             }
-            ui.menu_button((icon_slot(None), "Arrange"), |ui| {
+            ui.menu_button(row_label(icons, "Arrange", None), |ui| {
+                let artwork = icons::available(
+                    ui,
+                    &[
+                        "bring-to-front",
+                        "bring-forward",
+                        "send-backward",
+                        "send-to-back",
+                    ],
+                );
                 for (label, shortcut, action) in [
                     ("Bring to front", "Ctrl+Shift+]", "front"),
                     ("Bring forward", "Ctrl+]", "forward"),
                     ("Send backward", "Ctrl+[", "backward"),
                     ("Send to back", "Ctrl+Shift+[", "back"),
                 ] {
-                    if item(ui, label, shortcut, action) {
+                    if menu_item(artwork, ui, label, shortcut, action) {
                         let before = snapshot(elements, drawing);
                         if reorder_selected(elements, &state.selected, action) {
                             remember(state, before);

@@ -14670,6 +14670,15 @@ int rename(const char *source, const char *destination) {
                         rows = sorted((rect for key, rect in controls.items()
                                        if key.startswith("drawing-context:")), key=lambda r: r[1])
                         assert len(rows) >= 5
+                        # Button rectangles alone miss empty leading icon columns.
+                        # Compare the actual Paste label and shortcut against their edges.
+                        x, y, r, b = map(round, controls["drawing-context:paste"])
+                        with Image.open(reports / f"native-drawing-{name}.png") as picture:
+                            row = picture.crop((x, y, r, b)).convert("L")
+                            ink = row.point(lambda shade: 255 if shade < 160 else 0).getbbox()
+                            assert ink and ink[0] < row.width / 2 < ink[2], (name, ink)
+                            insets = ink[0], row.width - ink[2]
+                            assert abs(insets[0] - insets[1]) <= 3, (name, insets)
                         for x, y, r, b in rows:
                             assert left <= x < r <= right and top <= y < b <= bottom, (name, rows)
                             assert abs(x - rows[0][0]) <= 1 and abs(r - rows[0][2]) <= 1, rows
