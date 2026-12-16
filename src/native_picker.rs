@@ -141,10 +141,11 @@ fn run_picker(
     title: &str,
     cancel: async_channel::Receiver<()>,
 ) -> PickResult {
-    let mut command = Command::new("/usr/bin/osascript");
+    let helper = std::env::current_exe()
+        .map_err(|error| format!("Cannot locate the file browser: {error}"))?
+        .with_file_name("rustidian-picker");
+    let mut command = Command::new(helper);
     command.args([
-        "-e",
-        include_str!("choose.applescript"),
         match kind {
             Kind::File => "file",
             Kind::Folder => "folder",

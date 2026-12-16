@@ -22,11 +22,11 @@ jobs:
       - run: cargo +1.95.0 test --locked --test operations_behavior --test folder_move_behavior --test file_move_behavior --no-fail-fast
       - name: Package and launch the app
         run: |
-          osacompile -o "$RUNNER_TEMP/chooser.scpt" src/choose.applescript
           bash scripts/package-macos.sh target/debug/rustidian Rustidian.app
           ditto -c -k --keepParent Rustidian.app Rustidian-macOS-arm64-preview.zip
           ditto -x -k Rustidian-macOS-arm64-preview.zip "$RUNNER_TEMP/unpacked"
           bash tests/macos-launch.sh "$RUNNER_TEMP/unpacked/Rustidian.app"
+          swift tests/macos-picker.swift "$RUNNER_TEMP/unpacked/Rustidian.app/Contents/MacOS/rustidian-picker"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: Rustidian-Apple-silicon-preview

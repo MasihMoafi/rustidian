@@ -19,11 +19,11 @@ try FileManager.default.createDirectory(at: root, withIntermediateDirectories: f
 defer { try? FileManager.default.removeItem(at: root) }
 let note = root.appendingPathComponent("Sample note.md")
 try Data("hello".utf8).write(to: note)
-let script = try String(contentsOfFile: "src/choose.applescript", encoding: .utf8)
+let helper = URL(fileURLWithPath: CommandLine.arguments[1])
 for (kind, target) in [("file", note), ("folder", root), ("file", nil)] {
     let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-    process.arguments = ["-e", script, kind, "Open " + kind, root.path]
+    process.executableURL = helper
+    process.arguments = [kind, "Open " + kind, root.path]
     let output = Pipe()
     process.standardOutput = output
     try process.run()
