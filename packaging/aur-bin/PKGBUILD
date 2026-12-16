@@ -1,7 +1,7 @@
 # Maintainer: Masih Moafi
 pkgname=rustidian-bin
 _name=rustidian
-pkgver=0.1.14
+pkgver=0.1.15
 pkgrel=1
 # Keep the prebuilt executables intact. They have no split debug files.
 options=('!strip' '!debug')
@@ -13,7 +13,7 @@ depends=('glibc' 'gcc-libs' 'libxkbcommon' 'libxkbcommon-x11' 'libx11' 'libxcurs
 provides=('rustidian')
 conflicts=('rustidian')
 source=("rustidian-${pkgver}-linux-x86_64.tar.gz::${url}/releases/download/v${pkgver}/rustidian-linux-x86_64.tar.gz")
-sha256sums=('9686b7c38231cad9cb87969049e0cd37f84f53b386b1a1b2313747b64c187877')
+sha256sums=('c8b7eb2555ff98f8c5d50c5f4164320217c01f3c6868aad29e2c44612b916107')
 
 package() {
   cd "$srcdir"
