@@ -28,17 +28,21 @@ for (kind, target) in [("file", note), ("folder", root), ("file", nil)] {
     process.standardOutput = output
     try process.run()
     Thread.sleep(forTimeInterval: 2)
-    print("Active:", NSWorkspace.shared.frontmostApplication?.localizedName ?? "none")
-    if let target {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(target.path, forType: .string)
-        key(5, [.maskCommand, .maskShift])
-        key(9, .maskCommand)
-        Thread.sleep(forTimeInterval: 1.5)
-        key(36)
-        key(36)
+    guard NSWorkspace.shared.frontmostApplication?.processIdentifier == process.processIdentifier else {
+        process.terminate()
+        print("The open panel did not take focus")
+        exit(1)
+    }
+    let capture = Process()
+    capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+    capture.arguments = ["-x", "panel-" + (target == nil ? "cancel" : kind) + ".png"]
+    try capture.run()
+    capture.waitUntilExit()
+    if target == nil {
+        key(53) // Escape
     } else {
-        key(53)
+        if kind == "file" { key(125) } // Select the only file with Down.
+        key(36) // Return accepts the selection or current directory.
     }
     for _ in 0..<30 where process.isRunning { Thread.sleep(forTimeInterval: 0.1) }
     if process.isRunning {
