@@ -72,7 +72,8 @@ pub fn app_directory(base: &Path) -> PathBuf {
 pub fn wiki_destination(path: &Path) -> String {
     if crate::vault::is_markdown(path) {
         let stem = path.with_extension("");
-        if crate::assets::is_image(&stem) {
+        // A final ']' would become the first character of the closing ']]'.
+        if crate::assets::is_image(&stem) || stem.as_os_str().as_encoded_bytes().ends_with(b"]") {
             path.display().to_string()
         } else {
             stem.display().to_string()
@@ -158,7 +159,7 @@ pub fn decode(value: &str) -> Option<String> {
         .map(|value| value.into_owned())
 }
 
-pub fn markdown_destination(from: &Path, to: &Path) -> String {
+pub(crate) fn relative_path(from: &Path, to: &Path) -> PathBuf {
     let parent: Vec<_> = from
         .parent()
         .unwrap_or(Path::new(""))
@@ -177,6 +178,11 @@ pub fn markdown_destination(from: &Path, to: &Path) -> String {
     for component in &destination[common..] {
         relative.push(component.as_os_str());
     }
+    relative
+}
+
+pub fn markdown_destination(from: &Path, to: &Path) -> String {
+    let relative = relative_path(from, to);
     const RESERVED: &AsciiSet = &CONTROLS
         .add(b' ')
         .add(b'(')

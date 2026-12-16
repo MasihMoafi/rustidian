@@ -2,7 +2,7 @@
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use std::ops::Range;
 
-fn markdown_options() -> Options {
+pub fn markdown_options() -> Options {
     Options::ENABLE_STRIKETHROUGH
         | Options::ENABLE_TABLES
         | Options::ENABLE_TASKLISTS
@@ -189,6 +189,7 @@ pub struct Markdown {
 
 #[derive(Clone, Debug)]
 pub struct Task {
+    pub marker_start: usize,
     pub prefix: Range<usize>,
     pub character: usize,
     pub checked: bool,
@@ -480,6 +481,7 @@ impl Markdown {
                     }
                     let character = task_positions.peek().unwrap().0;
                     tasks.push(Task {
+                        marker_start: range.start,
                         prefix,
                         character,
                         checked,
@@ -1095,28 +1097,41 @@ fn chars_in(text: &str, byte: usize) -> usize {
     text[..byte].chars().count()
 }
 
-/// Toggle one parsed task marker while preserving the rest of a note.
+/// Toggle the marker at its parsed byte offset, leaving all other bytes intact.
+pub fn toggle_task_at(text: &mut String, start: usize) -> bool {
+    let replacement = match text.get(start..).and_then(|tail| tail.get(..3)) {
+        Some("[ ]") => "x",
+        Some("[x]" | "[X]") => " ",
+        _ => return false,
+    };
+    text.replace_range(start + 1..start + 2, replacement);
+    true
+}
+
+/// Toggle one task in the parent Reading view, excluding child HTML layouts.
 pub fn toggle_task(text: &mut String, ordinal: usize) -> bool {
     let body = crate::metadata::frontmatter(text)
         .ok()
         .flatten()
         .map_or(0, |properties| properties.range.end);
-    let task = Parser::new_ext(&text[body..], Options::ENABLE_TASKLISTS)
+    let (markdown, fragments) = crate::html_layout::reading_source(&text[body..]);
+    let Some(start) = Parser::new_ext(&markdown, markdown_options())
         .into_offset_iter()
         .filter_map(|(event, range)| {
-            if let Event::TaskListMarker(checked) = event {
-                Some((range, checked))
-            } else {
-                None
-            }
+            matches!(event, Event::TaskListMarker(_)).then_some(range.start)
         })
-        .nth(ordinal);
-    let Some((range, checked)) = task else {
+        .nth(ordinal)
+    else {
         return false;
     };
-    let position = body + range.start + 1;
-    text.replace_range(position..position + 1, if checked { " " } else { "x" });
-    true
+    let offset = fragments
+        .iter()
+        .rev()
+        .find(|fragment| fragment.placeholder_end <= start)
+        .map_or(start, |fragment| {
+            fragment.range.end + (start - fragment.placeholder_end)
+        });
+    toggle_task_at(text, body + offset)
 }
 
 /// Indent touched lines without replacing their contents. Selections use characters.

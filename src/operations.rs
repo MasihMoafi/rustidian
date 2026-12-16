@@ -675,6 +675,43 @@ impl Vault {
                 })
                 .unwrap_or_else(|| path.to_owned())
         };
+        // A new name can shadow both a rewritten link and an untouched short link.
+        // Project only the affected filenames, without copying note contents.
+        let mut projected = std::collections::HashMap::new();
+        for note in &self.notes {
+            let destination = relocate(&note.path);
+            if destination != note.path
+                && let Some(name) = destination.file_name()
+            {
+                projected
+                    .entry(name.to_owned())
+                    .or_insert_with(std::collections::HashSet::new)
+                    .insert(destination);
+            }
+        }
+        for note in &self.notes {
+            if let Some(paths) = note
+                .path
+                .file_name()
+                .and_then(|name| projected.get_mut(name))
+                && relocate(&note.path) == note.path
+            {
+                paths.insert(note.path.clone());
+            }
+        }
+        let shadowed = |from: &Path, target: &str, intended: &Path| {
+            let Some(paths) = intended.file_name().and_then(|name| projected.get(name)) else {
+                return false;
+            };
+            if paths.len() < 2 {
+                return false;
+            }
+            let name = target.split(['#', '|']).next().unwrap().trim();
+            !name.is_empty()
+                && Self::resolve_note_path(from, name, |path| paths.contains(path), |_| None)
+                    .as_deref()
+                    != Some(intended)
+        };
         let mut rewrites = Vec::new();
         for note in &self.notes {
             let note_destination = relocate(&note.path);
@@ -682,6 +719,7 @@ impl Vault {
             for (range, target) in wiki_spans(&note.text) {
                 if let Some(resolved) = self.resolve_destination(&note.path, &target)
                     && (relocate(&resolved) != resolved
+                        || shadowed(&note_destination, &target, &resolved)
                         || (note_destination != note.path
                             && (batch
                                 || self.resolve_destination(&note_destination, &target)
@@ -690,18 +728,13 @@ impl Vault {
                     let name = target.split('|').next().unwrap();
                     let fragment = name.split_once('#').map(|(_, value)| value);
                     let destination = relocate(&resolved);
-                    let wiki_path = if batch {
-                        PathBuf::from(
-                            paths::decode(&paths::markdown_destination(
-                                &note_destination,
-                                &destination,
-                            ))
-                            .ok_or("Invalid link destination.")?,
-                        )
-                    } else {
-                        destination.clone()
-                    };
-                    let mut link = paths::wiki_destination(&wiki_path);
+                    let mut link = paths::wiki_destination(&destination);
+                    if batch || shadowed(&note_destination, &link, &destination) {
+                        link = paths::wiki_destination(&paths::relative_path(
+                            &note_destination,
+                            &destination,
+                        ));
+                    }
                     if !paths::wiki_path_supported(&destination) {
                         return Err("This destination would break wiki links. Choose another name without separators such as # or |.".into());
                     }
@@ -752,7 +785,9 @@ impl Vault {
             }
             for (url, range) in markdown_links {
                 if let Some(resolved) = self.resolve_destination(&note.path, &url)
-                    && (relocate(&resolved) != resolved || note_destination != note.path)
+                    && (relocate(&resolved) != resolved
+                        || note_destination != note.path
+                        || shadowed(&note_destination, &url, &resolved))
                 {
                     let relocated = relocate(&resolved);
                     let mut destination =

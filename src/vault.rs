@@ -941,16 +941,32 @@ impl Vault {
     }
 
     fn resolve_path(&self, from: &Path, target: &str) -> Option<PathBuf> {
+        Self::resolve_note_path(
+            from,
+            target,
+            |path| {
+                self.paths.contains_key(path)
+                    || (!is_markdown(path)
+                        && is_text_document(path)
+                        && self.safe_path(path, false).is_ok_and(|path| path.is_file()))
+            },
+            |name| {
+                let matching = self.names.get(name.to_str()?)?;
+                (matching.len() == 1).then(|| self.notes[matching[0]].path.clone())
+            },
+        )
+    }
+
+    pub(crate) fn resolve_note_path(
+        from: &Path,
+        target: &str,
+        exists: impl Fn(&Path) -> bool,
+        unique: impl FnOnce(&std::ffi::OsStr) -> Option<PathBuf>,
+    ) -> Option<PathBuf> {
         let target = if is_text_document(Path::new(target)) {
             PathBuf::from(target)
         } else {
             crate::paths::markdown_name(Path::new(target))
-        };
-        let exists = |path: &Path| {
-            self.paths.contains_key(path)
-                || (!is_markdown(path)
-                    && is_text_document(path)
-                    && self.safe_path(path, false).is_ok_and(|path| path.is_file()))
         };
         let sibling =
             crate::paths::normalise(&from.parent().unwrap_or(Path::new("")).join(&target));
@@ -967,8 +983,7 @@ impl Vault {
         if target.components().count() != 1 {
             return None;
         }
-        let matching = self.names.get(target.file_name()?.to_str()?)?;
-        (matching.len() == 1).then(|| self.notes[matching[0]].path.clone())
+        unique(target.file_name()?)
     }
 
     /// Existing attachments and files outside the vault belong to the desktop file handler.

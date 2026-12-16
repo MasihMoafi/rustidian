@@ -2563,6 +2563,50 @@ int rename(const char *source, const char *destination) {
                 assert (fixture / "Notes/Title blur.md").read_text() == source and not renamed.exists()
                 results.append("Clicking the inline title renames on Enter or blur, updates links and tabs, cancels on Escape and refuses to overwrite an existing note")
 
+                root_note = fixture / "Budget source.md"
+                sibling = fixture / "Notes/Budget.md"
+                index = fixture / "Notes/Budget references.md"
+                outside = fixture / "Other references.md"
+                outside.write_text("[[Budget#Details|Local]] and [local](Budget.md)\n")
+                root_note.write_text("# Root original\n")
+                sibling.write_text("# Local original\n")
+                index.write_text("[[Budget source]]\n\n[[Budget]]\n")
+                time.sleep(.8)
+                open_note("Budget references")
+                command("Reading view")
+
+                def follow(block, heading):
+                    click_control(f"reading-block:{block}")
+                    control_bounds("reading-text:" + heading)
+
+                def rename_to(name):
+                    click_control("note-title")
+                    key("ctrl+a")
+                    type_text(name, delay=20)
+                    key("Return")
+                    title_contains(name)
+
+                follow(1, "Local original")
+                key("alt+Left")
+                title_contains("Budget references")
+                follow(0, "Root original")
+                rename_to("Budget")
+                open_note("Budget references")
+                follow(1, "Local original")
+                key("alt+Left")
+                title_contains("Budget references")
+                follow(0, "Root original")
+                assert index.read_text() == "[[../Budget]]\n\n[[Budget]]\n"
+                assert outside.read_text() == "[[Notes/Budget#Details|Local]] and [local](Notes/Budget.md)\n"
+                rename_to("Project [draft]")
+                open_note("Budget references")
+                follow(0, "Root original")
+                assert (fixture / "Project [draft].md").read_text() == "# Root original\n"
+                assert sibling.read_text() == "# Local original\n"
+                assert not (fixture / "Project [draft.md").exists()
+                assert not (fixture / "Notes/Project [draft.md").exists()
+                results.append("Following rewritten links preserves distinct notes with matching names and titles ending in a bracket")
+
             def scrolling_checks():
                 path = fixture / "Notes/Scrolling check.md"
                 if args.scroll_document:
@@ -4069,6 +4113,23 @@ int rename(const char *source, const char *destination) {
                 assert second[1]-first[3] >= 14, "Blank lines in loose lists must retain paragraph spacing"
                 assert loose.read_text() == loose_source
                 results.append("Reading and Live tasks preserve exact Markdown, nested/Unicode tasks and undo/redo; Source and fenced task syntax stay literal")
+
+                layout_note = fixture / "Notes/Tasks after table.md"
+                layout_source = (b"# Tasks\n\n<table><tr><td>\n\n- [ ] Inside\n\n</td></tr></table>\n\n"
+                                 b"- [ ] Send invoice\n- [ ] Call client\n")
+                layout_note.write_bytes(layout_source)
+                time.sleep(.6)
+                open_note("Tasks after table")
+                command("Reading view")
+                first_checked = layout_source.replace(b"[ ] Send", b"[x] Send")
+                both_checked = first_checked.replace(b"[ ] Call", b"[x] Call")
+                for control, expected in (("task:0", first_checked), ("task:1", both_checked),
+                                          ("task:1", first_checked), ("task:0", layout_source)):
+                    click_control(control)
+                    key("ctrl+s")
+                    assert layout_note.read_bytes() == expected, (control, layout_note.read_bytes())
+                results.append("Reading checks and unchecks each task after an HTML table without changing the table or any other bytes")
+
             def task_clip_checks():
                 task_note = fixture / "Notes/Task clipping.md"
                 source = "# Task clipping\n\n" + "\n".join(f"- [x] Completed task {index}" for index in range(48)) + "\n\nEnd.\n"

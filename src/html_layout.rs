@@ -157,6 +157,36 @@ pub fn blocks(source: &str) -> Vec<Element> {
     }))
 }
 
+pub struct ReadingFragment {
+    pub range: Range<usize>,
+    pub placeholder_end: usize,
+}
+
+/// Keep child layouts out of the parent Markdown parser, retaining the source
+/// position immediately after each placeholder for edits in Reading view.
+pub fn reading_source(source: &str) -> (String, Vec<ReadingFragment>) {
+    use std::fmt::Write;
+
+    let mut markdown = String::with_capacity(source.len());
+    let mut fragments = Vec::new();
+    let mut previous = 0;
+    for (index, element) in blocks(source).into_iter().enumerate() {
+        markdown.push_str(&source[previous..element.range.start]);
+        write!(
+            markdown,
+            "<rustidianfragment index=\"{index}\"></rustidianfragment>"
+        )
+        .unwrap();
+        previous = element.range.end;
+        fragments.push(ReadingFragment {
+            range: element.range,
+            placeholder_end: markdown.len(),
+        });
+    }
+    markdown.push_str(&source[previous..]);
+    (markdown, fragments)
+}
+
 /// Live preview also renders complete HTML paragraphs and image links as children.
 pub fn live_blocks(source: &str) -> Vec<Element> {
     outermost(elements(source).into_iter().filter(|element| {

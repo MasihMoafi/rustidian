@@ -1,6 +1,6 @@
 use eframe::egui;
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
-use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
 use std::{
     cell::RefCell,
     sync::{Arc, Weak},
@@ -219,19 +219,7 @@ impl Parsed {
                 );
             }
         }
-        let source = marked.as_str();
-        let fragments = rustidian::html_layout::blocks(source);
-        let html: Vec<_> = fragments
-            .iter()
-            .map(|fragment| source[fragment.range.clone()].to_owned())
-            .collect();
-        let mut expanded = source.to_owned();
-        for (index, fragment) in fragments.iter().enumerate().rev() {
-            expanded.replace_range(
-                fragment.range.clone(),
-                &format!("<rustidianfragment index=\"{index}\"></rustidianfragment>"),
-            );
-        }
+        let (expanded, html) = rustidian::html_layout::reading_source(&marked);
         let source = expanded.as_str();
         let math = rustidian::math::spans(source);
         let mut block = Block::default();
@@ -266,14 +254,8 @@ impl Parsed {
                 blocks.push(std::mem::take(block));
             }
         };
-        for (event, range) in Parser::new_ext(
-            source,
-            Options::ENABLE_STRIKETHROUGH
-                | Options::ENABLE_TABLES
-                | Options::ENABLE_TASKLISTS
-                | Options::ENABLE_MATH,
-        )
-        .into_offset_iter()
+        for (event, range) in
+            Parser::new_ext(source, rustidian::editor::markdown_options()).into_offset_iter()
         {
             let block_html = matches!(event, Event::Html(_));
             if quote_frames
@@ -537,7 +519,7 @@ impl Parsed {
                                     {
                                         flush(&mut block, &mut parsed.blocks);
                                         parsed.blocks.push(Block {
-                                            html: Some(source.clone()),
+                                            html: Some(marked[source.range.clone()].to_owned()),
                                             center: html_alignment(&html_stack)
                                                 == Some(rustidian::html_layout::Alignment::Center),
                                             ..Default::default()

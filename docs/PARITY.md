@@ -18,6 +18,8 @@ Rustidian implements selected Obsidian-style workflows in native Rust. Full pari
 | Agent tab | Included for terminal coding agents in the vault; it is not an Obsidian plugin runtime |
 | PDF, Obsidian Canvas, Bases and complete Settings/graph parity | Missing or incomplete |
 
+The [native checks](../tests/gui_smoke.py) cover checking and unchecking tasks after an embedded HTML table (`tasks`) and following links after renames that introduce duplicate filenames or a trailing bracket (`title`).
+
 Native checks cover selected Linux X11 workflows; broader Wayland and other-platform coverage remains open. Refer to each release's BUILDINFO and notes for the checks actually performed on its exact executable.
 
 The current lifecycle changes require remote `settings`, `agent-terminal`, `read-aloud` and `dictation` GUI checks, including active-work cancellation and re-enabling, on the exact candidate before release claims are made.

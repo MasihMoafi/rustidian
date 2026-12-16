@@ -2919,7 +2919,8 @@ impl Editor {
                 crate::ui_probe::record(ui.ctx(), format!("task-live:{ordinal}"), response.rect);
                 if response.clicked() {
                     crate::table_ui::checkpoint(ui.ctx(), id, &tab.document.text);
-                    if rustidian::editor::toggle_task(&mut tab.document.text, ordinal) {
+                    if rustidian::editor::toggle_task_at(&mut tab.document.text, task.marker_start)
+                    {
                         crate::table_ui::checkpoint(ui.ctx(), id, &tab.document.text);
                         ui.memory_mut(|memory| memory.request_focus(id));
                         tab.edited();
