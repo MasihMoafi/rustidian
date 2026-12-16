@@ -3,6 +3,7 @@ on run argv
     set startFolder to path to home folder
     if (count of argv) > 2 then set startFolder to POSIX file (item 3 of argv) as alias
     try
+        activate
         if item 1 of argv is "folder" then
             set selectedItem to choose folder with prompt promptText default location startFolder
         else
