@@ -1,0 +1,14 @@
+name: Mac file and folder dialogs
+on:
+  push:
+    branches: [work/macos-compatibility-check]
+    paths: ['src/choose.applescript', 'tests/macos-picker.swift', '.github/workflows/macos-picker.yml']
+permissions:
+  contents: read
+jobs:
+  picker:
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: swift tests/macos-picker.swift

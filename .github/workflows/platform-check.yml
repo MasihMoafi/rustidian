@@ -2,6 +2,7 @@ name: Mac desktop preview
 on:
   push:
     branches: [work/macos-compatibility-check]
+    paths: ['src/**', 'Cargo.*', 'scripts/package-macos.sh', 'tests/macos-launch.sh', 'tests/operations_behavior.rs']
 permissions:
   contents: read
 jobs:
