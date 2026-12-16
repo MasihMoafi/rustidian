@@ -41,7 +41,7 @@ for (kind, target) in [("file", note), ("folder", root), ("file", nil)] {
     if target == nil {
         key(53) // Escape
     } else {
-        if kind == "file" { key(125) } // Select the only file with Down.
+        if kind == "file" { key(124) } // Right moves from the current folder into its only file.
         key(36) // Return accepts the selection or current directory.
     }
     for _ in 0..<30 where process.isRunning { Thread.sleep(forTimeInterval: 0.1) }

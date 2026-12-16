@@ -2,7 +2,7 @@ name: Mac desktop preview
 on:
   push:
     branches: [work/macos-compatibility-check]
-    paths: ['src/**', 'Cargo.*', 'scripts/package-macos.sh', 'tests/macos-launch.sh', 'tests/operations_behavior.rs']
+    paths: ['src/**', 'Cargo.*', 'scripts/package-macos.sh', 'tests/macos-launch.sh', 'tests/operations_behavior.rs', 'tests/macos-picker.swift', '.github/workflows/platform-check.yml']
 permissions:
   contents: read
 jobs:
