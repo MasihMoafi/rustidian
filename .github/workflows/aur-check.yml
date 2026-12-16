@@ -24,6 +24,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           current=$(sed -n 's/^pkgver=//p' packaging/aur-bin/PKGBUILD)
           previous=$(git tag --sort=-version:refname --list 'v[0-9]*' | awk -v tag="v$current" '$0 == tag {found=1; next} found && /^v[0-9]+[.][0-9]+[.][0-9]+$/ {print; exit}')
           test -n "$previous"
