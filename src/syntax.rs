@@ -559,7 +559,7 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut first = true;
         while !colored {
-            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
                 if first {
                     for old in ["let old = 1;", "let middle = 2;"] {
                         let job = source_job(&colors, ui, old, path, 800.0, None);
@@ -575,6 +575,7 @@ mod tests {
                 }
                 colored = color == Color32::from_rgb(68, 207, 110);
             });
+            output.textures_delta.clear();
             assert!(
                 Instant::now() < deadline,
                 "latest source colors never arrived"
