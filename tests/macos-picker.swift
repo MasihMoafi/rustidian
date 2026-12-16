@@ -28,11 +28,13 @@ for (kind, target) in [("file", note), ("folder", root), ("file", nil)] {
     process.standardOutput = output
     try process.run()
     Thread.sleep(forTimeInterval: 2)
+    print("Active:", NSWorkspace.shared.frontmostApplication?.localizedName ?? "none")
     if let target {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(target.path, forType: .string)
         key(5, [.maskCommand, .maskShift])
         key(9, .maskCommand)
+        Thread.sleep(forTimeInterval: 1.5)
         key(36)
         key(36)
     } else {
@@ -40,8 +42,13 @@ for (kind, target) in [("file", note), ("folder", root), ("file", nil)] {
     }
     for _ in 0..<30 where process.isRunning { Thread.sleep(forTimeInterval: 0.1) }
     if process.isRunning {
+        let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]]
+        for window in windows ?? [] where window[kCGWindowLayer as String] as? Int == 0 {
+            print(window[kCGWindowOwnerName as String] ?? "", window[kCGWindowName as String] ?? "")
+        }
         process.terminate()
-        fatalError("Chooser did not respond for " + kind)
+        print("Chooser did not respond for " + kind)
+        exit(1)
     }
     let path = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         .trimmingCharacters(in: .newlines)
