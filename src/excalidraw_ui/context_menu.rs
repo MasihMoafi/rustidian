@@ -13,6 +13,13 @@ fn row_label<'a>(icons: bool, label: &'a str, artwork: Option<&'static str>) -> 
     egui::Atoms::new((slot, label))
 }
 
+fn submenu(ui: &mut egui::Ui, icons: bool, label: &str, content: impl FnOnce(&mut egui::Ui)) {
+    let mut menu = egui::menu::SubMenuButton::new(row_label(icons, label, None));
+    menu.button = menu.button.gap(space::S);
+    let (response, _) = menu.ui(ui, content);
+    crate::ui_probe::record(ui.ctx(), format!("drawing-context:{label}"), response.rect);
+}
+
 fn menu_item(icons: bool, ui: &mut egui::Ui, label: &str, shortcut: &str, name: &str) -> bool {
     let artwork = match name {
         "copy" | "duplicate" => Some("duplicate"),
@@ -210,7 +217,7 @@ pub(super) fn show(
             } else if elements.iter().any(|e| {
                 selected(e, &state.selected) && xelements::shape(e) && e["type"] != "stickynote"
             }) {
-                ui.menu_button(row_label(icons, "Change shape", None), |ui| {
+                submenu(ui, icons, "Change shape", |ui| {
                     for (title, kind) in [
                         ("Rectangle", "rectangle"),
                         ("Diamond", "diamond"),
@@ -281,7 +288,7 @@ pub(super) fn show(
             {
                 changed |= ungroup_selection(elements, drawing, state);
             }
-            ui.menu_button(row_label(icons, "Arrange", None), |ui| {
+            submenu(ui, icons, "Arrange", |ui| {
                 let artwork = icons::available(
                     ui,
                     &[

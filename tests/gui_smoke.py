@@ -103,6 +103,8 @@ def main():
             icons = base / "data/rustidian/plugins/drawing/icons"
             icons.mkdir(parents=True, exist_ok=True)
             (icons / "rectangle.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><path fill="none" stroke="white" stroke-width="4" d="M2 2H18V18H2Z"/></svg>')
+            if args.section == "drawing-menu":
+                shutil.copyfile(icons / "rectangle.svg", icons / "duplicate.svg")
         transcription_server = None
         transcription_requests = []
         if args.section in ("dictation", "all"):
@@ -14678,7 +14680,16 @@ int rename(const char *source, const char *destination) {
                             ink = row.point(lambda shade: 255 if shade < 160 else 0).getbbox()
                             assert ink and ink[0] < row.width / 2 < ink[2], (name, ink)
                             insets = ink[0], row.width - ink[2]
-                            assert abs(insets[0] - insets[1]) <= 3, (name, insets)
+                            if name == "shape":
+                                # Copy has artwork. Text-only rows and submenu labels
+                                # must start in the same column next to that artwork.
+                                for label in ("Change shape", "Arrange"):
+                                    bounds = map(round, controls["drawing-context:" + label])
+                                    sub = picture.crop(tuple(bounds)).convert("L")
+                                    text = sub.point(lambda shade: 255 if shade < 160 else 0).getbbox()
+                                    assert text and abs(text[0] - ink[0]) <= 2, (label, text, ink)
+                            else:
+                                assert abs(insets[0] - insets[1]) <= 3, (name, insets)
                         for x, y, r, b in rows:
                             assert left <= x < r <= right and top <= y < b <= bottom, (name, rows)
                             assert abs(x - rows[0][0]) <= 1 and abs(r - rows[0][2]) <= 1, rows
