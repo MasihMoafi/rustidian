@@ -18,21 +18,34 @@ jobs:
     steps:
       - run: pacman -Syu --noconfirm base-devel git sudo namcap xorg-server-xvfb xdotool mesa ttf-dejavu
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Build the package
+        with:
+          fetch-depth: 0
+      - name: Build the current and previous Arch packages
+        shell: bash
         run: |
+          set -euo pipefail
+          current=$(sed -n 's/^pkgver=//p' packaging/aur-bin/PKGBUILD)
+          previous=$(git tag --sort=-version:refname --list 'v[0-9]*' | awk -v tag="v$current" '$0 == tag {found=1; next} found && /^v[0-9]+[.][0-9]+[.][0-9]+$/ {print; exit}')
+          test -n "$previous"
+          mkdir previous
+          git show "$previous:packaging/aur-bin/PKGBUILD" > previous/PKGBUILD
+          grep -Fx "pkgver=${previous#v}" previous/PKGBUILD
+          echo "CURRENT_VERSION=$current" >> "$GITHUB_ENV"
+          echo "PREVIOUS_VERSION=${previous#v}" >> "$GITHUB_ENV"
           useradd -m builder
           echo 'builder ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/builder
           chown -R builder:builder "$GITHUB_WORKSPACE"
+          su builder -c "cd '$GITHUB_WORKSPACE/previous' && makepkg -s --noconfirm"
           su builder -c "cd '$GITHUB_WORKSPACE/packaging/aur-bin' && makepkg -s --noconfirm"
-      - name: Check, install and run it
+      - name: Inspect the current package and install the previous release
         run: |
           cd packaging/aur-bin
           namcap PKGBUILD || true
           namcap rustidian-bin-*.pkg.tar.zst || true
           pacman -Qlp rustidian-bin-*.pkg.tar.zst | grep -E 'bin/rustidian|rustidian.desktop|THIRD_PARTY|LICENSE'
-          pacman -U --noconfirm rustidian-bin-*.pkg.tar.zst
-          rustidian --version
-      - name: Check first launch and preserve edited demo notes
+          pacman -U --noconfirm "$GITHUB_WORKSPACE"/previous/rustidian-bin-*.pkg.tar.zst
+          rustidian --version | grep -Fx "Rustidian $PREVIOUS_VERSION"
+      - name: Check first launch and preserve edited notes across the upgrade
         shell: bash
         run: |
           set -euo pipefail
@@ -63,6 +76,11 @@ jobs:
           printf 'Keep this edit\n' > "$note"
           launch 'Home .*demo-vault .*Rustidian'
           grep -Fxq 'Keep this edit' "$note"
+          cp "$note" "$HOME/expected.md"
+          pacman -U --noconfirm "$GITHUB_WORKSPACE"/packaging/aur-bin/rustidian-bin-*.pkg.tar.zst
+          rustidian --version | grep -Fx "Rustidian $CURRENT_VERSION"
+          launch 'Home .*demo-vault .*Rustidian'
+          cmp "$note" "$HOME/expected.md"
           mkdir "$HOME/notes"
           printf '# My own note\n' > "$HOME/notes/Home.md"
           RUSTIDIAN_DEFAULT_VAULT="$HOME/notes" XDG_DATA_HOME="$HOME/other" launch 'Home .*notes .*Rustidian'
