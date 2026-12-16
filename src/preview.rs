@@ -1241,7 +1241,7 @@ fn render(
                             ui.label(egui::RichText::new(label).size(12.5).weak());
                             let (open, unlink) = crate::theme::link_actions(ui);
                             crate::ui_probe::record(ui.ctx(), "reading-link-open", open.rect);
-                            if open.clicked() {
+                            if crate::theme::link_clicked(&open) {
                                 follow = Some(target.clone());
                             }
                             crate::ui_probe::record(ui.ctx(), "reading-link-unlink", unlink.rect);
@@ -1993,7 +1993,7 @@ fn show_blocks(
                         if image.hovered() {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                         }
-                        if image.clicked() {
+                        if crate::theme::link_clicked(&image) {
                             clicked = follow_destination(link, native_links);
                         }
                     }

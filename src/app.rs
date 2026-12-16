@@ -1445,9 +1445,15 @@ impl NotesApp {
                     character.is_ascii_alphanumeric() || matches!(character, '+' | '-' | '.')
                 })
         });
-        if uri {
+        let destination = self
+            .vault
+            .as_ref()
+            .filter(|_| !uri || target.starts_with("file://"))
+            .and_then(|vault| vault.resolve_destination(from, target));
+        if uri && destination.is_none() {
             let local = target
                 .strip_prefix("file://")
+                .and_then(|path| path.split('#').next())
                 .and_then(rustidian::paths::decode)
                 .map(PathBuf::from);
             if local.as_deref().is_some_and(rustidian::assets::is_video) {
@@ -1466,6 +1472,7 @@ impl NotesApp {
                 });
             if let Some(file) = guest {
                 self.open_guest_tab(&file);
+                self.jump_to_link_fragment(target);
             } else {
                 self.ctx.open_url(egui::OpenUrl::new_tab(target));
             }
@@ -1489,10 +1496,8 @@ impl NotesApp {
             self.ctx.open_url(egui::OpenUrl::new_tab(uri));
             return;
         }
-        if self
-            .vault
-            .as_ref()
-            .is_some_and(|vault| vault.resolve_destination(from, target).is_none())
+        if destination.is_none()
+            && self.vault.is_some()
             && let Some(date) = self.note_aids.linked_daily_date(from, target)
         {
             // A dashboard link to a day not written yet creates it from the
@@ -1519,11 +1524,7 @@ impl NotesApp {
                 return;
             }
         }
-        if let Some(path) = self
-            .vault
-            .as_ref()
-            .and_then(|vault| vault.resolve_destination(from, target))
-        {
+        if let Some(path) = destination {
             self.open_note_at(&path, new_tab);
             self.jump_to_link_fragment(target);
             return;
@@ -2788,6 +2789,10 @@ impl NotesApp {
             .iter()
             .position(|tab| tab.document.path == absolute)
         {
+            if self.new_tab_gesture {
+                self.open_source_note_at(&absolute, true);
+                return;
+            }
             self.active = index;
             self.tabs[index].show_document();
             self.focus_editor();
@@ -4000,7 +4005,7 @@ impl NotesApp {
                                 format!("outgoing:{target}"),
                                 row.rect,
                             );
-                            if row.clicked() {
+                            if theme::link_clicked(&row) {
                                 follow = Some(target);
                             }
                         }

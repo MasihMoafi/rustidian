@@ -65,7 +65,7 @@ def main():
     parser.add_argument("--scroll-document", type=Path, help="Read-only source copied into the private scrolling fixture")
     parser.add_argument("--section", choices=["all", "html-media", "view-modes", "narrow-html", "html-import", "system-open", "system-theme", "graph", "graph-relationships", "graph-state", "graph-animation", "sidebar-boundary", "toolbar-fill", "middle-pan", "agent-terminal", "chat-clipboard", "lifecycle", "quit", "idle-cpu", "emoji", "properties", "images", "tasks", "large-search", "folders", "folder-create", "watch-limit", "instance", "speed", "explorer", "explorer-multi", "reveal", "vault-switch", "vaults", "desktop-vault", "tab-state", "file-toolbar", "folding", "typography", "font-controls", "font-families", "visual-controls", "home-note", "settings", "code", "tab-overflow", "tab-drag", "list-indent", "list-enter", "external-rename", "customize", "rename-unsupported", "delimiter-pairs", "image-import", "note-dialogs", "syntax", "sidebar-keys", "large-folders", "tree-scroll", "context-menu", "keyboard-focus", "reading-code", "tables", "inline-styles", "table-edit", "table-links", "table-input", "table-resize", "table-edges", "table-select", "chrome-spacing", "find-navigation", "trash-options", "palettes", "callouts", "persian", "attachments", "bookmarks", "essential", "colors", "native-highlights", "page-preview", "quick-ranking", "quick-create", "navigation", "hover", "title", "scrolling", "diagrams", "math", "chrome", "note-aids", "note-creators", "tab-actions", "tab-restore", "tab-close-menu", "link-fragments", "block-completion", "note-embeds", "backlink-context", "file-copy", "folder-copy", "file-move", "drag-move", "explorer-order", "read-aloud", "dictation", "voice-account", "workspaces", "recovery", "palette-queued", "unicode-queued", "undo", "drawing", "drawing-gestures", "drawing-library", "drawing-tools"], default="all")
     parser.add_argument("--report-dir", type=Path, help="Retain this run in a separate evidence directory")
-    parser._option_string_actions["--section"].choices += ["drawing-menu", "large-files", "everyday", "background-io", "quiet-warning", "html-standalone", "deletion-undo", "deletion-storage", "quiet-errors"]
+    parser._option_string_actions["--section"].choices += ["reading-links", "drawing-menu", "large-files", "everyday", "background-io", "quiet-warning", "html-standalone", "deletion-undo", "deletion-storage", "quiet-errors"]
     args = parser.parse_args()
     reports = (args.report_dir or ROOT / "reports").resolve()
     reports.mkdir(parents=True, exist_ok=True)
@@ -14241,6 +14241,53 @@ int rename(const char *source, const char *destination) {
                 command('Open settings'); type_text('autosave'); click_control('settings-autosave'); wait_autosave(base/'state',True); key('Escape')
                 results.append('Suggestions used an open unsaved foreign draft; committing the ID preserved and saved all draft bytes, Undo restored that draft without the ID, and Redo restored the same reference ID')
 
+            def reading_link_checks():
+                close_tabs()
+                source = fixture / "Notes/Link origin.md"
+                target = fixture / "build/Project map.md"
+                target.parent.mkdir(exist_ok=True)
+                duplicate = source.with_name(target.name)
+                relative = fixture / "Relative guide.md"
+                wiki = fixture / "Wiki guide.md"
+                files = {
+                    target: "# Correct project map\n", duplicate: "# Wrong sibling\n",
+                    relative: "# Relative guide\n", wiki: "# Wiki guide\n",
+                    source: ("# Link origin\n\n"
+                             f"[Project map]({target.as_uri().removeprefix('file://')})\n\n"
+                             f"[Local URI]({target.as_uri()})\n\n"
+                             "[Relative](../Relative%20guide.md)\n\n[[Wiki guide]]\n"),
+                }
+                for path, content in files.items():
+                    path.write_text(content)
+                command("Refresh vault")
+                open_note(source.name, title=source.stem)
+                command("Reading view")
+                capture("native-reading-links.png")
+                count = control_bounds("tab-count")[0]
+                for block, button, ctrl, expected in (
+                    (1, "1", True, target), (1, "2", False, target),
+                    (2, "2", False, target), (3, "1", True, relative),
+                    (4, "2", False, wiki), (1, "1", False, target),
+                ):
+                    if ctrl:
+                        xdo("keydown", "ctrl")
+                    try:
+                        click_control(f"reading-block:{block}", button=button, hold=.1)
+                    finally:
+                        if ctrl:
+                            xdo("keyup", "ctrl")
+                    title_contains(expected.stem)
+                    control_bounds(f"tab-full:{expected.relative_to(fixture)}")
+                    new_tab = ctrl or button == "2"
+                    assert control_bounds("tab-count")[0] == count + int(new_tab)
+                    capture(f"native-reading-link-{block}-{button}-{ctrl}.png")
+                    if new_tab:
+                        key("ctrl+w")
+                        title_contains(source.stem)
+                    results.append(f"Reading block {block}, button {button}, Ctrl {ctrl} opened {expected.name} with the expected tab count")
+                for path, content in files.items():
+                    assert path.read_bytes() == content.encode(), path
+
             def link_fragment_checks():
                 close_tabs()
                 target = fixture / "Fragment Target.md"
@@ -19953,10 +20000,13 @@ int rename(const char *source, const char *destination) {
                 block_completion_checks()
                 (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
                 print(json.dumps({"section": "block-completion", "checks": len(results), "status": "passed"})); return
-            if args.section == "link-fragments":
-                link_fragment_checks()
+            if args.section in ("link-fragments", "reading-links"):
+                if args.section == "reading-links":
+                    reading_link_checks()
+                else:
+                    link_fragment_checks()
                 (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
-                print(json.dumps({"section": "link-fragments", "checks": len(results), "status": "passed"})); return
+                print(json.dumps({"section": args.section, "checks": len(results), "status": "passed"})); return
             if args.section == "tab-close-menu":
                 tab_close_menu_checks()
                 (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2))
@@ -20345,7 +20395,7 @@ int rename(const char *source, const char *destination) {
                 note_creator_checks,
                 drawing_checks,
                 tab_action_checks,
-                tab_close_menu_checks, tab_restore_checks, link_fragment_checks, block_completion_checks, note_embed_checks, backlink_context_checks,
+                tab_close_menu_checks, tab_restore_checks, reading_link_checks, link_fragment_checks, block_completion_checks, note_embed_checks, backlink_context_checks,
                 tab_drag_checks,
                 list_indent_checks,
                 external_rename_checks,

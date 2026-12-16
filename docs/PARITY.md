@@ -23,3 +23,5 @@ The [native checks](../tests/gui_smoke.py) cover checking and unchecking tasks a
 Native checks cover selected Linux X11 workflows; broader Wayland and other-platform coverage remains open. Refer to each release's BUILDINFO and notes for the checks actually performed on its exact executable.
 
 The current lifecycle changes require remote `settings`, `agent-terminal`, `read-aloud` and `dictation` GUI checks, including active-work cancellation and re-enabling, on the exact candidate before release claims are made.
+
+The `reading-links` check covers absolute paths and local file URLs to an unindexed note with a same-named sibling, parent-relative links, wiki links, tab counts and unchanged note bytes.
