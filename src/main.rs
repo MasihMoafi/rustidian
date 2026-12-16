@@ -164,7 +164,7 @@ fn main() -> eframe::Result {
             default_vault.as_deref(),
             remembered.as_ref().map(|(root, _)| root.as_path()),
             || {
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
                 {
                     let executable = std::env::current_exe().ok()?;
                     let catalog = rustidian::vaults::location()?;
@@ -176,7 +176,7 @@ fn main() -> eframe::Result {
                         }
                     }
                 }
-                #[cfg(not(target_os = "linux"))]
+                #[cfg(not(any(target_os = "linux", target_os = "macos")))]
                 None
             },
         )

@@ -13,6 +13,21 @@ pub enum Kind {
     Folder,
 }
 
+#[cfg(target_os = "macos")]
+pub fn reveal(path: &Path) -> Result<(), String> {
+    let status = Command::new("/usr/bin/open")
+        .arg("-R")
+        .arg(path)
+        .status()
+        .map_err(|error| format!("Cannot open Finder: {error}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("Finder could not reveal the item ({status})."))
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
 /// Select an item in its parent using the desktop file-manager interface.
 /// https://wiki.freedesktop.org/www/Specifications/file-manager-interface/
 pub fn reveal(path: &Path) -> Result<(), String> {
@@ -113,11 +128,36 @@ impl Drop for Picker {
 
 // Only a failure before a response warrants the legacy chooser. Cancellation and
 // response errors are final, so closing a portal dialog never opens another one.
+#[cfg(not(target_os = "macos"))]
 enum PortalResult {
     Unavailable,
     Finished(PickResult),
 }
 
+#[cfg(target_os = "macos")]
+fn run_picker(
+    kind: Kind,
+    initial: Option<&Path>,
+    title: &str,
+    cancel: async_channel::Receiver<()>,
+) -> PickResult {
+    let mut command = Command::new("/usr/bin/osascript");
+    command.args([
+        "-e",
+        include_str!("choose.applescript"),
+        match kind {
+            Kind::File => "file",
+            Kind::Folder => "folder",
+        },
+        title,
+    ]);
+    if let Some(directory) = initial.filter(|path| path.is_dir()) {
+        command.arg(directory);
+    }
+    run_chooser(&mut command, &cancel)
+}
+
+#[cfg(not(target_os = "macos"))]
 fn run_picker(
     kind: Kind,
     initial: Option<&Path>,
@@ -131,6 +171,7 @@ fn run_picker(
     choose_backend(result, || zenity(kind, initial, title, &cancel))
 }
 
+#[cfg(not(target_os = "macos"))]
 fn choose_backend(portal: PortalResult, fallback: impl FnOnce() -> PickResult) -> PickResult {
     match portal {
         PortalResult::Unavailable => fallback(),
@@ -203,6 +244,7 @@ fn file_uri_to_path(uri: &str) -> Result<PathBuf, String> {
         .map_err(|_| "The file browser returned a non-local file URI.".into())
 }
 
+#[cfg(not(target_os = "macos"))]
 fn zenity(
     kind: Kind,
     initial: Option<&Path>,
@@ -228,10 +270,10 @@ fn zenity(
     if let Some(initial) = initial {
         command.arg("--filename").arg(initial.join(""));
     }
-    run_zenity(&mut command, cancel)
+    run_chooser(&mut command, cancel)
 }
 
-fn run_zenity(command: &mut Command, cancel: &async_channel::Receiver<()>) -> PickResult {
+fn run_chooser(command: &mut Command, cancel: &async_channel::Receiver<()>) -> PickResult {
     let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -253,7 +295,7 @@ fn run_zenity(command: &mut Command, cancel: &async_channel::Receiver<()>) -> Pi
             }
         }
     };
-    if status.code() == Some(1) {
+    if !cfg!(target_os = "macos") && status.code() == Some(1) {
         return Ok(None);
     }
     if !status.success() {
@@ -271,6 +313,9 @@ fn run_zenity(command: &mut Command, cancel: &async_channel::Receiver<()>) -> Pi
         return Err("The selected path is too long.".into());
     }
     let path = result.strip_suffix('\n').unwrap_or(&result);
+    if cfg!(target_os = "macos") && path.is_empty() {
+        return Ok(None);
+    }
     if path.is_empty() {
         return Err("The file browser returned an empty path.".into());
     }
@@ -289,13 +334,13 @@ mod tests {
         let mut command = Command::new("sh");
         command.args(["-c", "printf '%s\\n' \"$1\"", "picker-test", expected]);
         assert_eq!(
-            run_zenity(&mut command, &cancel).unwrap(),
+            run_chooser(&mut command, &cancel).unwrap(),
             Some(expected.into())
         );
         for (script, cancelled) in [("exit 1", true), ("exit 2", false), ("exit 0", false)] {
             let mut command = Command::new("sh");
             command.args(["-c", script]);
-            let result = run_zenity(&mut command, &cancel);
+            let result = run_chooser(&mut command, &cancel);
             if cancelled {
                 assert_eq!(result.unwrap(), None);
             } else {

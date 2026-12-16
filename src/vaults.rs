@@ -191,15 +191,18 @@ fn remove_default(file: &Path) -> Result<(), String> {
     }
 }
 
-/// Install a private, writable copy of the demo shipped alongside a Linux executable.
-#[cfg(target_os = "linux")]
+/// Install a private, writable copy of the demo shipped with the app.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn bundled_demo_vault(executable: &Path, app_data: &Path) -> std::io::Result<Option<PathBuf>> {
     use std::{fs, io};
 
     let Some(bin) = executable.parent() else {
         return Ok(None);
     };
+    #[cfg(target_os = "linux")]
     let source = bin.join("../share/rustidian/demo-vault");
+    #[cfg(target_os = "macos")]
+    let source = bin.join("../Resources/demo-vault");
     if !source.is_dir() {
         return Ok(None);
     }

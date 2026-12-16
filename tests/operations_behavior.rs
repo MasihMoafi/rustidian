@@ -454,7 +454,7 @@ fn text_attachments_change_extension_on_rename_but_images_and_hidden_targets_are
     assert!(!root.path().join("LICENSE 1").exists());
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn cancelling_a_prepared_folder_copy_never_publishes_its_partial_tree() {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -487,4 +487,31 @@ fn cancelling_a_prepared_folder_copy_never_publishes_its_partial_tree() {
             .starts_with(".rustidian-copy-")
     }));
     assert_eq!(vault.notes.len(), 2);
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn copying_a_folder_keeps_existing_destinations_and_preserves_nested_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("Notes/طرح")).unwrap();
+    fs::create_dir(root.join("Notes 1")).unwrap();
+    fs::write(root.join("Notes 1/Keep.md"), "existing").unwrap();
+    fs::write(root.join("Notes/طرح/Home.md"), "first\r\n").unwrap();
+    fs::write(root.join("Notes/photo.png"), [0, 255, 17]).unwrap();
+    let mut vault = Vault::open(root).unwrap();
+    let copy = vault.duplicate_folder(Path::new("Notes")).unwrap();
+    assert_eq!(copy, Path::new("Notes 2"));
+    assert_eq!(fs::read(root.join("Notes 1/Keep.md")).unwrap(), b"existing");
+    assert_eq!(
+        fs::read(root.join(copy.join("photo.png"))).unwrap(),
+        [0, 255, 17]
+    );
+    let note = copy.join("طرح/Home.md");
+    assert_eq!(vault.indexed_text(&note), Some("first\r\n"));
+    fs::write(root.join(note), "changed").unwrap();
+    assert_eq!(
+        fs::read(root.join("Notes/طرح/Home.md")).unwrap(),
+        b"first\r\n"
+    );
 }

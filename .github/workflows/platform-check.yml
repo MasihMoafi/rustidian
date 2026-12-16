@@ -1,4 +1,4 @@
-name: Desktop platform compatibility
+name: Mac desktop preview
 on:
   push:
     branches: [work/macos-compatibility-check]
@@ -7,35 +7,28 @@ permissions:
 jobs:
   desktop:
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 35
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - run: rustup toolchain install 1.95.0 --profile minimal
-      - run: cargo +1.95.0 build --locked --bins
-        env:
-          CARGO_PROFILE_DEV_DEBUG: '0'
-      - name: Launch the desktop against a temporary notebook
-        shell: bash
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          cache-on-failure: true
+      - run: cargo +1.95.0 build --locked --bin rustidian
+      - run: cargo +1.95.0 test --locked --test operations_behavior --test folder_move_behavior --test file_move_behavior --no-fail-fast
+      - name: Package and launch the app
         run: |
-          set -euo pipefail
-          app="$PWD/target/debug/rustidian"
-          "$app" --version
-          root=$(mktemp -d)
-          export HOME="$root" XDG_CONFIG_HOME="$root/config" XDG_STATE_HOME="$root/state" XDG_DATA_HOME="$root/data"
-          export RUSTIDIAN_UI_PROBE="$root/probe.json" RUSTIDIAN_ELSEWHERE_ROOT="$root"
-          mkdir "$root/Notes"
-          printf '# First note\n\n[[Second]]\n' > "$root/Notes/Home.md"
-          printf '# Second\n' > "$root/Notes/Second.md"
-          "$app" --check-vault "$root/Notes" | grep 'notes=2 '
-          "$app" "$root/Notes" > "$root/app.log" 2>&1 &
-          pid=$!
-          trap 'cat "$root/app.log"; kill "$pid" || true' EXIT
-          for i in {1..60}; do
-            kill -0 "$pid"
-            if grep -Fq '"tab:Home.md"' "$root/probe.json" 2>/dev/null && grep -Fq '"file:Second.md"' "$root/probe.json"; then
-              echo "Rustidian opened Home and listed Second"
-              exit 0
-            fi
-            sleep 1
-          done
-          exit 1
+          osacompile -o "$RUNNER_TEMP/chooser.scpt" src/choose.applescript
+          bash scripts/package-macos.sh target/debug/rustidian Rustidian.app
+          ditto -c -k --keepParent Rustidian.app Rustidian-macOS-arm64-preview.zip
+          ditto -x -k Rustidian-macOS-arm64-preview.zip "$RUNNER_TEMP/unpacked"
+          bash tests/macos-launch.sh "$RUNNER_TEMP/unpacked/Rustidian.app"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Rustidian-Apple-silicon-preview
+          path: Rustidian-macOS-arm64-preview.zip
+          retention-days: 7
+          if-no-files-found: error
