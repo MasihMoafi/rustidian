@@ -2576,6 +2576,10 @@ int rename(const char *source, const char *destination) {
                 command("Reading view")
 
                 def follow(block, heading):
+                    # Back can leave the other link's hover controls over this row.
+                    xdo("mousemove", "0", "0")
+                    pause()
+                    assert control_bounds("reading-link-popup", required=False) is None
                     click_control(f"reading-block:{block}")
                     control_bounds("reading-text:" + heading)
 
