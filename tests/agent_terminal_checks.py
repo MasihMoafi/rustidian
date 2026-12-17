@@ -17,7 +17,7 @@ import shutil
 import subprocess
 import time
 from types import SimpleNamespace
-from PIL import ImageGrab
+from PIL import Image, ImageGrab
 
 
 AGENT = r'''#!/bin/bash
@@ -41,6 +41,15 @@ while :; do
     ticks) (for i in 1 2 3 4 5 6 7 8 9 10; do sleep 0.3; printf 'tick %s\n' "$i"; done) & ;;
     flood) head -c 50000000 /dev/zero | tr '\0' 'x' | fold -w 100; printf 'flood done\n' ;;
     args) if [[ $launch_args == *agent-context.md* && $launch_args == *"do not leave new loose files in the vault root"* ]]; then printf 'ARGS NAME THE CONTEXT FILE\n'; else printf 'ARGS MISSING CONTEXT\n'; fi ;;
+    image) saved=$(stty -g); stty -icanon -echo -iexten min 1 time 0
+        printf 'IMAGE READY\n'
+        IFS= read -r -n 1 -t 10 byte
+        stty "$saved"
+        if [[ $byte == $'\x16' ]] && xclip -selection clipboard -out -target image/png | cmp -s - "$PWD/clipboard.png"; then
+            printf 'IMAGE OK\n'
+        else
+            printf 'IMAGE FAILED\n'
+        fi ;;
     pointer) stty -echo; printf '\033[?1049h\033[?1003h\033[?1006h\033[HPOINTER READY\n'
         IFS= read -r sequence
         stty echo
@@ -250,38 +259,39 @@ def run(scope):
         h.click_control("chat-menu:Copy")
         copied("FAKE")
         h.results.append("Selected Agent output copied through its right-click menu")
-        h.click_control("chat-draft")
-        h.type_text("draft one")
-        h.key("ctrl+a")
-        h.capture("chat-selection.png")
-        wait(lambda: metric("draft-selected")==9, "Control+A did not select the draft")
-        h.click_control("chat-draft","3")
-        h.control_bounds("chat-menu:Cut")
-        h.capture("chat-draft-menu.png")
-        h.click_control("chat-menu:Cut")
-        copied("draft one")
-        h.click_control("chat-draft","3")
-        h.click_control("chat-menu:Paste")
-        h.pause()
-        h.click_control("chat-send")
-        shows("you said: draft one")
-        h.results.append("Menu Cut moved the draft to the clipboard. Paste and Send delivered the original text")
-        h.click_control("chat-draft")
-        h.type_text("kept draft")
+        assert "chat-draft" not in controls() and "chat-send" not in controls()
+        focus_terminal()
+        paste("ctrl+v", "plain text")
+        enter("image")
+        shows("IMAGE READY")
+        # A solid image compresses well, but its raw pixel array exceeds the frame limit.
+        screenshot = fixture / "clipboard.png"
+        Image.new("RGB", (2560, 1440), "white").save(screenshot)
+        owner = subprocess.Popen(
+            ["xclip", "-selection", "clipboard", "-in", "-quiet", "-target", "image/png", str(screenshot)],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=h.environment)
+        try:
+            h.pause()
+            h.key("ctrl+v")
+            shows("IMAGE OK")
+        finally:
+            owner.terminate()
+            owner.wait(timeout=5)
+        enter("still here")
+        shows("you said: still here")
+        assert pid() == agent
+        h.capture("chat-image-paste.png")
+        h.results.append("One terminal input handled text and a large image in the same session")
+        h.xdo("type", "--clearmodifiers", "--delay", "1", "--", "first unfinished")
         h.key("ctrl+shift+t")
-        wait(lambda: metric("agent-chat-count")==2, "New chat shortcut from draft")
-        h.click_control("chat-draft")
-        h.type_text("other chat")
-        h.key("ctrl+a")
-        h.key("ctrl+x")
-        copied("other chat")
+        wait(lambda: metric("agent-chat-count") == 2 and pid() not in (0, agent), "Second agent")
+        enter("second chat")
+        shows("you said: second chat")
         h.key("ctrl+Tab")
-        wait(lambda: metric("agent-chat-active")==0, "Return to draft")
-        h.click_control("chat-draft")
-        h.key("ctrl+a")
-        h.key("ctrl+c")
-        copied("kept draft")
-        h.results.append("Chat switching preserved separate drafts and keyboard Cut and Copy")
+        wait(lambda: pid() == agent, "Return to first agent")
+        enter("")
+        shows("you said: first unfinished")
+        h.results.append("Switching chats preserved the first terminal's unfinished line")
         return
 
     # A failed settings write must leave the existing agent process running.
