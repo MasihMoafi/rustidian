@@ -386,7 +386,7 @@ jobs:
             reports/plugins-compact.png
             reports/agent-only-*.png
             reports/sidebar-add.png
-            reports/chat-draft-menu.png
+            reports/chat-image-paste.png
             reports/color-active-line.png
             reports/native-*.json
             reports/graph-proportions-*.json
@@ -479,7 +479,7 @@ jobs:
             reports/plugins-compact.png
             reports/agent-only-*.png
             reports/sidebar-add.png
-            reports/chat-draft-menu.png
+            reports/chat-image-paste.png
             reports/color-active-line.png
             reports/native-*.json
             reports/graph-proportions-*.json

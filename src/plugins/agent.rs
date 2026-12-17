@@ -108,6 +108,13 @@ impl SidebarPanel for AgentPlugin {
             .input
             .take()
             .unwrap_or_else(|| ui.input(|input| input.raw.clone()));
+        // The terminal sends Ctrl+V and the agent reads the system clipboard.
+        // Keep the event in order without serializing screenshot pixels into the frame.
+        for event in &mut input.events {
+            if let egui::Event::PasteImage(image) = event {
+                *image = egui::ColorImage::filled([1, 1], egui::Color32::TRANSPARENT).into();
+            }
+        }
         input.screen_rect = Some(ui.available_rect_before_wrap());
         self.surface.set_focus_id(focus_id());
         let frame = Frame {
