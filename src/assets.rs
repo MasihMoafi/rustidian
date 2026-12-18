@@ -326,8 +326,8 @@ impl Vault {
         if Path::new(name).is_absolute() {
             let decoded = paths::decode(name)?;
             let relative = paths::normalise(Path::new(&decoded).strip_prefix(&self.root).ok()?)?;
-            if !crate::vault::is_text_document(&relative)
-                && !(is_image(&relative) && self.attachments.contains(&relative))
+            if !(crate::vault::is_text_document(&relative)
+                || is_image(&relative) && self.attachments.contains(&relative))
             {
                 return None;
             }
