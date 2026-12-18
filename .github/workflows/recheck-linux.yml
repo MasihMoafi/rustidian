@@ -1,0 +1,45 @@
+name: Recheck stable Linux packages
+on:
+  push:
+    branches: [work/macos-linux-check-015]
+permissions:
+  contents: read
+jobs:
+  packages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check published files against pinned release digests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release download v0.1.15 -R "$GITHUB_REPOSITORY"
+          sha256sum -c - <<'SUMS'
+          a249a5191f1130d4e835bd2834a40917cdef039e8a4e0db5d2757f603b710fe6  BUILDINFO.json
+          a29f06059a8441da7f712a313fc854f45398a960f5daddc40066b6ee77359153  Rustidian-0.1.15-x86_64.AppImage
+          d3338e0a89bf95a88f1ccbabcf22e0697a5b6452e02ccd273029cbadc9151906  Rustidian-0.1.15-x86_64.AppImage.sha256
+          835806acc04278b7f4540d5d88e892c77c9117732545fa7043ba670560f79145  rustidian-agent-linux-x86_64.tar.gz
+          9204fcac1febc9ea907a890ee757b34735b797cced18658dff7903f719fbab0e  rustidian-dictation-linux-x86_64.tar.gz
+          035f4e22f0eedec480b836760b835eb827b435d1f49e0d61c7cb934ac41aeb94  rustidian-drawing-linux-x86_64.tar.gz
+          452ceaab44c0e35b75a5f39bc12f23612c563a21ddd87798642f9105b37505ca  rustidian-linux-amd64.deb
+          c8b7eb2555ff98f8c5d50c5f4164320217c01f3c6868aad29e2c44612b916107  rustidian-linux-x86_64.tar.gz
+          ddbec68646b14982db15b2b6f9c1376fb1c990a7da15337e22967e8d884c192e  rustidian-read-aloud-linux-x86_64.tar.gz
+          de7796c799aa1003ac10a939fc07c04037c8f953d2476f75a14fed4759e4a450  SHA256SUMS
+          e6ee9dc32f3d39b4f2373cb8c58cd9c71b9e2e27f5847fb01a6daf37ea294df6  THIRD_PARTY_NOTICES.txt
+          SUMS
+      - name: Exercise all three installers and inspect plug-in archives
+        run: |
+          set -euo pipefail
+          for p in rustidian-*-linux-x86_64.tar.gz; do tar -tzf "$p" >/dev/null; done
+          mkdir unpacked Notes
+          printf '# First\n\n[[Second]]\n' > Notes/First.md
+          printf '# Second\n' > Notes/Second.md
+          dpkg-deb -x rustidian-linux-amd64.deb deb
+          tar -xzf rustidian-linux-x86_64.tar.gz -C unpacked
+          chmod +x *.AppImage
+          ./Rustidian-0.1.15-x86_64.AppImage --appimage-extract >/dev/null
+          for app in unpacked/rustidian deb/usr/bin/rustidian squashfs-root/usr/bin/rustidian; do
+            "$app" --version | grep -F '0.1.15'
+            "$app" --check-vault "$PWD/Notes" | grep 'notes=2 '
+          done
