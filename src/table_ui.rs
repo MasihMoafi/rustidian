@@ -142,7 +142,6 @@ pub struct Tables {
 enum TableAction {
     Previous,
     Next,
-    EnterDown,
     ArrowUp,
     ArrowDown,
     ArrowLeft,
@@ -202,7 +201,6 @@ fn take_action(
     let action = if modifiers.matches_exact(egui::Modifiers::NONE) {
         match key {
             Key::Tab => TableAction::Next,
-            Key::Enter => TableAction::EnterDown,
             Key::ArrowUp => TableAction::ArrowUp,
             Key::ArrowDown => TableAction::ArrowDown,
             Key::ArrowLeft => TableAction::ArrowLeft,
@@ -960,7 +958,7 @@ impl Tables {
                                                 pressed: true,
                                                 modifiers,
                                                 ..
-                                            } if modifiers.matches_exact(egui::Modifiers::SHIFT))
+                                            } if modifiers.matches_logically(egui::Modifiers::NONE))
                                         })
                                     });
                                 let replacing = focused
@@ -1016,10 +1014,6 @@ impl Tables {
                                     TextEdit::multiline(&mut cell.text)
                                         .id(field_id)
                                         .desired_rows(1)
-                                        .return_key(Some(egui::KeyboardShortcut::new(
-                                            egui::Modifiers::SHIFT,
-                                            Key::Enter,
-                                        )))
                                         .auto_pair(true)
                                         .font(egui::FontId::new(
                                             crate::theme::document_size(ui, 18.0),
@@ -1843,23 +1837,14 @@ impl Tables {
                 TableAction::Previous if row > 0 => Some((table, row - 1, columns - 1)),
                 TableAction::Next if column + 1 < columns => Some((table, row, column + 1)),
                 TableAction::Next if row + 1 < rows => Some((table, row + 1, 0)),
-                TableAction::EnterDown if row + 1 < rows => Some((table, row + 1, column)),
-                TableAction::Next | TableAction::EnterDown => {
+                TableAction::Next => {
                     // A changed cell invalidates the original offsets; parse once before the insertion.
                     let models = rustidian::editor::Markdown::parse(&tab.document.text).tables;
                     if let Some(model) = models.get(table) {
                         self.views[table].model = model.clone();
                     }
                     self.apply(ui, tab, id, table, Action::InsertRow(rows));
-                    Some((
-                        table,
-                        rows,
-                        if direction == TableAction::EnterDown {
-                            column
-                        } else {
-                            0
-                        },
-                    ))
+                    Some((table, rows, 0))
                 }
                 TableAction::ArrowUp if row > 0 => Some((table, row - 1, column)),
                 TableAction::ArrowDown if row + 1 < rows => Some((table, row + 1, column)),
@@ -2179,7 +2164,7 @@ mod tests {
             egui::Event::Text("first".into()),
             key(Key::Tab, egui::Modifiers::NONE),
             egui::Event::Text("second".into()),
-            key(Key::Enter, egui::Modifiers::NONE),
+            key(Key::J, egui::Modifiers::COMMAND),
             egui::Event::Text("third".into()),
             key(Key::S, egui::Modifiers::COMMAND),
         ];
@@ -2193,7 +2178,7 @@ mod tests {
         events = std::mem::take(&mut deferred);
         assert_eq!(
             take_action(&mut events, &mut deferred, (false, false), (false, false)),
-            Some(TableAction::EnterDown)
+            Some(TableAction::Down)
         );
         assert_eq!(events, vec![egui::Event::Text("second".into())]);
         assert_eq!(
@@ -2325,8 +2310,11 @@ mod tests {
     }
 
     #[test]
-    fn shift_enter_stays_in_the_cell_input() {
-        let mut events = vec![key(Key::Enter, egui::Modifiers::SHIFT)];
+    fn both_enter_keys_stay_in_the_cell_input() {
+        let mut events = vec![
+            key(Key::Enter, egui::Modifiers::NONE),
+            key(Key::Enter, egui::Modifiers::SHIFT),
+        ];
         let original = events.clone();
         let mut deferred = Vec::new();
         assert_eq!(
@@ -2351,6 +2339,7 @@ mod tests {
                 Some(TableAction::Follow),
             ),
             (Key::Tab, egui::Modifiers::ALT, None),
+            (Key::Enter, egui::Modifiers::NONE, None),
             (Key::Enter, egui::Modifiers::SHIFT, None),
             (
                 Key::Enter,
