@@ -1,28 +1,78 @@
 <div align="center">
 
-<img src="docs/brand/themes/signature.png" width="104" height="104" alt="Rustidian’s pink split stone">
-
 # Rustidian
 
-**A fast, native Markdown notebook for Linux that opens your Obsidian vault in place.**
+**Open your Obsidian vault on Linux. Write, draw and work with an agent in the same folder.**
 
-[**Try the notebook**](https://masihmoafi.com/rustidian/draw/index.html) · [**Download for Linux**](https://github.com/MasihMoafi/rustidian/releases/latest) · [Install](#quick-start) · [Benchmarks](#speed-and-memory) · [Architecture](#how-rustidian-works)
-
-[![In Your Hands. Two figures touch noses beneath a golden moon, framed by flowers and constellations.](docs/images/in-your-hands.png)](#drawboard)
-
-*In Your Hands* · Made in Rustidian with [Drawboard](#drawboard) · [Watch the 27-second tour](https://masihmoafi.com/rustidian/draw/index.html#tour)
+[**Download for Linux**](https://github.com/MasihMoafi/rustidian/releases/latest) · [Explore a sample vault](https://masihmoafi.com/rustidian/draw/index.html) · [Install](#quick-start) · [Compare with Obsidian](#speed-and-memory)
 
 </div>
 
-## Explore your notes
+https://github.com/user-attachments/assets/bf271277-16c5-4bb0-be79-0167b56c1b7f
 
-Watch 45 field notes grow into a graph. Filter by **Forest** to isolate nine notes. Add **Coast** to see where **Old Growth** connects to **Open Ocean**.
+<p align="center"><em>In Your Hands</em> · An agent’s drawing replayed layer by layer in <a href="#drawboard">Drawboard</a>.</p>
 
-![The graph grows in five colors. The folder filter isolates Forest, adds Coast, then brings all 45 notes back.](docs/images/rustidian-graph.gif)
+Rustidian is a native Rust notebook. Open a folder of Markdown files and start typing. Your links, drawings and notes stay on disk, where you can edit them with other tools.
 
-Press **Ctrl+P** and choose **Open graph view**. In **Settings → Filters**, pick a folder, author or note type. Color each subject in **Groups**. Choose **Display → Animate** to replay the order you added notes.
+**Try it in a minute.** [Open the sample notebook](https://masihmoafi.com/rustidian/draw/index.html), follow **Field recording**, then return to **The Listening Sea** and choose **Edit drawing**. Move the lantern boat closer to the whale.
 
-For one note, choose **Open local graph**. Raise **Depth** to follow links further. At depth one, turn off **Outgoing links** to see which notes point here.
+## Speed and memory
+
+Rustidian showed the same note in **0.61 seconds** versus **3.77 seconds** for Obsidian. In a separate test it used **66% less memory** with one note open. Obsidian used less processor time at idle.
+
+| Linux measurements | Rustidian | Obsidian |
+| --- | ---: | ---: |
+| [Launch to visible note](docs/performance/startup-2026-10-22/README.md) | **0.61 s** | 3.77 s |
+| Launch to visible typing and confirmed save | **1.58 s** | 5.08 s |
+| [Memory with one note open](docs/performance/footprint-2026-11-08/README.md) | **98 MiB** | 284 MiB |
+| Memory with ten tabs open | **98 MiB** | 284 MiB |
+| Idle processor use, share of one core | 7.37% | **1.10%** |
+
+The launch figures are medians from ten warm starts with matching 100-note folders and Obsidian 1.14.4. The memory and processor tests used a Rustidian 0.1.7 candidate and Obsidian 1.5.12. Memory counts each app’s share of shared pages. These are historical results on Linux.
+
+## Features
+
+| What you can do | In Rustidian |
+| --- | --- |
+| [Write and revise](#write-in-your-own-folder) | Live Preview, Source, Reading view, split panes, folding, find and replace, checklists and keyboard editing for tables |
+| Organize a vault | Wiki links, backlinks, tags, aliases, properties, bookmarks, daily notes and templates |
+| [Search and explore](#explore-your-notes) | Quick search, embedded queries, local and global graphs, filters, color groups and animated history |
+| [Draw and diagram](#drawboard) | Editable Excalidraw files, region fills, alignment tools, charts from tables, Mermaid and equations |
+| [Work with an agent](#native-plugins) | Open Codex, Claude Code or Elpis beside your notes with **Ctrl+Shift+A** |
+| [Listen and dictate](#listen-and-dictate) | Read a selection aloud or dictate at the cursor with local or hosted speech tools |
+| [Customize the workspace](#make-it-yours) | Saved layouts, draggable tabs, configurable shortcuts, seven palettes and system appearance |
+| [Protect edits](#compatibility) | Autosave, recovery, conflict detection and the option to save a separate copy |
+| [Extend the app](#how-rustidian-works) | Four native plugins run in separate processes and can be updated or rolled back independently |
+
+**Coming from Obsidian?** Keep Obsidian handy for Canvas, Bases and community plugins. [Check compatibility before switching](docs/PARITY.md).
+
+## How Rustidian works
+
+This diagram was drawn in Drawboard. The desktop app indexes links, watches the folder and writes changes to disk. Drawboard and Agent send their interface back to the app. The voice plugins exchange playback and transcription messages.
+
+Follow the pink arrows from **Workspace** to **Vault folder** to see how a note gets saved. The green arrows show how Rustidian picks up changes you make in another editor.
+
+![Rustidian system architecture. The desktop app owns the vault index and writes notes to disk. Drawboard, Agent, Read aloud and Speech to text each run in a separate process.](docs/images/rustidian-architecture.png)
+
+[Full-size image](docs/images/rustidian-architecture.png) · [Plugin guide](docs/NATIVE_PLUGINS.md)
+
+## Drawboard
+
+Drawboard saves editable Excalidraw drawings alongside your notes. You can move a star or change a flower without redrawing the scene.
+
+1. In **Settings → Plugins**, install **Drawboard** and make sure it's enabled.
+2. Press **Ctrl+P** and choose **Excalidraw: Create new drawing**.
+3. Draw a rectangle and a line across it. Press **B**, then click one side to fill just that region.
+
+<details>
+<summary><b>Align shapes, chart a table or update Drawboard</b></summary>
+
+- Select several shapes and press **Ctrl+Shift+Arrow** to align their edges. With three or more, **Alt+H** and **Alt+V** even out the gaps.
+- Paste a table with labels in the first column and numbers in the rest to create a bar, line or radar chart.
+- Press **Ctrl+/** on the canvas to find more commands, including Mermaid diagrams.
+- To switch to the copy bundled with Rustidian, save your work, disable Drawboard and choose **… → Use bundled version**. Enable it again. You can also [install a separate version](docs/NATIVE_PLUGINS.md#install-update-and-roll-back).
+
+</details>
 
 ## Write in your own folder
 
@@ -38,7 +88,16 @@ Open a folder and start typing. Your notes stay in ordinary Markdown files. No a
 - Move through table cells with the keyboard. Drag a column edge to resize it, then undo the change.
 - Start a daily note from a template. Save your tabs and sidebars as a workspace and reopen them together.
 
-[Try the sample notebook](https://masihmoafi.com/rustidian/draw/index.html). Follow **Field recording** to find out why the recording starts with eight seconds of silence. Return to **The Listening Sea** and choose **Edit drawing** to move the lantern boat.
+
+## Explore your notes
+
+Watch 45 field notes grow into a graph. Filter by **Forest** to isolate nine notes. Add **Coast** to see where **Old Growth** connects to **Open Ocean**.
+
+![The graph grows in five colors. The folder filter isolates Forest, adds Coast, then brings all 45 notes back.](docs/images/rustidian-graph.gif)
+
+Press **Ctrl+P** and choose **Open graph view**. In **Settings → Filters**, pick a folder, author or note type. Color each subject in **Groups**. Choose **Display → Animate** to replay the order you added notes.
+
+For one note, choose **Open local graph**. Raise **Depth** to follow links further. At depth one, turn off **Outgoing links** to see which notes point here.
 
 ## Listen and dictate
 
@@ -56,56 +115,9 @@ Put the cursor where the words belong. Click the microphone, speak and click aga
 
 https://github.com/user-attachments/assets/f63fccee-77ce-4d7c-96f2-584041b21f45
 
-## Drawboard
-
-Drawboard saves editable Excalidraw drawings alongside your notes. Watch the whale, the lantern and the two figures in *In Your Hands* take shape layer by layer.
-
-![A whale rises toward a lantern. Two figures reach for each other beneath the stars. Both scenes appear layer by layer in Drawboard.](docs/images/rustidian-drawing.gif)
-
-<p align="center"><sub><em>The Listening Sea</em> &nbsp;·&nbsp; <em>In Your Hands</em></sub></p>
-
-1. In **Settings → Plugins**, install **Drawboard** and make sure it's enabled.
-2. Press **Ctrl+P** and choose **Excalidraw: Create new drawing**.
-3. Draw a rectangle and a line across it. Press **B**, then click one side to fill just that region.
-
-<details>
-<summary><b>Align shapes, chart a table or update Drawboard</b></summary>
-
-- Select several shapes and press **Ctrl+Shift+Arrow** to align their edges. With three or more, **Alt+H** and **Alt+V** even out the gaps.
-- Paste a table with labels in the first column and numbers in the rest to create a bar, line or radar chart.
-- Press **Ctrl+/** on the canvas to find more commands, including Mermaid diagrams.
-- To switch to the copy bundled with Rustidian, save your work, disable Drawboard and choose **… → Use bundled version**. Enable it again. You can also [install a separate version](docs/NATIVE_PLUGINS.md#install-update-and-roll-back).
-
-</details>
-
-For a larger example, see [Rustidian’s own architecture diagram](#how-rustidian-works), drawn in Drawboard.
-
-## Speed and memory
-
-In ten warm launches on one Linux machine, Rustidian showed the same note before Obsidian every time. Both opened copies of the same 100-note folder.
-
-| Median time from launch | Rustidian | Obsidian 1.14.4 |
-| --- | ---: | ---: |
-| Show the note | **0.61 seconds** | 3.77 seconds |
-| Show typed text and confirm the save | **1.58 seconds** | 5.08 seconds |
-
-[See all ten launches and the test setup](docs/performance/startup-2026-10-22/README.md). These are earlier builds. The results describe warm starts on this machine.
-
-Two separate Linux tests measured editing and memory use.
-
-- [Edit and save](https://github.com/MasihMoafi/rustidian/actions/runs/39817952278) took a median **79 milliseconds** in Rustidian and **439 milliseconds** in Ferrite 0.3.0.
-- [One open note](docs/performance/footprint-2026-11-08/README.md) used **98 MiB** of proportional memory in a Rustidian 0.1.7 candidate and **284 MiB** in Obsidian 1.5.12. Rustidian used more processor time while idle, 7.37% of one core versus 1.10%.
-
 ## Native plugins
 
-Choose **Settings → Plugins** to install any of the four bundled tools. Each runs in a separate process with your account's permissions. You can [update or roll back one plugin](docs/NATIVE_PLUGINS.md) and keep your notes and settings.
-
-| Plugin | What you can do |
-| --- | --- |
-| [Drawboard](#drawboard) | Sketch over a diagram or turn a pasted table into a chart. |
-| [Read aloud](#read-aloud) | Listen to a paragraph, section or whole note. |
-| [Speech to text](#speech-to-text) | Dictate a passage at the cursor. |
-| Agent | Press **Ctrl+Shift+A** to run Codex, Claude Code or Elpis beside your notes in the vault folder. |
+Install **Agent**, **Drawboard**, **Read aloud** or **Speech to text** in **Settings → Plugins**. Each runs with your account’s permissions. [Update or roll back one plugin](docs/NATIVE_PLUGINS.md) while keeping your notes and settings.
 
 ## Compatibility
 
@@ -159,7 +171,7 @@ Press **Ctrl+P** and choose **Open local graph** to see the notes linked to **Ho
 
 **Ready for your notes?** Choose **File → Open folder…** or press **Ctrl+Alt+O**. Start with a copy of your notes folder, also called a *vault*.
 
-**How did it go?** If a step was confusing, [tell me where you got stuck](https://github.com/MasihMoafi/rustidian/issues/new?title=First%20note%20feedback). GitHub issues are public. Use the sample notebook and leave out personal notes and file paths.
+**How did it go?** If a step was confusing, [share your first-link experience](https://github.com/MasihMoafi/rustidian/discussions/56). The discussion is public. Use the sample notebook and leave out personal notes and file paths.
 
 ## Make it yours
 
@@ -211,16 +223,6 @@ In **Settings → Hotkeys**, click a shortcut and press the new keys. **Escape**
 - For a numbered duplicate or a folder picker, press **Ctrl+P** and search for **Make a copy of the current file** or **Move current file to another folder**.
 
 </details>
-
-## How Rustidian works
-
-The desktop app indexes links, watches the folder and writes changes to disk. Drawboard and Agent send their interface back to the app. The voice plugins exchange playback and transcription messages.
-
-Follow the pink arrows from **Workspace** to **Vault folder** to see how a note gets saved. The green arrows show how Rustidian picks up changes you make in another editor.
-
-![Rustidian system architecture. The desktop app owns the vault index and writes notes to disk. Drawboard, Agent, Read aloud and Speech to text each run in a separate process.](docs/images/rustidian-architecture.png)
-
-[Full-size image](docs/images/rustidian-architecture.png) · [Plugin guide](docs/NATIVE_PLUGINS.md)
 
 ## Contribute
 
