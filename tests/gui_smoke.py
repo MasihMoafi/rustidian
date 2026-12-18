@@ -5362,7 +5362,7 @@ int rename(const char *source, const char *destination) {
                 key("ctrl+a")
                 queued_steps(("text", "First | queued"), ("key", "Tab"), ("text", "8"), ("key", "Return"), ("text", "9"), ("key", "ctrl+s"))
                 time.sleep(.5)
-                expected = source.replace("old | 1", "First \\| queued | 8").replace("other | 2", "other | 9")
+                expected = source.replace("old | 1", "First \\| queued | 8<br>9")
                 assert note.read_text() == expected, repr(note.read_text())
                 key("Escape")
                 key("ctrl+End")
@@ -5372,7 +5372,7 @@ int rename(const char *source, const char *destination) {
                 while note.read_text() == expected and time.monotonic() < deadline:
                     time.sleep(.02)
                 assert note.read_text() == expected + "PROSE", repr(note.read_text())
-                results.append("One-frame text/Tab/text/Enter/text/save reached three intended cells and Escape restored immediate prose input")
+                results.append("One-frame Tab moved cells and Enter split the destination text in place and Escape restored immediate prose input")
 
                 arrows = fixture / "Notes/Table arrows.md"
                 arrow_source = "# Table arrows\n\n| A | B |\n| --- | --- |\n| one | two |\n| three | four |\n\nAfter\n"
@@ -5684,7 +5684,7 @@ int rename(const char *source, const char *destination) {
                 key("ctrl+s")
                 assert note.read_text() == expected
                 click_control("edit-table-cell:0:1:1")
-                key("Return")
+                key("ctrl+j")
                 type_text("7")
                 key("shift+Tab")
                 queued_text("Queued | cell", "Tab", "ctrl+s")
@@ -5693,7 +5693,7 @@ int rename(const char *source, const char *destination) {
                 while note.read_text() != expected and time.monotonic() < deadline:
                     time.sleep(.05)
                 assert note.read_text() == expected, repr(note.read_text())
-                results.append("Enter and Shift+Tab navigated cells; shared document undo/redo and same-frame typing/Tab/save kept exact text")
+                results.append("Ctrl+J and Shift+Tab navigated cells; shared document undo/redo and same-frame typing/Tab/save kept exact text")
 
                 def table_action(row, column, label):
                     click_control(f"edit-table-cell:0:{row}:{column}", button="3")
@@ -5824,8 +5824,10 @@ int rename(const char *source, const char *destination) {
                 type_text("3")
                 key("Return")
                 type_text("4")
+                key("shift+Return")
+                type_text("5")
                 key("ctrl+s")
-                nested_source = nested_source.replace("  | list edit | 2 |\r\n", "  | list edit | 3 |\r\n  |  | 4 |\r\n")
+                nested_source = nested_source.replace("  | list edit | 2 |\r\n", "  | list edit | 3<br>4<br>5 |\r\n")
                 assert nested.read_bytes() == nested_source.encode(), repr(nested.read_bytes())
                 key("Escape")
                 key("ctrl+End")
@@ -5833,7 +5835,7 @@ int rename(const char *source, const char *destination) {
                 key("ctrl+s")
                 assert nested.read_bytes() == (nested_source + "\nNormal prose").encode(), repr(nested.read_bytes())
                 capture("native-edit-table-nested.png")
-                results.append("Quoted/list tables preserved CRLF and fenced literal tables; Enter added a row and Escape returned to normal prose editing")
+                results.append("Quoted/list tables preserved CRLF and fenced literal tables; Enter and Shift+Enter added lines inside the last cell and Escape returned to normal prose editing")
                 wide_source = "| " + " | ".join(f"Column {index:02}" for index in range(20)) + " |\n"
                 wide_source += "| " + " | ".join("---" for _ in range(20)) + " |\n"
                 wide_source += "| " + " | ".join(f"Value {index:02}" for index in range(20)) + " |\n"
