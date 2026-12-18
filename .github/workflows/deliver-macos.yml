@@ -1,0 +1,74 @@
+name: Deliver verified Rustidian Mac archives
+on:
+  push:
+    branches: [work/macos-delivery-015]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'MasihMoafi/rustidian' && github.actor == 'MasihMoafi'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: v0.1.15-macos.1
+      SOURCE: e95287a22b1c463207c1bfc53c690d5312f60beb
+      MAC_RUN: '50248502285'
+      RUST_RUN: '50248502281'
+    steps:
+      - name: Require exact, successful build and test revisions
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          test "$(gh api "$repo/commits/main" --jq .sha)" = "116c88206350188e3c4d0751a40ea1cf8c8a9ad7"
+          test "$(gh api "$repo/releases/latest" --jq .tag_name)" = v0.1.15
+          for run in "$MAC_RUN" "$RUST_RUN"; do
+            gh api "$repo/actions/runs/$run" | jq -e --arg sha "$SOURCE" '.head_sha == $sha and .conclusion == "success" and .event == "push"'
+          done
+          test "$(gh api "$repo/actions/runs/50244036305" --jq .conclusion)" = success
+          gh api "$repo/git/matching-refs/tags/$TAG" | jq -e 'length == 0'
+          gh api "$repo/releases?per_page=100" | jq -e --arg tag "$TAG" 'all(.[]; .tag_name != $tag)'
+      - name: Verify the exact bytes tested on both Macs
+        run: |
+          set -euo pipefail
+          for arch in arm64 x86_64; do
+            gh run download "$MAC_RUN" -R "$GITHUB_REPOSITORY" -n "mac-$arch" -D dist
+          done
+          cd dist
+          cat >SHA256SUMS <<'SUMS'
+          18f77e3be18aabd8e8a987a7dc84d08004c549540570b254db109f3d6dbb9791  Rustidian-0.1.15-macOS-arm64.zip
+          e2d93fc164a266fdb2f6a238b44ff00095507d0fc735b0f81df3126ffd5bc260  Rustidian-0.1.15-macOS-x86_64.zip
+          SUMS
+          sha256sum -c SHA256SUMS
+          for file in Rustidian-*.zip; do unzip -tq "$file"; done
+      - name: Attach, compare GitHub digests and publish the Mac prerelease
+        run: |
+          set -euo pipefail
+          cd dist
+          repo="repos/$GITHUB_REPOSITORY"
+          cat > notes.md <<'END'
+          **Choose the archive for your Mac** under Assets. Check Apple menu → About This Mac if you're unsure.
+
+          - Apple silicon (M-series) — `Rustidian-0.1.15-macOS-arm64.zip`
+          - Intel — `Rustidian-0.1.15-macOS-x86_64.zip`
+
+          Unzip the download, move Rustidian.app to Applications and open it. The app includes a sample vault. To verify the download, run `shasum -a 256` followed by the archive path in Terminal and compare the result with SHA256SUMS.
+
+          **Security notice** — These builds are ad hoc signed and lack Apple notarization. macOS may block the first launch. Only proceed if you trust the source and have verified your download.
+
+          Both extracted apps were tested on macOS 15 in [GitHub Actions](https://github.com/MasihMoafi/rustidian/actions/runs/50248502285), including reopening an edited sample vault, opening a specific note, and choosing files and folders. This preview covers the desktop app. The separate Linux plugins are excluded.
+
+          [Linux v0.1.15](https://github.com/MasihMoafi/rustidian/releases/tag/v0.1.15) remains the stable release. [Linux checks](https://github.com/MasihMoafi/rustidian/actions/runs/50248502281) · [Package verification](https://github.com/MasihMoafi/rustidian/actions/runs/50244036305)
+          END
+          gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$SOURCE" --draft --prerelease --latest=false --title 'Rustidian 0.1.15 for macOS · Apple silicon and Intel' --notes-file notes.md Rustidian-0.1.15-macOS-{arm64,x86_64}.zip SHA256SUMS
+          id=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json databaseId -q .databaseId)
+          gh api "$repo/releases/$id" > release.json
+          jq -e --arg tag "$TAG" --arg sha "$SOURCE" '.draft and .prerelease and .tag_name == $tag and .target_commitish == $sha and (.assets | length == 3)' release.json
+          for file in Rustidian-0.1.15-macOS-{arm64,x86_64}.zip SHA256SUMS; do
+            digest="sha256:$(sha256sum "$file" | cut -d' ' -f1)"
+            jq -e --arg name "$file" --arg digest "$digest" 'any(.assets[]; .name == $name and .state == "uploaded" and .digest == $digest)' release.json
+          done
+          gh api -X PATCH "$repo/releases/$id" -F draft=false -F prerelease=true -f make_latest=false --jq .html_url
+          test "$(gh api "$repo/git/ref/tags/$TAG" --jq .object.sha)" = "$SOURCE"
+          test "$(gh api "$repo/releases/latest" --jq .tag_name)" = v0.1.15
