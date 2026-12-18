@@ -45,9 +45,9 @@ jobs:
           app="$dest/Rustidian.app"
           codesign --verify --deep --strict "$app"
           for binary in "$app"/Contents/MacOS/*; do
-            lipo -verify_arch "$ARCH" "$binary"
+            lipo "$binary" -verify_arch "$ARCH"
             otool -L "$binary"
-            if otool -L "$binary" | grep -Eq '^\s+(/opt/|/usr/local/|/Users/)'; then exit 1; fi
+            if otool -L "$binary" | grep -Eq '^[[:space:]]+(/opt/|/usr/local/|/Users/)'; then exit 1; fi
           done
           bash tests/macos-launch.sh "$app"
           swift tests/macos-picker.swift "$app/Contents/MacOS/rustidian-picker"
