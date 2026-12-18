@@ -2,9 +2,9 @@
 
 # Rustidian
 
-**Open your Obsidian vault on Linux. Write, draw and work with an agent in the same folder.**
+**Open your Obsidian vault on Linux or try the Mac preview.**
 
-[**Download for Linux**](https://github.com/MasihMoafi/rustidian/releases/latest) · [Explore a sample vault](https://masihmoafi.com/rustidian/draw/index.html) · [Install](#quick-start) · [Compare with Obsidian](#speed-and-memory)
+[**Download for Linux**](https://github.com/MasihMoafi/rustidian/releases/latest) · [**Mac preview**](https://github.com/MasihMoafi/rustidian/releases/tag/v0.1.15-macos.1) · [Explore a sample vault](https://masihmoafi.com/rustidian/draw/index.html) · [Install](#quick-start) · [Compare with Obsidian](#speed-and-memory)
 
 </div>
 
@@ -128,6 +128,14 @@ Install **Agent**, **Drawboard**, **Read aloud** or **Speech to text** in **Sett
 **Can I sync computers?** You don't need a Rustidian account. [Sync the folder with Syncthing](docs/SYNCING.md) to keep copies on your own devices.
 
 ## Quick start
+
+### Mac preview
+
+Check **Apple menu → About This Mac**, then download the app for [Apple silicon (M-series)](https://github.com/MasihMoafi/rustidian/releases/download/v0.1.15-macos.1/Rustidian-0.1.15-macOS-arm64.zip) or [Intel](https://github.com/MasihMoafi/rustidian/releases/download/v0.1.15-macos.1/Rustidian-0.1.15-macOS-x86_64.zip). Follow the [verification and installation instructions](https://github.com/MasihMoafi/rustidian/releases/tag/v0.1.15-macos.1) to check your download against [SHA256SUMS](https://github.com/MasihMoafi/rustidian/releases/download/v0.1.15-macos.1/SHA256SUMS) and move Rustidian.app to Applications.
+
+The app is ad hoc signed. Apple hasn’t notarized it, so macOS may block the first launch. Agent, Drawboard, Read aloud and Speech to text are Linux-only plugins.
+
+### Linux
 
 You'll need 64-bit Linux on Intel or AMD, with X11 or Wayland and glibc 2.35 or newer. Run `ldd --version` to check.
 
