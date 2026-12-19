@@ -679,13 +679,20 @@ impl NotesApp {
         } else {
             root.join(&path)
         };
+        // Leave large files to the normal background loader.
+        let Ok(metadata) = std::fs::symlink_metadata(&absolute) else {
+            return;
+        };
+        if !metadata.is_file() || metadata.len() > 1024 * 1024 {
+            return;
+        }
         let Ok(text) = std::fs::read_to_string(&absolute) else {
             return;
         };
         if text.contains('\0') {
             return;
         }
-        crate::phase_log::mark(&format!("provisional_open_start {}", path.display()));
+        crate::phase_log::mark("provisional_open_start");
         let document = rustidian::vault::Document::provisional(path.clone(), text);
         let mut tab = Tab::new(document);
         self.editor_preferences.apply(&mut tab);
@@ -698,7 +705,7 @@ impl NotesApp {
         self.cache = CommonMarkCache::default();
         self.find = Default::default();
         self.focus_editor();
-        crate::phase_log::mark(&format!("provisional_open_ready {}", path.display()));
+        crate::phase_log::mark("provisional_open_ready");
     }
 
     fn has_provisional(&self) -> bool {
@@ -756,7 +763,7 @@ impl NotesApp {
     }
 
     fn load_vault(&mut self, root: &Path) {
-        crate::phase_log::mark(&format!("vault_load_start {}", root.display()));
+        crate::phase_log::mark("vault_load_start");
         let next = root.to_owned();
         if self.defer_saves(self.tab_ids(), false, None, false, move |app| {
             app.load_vault(&next)
@@ -1536,7 +1543,7 @@ impl NotesApp {
     }
 
     fn open_note_at(&mut self, path: &Path, new_tab: bool) {
-        crate::phase_log::mark(&format!("open_note {}", path.display()));
+        crate::phase_log::mark("open_note");
         self.record_open(path);
         if !self.open_html_in_browser(path) {
             self.open_source_note_at(path, new_tab);

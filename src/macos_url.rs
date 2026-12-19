@@ -40,7 +40,7 @@ define_class!(
                 return;
             };
             let url = url.to_string();
-            crate::phase_log::mark(&format!("url_received {url}"));
+            crate::phase_log::mark("url_received");
             push(url);
         }
     }

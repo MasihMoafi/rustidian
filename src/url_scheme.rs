@@ -192,7 +192,12 @@ pub fn resolve(uri: &AppUri, context: &ResolveContext<'_>) -> Result<Resolved, S
     if !path.is_file() {
         return Err(format!("Note not found: {}", relative.display()));
     }
-    let path = canonical_or_owned(&path);
+    let path = path
+        .canonicalize()
+        .map_err(|error| format!("Cannot open {file}: {error}"))?;
+    if !path.starts_with(&root) {
+        return Err(format!("The note path must stay inside the vault: {file}"));
+    }
     Ok(Resolved::Note {
         root,
         path,
@@ -207,20 +212,30 @@ fn resolve_path(
     fragment: Option<String>,
 ) -> Result<Resolved, String> {
     let raw = PathBuf::from(path);
+    let canonical = |target: &Path| {
+        target
+            .canonicalize()
+            .map_err(|error| format!("Cannot open {path}: {error}"))
+    };
     let absolute = if raw.is_absolute() {
-        raw
+        canonical(&raw)?
     } else {
         let base = context
             .current_vault
             .or(context.default_vault)
             .ok_or("The link names no vault; pass vault= or open a vault first.")?;
-        base.join(raw)
+        let root = canonical(base)?;
+        let target = canonical(&root.join(raw))?;
+        if !target.starts_with(&root) {
+            return Err(format!("The note path must stay inside the vault: {path}"));
+        }
+        target
     };
-    let absolute = absolute
-        .canonicalize()
-        .map_err(|error| format!("Cannot open {path}: {error}"))?;
     if absolute.is_dir() {
         return Ok(Resolved::Vault { root: absolute });
+    }
+    if !absolute.is_file() {
+        return Err(format!("Not a regular file: {path}"));
     }
     let root = roots
         .iter()
@@ -467,6 +482,27 @@ mod tests {
         let ctx = context(&root, &roots);
         let resolved = resolve_str("obsidian://open?file=Note", &ctx).unwrap();
         assert!(matches!(resolved, Resolved::Note { .. }));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn relative_links_cannot_escape_through_symlinks_or_open_devices() {
+        let dir = vault_fixture();
+        let root = dir.path().join("My Vault");
+        let roots = vec![root.clone()];
+        let ctx = context(&root, &roots);
+        let outside = dir.path().join("Outside.md");
+        std::fs::write(&outside, "private").unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("Alias.md")).unwrap();
+        for query in [
+            "file=Alias",
+            "path=Alias.md",
+            "path=../Outside.md",
+            "path=/dev/null",
+        ] {
+            assert!(resolve_str(&format!("rustidian://open?{query}"), &ctx).is_err());
+        }
+        assert!(resolve_str("rustidian://open?path=Note.md", &ctx).is_ok());
     }
 
     #[test]

@@ -2642,20 +2642,21 @@ fn dataview_results(
     active_find: Option<&mut ActiveFind<'_>>,
 ) -> (egui::Response, Option<String>) {
     use rustidian::dataview::Outcome;
-    let id = ui.make_persistent_id(("dataview-block", ordinal, source));
+    let today = chrono::Local::now().date_naive();
+    let id = ui.make_persistent_id(("dataview-block", &vault.root, ordinal, language, source, today));
     let outcome = ui
         .ctx()
-        .data_mut(|data| data.get_persisted::<DataviewOutcome>(id))
+        .data_mut(|data| data.get_temp::<DataviewOutcome>(id))
         .filter(|(revision, _)| *revision == vault.revision())
         .unwrap_or_else(|| {
             let outcome = if language.eq_ignore_ascii_case("dataviewjs") {
                 Outcome::Unsupported("dataviewjs is not supported".into())
             } else {
-                rustidian::dataview::evaluate(vault, source)
+                rustidian::dataview::evaluate_on(vault, source, today)
             };
             let cached = (vault.revision(), outcome);
             ui.ctx()
-                .data_mut(|data| data.insert_persisted(id, cached.clone()));
+                .data_mut(|data| data.insert_temp(id, cached.clone()));
             cached
         });
     let (_, outcome) = outcome;

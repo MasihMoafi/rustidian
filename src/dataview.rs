@@ -290,7 +290,13 @@ fn tokenize(source: &str) -> Result<Vec<Token>, String> {
 }
 
 fn parse_query(source: &str) -> Result<Query, String> {
+    if source.len() > 16 * 1024 {
+        return Err("query too long".into());
+    }
     let tokens = tokenize(source)?;
+    if tokens.len() > 256 {
+        return Err("too many query tokens".into());
+    }
     let mut position = 0usize;
     let Some(Token {
         kind: Kind::Ident(head),
@@ -321,6 +327,7 @@ fn parse_query(source: &str) -> Result<Query, String> {
     let mut depth = 0usize;
     for (index, token) in tokens.iter().enumerate().skip(position) {
         match &token.kind {
+            Kind::LParen if depth >= 24 => return Err("query nested too deeply".into()),
             Kind::LParen => depth += 1,
             Kind::RParen => depth = depth.saturating_sub(1),
             Kind::Ident(name) if depth == 0 => {
@@ -786,7 +793,13 @@ fn parse_duration(tokens: &[Token]) -> Result<i64, String> {
             "hour" | "minute" | "second" => 0,
             _ => return Err(format!("unsupported duration unit `{unit}`")),
         };
-        days += *amount as i64 * unit_days;
+        if *amount >= i64::MAX as f64 {
+            return Err("duration out of range".into());
+        }
+        days = (*amount as i64)
+            .checked_mul(unit_days)
+            .and_then(|part| days.checked_add(part))
+            .ok_or("duration out of range")?;
         index += 2;
     }
     Ok(days)
@@ -985,9 +998,13 @@ fn binary(operator: BinOp, left: &Value, right: &Value) -> Value {
             (Value::Number(a), Value::Number(b)) => Value::Number(a + b),
             (Value::Date(date), Value::Duration(days))
             | (Value::Duration(days), Value::Date(date)) => {
-                Value::Date(*date + chrono::Duration::days(*days))
+                chrono::Duration::try_days(*days)
+                    .and_then(|delta| date.checked_add_signed(delta))
+                    .map_or(Value::Null, Value::Date)
             }
-            (Value::Duration(a), Value::Duration(b)) => Value::Duration(a + b),
+            (Value::Duration(a), Value::Duration(b)) => {
+                a.checked_add(*b).map_or(Value::Null, Value::Duration)
+            }
             (Value::Text(a), b) => Value::Text(format!("{a}{}", stringify(b))),
             (a, Value::Text(b)) => Value::Text(format!("{}{b}", stringify(a))),
             _ => Value::Null,
@@ -995,9 +1012,13 @@ fn binary(operator: BinOp, left: &Value, right: &Value) -> Value {
         BinOp::Sub => match (left, right) {
             (Value::Number(a), Value::Number(b)) => Value::Number(a - b),
             (Value::Date(date), Value::Duration(days)) => {
-                Value::Date(*date - chrono::Duration::days(*days))
+                chrono::Duration::try_days(*days)
+                    .and_then(|delta| date.checked_sub_signed(delta))
+                    .map_or(Value::Null, Value::Date)
             }
-            (Value::Duration(a), Value::Duration(b)) => Value::Duration(a - b),
+            (Value::Duration(a), Value::Duration(b)) => {
+                a.checked_sub(*b).map_or(Value::Null, Value::Duration)
+            }
             _ => Value::Null,
         },
         BinOp::Mul => match (left, right) {
@@ -1168,6 +1189,29 @@ fn compare(left: &Value, right: &Value) -> Option<Ordering> {
     }
 }
 
+// Mixing numeric comparisons with string fallbacks can produce cycles such as
+// 2 < 10 < "11" < 2. Compare different kinds by a fixed rank instead.
+fn sort_order(left: &Value, right: &Value) -> Ordering {
+    fn rank(value: &Value) -> u8 {
+        match value {
+            Value::Number(_) => 0,
+            Value::Bool(_) => 1,
+            Value::Duration(_) => 2,
+            Value::Date(_) => 3,
+            Value::Text(text) if parse_date(text).is_some() => 3,
+            _ => 4,
+        }
+    }
+    rank(left).cmp(&rank(right)).then_with(|| match (left, right) {
+        (Value::Number(a), Value::Number(b)) => a.total_cmp(b),
+        _ => compare(left, right).unwrap_or_else(|| {
+            stringify(left)
+                .to_lowercase()
+                .cmp(&stringify(right).to_lowercase())
+        }),
+    })
+}
+
 fn compare_rows(left: &[Value], right: &[Value], sort: &[SortKey]) -> Ordering {
     for (index, key) in sort.iter().enumerate() {
         let (Some(left), Some(right)) = (left.get(index), right.get(index)) else {
@@ -1178,11 +1222,7 @@ fn compare_rows(left: &[Value], right: &[Value], sort: &[SortKey]) -> Ordering {
             (Value::Null, _) => return Ordering::Greater,
             (_, Value::Null) => return Ordering::Less,
             _ => {
-                let ordering = compare(left, right).unwrap_or_else(|| {
-                    stringify(left)
-                        .to_lowercase()
-                        .cmp(&stringify(right).to_lowercase())
-                });
+                let ordering = sort_order(left, right);
                 if key.descending {
                     ordering.reverse()
                 } else {
@@ -1332,4 +1372,41 @@ fn wikilink(text: &str) -> Option<(String, String)> {
         .unwrap_or(target)
         .to_owned();
     Some((label, target.to_owned()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn excessive_dates_and_expression_depth_are_safe_to_preview() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("Sample.md"), "sample").unwrap();
+        let vault = Vault::open(root.path()).unwrap();
+        for query in [
+            "TABLE WITHOUT ID date(today) + dur(999999999 days)",
+            "TABLE WITHOUT ID date(today) - dur(9000000000000000000 days)",
+            "TABLE WITHOUT ID dur(9000000000000000000 days) + dur(9000000000000000000 days)",
+        ] {
+            let Outcome::Table(table) = evaluate(&vault, query) else {
+                panic!("expected an empty cell for {query}");
+            };
+            assert_eq!(table.rows.len(), 1);
+            assert!(table.rows[0][0].text.is_empty());
+        }
+        let nested = format!("TABLE {}1{}", "(".repeat(40), ")".repeat(40));
+        for query in ["TABLE dur(9000000000000000000 years)", &nested] {
+            assert!(matches!(evaluate(&vault, query), Outcome::Unsupported(_)));
+        }
+    }
+
+    #[test]
+    fn sorting_mixed_metadata_has_a_consistent_order() {
+        let two = Value::Number(2.0);
+        let ten = Value::Number(10.0);
+        let text = Value::Text("11".into());
+        assert_eq!(sort_order(&two, &ten), Ordering::Less);
+        assert_eq!(sort_order(&ten, &text), Ordering::Less);
+        assert_eq!(sort_order(&two, &text), Ordering::Less);
+    }
 }

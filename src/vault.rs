@@ -181,15 +181,14 @@ impl Document {
 
     /// Reconcile a provisional document with the vault's copy once the index is
     /// ready. An unedited note follows the vault's freshly read bytes; edits
-    /// made while provisional are kept and stay dirty against the vault's copy.
+    /// made while provisional retain their original bytes for conflict detection.
     pub fn reconcile(&mut self, fresh: Document) {
         if !self.dirty() {
             *self = fresh;
             return;
         }
         self.path = fresh.path;
-        if let Some(original) = fresh.original {
-            self.original = Some(original);
+        if self.original == fresh.original {
             self.saved_revision = fresh.saved_revision;
         }
     }

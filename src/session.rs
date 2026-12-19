@@ -468,6 +468,23 @@ mod tests {
     }
 
     #[test]
+    fn provisional_edits_do_not_overwrite_concurrent_disk_changes() {
+        use rustidian::vault::{Document, Vault};
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("Target.md");
+        std::fs::write(&path, "original").unwrap();
+        let mut edited = Document::provisional("Target.md".into(), "original".into());
+        edited.text.push_str(" edited");
+        std::fs::write(&path, "different on disk").unwrap();
+        let mut vault = Vault::open(root.path()).unwrap();
+        edited.reconcile(vault.open_tab("Target.md".as_ref()).unwrap());
+        assert_eq!(edited.text, "original edited");
+        assert!(edited.dirty());
+        assert!(vault.save(&mut edited).is_err());
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "different on disk");
+    }
+
+    #[test]
     fn provisional_tab_preserves_an_edit_and_adopts_the_vault_copy_when_clean() {
         use rustidian::{
             tab::Tab,
