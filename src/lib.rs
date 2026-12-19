@@ -24,6 +24,7 @@ pub mod note_aids;
 pub mod operations;
 pub mod paged;
 pub mod paths;
+pub mod phase_log;
 pub mod query;
 pub mod recovery;
 pub mod recovery_capture;

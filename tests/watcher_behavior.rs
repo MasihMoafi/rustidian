@@ -148,3 +148,24 @@ fn folder_changes_update_the_existing_watches() {
     watch.update(&folders(&["kept"]), || false).unwrap();
     settle_watches(before + 2, "A removed folder must release its watch");
 }
+
+#[test]
+fn vault_watcher_picks_up_a_new_markdown_file_after_open() {
+    let _serial = SERIAL.lock().unwrap_or_else(|error| error.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("Existing.md"), "# Existing\n").unwrap();
+    let vault = rustidian::vault::Vault::open(dir.path()).unwrap();
+    let (sender, receiver) = mpsc::channel();
+    let mut watch = rustidian::watcher::Watch::new(&vault.root, move |event| {
+        sender.send(event).unwrap();
+    })
+    .expect("the vault must be watched");
+    watch
+        .update(&vault.folders, || false)
+        .expect("the vault must be watched");
+    let added = vault.root.join("Added.md");
+    fs::write(&added, "# Added\n").unwrap();
+    wait_for(&receiver, &added, |kind| {
+        kind.is_create() || kind.is_modify()
+    });
+}
