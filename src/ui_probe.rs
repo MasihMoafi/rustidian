@@ -22,7 +22,10 @@ fn destination() -> Option<&'static PathBuf> {
 }
 
 pub fn record(ctx: &egui::Context, name: impl Into<String>, rect: egui::Rect) {
-    if destination().is_none() || !rect.is_positive() || !rect.intersects(ctx.content_rect()) {
+    if (destination().is_none() && !cfg!(test))
+        || !rect.is_positive()
+        || !rect.intersects(ctx.content_rect())
+    {
         return;
     }
     ctx.data_mut(|data| {
@@ -116,6 +119,16 @@ pub fn flush(ctx: &egui::Context) {
         return;
     };
     let controls = take(ctx);
+    if crate::phase_log::enabled() {
+        let tabs: Vec<&str> = controls
+            .keys()
+            .filter(|key| key.starts_with("tab:"))
+            .map(String::as_str)
+            .collect();
+        if !tabs.is_empty() {
+            crate::phase_log::mark(&format!("probe_flush {}", tabs.join(",")));
+        }
+    }
     let result = (|| -> Result<(), Box<dyn std::error::Error>> {
         let temporary = path.with_extension("tmp");
         std::fs::write(&temporary, serde_json::to_vec(&controls)?)?;

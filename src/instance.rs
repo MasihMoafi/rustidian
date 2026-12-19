@@ -25,6 +25,8 @@ pub struct Request {
     pub path: Option<PathBuf>,
     /// What lets the window raise itself on Wayland; see `window::bring_forward`.
     pub token: Option<String>,
+    /// The heading a `obsidian://` or `rustidian://` link asked for.
+    pub fragment: Option<String>,
     /// The window answers on it: `Shown` once it has the focus, `Separate`
     /// when the request is a folder of another vault. The launch ends with it.
     pub shown: Sender<Reply>,
@@ -121,18 +123,23 @@ enum Answer {
     Silent,
 }
 
-/// Hand `input` and this launch's activation token to the profile's running
-/// window, or become that window.
-pub fn launch(input: Option<&Path>) -> Launch {
+/// Hand `input`, this launch's activation token and the heading a link asked
+/// for to the profile's running window, or become that window.
+pub fn launch(input: Option<&Path>, fragment: Option<&str>) -> Launch {
     socket().map_or(Launch::Alone, |path| {
-        launch_at(&path, input, activation_token().as_deref())
+        launch_at(&path, input, activation_token().as_deref(), fragment)
     })
 }
 
-fn launch_at(path: &Path, input: Option<&Path>, token: Option<&str>) -> Launch {
+fn launch_at(
+    path: &Path,
+    input: Option<&Path>,
+    token: Option<&str>,
+    fragment: Option<&str>,
+) -> Launch {
     // Twice: a launch that loses the race to bind hands its request to the winner.
     for _ in 0..2 {
-        match hand_off(path, input, token) {
+        match hand_off(path, input, token, fragment) {
             Some(Answer::Shown) => {
                 eprintln!("hand-off: shown");
                 return Launch::HandedOff;
@@ -166,12 +173,17 @@ fn launch_at(path: &Path, input: Option<&Path>, token: Option<&str>) -> Launch {
 
 /// Give `input` and `token` to the window listening at `path` and wait for
 /// its answer; `None` when no window listens there.
-fn hand_off(path: &Path, input: Option<&Path>, token: Option<&str>) -> Option<Answer> {
+fn hand_off(
+    path: &Path,
+    input: Option<&Path>,
+    token: Option<&str>,
+    fragment: Option<&str>,
+) -> Option<Answer> {
     let mut stream = UnixStream::connect(path).ok()?;
     let _ = stream.set_read_timeout(Some(ANSWER_WITHIN));
     let mut reply = [0];
     match stream
-        .write_all(&message(input, token))
+        .write_all(&message(input, token, fragment))
         .and_then(|()| stream.read_exact(&mut reply))
     {
         Ok(()) => Some(match reply[0] {
@@ -194,15 +206,23 @@ fn hand_off(path: &Path, input: Option<&Path>, token: Option<&str>) -> Option<An
     }
 }
 
-/// What a launch sends: its path, then its token, each ended by NUL, which
-/// neither can contain. Without a token it is the path alone, as before
-/// 29 Oct; windows from before then read only the path. It goes in one write,
-/// so the window finds the token buffered with the path.
-fn message(input: Option<&Path>, token: Option<&str>) -> Vec<u8> {
+/// What a launch sends: its path, then its token, then the link's heading
+/// fragment, each ended by NUL, which none of them can contain. Without a
+/// token or fragment it is the path alone, as before 29 Oct; windows from
+/// before then read only the path. A fragment without a token leaves the
+/// token field empty so the fragment stays third. It goes in one write, so
+/// the window finds the later fields buffered with the path.
+fn message(input: Option<&Path>, token: Option<&str>, fragment: Option<&str>) -> Vec<u8> {
     let mut message = input.map_or_else(Vec::new, |path| path.as_os_str().as_bytes().to_vec());
     message.push(0);
-    if let Some(token) = token {
-        message.extend_from_slice(token.as_bytes());
+    if token.is_some() || fragment.is_some() {
+        if let Some(token) = token {
+            message.extend_from_slice(token.as_bytes());
+        }
+        message.push(0);
+    }
+    if let Some(fragment) = fragment {
+        message.extend_from_slice(fragment.as_bytes());
         message.push(0);
     }
     message
@@ -291,8 +311,21 @@ impl Instance {
                         .flatten()
                         .and_then(|token| String::from_utf8(token).ok())
                         .filter(|token| !token.is_empty() && token.len() <= LONGEST_TOKEN);
+                    let fragment = (!reader.buffer().is_empty())
+                        .then(|| field(&mut reader))
+                        .flatten()
+                        .and_then(|fragment| String::from_utf8(fragment).ok())
+                        .filter(|fragment| !fragment.is_empty());
                     let (shown, focused) = mpsc::channel();
-                    if sender.send(Request { path, token, shown }).is_err() {
+                    if sender
+                        .send(Request {
+                            path,
+                            token,
+                            fragment,
+                            shown,
+                        })
+                        .is_err()
+                    {
                         // The window has closed. Stop listening before this
                         // launch sees its connection end, so it finds the
                         // socket abandoned and takes it over.
@@ -331,7 +364,7 @@ mod tests {
     }
 
     fn first_window(path: &Path) -> Instance {
-        let Launch::Serve(instance) = launch_at(path, None, None) else {
+        let Launch::Serve(instance) = launch_at(path, None, None, None) else {
             panic!("The first launch must own the socket");
         };
         instance
@@ -339,11 +372,19 @@ mod tests {
 
     /// A window's UI with the focus: it passes on what each launch sent, then
     /// tells the launch it is shown.
-    fn focused_window(requests: Receiver<Request>) -> Receiver<(Option<PathBuf>, Option<String>)> {
+    fn focused_window(
+        requests: Receiver<Request>,
+    ) -> Receiver<(Option<PathBuf>, Option<String>, Option<String>)> {
         let (taken, received) = mpsc::channel();
         std::thread::spawn(move || {
-            for Request { path, token, shown } in requests {
-                let _ = taken.send((path, token));
+            for Request {
+                path,
+                token,
+                fragment,
+                shown,
+            } in requests
+            {
+                let _ = taken.send((path, token, fragment));
                 let _ = shown.send(Reply::Shown);
             }
         });
@@ -374,12 +415,12 @@ mod tests {
             (Some(note), None),
         ] {
             assert!(
-                matches!(launch_at(&path, input, token), Launch::HandedOff),
+                matches!(launch_at(&path, input, token, None), Launch::HandedOff),
                 "A window with the focus must take the launch"
             );
             assert_eq!(
                 received.recv_timeout(Duration::from_secs(5)).unwrap(),
-                (input.map(Path::to_path_buf), token.map(str::to_owned))
+                (input.map(Path::to_path_buf), token.map(str::to_owned), None)
             );
         }
         assert_eq!(inode(&path), before, "A shown hand-off replaced the socket");
@@ -397,7 +438,7 @@ mod tests {
         let note = Path::new("/vault/Note.md");
         for token in [Some("token-1"), None] {
             assert!(
-                matches!(launch_at(&path, Some(note), token), Launch::HandedOff),
+                matches!(launch_at(&path, Some(note), token, None), Launch::HandedOff),
                 "A launch beside a window without focus opened a second window"
             );
             assert_eq!(unseen.try_recv().unwrap().path.as_deref(), Some(note));
@@ -415,7 +456,7 @@ mod tests {
         let other = Path::new("/other-vault/Note.md");
         for _ in 0..2 {
             assert!(
-                matches!(launch_at(&path, Some(other), None), Launch::Alone),
+                matches!(launch_at(&path, Some(other), None, None), Launch::Alone),
                 "A request for another vault must open its own window"
             );
             assert_eq!(
@@ -437,7 +478,7 @@ mod tests {
             drop(requests);
         });
         assert!(
-            matches!(launch_at(&path, None, None), Launch::Serve(_)),
+            matches!(launch_at(&path, None, None, None), Launch::Serve(_)),
             "A hand-off to a window that closed answered as shown"
         );
     }
@@ -454,7 +495,10 @@ mod tests {
             let _ = field(&mut reader);
             (&stream).write_all(&[2]).unwrap();
         });
-        assert!(matches!(launch_at(&path, None, None), Launch::HandedOff));
+        assert!(matches!(
+            launch_at(&path, None, None, None),
+            Launch::HandedOff
+        ));
         window.join().unwrap();
     }
 
@@ -465,7 +509,7 @@ mod tests {
         // A running window that cannot answer: its socket accepts, nothing replies.
         let silent = UnixListener::bind(&path).unwrap();
         let before = inode(&path);
-        let Launch::Serve(instance) = launch_at(&path, None, None) else {
+        let Launch::Serve(instance) = launch_at(&path, None, None, None) else {
             panic!("A launch beside a window that does not answer must open its own window");
         };
         assert_ne!(inode(&path), before, "The new window must own the socket");
@@ -476,7 +520,7 @@ mod tests {
         );
         let received = focused_window(instance.serve(|| true));
         assert!(
-            matches!(launch_at(&path, None, None), Launch::HandedOff),
+            matches!(launch_at(&path, None, None, None), Launch::HandedOff),
             "A later launch must reach the new window"
         );
         assert!(received.recv_timeout(Duration::from_secs(5)).is_ok());
@@ -497,7 +541,7 @@ mod tests {
             let before = inode(&path);
             // A folder holds the place where the replacement would be bound.
             std::fs::create_dir(fresh(&path)).unwrap();
-            assert!(matches!(launch_at(&path, None, None), Launch::Alone));
+            assert!(matches!(launch_at(&path, None, None, None), Launch::Alone));
             assert_eq!(
                 inode(&path),
                 before,
@@ -513,7 +557,10 @@ mod tests {
         // A window killed outright leaves its socket file with nobody listening.
         drop(UnixListener::bind(&path).unwrap());
         let before = inode(&path);
-        assert!(matches!(launch_at(&path, None, None), Launch::Serve(_)));
+        assert!(matches!(
+            launch_at(&path, None, None, None),
+            Launch::Serve(_)
+        ));
         assert_ne!(inode(&path), before);
         assert!(
             !fresh(&path).exists(),
@@ -529,7 +576,7 @@ mod tests {
         // The window has closed; its process is still ending.
         drop(instance.serve(|| true));
         assert!(
-            matches!(launch_at(&path, None, None), Launch::Serve(_)),
+            matches!(launch_at(&path, None, None, None), Launch::Serve(_)),
             "A launch while a window closes must become the next window"
         );
     }
@@ -542,7 +589,7 @@ mod tests {
         let requests = first_window(&path).serve(|| false);
         let note = Path::new("/vault/Note.md");
         assert!(
-            matches!(launch_at(&path, Some(note), None), Launch::HandedOff),
+            matches!(launch_at(&path, Some(note), None, None), Launch::HandedOff),
             "A window still opening will be seen, so the launch must hand over"
         );
         assert_eq!(requests.try_recv().unwrap().path.as_deref(), Some(note));
@@ -590,7 +637,42 @@ mod tests {
                 reader.read_to_end(&mut received).unwrap();
                 received
             });
-            assert_eq!(hand_off(&path, Some(note), token), Some(Answer::Shown));
+            assert_eq!(
+                hand_off(&path, Some(note), token, None),
+                Some(Answer::Shown)
+            );
+            assert_eq!(window.join().unwrap(), sent);
+        }
+    }
+
+    #[test]
+    fn a_fragment_travels_after_the_token() {
+        let note = Path::new("/vault/Note.md");
+        for (token, fragment, sent) in [
+            (None, Some("Section"), &b"/vault/Note.md\0\0Section\0"[..]),
+            (
+                Some("token-1"),
+                Some("Section"),
+                &b"/vault/Note.md\0token-1\0Section\0"[..],
+            ),
+            (Some("token-1"), None, &b"/vault/Note.md\0token-1\0"[..]),
+        ] {
+            let folder = tempfile::tempdir().unwrap();
+            let path = folder.path().join("instance.sock");
+            let listener = UnixListener::bind(&path).unwrap();
+            let window = std::thread::spawn(move || {
+                let (stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(&stream);
+                let mut received = Vec::new();
+                reader.read_until(0, &mut received).unwrap();
+                (&stream).write_all(&[1]).unwrap();
+                reader.read_to_end(&mut received).unwrap();
+                received
+            });
+            assert_eq!(
+                hand_off(&path, Some(note), token, fragment),
+                Some(Answer::Shown)
+            );
             assert_eq!(window.join().unwrap(), sent);
         }
     }
