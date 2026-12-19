@@ -28,13 +28,20 @@ define_class!(
         // SAFETY: the selector and signature match `NSAppleEventManager`.
         #[unsafe(method(handleGetURLEvent:withReplyEvent:))]
         fn handle_get_url(&self, event: &NSAppleEventDescriptor, _reply: &NSAppleEventDescriptor) {
+            crate::phase_log::mark(&format!(
+                "apple_event {:08x} {:08x}",
+                event.eventClass(),
+                event.eventID()
+            ));
             let Some(descriptor) = event.paramDescriptorForKeyword(KEY_DIRECT_OBJECT) else {
                 return;
             };
             let Some(url) = descriptor.stringValue() else {
                 return;
             };
-            push(url.to_string());
+            let url = url.to_string();
+            crate::phase_log::mark(&format!("url_received {url}"));
+            push(url);
         }
     }
 );
@@ -47,6 +54,7 @@ impl UrlHandler {
     }
 }
 
+/// Log the event class and id of every URL Apple Event, plus the URL.
 fn push(url: String) {
     if let Ok(mut pending) = PENDING.lock() {
         pending.push(url);

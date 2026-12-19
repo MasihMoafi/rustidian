@@ -24,6 +24,7 @@ mod notices;
 mod page_pan;
 mod page_preview;
 mod paged_ui;
+mod phase_log;
 #[allow(dead_code)] // Shared subprocess support; service binaries use Job.
 mod plugin_job;
 mod plugin_packages;
@@ -77,6 +78,7 @@ fn resolve_cli_uri(uri: &str) -> Result<(PathBuf, Option<String>), String> {
 }
 
 fn main() -> eframe::Result {
+    phase_log::mark("process_start");
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--install-plugin")) {
         let result = std::env::args_os()
             .nth(2)
@@ -262,10 +264,12 @@ fn main() -> eframe::Result {
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };
+    phase_log::mark("run_native_start");
     let result = eframe::run_native(
         rustidian::APP_NAME,
         options,
         Box::new(move |cc| {
+            phase_log::mark("creation_closure");
             window::close_on_signals(cc.egui_ctx.clone());
             #[cfg(unix)]
             let _ = ui_context.set(cc.egui_ctx.clone());

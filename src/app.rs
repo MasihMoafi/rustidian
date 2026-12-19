@@ -305,6 +305,7 @@ impl NotesApp {
         startup_document: Option<PathBuf>,
         startup_fragment: Option<String>,
     ) -> Self {
+        crate::phase_log::mark("app_new_start");
         theme::apply_appearance(&cc.egui_ctx, theme::palette::app_wide_appearance());
         crate::window::disable_builtin_quit(&cc.egui_ctx);
         theme::install_fonts(&cc.egui_ctx);
@@ -449,6 +450,7 @@ impl NotesApp {
         crate::read_aloud_service::sync_floating_config(&app.voice);
         theme::palette::select(&cc.egui_ctx, app.palette);
         app.load_vault(root);
+        crate::phase_log::mark("app_new_done");
         app
     }
 
@@ -577,6 +579,7 @@ impl NotesApp {
     }
 
     fn load_vault(&mut self, root: &Path) {
+        crate::phase_log::mark(&format!("vault_load_start {}", root.display()));
         let next = root.to_owned();
         if self.defer_saves(self.tab_ids(), false, None, false, move |app| {
             app.load_vault(&next)
@@ -1014,7 +1017,16 @@ impl NotesApp {
                         self.storage.generation += 1;
                         self.vault = Some(vault);
                         self.vault_manager.close();
+                        crate::phase_log::mark(&format!(
+                            "vault_ready {}",
+                            self.vault
+                                .as_ref()
+                                .map(|vault| vault.root.display().to_string())
+                                .unwrap_or_default()
+                        ));
+                        crate::phase_log::mark("session_restore_start");
                         let restored = self.restore_session(ctx);
+                        crate::phase_log::mark("session_restore_end");
                         self.missing_fonts = theme::set_fonts(ctx, &self.fonts);
                         if !restored && let Some(path) = first {
                             self.open_note(&path);
@@ -1322,6 +1334,7 @@ impl NotesApp {
     }
 
     fn open_note_at(&mut self, path: &Path, new_tab: bool) {
+        crate::phase_log::mark(&format!("open_note {}", path.display()));
         self.record_open(path);
         if !self.open_html_in_browser(path) {
             self.open_source_note_at(path, new_tab);
@@ -8137,6 +8150,7 @@ impl eframe::App for NotesApp {
                 "first_ui_frame_prepared_us={}",
                 self.started.elapsed().as_micros()
             );
+            crate::phase_log::mark("first_ui_frame");
             self.first_frame = false;
         }
     }
