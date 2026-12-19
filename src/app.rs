@@ -5192,11 +5192,13 @@ impl NotesApp {
                                 ui.add_space(16.218); // obsidian metric: inline title gap
                             }
                             if matches!(view, View::Live | View::Read) {
-                                add_property = crate::editor_ui::slow(
+                                let properties = crate::editor_ui::slow(
                                     "properties",
                                     tab.document.text.len(),
                                     || self.properties.show(ui, tab),
                                 );
+                                add_property = properties.add;
+                                follow = follow.take().or(properties.follow);
                             }
                             if view == View::Read {
                                 let scroll_to_selected = self.find.take_scroll_to_match().is_some();
@@ -5205,27 +5207,31 @@ impl NotesApp {
                                     selected: self.find.selected(),
                                     scroll_to_selected,
                                 });
-                                follow = preview::show_with_find(
+                                follow = follow.take().or(preview::show_with_find(
                                     ui,
                                     &mut self.cache,
                                     tab,
                                     anchor.as_deref(),
                                     self.vault.as_ref(),
                                     find_state,
-                                );
+                                ));
                             } else {
                                 let bytes = tab.document.text.len();
-                                follow = crate::editor_ui::slow("editor show", bytes, || {
-                                    self.editor.show(
-                                        ui,
-                                        tab,
-                                        id,
-                                        &mut self.find,
-                                        &mut self.files,
-                                        self.vault.as_mut(),
-                                        &open_notes,
-                                    )
-                                });
+                                follow = follow.take().or(crate::editor_ui::slow(
+                                    "editor show",
+                                    bytes,
+                                    || {
+                                        self.editor.show(
+                                            ui,
+                                            tab,
+                                            id,
+                                            &mut self.find,
+                                            &mut self.files,
+                                            self.vault.as_mut(),
+                                            &open_notes,
+                                        )
+                                    },
+                                ));
                             }
                             ui.add_space(ui.available_height().max(80.0));
                         },

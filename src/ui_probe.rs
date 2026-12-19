@@ -22,7 +22,10 @@ fn destination() -> Option<&'static PathBuf> {
 }
 
 pub fn record(ctx: &egui::Context, name: impl Into<String>, rect: egui::Rect) {
-    if destination().is_none() || !rect.is_positive() || !rect.intersects(ctx.content_rect()) {
+    if (destination().is_none() && !cfg!(test))
+        || !rect.is_positive()
+        || !rect.intersects(ctx.content_rect())
+    {
         return;
     }
     ctx.data_mut(|data| {
