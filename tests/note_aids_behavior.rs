@@ -1,6 +1,6 @@
 use chrono::{DateTime, FixedOffset};
 use rustidian::{
-    note_aids::{Config, moment_format},
+    note_aids::{Config, Periodicity, moment_format},
     vault::Vault,
 };
 use std::{fs, path::Path};
@@ -478,4 +478,220 @@ fn today_in_another_vault_uses_that_vaults_folder_and_template() {
     assert_eq!(Config::daily_in(main.path(), clock()).unwrap(), file);
     assert_eq!(fs::read_to_string(&file).unwrap(), "my plan\n");
     assert!(fs::read_dir(other.path()).unwrap().next().is_none());
+}
+
+#[test]
+fn periodic_notes_read_plugin_settings_and_resolve_plugin_default_formats() {
+    let base = tempfile::tempdir().unwrap();
+    fs::create_dir_all(base.path().join(".obsidian/plugins/periodic-notes")).unwrap();
+    fs::write(
+        base.path().join(".obsidian/plugins/periodic-notes/data.json"),
+        r#"{
+            "showGettingStartedBanner": false,
+            "daily": {"format": "YYYY-MM-DD", "template": "90 Templates/Daily Note Template.md", "folder": "60 Periodic Notes/Daily", "enabled": true},
+            "weekly": {"format": "", "template": "90 Templates/Weekly Note Template.md", "folder": "60 Periodic Notes/Weekly", "enabled": true},
+            "monthly": {"format": "", "template": "90 Templates/Monthly Note Template.md", "folder": "60 Periodic Notes/Monthly", "enabled": true},
+            "quarterly": {"format": "", "template": "90 Templates/Quarterly Note Template.md", "folder": "60 Periodic Notes/Quarterly", "enabled": true},
+            "yearly": {"format": "", "template": "90 Templates/Yearly Note Template.md", "folder": "60 Periodic Notes/Yearly", "enabled": true}
+        }"#,
+    )
+    .unwrap();
+    let config = Config::from_obsidian(base.path()).unwrap();
+    let expected = [
+        (
+            Periodicity::Weekly,
+            "gggg-[W]ww",
+            "60 Periodic Notes/Weekly/2026-W43.md",
+        ),
+        (
+            Periodicity::Monthly,
+            "YYYY-MM",
+            "60 Periodic Notes/Monthly/2026-10.md",
+        ),
+        (
+            Periodicity::Quarterly,
+            "YYYY-[Q]Q",
+            "60 Periodic Notes/Quarterly/2026-Q4.md",
+        ),
+        (
+            Periodicity::Yearly,
+            "YYYY",
+            "60 Periodic Notes/Yearly/2026.md",
+        ),
+    ];
+    for (periodicity, format, path) in expected {
+        let settings = config.periodic_settings(periodicity);
+        assert!(settings.enabled, "{periodicity:?}");
+        assert_eq!(settings.format, format, "{periodicity:?}");
+        assert_eq!(
+            config.periodic_path(periodicity, clock()).unwrap(),
+            Path::new(path),
+            "{periodicity:?}"
+        );
+    }
+    // The Sunday before New Year belongs to the next week-year, as Moment's gggg names it.
+    let sunday = DateTime::parse_from_rfc3339("2026-12-27T09:00:00+01:00").unwrap();
+    assert_eq!(
+        config.periodic_path(Periodicity::Weekly, sunday).unwrap(),
+        Path::new("60 Periodic Notes/Weekly/2027-W01.md")
+    );
+    // A date inside the same week keeps that week's name.
+    let saturday = DateTime::parse_from_rfc3339("2026-12-26T23:00:00+01:00").unwrap();
+    assert_eq!(
+        config.periodic_path(Periodicity::Weekly, saturday).unwrap(),
+        Path::new("60 Periodic Notes/Weekly/2026-W52.md")
+    );
+}
+
+#[test]
+fn periodic_notes_non_default_fixture_config_drives_paths_and_creation() {
+    let base = tempfile::tempdir().unwrap();
+    fs::create_dir_all(base.path().join(".obsidian/plugins/periodic-notes")).unwrap();
+    fs::create_dir_all(base.path().join("Templates")).unwrap();
+    fs::write(
+        base.path().join("Templates/Week.md"),
+        "# {{title}}\n\n{{date}}\n",
+    )
+    .unwrap();
+    fs::write(base.path().join("Templates/Month.md"), "Month {{title}}\n").unwrap();
+    fs::write(
+        base.path().join("Templates/Quarter.md"),
+        "Quarter {{title}}\n",
+    )
+    .unwrap();
+    fs::write(base.path().join("Templates/Year.md"), "Year {{title}}\n").unwrap();
+    fs::write(
+        base.path().join(".obsidian/plugins/periodic-notes/data.json"),
+        r#"{
+            "weekly": {"format": "[Plan] YYYY-[W]ww", "template": "Templates/Week.md", "folder": "Custom/Week", "enabled": true},
+            "monthly": {"format": "YYYY.MM", "template": "Templates/Month.md", "folder": "Custom/Month", "enabled": true},
+            "quarterly": {"format": "[Q]Q-YYYY", "template": "Templates/Quarter.md", "folder": "Custom/Quarter", "enabled": true},
+            "yearly": {"format": "[Year] YYYY", "template": "Templates/Year.md", "folder": "Custom/Year", "enabled": false}
+        }"#,
+    )
+    .unwrap();
+    let config = Config::from_obsidian(base.path()).unwrap();
+    let settings = config.periodic_settings(Periodicity::Weekly);
+    assert_eq!(settings.format, "[Plan] YYYY-[W]ww");
+    assert_eq!(settings.folder, "Custom/Week");
+    assert_eq!(settings.template, "Templates/Week.md");
+    let mut vault = Vault::open(base.path()).unwrap();
+    let weekly = config
+        .create_periodic(&mut vault, Periodicity::Weekly, clock())
+        .unwrap();
+    assert_eq!(weekly, Path::new("Custom/Week/Plan 2026-W43.md"));
+    assert_eq!(
+        fs::read_to_string(base.path().join(&weekly)).unwrap(),
+        "# Plan 2026-W43\n\n2026-10-21\n"
+    );
+    fs::write(base.path().join(&weekly), "Keep my notes\n").unwrap();
+    assert_eq!(
+        config
+            .create_periodic(&mut vault, Periodicity::Weekly, clock())
+            .unwrap(),
+        weekly
+    );
+    assert_eq!(
+        fs::read_to_string(base.path().join(&weekly)).unwrap(),
+        "Keep my notes\n"
+    );
+    let monthly = config
+        .create_periodic(&mut vault, Periodicity::Monthly, clock())
+        .unwrap();
+    assert_eq!(monthly, Path::new("Custom/Month/2026.10.md"));
+    assert_eq!(
+        fs::read_to_string(base.path().join(&monthly)).unwrap(),
+        "Month 2026.10\n"
+    );
+    let quarterly = config
+        .create_periodic(&mut vault, Periodicity::Quarterly, clock())
+        .unwrap();
+    assert_eq!(quarterly, Path::new("Custom/Quarter/Q4-2026.md"));
+    assert_eq!(
+        fs::read_to_string(base.path().join(&quarterly)).unwrap(),
+        "Quarter Q4-2026\n"
+    );
+    assert!(
+        config
+            .create_periodic(&mut vault, Periodicity::Yearly, clock())
+            .is_err()
+    );
+    assert!(!base.path().join("Custom/Year").exists());
+}
+
+#[test]
+fn periodic_notes_missing_broken_and_unsafe_settings_never_create_files() {
+    let base = tempfile::tempdir().unwrap();
+    let config = Config::from_obsidian(base.path()).unwrap();
+    for periodicity in Periodicity::ALL {
+        assert!(!config.periodic_settings(periodicity).enabled);
+        assert!(config.periodic_path(periodicity, clock()).is_err());
+    }
+    fs::create_dir_all(base.path().join(".obsidian/plugins/periodic-notes")).unwrap();
+    fs::write(
+        base.path().join(".obsidian/daily-notes.json"),
+        r#"{"folder":"Journal","format":"YYYY-MM-DD"}"#,
+    )
+    .unwrap();
+    fs::write(
+        base.path()
+            .join(".obsidian/plugins/periodic-notes/data.json"),
+        "{broken",
+    )
+    .unwrap();
+    assert!(Config::from_obsidian(base.path()).is_err());
+    let (config, errors) = Config::from_obsidian_partial(base.path());
+    assert_eq!(errors.len(), 1);
+    assert!(errors[0].starts_with("periodic-notes: "), "{errors:?}");
+    assert_eq!(config.daily.folder, "Journal");
+    fs::write(
+        base.path()
+            .join(".obsidian/plugins/periodic-notes/data.json"),
+        r#"{"weekly":{"enabled":true,"folder":"../Outside","template":"Templates/Missing"}}"#,
+    )
+    .unwrap();
+    let config = Config::from_obsidian(base.path()).unwrap();
+    let mut vault = Vault::open(base.path()).unwrap();
+    assert!(
+        config
+            .create_periodic(&mut vault, Periodicity::Weekly, clock())
+            .is_err()
+    );
+    fs::write(
+        base.path()
+            .join(".obsidian/plugins/periodic-notes/data.json"),
+        r#"{"weekly":{"enabled":true,"folder":"Journal","template":"Templates/Missing"}}"#,
+    )
+    .unwrap();
+    let config = Config::from_obsidian(base.path()).unwrap();
+    assert!(
+        config
+            .create_periodic(&mut vault, Periodicity::Weekly, clock())
+            .is_err()
+    );
+    assert!(!base.path().join("Journal").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_periodic_notes_plugin_folder_cannot_read_outside_the_vault() {
+    use std::os::unix::fs::symlink;
+    let base = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    fs::create_dir_all(base.path().join(".obsidian/plugins")).unwrap();
+    fs::create_dir_all(outside.path().join("periodic-notes")).unwrap();
+    fs::write(
+        outside.path().join("periodic-notes/data.json"),
+        r#"{"weekly":{"enabled":true,"folder":"Journal","format":"gggg-[W]ww"}}"#,
+    )
+    .unwrap();
+    symlink(
+        outside.path().join("periodic-notes"),
+        base.path().join(".obsidian/plugins/periodic-notes"),
+    )
+    .unwrap();
+    assert!(Config::from_obsidian(base.path()).is_err());
+    let (config, errors) = Config::from_obsidian_partial(base.path());
+    assert_eq!(errors.len(), 1);
+    assert!(!config.periodic_settings(Periodicity::Weekly).enabled);
 }

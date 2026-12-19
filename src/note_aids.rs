@@ -1,4 +1,4 @@
-//! Daily notes and source-preserving template variables; no work on idle frames.
+//! Daily and periodic notes and source-preserving template variables; no work on idle frames.
 use crate::vault::{Document, Result, Vault};
 use chrono::{DateTime, Datelike, Duration, FixedOffset, NaiveDate, Timelike};
 use serde::{Deserialize, Serialize};
@@ -13,6 +13,7 @@ pub struct Config {
     pub templates: Templates,
     pub daily: Daily,
     pub unique: Unique,
+    pub periodic: Periodic,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -69,6 +70,85 @@ impl Default for Unique {
     }
 }
 
+/// The four non-daily note types of Obsidian's Periodic Notes community plugin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Periodicity {
+    Weekly,
+    Monthly,
+    Quarterly,
+    Yearly,
+}
+
+impl Periodicity {
+    pub const ALL: [Self; 4] = [Self::Weekly, Self::Monthly, Self::Quarterly, Self::Yearly];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Weekly => "weekly",
+            Self::Monthly => "monthly",
+            Self::Quarterly => "quarterly",
+            Self::Yearly => "yearly",
+        }
+    }
+
+    /// The format the plugin uses when `format` is empty in its `data.json`.
+    pub fn default_format(self) -> &'static str {
+        match self {
+            Self::Weekly => "gggg-[W]ww",
+            Self::Monthly => "YYYY-MM",
+            Self::Quarterly => "YYYY-[Q]Q",
+            Self::Yearly => "YYYY",
+        }
+    }
+
+    /// The plugin formats the start of the period, as Moment's `startOf` does.
+    fn period_start(self, now: DateTime<FixedOffset>) -> DateTime<FixedOffset> {
+        let date = now.date_naive();
+        let start = match self {
+            Self::Weekly => date - Duration::days(date.weekday().num_days_from_sunday().into()),
+            Self::Monthly => NaiveDate::from_ymd_opt(date.year(), date.month(), 1).unwrap_or(date),
+            Self::Quarterly => {
+                NaiveDate::from_ymd_opt(date.year(), (date.month0() / 3) * 3 + 1, 1).unwrap_or(date)
+            }
+            Self::Yearly => NaiveDate::from_ymd_opt(date.year(), 1, 1).unwrap_or(date),
+        };
+        start
+            .and_hms_opt(0, 0, 0)
+            .and_then(|time| time.and_local_timezone(*now.offset()).single())
+            .unwrap_or(now)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PeriodicNote {
+    pub enabled: bool,
+    pub format: String,
+    pub folder: String,
+    pub template: String,
+}
+
+/// Settings of the `.obsidian/plugins/periodic-notes/data.json` plugin file.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Periodic {
+    pub weekly: PeriodicNote,
+    pub monthly: PeriodicNote,
+    pub quarterly: PeriodicNote,
+    pub yearly: PeriodicNote,
+}
+
+impl Periodic {
+    fn get(&self, periodicity: Periodicity) -> &PeriodicNote {
+        match periodicity {
+            Periodicity::Weekly => &self.weekly,
+            Periodicity::Monthly => &self.monthly,
+            Periodicity::Quarterly => &self.quarterly,
+            Periodicity::Yearly => &self.yearly,
+        }
+    }
+}
+
 fn relative(value: &str, empty: bool) -> Result<PathBuf> {
     let path = Path::new(value.trim());
     if (!empty && path.as_os_str().is_empty())
@@ -83,21 +163,30 @@ fn relative(value: &str, empty: bool) -> Result<PathBuf> {
 }
 
 impl Config {
-    fn read_obsidian(root: &Path) -> (Result<Templates>, Result<Daily>, Result<Unique>) {
+    fn read_obsidian(
+        root: &Path,
+    ) -> (
+        Result<Templates>,
+        Result<Daily>,
+        Result<Unique>,
+        Result<Periodic>,
+    ) {
         (
             crate::paths::read_obsidian(root, "templates.json"),
             crate::paths::read_obsidian(root, "daily-notes.json"),
             crate::paths::read_obsidian(root, "zk-prefixer.json"),
+            crate::paths::read_obsidian_nested(root, "plugins/periodic-notes/data.json"),
         )
     }
 
     /// Import only the small note-creation settings, without writing .obsidian.
     pub fn from_obsidian(root: &Path) -> Result<Self> {
-        let (templates, daily, unique) = Self::read_obsidian(root);
+        let (templates, daily, unique, periodic) = Self::read_obsidian(root);
         Ok(Self {
             templates: templates?,
             daily: daily?,
             unique: unique?,
+            periodic: periodic?,
         })
     }
 
@@ -109,14 +198,81 @@ impl Config {
                 T::default()
             })
         }
-        let (templates, daily, unique) = Self::read_obsidian(root);
+        let (templates, daily, unique, periodic) = Self::read_obsidian(root);
         let mut errors = Vec::new();
         let config = Self {
             templates: recover(templates, "templates.json", &mut errors),
             daily: recover(daily, "daily-notes.json", &mut errors),
             unique: recover(unique, "zk-prefixer.json", &mut errors),
+            periodic: recover(periodic, "periodic-notes", &mut errors),
         };
         (config, errors)
+    }
+
+    /// The plugin's settings for one note type with its defaults applied:
+    /// an empty `format` falls back to the plugin's format, and `folder` and
+    /// `template` are trimmed as the plugin trims them.
+    pub fn periodic_settings(&self, periodicity: Periodicity) -> PeriodicNote {
+        let raw = self.periodic.get(periodicity);
+        PeriodicNote {
+            enabled: raw.enabled,
+            format: if raw.format.is_empty() {
+                periodicity.default_format().to_owned()
+            } else {
+                raw.format.clone()
+            },
+            folder: raw.folder.trim().to_owned(),
+            template: raw.template.trim().to_owned(),
+        }
+    }
+
+    /// The vault-relative path of the periodic note containing `now`.
+    pub fn periodic_path(
+        &self,
+        periodicity: Periodicity,
+        now: DateTime<FixedOffset>,
+    ) -> Result<PathBuf> {
+        let note = self.periodic_settings(periodicity);
+        if !note.enabled {
+            return Err(format!(
+                "Enable {} notes in the Periodic Notes settings first.",
+                periodicity.label()
+            ));
+        }
+        let name = moment_format(
+            periodicity.period_start(now),
+            &note.format,
+            periodicity.default_format(),
+        );
+        let path = crate::paths::markdown_name(
+            &relative(&note.folder, true)?.join(relative(&name, false)?),
+        );
+        Ok(path)
+    }
+
+    /// Open the periodic note containing `now`, creating it in the configured
+    /// folder from the configured template when missing; an existing note is
+    /// never rewritten.
+    pub fn create_periodic(
+        &self,
+        vault: &mut Vault,
+        periodicity: Periodicity,
+        now: DateTime<FixedOffset>,
+    ) -> Result<PathBuf> {
+        let path = self.periodic_path(periodicity, now)?;
+        let absolute = vault.safe_path(&path, false)?;
+        if absolute.exists() {
+            vault.open_document(&path)?;
+            return Ok(path);
+        }
+        let mut document = Document::new(path.clone());
+        let template = self.periodic_settings(periodicity).template;
+        if !template.is_empty() {
+            let template = crate::paths::markdown_name(&relative(&template, false)?);
+            document.text = self.render_template(vault, &template, &document.title(), now)?;
+        }
+        vault.save(&mut document)?;
+        Ok(path)
     }
 
     pub fn template_paths(&self, vault: &Vault) -> Result<Vec<PathBuf>> {

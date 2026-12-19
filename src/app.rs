@@ -7375,6 +7375,18 @@ impl NotesApp {
                 }
             }
             "Daily notes: Open today's daily note" => self.open_daily(),
+            rustidian::commands::OPEN_WEEKLY_NOTE => {
+                self.open_periodic(rustidian::note_aids::Periodicity::Weekly)
+            }
+            rustidian::commands::OPEN_MONTHLY_NOTE => {
+                self.open_periodic(rustidian::note_aids::Periodicity::Monthly)
+            }
+            rustidian::commands::OPEN_QUARTERLY_NOTE => {
+                self.open_periodic(rustidian::note_aids::Periodicity::Quarterly)
+            }
+            rustidian::commands::OPEN_YEARLY_NOTE => {
+                self.open_periodic(rustidian::note_aids::Periodicity::Yearly)
+            }
             rustidian::commands::OPEN_HOME => self.open_home(),
             "Unique note creator: Create new unique note" => {
                 self.open_created_note(rustidian::note_aids::Config::create_unique);
@@ -7776,6 +7788,12 @@ impl NotesApp {
             return;
         }
         self.open_created_note(Config::create_daily);
+    }
+
+    fn open_periodic(&mut self, periodicity: rustidian::note_aids::Periodicity) {
+        self.open_created_note(move |config, vault, now| {
+            config.create_periodic(vault, periodicity, now)
+        });
     }
 
     fn open_created_note(
