@@ -3,6 +3,7 @@ pub mod autosave;
 pub mod bookmarks;
 pub mod callouts;
 pub mod commands;
+pub mod dataview;
 pub mod editor;
 pub mod elsewhere;
 pub mod excalidraw;
