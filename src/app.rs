@@ -321,6 +321,67 @@ impl NotesApp {
         });
         crate::read_aloud_service::install(&cc.egui_ctx);
         crate::syntax::prepare();
+        // A macOS URL link can arrive before the window is created; open its
+        // vault directly instead of loading the startup vault first.
+        #[cfg(target_os = "macos")]
+        let (root, startup_document, startup_fragment, early_urls, early_error) = {
+            use rustidian::url_scheme::{ResolveContext, Resolved, resolve_str};
+            let urls = crate::macos_url::take_pending();
+            let mut target_root = root.to_path_buf();
+            let mut document = startup_document;
+            let mut fragment = startup_fragment;
+            let mut error = None;
+            if let Some(first) = urls.first() {
+                let registered = rustidian::vaults::Vaults::open().ok();
+                let roots: Vec<PathBuf> = registered
+                    .as_ref()
+                    .map(|list| list.roots().to_vec())
+                    .unwrap_or_default();
+                let default = rustidian::vaults::default_vault();
+                let current = rustidian::vaults::last_opened().map(|(root, _)| root);
+                let context = ResolveContext {
+                    current_vault: current.as_deref().or(default.as_deref()),
+                    default_vault: default.as_deref(),
+                    registered: &roots,
+                };
+                match resolve_str(first, &context) {
+                    Ok(Resolved::Note {
+                        root,
+                        path,
+                        fragment: anchor,
+                    }) => {
+                        document = match path.strip_prefix(&root) {
+                            Ok(relative) => Some(relative.to_path_buf()),
+                            Err(_) => Some(path),
+                        };
+                        target_root = root;
+                        fragment = anchor;
+                    }
+                    Ok(Resolved::Vault { root }) => {
+                        target_root = root;
+                        document = None;
+                        fragment = None;
+                    }
+                    Err(message) => error = Some(message),
+                }
+            }
+            (
+                target_root,
+                document,
+                fragment,
+                urls.into_iter().skip(1).collect::<Vec<_>>(),
+                error,
+            )
+        };
+        #[cfg(not(target_os = "macos"))]
+        let (root, startup_document, startup_fragment, early_urls, early_error) = (
+            root.to_path_buf(),
+            startup_document,
+            startup_fragment,
+            Vec::new(),
+            None,
+        );
+        let startup_for_file = startup_document.is_some();
         let mut app = Self {
             vault: None,
             tree: Tree::default(),
@@ -393,7 +454,7 @@ impl NotesApp {
             refresh_paths: Default::default(),
             refresh_required: false,
             loading_root: None,
-            vault_for_file: startup_document.is_some(),
+            vault_for_file: startup_for_file,
             startup_document,
             find: Default::default(),
             editor: Default::default(),
@@ -449,7 +510,14 @@ impl NotesApp {
         };
         crate::read_aloud_service::sync_floating_config(&app.voice);
         theme::palette::select(&cc.egui_ctx, app.palette);
-        app.load_vault(root);
+        if let Some(error) = early_error {
+            app.error = Some(error);
+        }
+        #[cfg(target_os = "macos")]
+        app.pending_uris.extend(early_urls);
+        #[cfg(not(target_os = "macos"))]
+        let _ = early_urls;
+        app.load_vault(&root);
         crate::phase_log::mark("app_new_done");
         app
     }
