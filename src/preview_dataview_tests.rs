@@ -213,7 +213,7 @@ fn dataview_table_without_id_renders_headers_rows_and_file_links() {
         "raw query source must not render: {rendered_texts:?}"
     );
     assert!(
-        !rendered_texts.iter().any(|text| *text == "Beta"),
+        !rendered_texts.contains(&"Beta"),
         "future/undated rows stay out: {rendered_texts:?}"
     );
     let alpha = rendered
@@ -258,7 +258,7 @@ fn dataview_table_with_id_adds_the_implicit_file_column_and_raw_headers() {
         );
     }
     assert!(
-        !rendered_texts.iter().any(|text| *text == "Other Note"),
+        !rendered_texts.contains(&"Other Note"),
         "WHERE type = \"computer\" excludes other notes: {rendered_texts:?}"
     );
 
@@ -275,7 +275,7 @@ fn dataview_table_with_id_adds_the_implicit_file_column_and_raw_headers() {
         );
     }
     assert!(
-        !rendered_texts.iter().any(|text| *text == "Other"),
+        !rendered_texts.contains(&"Other"),
         "assignee filter excludes other owners: {rendered_texts:?}"
     );
 }
@@ -314,7 +314,7 @@ fn dataview_choice_filter_flat_list_and_contains_render_cell_values() {
     let rendered_texts = texts(&rendered);
     assert!(rendered_texts.contains(&"Goal One"), "{rendered_texts:?}");
     assert!(
-        !rendered_texts.iter().any(|text| *text == "Goal Two"),
+        !rendered_texts.contains(&"Goal Two"),
         "contains(string(themes), \"Administration\") excludes other themes: {rendered_texts:?}"
     );
 }
@@ -328,7 +328,7 @@ fn dataview_from_folder_or_and_wikilink_sources_select_notes() {
     assert!(rendered_texts.contains(&"Gamma"), "{rendered_texts:?}");
     assert!(rendered_texts.contains(&"Goal Two"), "{rendered_texts:?}");
     assert!(
-        !rendered_texts.iter().any(|text| *text == "Alpha"),
+        !rendered_texts.contains(&"Alpha"),
         "status = \"hold\" excludes in-progress tasks: {rendered_texts:?}"
     );
 
@@ -343,7 +343,7 @@ fn dataview_from_folder_or_and_wikilink_sources_select_notes() {
         );
     }
     assert!(
-        !rendered_texts.iter().any(|text| *text == "Item B"),
+        !rendered_texts.contains(&"Item B"),
         "notes outside the link source stay out: {rendered_texts:?}"
     );
     assert_eq!(
@@ -361,11 +361,11 @@ fn dataview_where_date_today_and_duration_arithmetic_filter_rows() {
     let rendered_texts = texts(&rendered);
     assert!(rendered_texts.contains(&"Item A"), "{rendered_texts:?}");
     assert!(
-        !rendered_texts.iter().any(|text| *text == "Item B"),
+        !rendered_texts.contains(&"Item B"),
         "purchases older than dur(30 days) stay out: {rendered_texts:?}"
     );
     assert!(
-        !rendered_texts.iter().any(|text| *text == "Item C"),
+        !rendered_texts.contains(&"Item C"),
         "sold items stay out: {rendered_texts:?}"
     );
 
@@ -375,7 +375,7 @@ fn dataview_where_date_today_and_duration_arithmetic_filter_rows() {
     let rendered_texts = texts(&rendered);
     assert!(rendered_texts.contains(&"Gamma"), "{rendered_texts:?}");
     assert!(
-        !rendered_texts.iter().any(|text| *text == "Alpha"),
+        !rendered_texts.contains(&"Alpha"),
         "past defer dates stay out: {rendered_texts:?}"
     );
 }
