@@ -394,13 +394,7 @@ impl NotesApp {
             )
         };
         #[cfg(not(target_os = "macos"))]
-        let (root, startup_document, startup_fragment, early_urls, early_error) = (
-            root.to_path_buf(),
-            startup_document,
-            startup_fragment,
-            Vec::new(),
-            None,
-        );
+        let root = root.to_path_buf();
         let startup_for_file = startup_document.is_some();
         let mut app = Self {
             vault: None,
@@ -534,13 +528,13 @@ impl NotesApp {
         };
         crate::read_aloud_service::sync_floating_config(&app.voice);
         theme::palette::select(&cc.egui_ctx, app.palette);
-        if let Some(error) = early_error {
-            app.error = Some(error);
-        }
         #[cfg(target_os = "macos")]
-        app.pending_uris.extend(early_urls);
-        #[cfg(not(target_os = "macos"))]
-        let _ = early_urls;
+        {
+            if let Some(error) = early_error {
+                app.error = Some(error);
+            }
+            app.pending_uris.extend(early_urls);
+        }
         app.open_provisional(&root);
         app.load_vault(&root);
         crate::phase_log::mark("app_new_done");
