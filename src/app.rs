@@ -214,6 +214,10 @@ pub struct NotesApp {
     /// Files and folders from later launches; see `instance`.
     #[cfg(unix)]
     pub(crate) launches: Option<Receiver<crate::instance::Request>>,
+    /// `obsidian://` and `rustidian://` links that arrived before the vault
+    /// finished loading; see `macos_url`.
+    #[cfg(target_os = "macos")]
+    pending_uris: Vec<String>,
     /// Launches that wait to hear this window has the focus; see
     /// `instance::Instance::serve`.
     #[cfg(unix)]
@@ -299,6 +303,7 @@ impl NotesApp {
         root: &Path,
         started: Instant,
         startup_document: Option<PathBuf>,
+        startup_fragment: Option<String>,
     ) -> Self {
         theme::apply_appearance(&cc.egui_ctx, theme::palette::app_wide_appearance());
         crate::window::disable_builtin_quit(&cc.egui_ctx);
@@ -375,6 +380,8 @@ impl NotesApp {
             rename_input: None,
             #[cfg(unix)]
             launches: None,
+            #[cfg(target_os = "macos")]
+            pending_uris: Vec::new(),
             #[cfg(unix)]
             showing: Vec::new(),
             attention_check: Some(Instant::now() + ATTENTION_DELAY),
@@ -390,7 +397,7 @@ impl NotesApp {
             find: Default::default(),
             editor: Default::default(),
             title: Default::default(),
-            pending_anchor: None,
+            pending_anchor: startup_fragment,
             new_tab_gesture: false,
             properties: Default::default(),
             sort_descending: false,
@@ -1436,6 +1443,10 @@ impl NotesApp {
 
     fn follow_link_from(&mut self, from: &Path, target: &str) {
         self.page_preview.close();
+        if rustidian::url_scheme::is_app_uri(target) {
+            self.open_app_uri(target);
+            return;
+        }
         let uri = target.split_once(':').is_some_and(|(scheme, _)| {
             let mut characters = scheme.chars();
             characters
@@ -1544,6 +1555,78 @@ impl NotesApp {
             }
             Some(Err(error)) => self.error = Some(error),
             None => {}
+        }
+    }
+
+    /// Open an `obsidian://` or `rustidian://` link inside the app.
+    fn open_app_uri(&mut self, uri: &str) {
+        use rustidian::url_scheme::{ResolveContext, resolve_str};
+        if self.vault.is_none() || self.loading.is_some() {
+            #[cfg(target_os = "macos")]
+            {
+                self.pending_uris.push(uri.to_owned());
+                self.ctx.request_repaint();
+                return;
+            }
+        }
+        let registered = rustidian::vaults::Vaults::open().ok();
+        let roots: Vec<PathBuf> = registered
+            .as_ref()
+            .map(|list| list.roots().to_vec())
+            .unwrap_or_default();
+        let default = rustidian::vaults::default_vault();
+        let current = self.vault.as_ref().map(|vault| vault.root.clone());
+        let context = ResolveContext {
+            current_vault: current.as_deref().or(default.as_deref()),
+            default_vault: default.as_deref(),
+            registered: &roots,
+        };
+        match resolve_str(uri, &context) {
+            Ok(resolved) => self.open_resolved(resolved),
+            Err(error) => {
+                self.error = Some(error);
+                self.focus_editor();
+            }
+        }
+    }
+
+    fn open_resolved(&mut self, resolved: rustidian::url_scheme::Resolved) {
+        match resolved {
+            rustidian::url_scheme::Resolved::Vault { root } => {
+                if self.vault.as_ref().is_some_and(|vault| vault.root == root) {
+                    self.vault_manager.close();
+                    self.focus_editor();
+                } else {
+                    self.request_open_input(root, None);
+                }
+            }
+            rustidian::url_scheme::Resolved::Note {
+                root,
+                path,
+                fragment,
+            } => {
+                // Vault notes are named relative to the vault root.
+                let relative = path
+                    .strip_prefix(&root)
+                    .map(Path::to_path_buf)
+                    .unwrap_or_else(|_| path.clone());
+                if self.vault.as_ref().is_some_and(|vault| vault.root == root) {
+                    let new_tab = self.new_tab_gesture
+                        || self.tabs.get(self.active).is_some_and(|tab| tab.pinned)
+                        || self.ctx.input(|input| {
+                            input.modifiers.command
+                                || input.pointer.button_clicked(egui::PointerButton::Middle)
+                        });
+                    self.open_note_at(&relative, new_tab);
+                } else {
+                    self.request_open_input(root, Some(relative));
+                }
+                if let Some(fragment) = fragment
+                    && self.pending.is_none()
+                {
+                    self.pending_anchor = Some(fragment);
+                }
+            }
         }
     }
 
@@ -7650,7 +7733,13 @@ impl eframe::App for NotesApp {
             .map(|launches| launches.try_iter().collect())
             .unwrap_or_default();
         #[cfg(unix)]
-        for crate::instance::Request { path, token, shown } in launches {
+        for crate::instance::Request {
+            path,
+            token,
+            fragment,
+            shown,
+        } in launches
+        {
             let kind = |path: &Path| {
                 if path.is_dir() {
                     rustidian::native_picker::Kind::Folder
@@ -7680,6 +7769,9 @@ impl eframe::App for NotesApp {
                     crate::window::bring_forward(ctx, frame, token.as_deref());
                     self.showing.push(shown);
                     self.open_guest_tab(path);
+                    if let Some(fragment) = fragment {
+                        self.pending_anchor = Some(fragment);
+                    }
                     continue;
                 }
                 (Some(path), Some(rustidian::native_picker::Kind::Folder)) => {
@@ -7696,6 +7788,30 @@ impl eframe::App for NotesApp {
             self.showing.push(shown);
             if let Some(path) = path {
                 self.open_system_selection(kind(&path), path);
+            }
+            if let Some(fragment) = fragment {
+                self.pending_anchor = Some(fragment);
+            }
+        }
+        #[cfg(target_os = "macos")]
+        {
+            self.pending_uris.extend(crate::macos_url::take_pending());
+            if !self.pending_uris.is_empty() {
+                if self.vault.is_some() && self.loading.is_none() {
+                    let urls = std::mem::take(&mut self.pending_uris);
+                    for url in urls {
+                        self.open_app_uri(&url);
+                    }
+                    self.ctx
+                        .send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                    self.ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                    self.ctx
+                        .send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
+                            egui::UserAttentionType::Informational,
+                        ));
+                } else {
+                    self.ctx.request_repaint();
+                }
             }
         }
         // A launch exits once this window has the focus. One that waits in

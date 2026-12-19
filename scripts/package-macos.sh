@@ -37,6 +37,17 @@ cat > "$contents/Info.plist" <<PLIST
   <key>CFBundleShortVersionString</key><string>$version</string>
   <key>CFBundleVersion</key><string>$version</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key><string>com.masihmoafi.rustidian.link</string>
+      <key>CFBundleURLSchemes</key>
+      <array>
+        <string>rustidian</string>
+        <string>obsidian</string>
+      </array>
+    </dict>
+  </array>
 </dict></plist>
 PLIST
 plutil -lint "$contents/Info.plist"
