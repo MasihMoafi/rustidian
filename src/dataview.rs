@@ -997,11 +997,9 @@ fn binary(operator: BinOp, left: &Value, right: &Value) -> Value {
         BinOp::Add => match (left, right) {
             (Value::Number(a), Value::Number(b)) => Value::Number(a + b),
             (Value::Date(date), Value::Duration(days))
-            | (Value::Duration(days), Value::Date(date)) => {
-                chrono::Duration::try_days(*days)
-                    .and_then(|delta| date.checked_add_signed(delta))
-                    .map_or(Value::Null, Value::Date)
-            }
+            | (Value::Duration(days), Value::Date(date)) => chrono::Duration::try_days(*days)
+                .and_then(|delta| date.checked_add_signed(delta))
+                .map_or(Value::Null, Value::Date),
             (Value::Duration(a), Value::Duration(b)) => {
                 a.checked_add(*b).map_or(Value::Null, Value::Duration)
             }
@@ -1011,11 +1009,9 @@ fn binary(operator: BinOp, left: &Value, right: &Value) -> Value {
         },
         BinOp::Sub => match (left, right) {
             (Value::Number(a), Value::Number(b)) => Value::Number(a - b),
-            (Value::Date(date), Value::Duration(days)) => {
-                chrono::Duration::try_days(*days)
-                    .and_then(|delta| date.checked_sub_signed(delta))
-                    .map_or(Value::Null, Value::Date)
-            }
+            (Value::Date(date), Value::Duration(days)) => chrono::Duration::try_days(*days)
+                .and_then(|delta| date.checked_sub_signed(delta))
+                .map_or(Value::Null, Value::Date),
             (Value::Duration(a), Value::Duration(b)) => {
                 a.checked_sub(*b).map_or(Value::Null, Value::Duration)
             }
@@ -1202,14 +1198,16 @@ fn sort_order(left: &Value, right: &Value) -> Ordering {
             _ => 4,
         }
     }
-    rank(left).cmp(&rank(right)).then_with(|| match (left, right) {
-        (Value::Number(a), Value::Number(b)) => a.total_cmp(b),
-        _ => compare(left, right).unwrap_or_else(|| {
-            stringify(left)
-                .to_lowercase()
-                .cmp(&stringify(right).to_lowercase())
-        }),
-    })
+    rank(left)
+        .cmp(&rank(right))
+        .then_with(|| match (left, right) {
+            (Value::Number(a), Value::Number(b)) => a.total_cmp(b),
+            _ => compare(left, right).unwrap_or_else(|| {
+                stringify(left)
+                    .to_lowercase()
+                    .cmp(&stringify(right).to_lowercase())
+            }),
+        })
 }
 
 fn compare_rows(left: &[Value], right: &[Value], sort: &[SortKey]) -> Ordering {

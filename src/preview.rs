@@ -2643,7 +2643,14 @@ fn dataview_results(
 ) -> (egui::Response, Option<String>) {
     use rustidian::dataview::Outcome;
     let today = chrono::Local::now().date_naive();
-    let id = ui.make_persistent_id(("dataview-block", &vault.root, ordinal, language, source, today));
+    let id = ui.make_persistent_id((
+        "dataview-block",
+        &vault.root,
+        ordinal,
+        language,
+        source,
+        today,
+    ));
     let outcome = ui
         .ctx()
         .data_mut(|data| data.get_temp::<DataviewOutcome>(id))

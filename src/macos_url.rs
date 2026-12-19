@@ -54,7 +54,7 @@ impl UrlHandler {
     }
 }
 
-/// Log the event class and id of every URL Apple Event, plus the URL.
+/// Queue the link for the window without recording its contents in the phase log.
 fn push(url: String) {
     if let Ok(mut pending) = PENDING.lock() {
         pending.push(url);
