@@ -24,7 +24,6 @@ mod notices;
 mod page_pan;
 mod page_preview;
 mod paged_ui;
-mod phase_log;
 #[allow(dead_code)] // Shared subprocess support; service binaries use Job.
 mod plugin_job;
 mod plugin_packages;
@@ -52,6 +51,7 @@ mod vault_manager;
 mod window;
 mod workspace_ui;
 
+use rustidian::phase_log;
 use rustidian::vaults::resolve_input;
 use std::{path::PathBuf, time::Instant};
 
