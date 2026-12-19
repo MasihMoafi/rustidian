@@ -683,7 +683,7 @@ impl NotesApp {
         let Ok(metadata) = std::fs::symlink_metadata(&absolute) else {
             return;
         };
-        if !metadata.is_file() || metadata.len() > 1024 * 1024 {
+        if !metadata.is_file() || metadata.len() >= rustidian::paged::THRESHOLD as u64 {
             return;
         }
         let Ok(text) = std::fs::read_to_string(&absolute) else {
@@ -1839,10 +1839,11 @@ impl NotesApp {
                             input.modifiers.command
                                 || input.pointer.button_clicked(egui::PointerButton::Middle)
                         });
-                    self.open_note_at(&relative, new_tab);
-                    if let Some(fragment) = fragment {
-                        self.pending_anchor = Some(fragment);
-                    }
+                    let document = OpenDocument {
+                        path: relative,
+                        fragment,
+                    };
+                    self.open_document_target(document, new_tab);
                 } else {
                     let document = OpenDocument {
                         path: relative,
@@ -2813,7 +2814,18 @@ impl NotesApp {
     }
 
     fn open_requested_document(&mut self, document: OpenDocument) {
-        self.open_note_at(&document.path, true);
+        self.open_document_target(document, true);
+    }
+
+    fn open_document_target(&mut self, document: OpenDocument, new_tab: bool) {
+        // A deferred save can leave the old tab active until a later frame.
+        // Keep its unsaved text and apply the heading only to the destination.
+        let preserve_edit = document.fragment.is_some()
+            && self
+                .tabs
+                .get(self.active)
+                .is_some_and(|tab| tab.document.path != document.path && tab.document.dirty());
+        self.open_note_at(&document.path, new_tab || preserve_edit);
         if let Some(fragment) = document.fragment
             && self
                 .tabs
@@ -3133,15 +3145,21 @@ impl NotesApp {
     }
 
     fn open_system_selection(&mut self, kind: rustidian::native_picker::Kind, path: PathBuf) {
+        self.open_system_target(kind, path, None);
+    }
+
+    fn open_system_target(
+        &mut self,
+        kind: rustidian::native_picker::Kind,
+        path: PathBuf,
+        fragment: Option<String>,
+    ) {
         if kind == rustidian::native_picker::Kind::File && self.open_html_in_browser(&path) {
             return;
         }
         match self.resolve_system_selection(kind, &path) {
             Ok((root, document)) => {
-                let target = document.map(|path| OpenDocument {
-                    path,
-                    fragment: None,
-                });
+                let target = document.map(|path| OpenDocument { path, fragment });
                 self.request_open_input(root, target);
             }
             Err(error) => {
@@ -8035,8 +8053,13 @@ impl eframe::App for NotesApp {
                     crate::window::bring_forward(ctx, frame, token.as_deref());
                     self.showing.push(shown);
                     self.open_guest_tab(path);
-                    if let Some(fragment) = fragment {
-                        self.pending_anchor = Some(fragment);
+                    if let Some(fragment) = fragment
+                        && self
+                            .tabs
+                            .get(self.active)
+                            .is_some_and(|tab| tab.document.path == *path)
+                    {
+                        self.jump_to_anchor(&fragment);
                     }
                     continue;
                 }
@@ -8053,10 +8076,7 @@ impl eframe::App for NotesApp {
             crate::window::bring_forward(ctx, frame, token.as_deref());
             self.showing.push(shown);
             if let Some(path) = path {
-                self.open_system_selection(kind(&path), path);
-            }
-            if let Some(fragment) = fragment {
-                self.pending_anchor = Some(fragment);
+                self.open_system_target(kind(&path), path, fragment);
             }
         }
         #[cfg(target_os = "macos")]

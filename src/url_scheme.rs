@@ -195,6 +195,9 @@ pub fn resolve(uri: &AppUri, context: &ResolveContext<'_>) -> Result<Resolved, S
     let path = path
         .canonicalize()
         .map_err(|error| format!("Cannot open {file}: {error}"))?;
+    if crate::html_import::is_html(&path) {
+        return Err("A note link cannot launch a browser.".into());
+    }
     if !path.starts_with(&root) {
         return Err(format!("The note path must stay inside the vault: {file}"));
     }
@@ -233,6 +236,9 @@ fn resolve_path(
     };
     if absolute.is_dir() {
         return Ok(Resolved::Vault { root: absolute });
+    }
+    if crate::html_import::is_html(&absolute) {
+        return Err("A note link cannot launch a browser.".into());
     }
     if !absolute.is_file() {
         return Err(format!("Not a regular file: {path}"));
@@ -503,6 +509,17 @@ mod tests {
             assert!(resolve_str(&format!("rustidian://open?{query}"), &ctx).is_err());
         }
         assert!(resolve_str("rustidian://open?path=Note.md", &ctx).is_ok());
+    }
+
+    #[test]
+    fn note_links_do_not_open_local_pages_in_the_browser() {
+        let dir = vault_fixture();
+        let root = dir.path().join("My Vault");
+        let roots = vec![root.clone()];
+        let ctx = context(&root, &roots);
+        std::fs::write(root.join("Page.HTML"), "page").unwrap();
+        assert!(resolve_str("rustidian://open?file=Page.HTML", &ctx).is_err());
+        assert!(resolve_str("obsidian://open?path=Page.HTML", &ctx).is_err());
     }
 
     #[test]
