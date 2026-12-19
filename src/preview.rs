@@ -2925,6 +2925,10 @@ fn show_table(
 mod callout_tests;
 
 #[cfg(test)]
+#[path = "preview_iframe_tests.rs"]
+mod iframe_tests;
+
+#[cfg(test)]
 mod tests {
     use super::{
         Parsed, TableCell, append_highlighted_text, count_matches_in_blocks, find_match_bg, prepare,

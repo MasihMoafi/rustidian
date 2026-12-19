@@ -13,7 +13,7 @@ Rustidian implements selected Obsidian-style workflows in native Rust. Full pari
 | Workspace | Tabs, tab dragging, focused-tab navigation, heading jumps, editable command shortcuts, saved layouts, palettes and recent vaults |
 | Appearance | [Seven native palettes](brand/themes/README.md) with light, dark and system appearance across vaults |
 | Feature plugins | Agent, Drawboard, Read aloud and Speech to text have separate versioned native executable packages, with Settings install, bundled update, disable and uninstall controls and independent CLI update/rollback. Notes, artwork and saved configuration are preserved. The host catalog recognizes these four capabilities; arbitrary third-party capabilities and Obsidian extensions are not supported. See [native packages](NATIVE_PLUGINS.md). |
-| Native HTML and media in Markdown | Selected HTML formatting, images, video cards, disclosures, Mermaid diagrams and LaTeX mathematics; arbitrary browser-rendered HTML is not the rendering model |
+| Native HTML and media in Markdown | Selected HTML formatting, images, video cards, disclosures, YouTube and other `<iframe>` embeds as open-in-browser cards (YouTube embeds open their watch link; other embeds open their `src`), Mermaid diagrams and LaTeX mathematics; arbitrary browser-rendered HTML is not the rendering model |
 | Existing Obsidian plugins | Unsupported; requires a JavaScript/browser runtime and API adapters |
 | Agent tab | Included for terminal coding agents in the vault; it is not an Obsidian plugin runtime |
 | PDF, Obsidian Canvas, Bases and complete Settings/graph parity | Missing or incomplete |
