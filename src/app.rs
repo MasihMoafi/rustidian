@@ -69,6 +69,12 @@ enum Dialog {
     Settings,
 }
 #[derive(Clone)]
+struct OpenDocument {
+    path: PathBuf,
+    fragment: Option<String>,
+}
+
+#[derive(Clone)]
 enum Pending {
     CloseTab(u64),
     CloseOtherTabs(u64),
@@ -77,7 +83,7 @@ enum Pending {
     /// Ctrl+Q's "Quit Rustidian?" question, asked when nothing is unsaved.
     ConfirmQuit,
     ChangeVault,
-    OpenVault(PathBuf, Option<PathBuf>),
+    OpenVault(PathBuf, Option<OpenDocument>),
     LoadWorkspace(String),
     RestoreSnapshot(Box<crate::recovery_ui::Restore>),
 }
@@ -249,7 +255,7 @@ pub struct NotesApp {
     /// Events were lost or folders gained watches: the refresh must re-index.
     refresh_required: bool,
     loading_root: Option<PathBuf>,
-    startup_document: Option<PathBuf>,
+    startup_document: Option<OpenDocument>,
     /// A cold link or file launch shows its target before the vault index is ready.
     provisional: Option<ProvisionalState>,
     /// The vault was opened to show one file, not chosen as a vault.
@@ -470,11 +476,14 @@ impl NotesApp {
             loading_root: None,
             provisional: None,
             vault_for_file: startup_for_file,
-            startup_document,
+            startup_document: startup_document.map(|path| OpenDocument {
+                path,
+                fragment: startup_fragment,
+            }),
             find: Default::default(),
             editor: Default::default(),
             title: Default::default(),
-            pending_anchor: startup_fragment,
+            pending_anchor: None,
             new_tab_gesture: false,
             properties: Default::default(),
             sort_descending: false,
@@ -665,7 +674,7 @@ impl NotesApp {
     /// Show a cold launch's target note from its own file before the vault
     /// index is ready; `reconcile_provisional` merges it once the index arrives.
     fn open_provisional(&mut self, root: &Path) {
-        let Some(path) = self.startup_document.clone() else {
+        let Some(OpenDocument { path, fragment }) = self.startup_document.clone() else {
             return;
         };
         if !rustidian::vault::is_text_document(&path) {
@@ -689,10 +698,8 @@ impl NotesApp {
         let tab_id = tab.id();
         self.tabs.push(tab);
         self.active = self.tabs.len() - 1;
-        self.provisional = Some(ProvisionalState {
-            tab_id,
-            fragment: self.pending_anchor.clone(),
-        });
+        self.pending_anchor = fragment.clone();
+        self.provisional = Some(ProvisionalState { tab_id, fragment });
         self.record_open(&absolute);
         self.cache = CommonMarkCache::default();
         self.find = Default::default();
@@ -793,7 +800,7 @@ impl NotesApp {
         let document = self
             .loading_root
             .is_some()
-            .then(|| self.startup_document.clone())
+            .then(|| self.startup_document.as_ref().map(|doc| doc.path.clone()))
             .flatten();
         let refreshing = self
             .vault
@@ -1230,8 +1237,8 @@ impl NotesApp {
                             if !restored && let Some(path) = first {
                                 self.open_note(&path);
                             }
-                            if let Some(path) = self.startup_document.take() {
-                                self.open_note_at(&path, true);
+                            if let Some(document) = self.startup_document.take() {
+                                self.open_requested_document(document);
                             }
                         }
                     } else {
@@ -1832,13 +1839,15 @@ impl NotesApp {
                                 || input.pointer.button_clicked(egui::PointerButton::Middle)
                         });
                     self.open_note_at(&relative, new_tab);
+                    if let Some(fragment) = fragment {
+                        self.pending_anchor = Some(fragment);
+                    }
                 } else {
-                    self.request_open_input(root, Some(relative));
-                }
-                if let Some(fragment) = fragment
-                    && self.pending.is_none()
-                {
-                    self.pending_anchor = Some(fragment);
+                    let document = OpenDocument {
+                        path: relative,
+                        fragment,
+                    };
+                    self.request_open_input(root, Some(document));
                 }
             }
         }
@@ -2802,12 +2811,24 @@ impl NotesApp {
         self.request_open_input(root, None);
     }
 
-    fn request_open_input(&mut self, root: PathBuf, document: Option<PathBuf>) {
+    fn open_requested_document(&mut self, document: OpenDocument) {
+        self.open_note_at(&document.path, true);
+        if let Some(fragment) = document.fragment
+            && self
+                .tabs
+                .get(self.active)
+                .is_some_and(|tab| tab.document.path == document.path)
+        {
+            self.jump_to_anchor(&fragment);
+        }
+    }
+
+    fn request_open_input(&mut self, root: PathBuf, document: Option<OpenDocument>) {
         if self.vault.as_ref().is_some_and(|vault| vault.root == root) {
             self.vault_manager.close();
-            if let Some(path) = document {
+            if let Some(document) = document {
                 // Keep the current editor, Undo and pin intact, including unsaved buffers.
-                self.open_note_at(&path, true);
+                self.open_requested_document(document);
             } else {
                 self.focus_editor();
             }
@@ -3115,7 +3136,13 @@ impl NotesApp {
             return;
         }
         match self.resolve_system_selection(kind, &path) {
-            Ok((root, document)) => self.request_open_input(root, document),
+            Ok((root, document)) => {
+                let target = document.map(|path| OpenDocument {
+                    path,
+                    fragment: None,
+                });
+                self.request_open_input(root, target);
+            }
             Err(error) => {
                 self.error = Some(error);
                 self.focus_editor();

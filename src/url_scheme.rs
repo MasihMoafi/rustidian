@@ -186,11 +186,8 @@ pub fn resolve(uri: &AppUri, context: &ResolveContext<'_>) -> Result<Resolved, S
     };
     let relative = relative_note_path(file)?;
     let mut path = root.join(&relative);
-    if !path.is_file() && relative.extension().is_none() {
-        let with_extension = path.with_extension("md");
-        if with_extension.is_file() {
-            path = with_extension;
-        }
+    if !path.is_file() && !file.ends_with(".md") {
+        path.as_mut_os_string().push(".md");
     }
     if !path.is_file() {
         return Err(format!("Note not found: {}", relative.display()));
@@ -387,6 +384,29 @@ mod tests {
                 fragment: Some("Nested".into()),
             }
         );
+    }
+
+    #[test]
+    fn dotted_note_names_keep_the_full_basename_and_prefer_an_exact_match() {
+        let dir = vault_fixture();
+        let root = dir.path().join("My Vault");
+        let ctx = context(&root, &[]);
+        let exact = root.join("Folder/Release 1.2");
+        let note = root.join("Folder/Release 1.2.md");
+        let uri = "rustidian://open?file=Folder%2FRelease%201.2#Changes";
+        std::fs::write(root.join("Folder/Release 1.md"), "different note").unwrap();
+        assert!(resolve_str(uri, &ctx).is_err());
+        for path in [note, exact] {
+            std::fs::write(&path, "## Changes").unwrap();
+            assert_eq!(
+                resolve_str(uri, &ctx).unwrap(),
+                Resolved::Note {
+                    root: root.canonicalize().unwrap(),
+                    path: path.canonicalize().unwrap(),
+                    fragment: Some("Changes".into()),
+                }
+            );
+        }
     }
 
     #[test]
