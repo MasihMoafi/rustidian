@@ -1892,6 +1892,24 @@ fn show_blocks(
                             clicked = Some(link);
                         }
                         response
+                    } else if (code.language.eq_ignore_ascii_case("dataview")
+                        || code.language.eq_ignore_ascii_case("dataviewjs"))
+                        && let Some(vault) = vault
+                    {
+                        let (response, link) = dataview_results(
+                            ui,
+                            vault,
+                            &code.language,
+                            &code.body,
+                            ordinal,
+                            native_links,
+                            from,
+                            active_find.as_deref_mut(),
+                        );
+                        if let Some(link) = link {
+                            clicked = Some(link);
+                        }
+                        response
                     } else {
                         let (response, matched_rect) = crate::code_ui::reading_with_find(
                             ui,
@@ -2605,6 +2623,127 @@ fn query_results(
     (content.response, content.inner)
 }
 
+type DataviewOutcome = (u64, rustidian::dataview::Outcome);
+
+/// Dataview tables reuse the Markdown table renderer; their table ordinals sit
+/// in a separate range so saved column widths never collide with a Markdown
+/// table in the same note.
+const DATAVIEW_TABLE_BASE: usize = 1_000_000;
+
+#[allow(clippy::too_many_arguments)]
+fn dataview_results(
+    ui: &mut egui::Ui,
+    vault: &rustidian::vault::Vault,
+    language: &str,
+    source: &str,
+    ordinal: usize,
+    native_links: &[(String, String)],
+    from: &std::path::Path,
+    active_find: Option<&mut ActiveFind<'_>>,
+) -> (egui::Response, Option<String>) {
+    use rustidian::dataview::Outcome;
+    let today = chrono::Local::now().date_naive();
+    let id = ui.make_persistent_id((
+        "dataview-block",
+        &vault.root,
+        ordinal,
+        language,
+        source,
+        today,
+    ));
+    let outcome = ui
+        .ctx()
+        .data_mut(|data| data.get_temp::<DataviewOutcome>(id))
+        .filter(|(revision, _)| *revision == vault.revision())
+        .unwrap_or_else(|| {
+            let outcome = if language.eq_ignore_ascii_case("dataviewjs") {
+                Outcome::Unsupported("dataviewjs is not supported".into())
+            } else {
+                rustidian::dataview::evaluate_on(vault, source, today)
+            };
+            let cached = (vault.revision(), outcome);
+            ui.ctx()
+                .data_mut(|data| data.insert_temp(id, cached.clone()));
+            cached
+        });
+    let (_, outcome) = outcome;
+    match outcome {
+        Outcome::Unsupported(reason) => {
+            let content = ui.vertical(|ui| {
+                let response = ui.label(
+                    egui::RichText::new(format!("Dataview query not supported: {reason}")).weak(),
+                );
+                crate::ui_probe::record(
+                    ui.ctx(),
+                    format!("dataview-unsupported:{ordinal}"),
+                    response.rect,
+                );
+            });
+            (content.response, None)
+        }
+        Outcome::Table(table) => {
+            let columns = table.headers.len();
+            let mut rows: Vec<Vec<Vec<Inline>>> = Vec::with_capacity(table.rows.len() + 1);
+            rows.push(
+                table
+                    .headers
+                    .iter()
+                    .map(|header| {
+                        vec![Inline {
+                            text: header.clone(),
+                            ..Default::default()
+                        }]
+                    })
+                    .collect(),
+            );
+            for row in &table.rows {
+                let mut cells: Vec<Vec<Inline>> = row
+                    .iter()
+                    .map(|cell| {
+                        vec![Inline {
+                            text: cell.text.clone(),
+                            link: cell.link.clone(),
+                            ..Default::default()
+                        }]
+                    })
+                    .collect();
+                cells.resize_with(columns, Vec::new);
+                rows.push(cells);
+            }
+            let rendered = Table {
+                alignments: vec![pulldown_cmark::Alignment::None; columns],
+                rows,
+            };
+            let empty = table.rows.is_empty();
+            let content = ui.vertical(|ui| {
+                let link = show_table(
+                    ui,
+                    &rendered,
+                    native_links,
+                    DATAVIEW_TABLE_BASE + ordinal,
+                    from,
+                    active_find,
+                );
+                if empty {
+                    let response = ui.label(egui::RichText::new("No matching notes").weak());
+                    crate::ui_probe::record(
+                        ui.ctx(),
+                        format!("dataview-empty:{ordinal}"),
+                        response.rect,
+                    );
+                }
+                link
+            });
+            crate::ui_probe::record(
+                ui.ctx(),
+                format!("dataview-table:{ordinal}"),
+                content.response.rect,
+            );
+            (content.response, content.inner)
+        }
+    }
+}
+
 fn follow_destination(destination: &str, native_links: &[(String, String)]) -> Option<String> {
     if let Some((_, target)) = native_links.iter().find(|(hook, _)| hook == destination) {
         Some(target.clone())
@@ -2923,6 +3062,14 @@ fn show_table(
 #[cfg(test)]
 #[path = "preview_callout_tests.rs"]
 mod callout_tests;
+
+#[cfg(test)]
+#[path = "preview_iframe_tests.rs"]
+mod iframe_tests;
+
+#[cfg(test)]
+#[path = "preview_dataview_tests.rs"]
+mod dataview_tests;
 
 #[cfg(test)]
 mod tests {

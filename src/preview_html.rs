@@ -64,6 +64,9 @@ pub(super) fn plain(source: &str) -> String {
             .unwrap_or("Video")
             .into(),
         "details" => plain_text(&Parsed::new(&source[element.body]).blocks),
+        "iframe" => html_layout::iframe_embed(&element.tag)
+            .map(|embed| embed.title)
+            .unwrap_or_default(),
         _ => String::new(),
     }
 }
@@ -135,8 +138,49 @@ pub(super) fn show(ui: &mut egui::Ui, source: &str, context: &mut Context<'_>) -
             );
             clicked
         }
+        "iframe" => iframe(ui, &element),
         _ => None,
     }
+}
+
+/// A YouTube embed opens its watch link; any other embed opens its `src`.
+/// Both use the existing link-open path rather than running embedded pages.
+fn iframe(ui: &mut egui::Ui, element: &html_layout::Element) -> Option<String> {
+    let embed = html_layout::iframe_embed(&element.tag)?;
+    let mut clicked = false;
+    let response = egui::Frame::NONE
+        .fill(ui.visuals().faint_bg_color)
+        .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+        .corner_radius(crate::theme::radius::CARD)
+        .inner_margin(space::margin(space::M, space::M))
+        .show(ui, |ui| {
+            ui.set_min_width((ui.available_width().min(480.0) - space::XL).max(1.0));
+            ui.horizontal(|ui| {
+                let label = if embed.video.is_some() {
+                    "▶ Watch on YouTube"
+                } else {
+                    "↗ Open in browser"
+                };
+                let button = ui.button(label);
+                crate::ui_probe::record(
+                    ui.ctx(),
+                    format!("iframe-open:{}", embed.url),
+                    button.rect,
+                );
+                clicked = button.clicked();
+                ui.vertical(|ui| {
+                    ui.label(&embed.title);
+                    ui.weak(&embed.url);
+                });
+            });
+        })
+        .response;
+    crate::ui_probe::record(
+        ui.ctx(),
+        format!("iframe-card:{}", embed.url),
+        response.rect,
+    );
+    clicked.then_some(embed.url)
 }
 
 fn table(ui: &mut egui::Ui, source: &str, context: &mut Context<'_>) -> Option<String> {

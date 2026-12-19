@@ -14,6 +14,8 @@ mod graph_ui;
 mod image_view;
 #[cfg(unix)]
 mod instance;
+#[cfg(target_os = "macos")]
+mod macos_url;
 mod math_inline;
 mod math_ui;
 mod media_ui;
@@ -49,10 +51,34 @@ mod vault_manager;
 mod window;
 mod workspace_ui;
 
+use rustidian::phase_log;
 use rustidian::vaults::resolve_input;
 use std::{path::PathBuf, time::Instant};
 
+/// Resolve an `obsidian://` or `rustidian://` CLI argument to the file or
+/// folder it names, and the heading fragment when it names one.
+fn resolve_cli_uri(uri: &str) -> Result<(PathBuf, Option<String>), String> {
+    use rustidian::url_scheme::{ResolveContext, Resolved, resolve_str};
+    let registered = rustidian::vaults::Vaults::open().ok();
+    let roots: Vec<PathBuf> = registered
+        .as_ref()
+        .map(|list| list.roots().to_vec())
+        .unwrap_or_default();
+    let default = rustidian::vaults::default_vault();
+    let current = rustidian::vaults::last_opened().map(|(root, _)| root);
+    let context = ResolveContext {
+        current_vault: current.as_deref().or(default.as_deref()),
+        default_vault: default.as_deref(),
+        registered: &roots,
+    };
+    match resolve_str(uri, &context)? {
+        Resolved::Vault { root } => Ok((root, None)),
+        Resolved::Note { path, fragment, .. } => Ok((path, fragment)),
+    }
+}
+
 fn main() -> eframe::Result {
+    phase_log::mark("process_start");
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--install-plugin")) {
         let result = std::env::args_os()
             .nth(2)
@@ -86,7 +112,7 @@ fn main() -> eframe::Result {
         eprintln!("backend: X11 (file drops reach only X11 windows)");
     }
     let mut arguments = std::env::args_os().skip(1);
-    let first = arguments.next();
+    let mut first = arguments.next();
     if first
         .as_deref()
         .is_some_and(|arg| arg == "--version" || arg == "-V")
@@ -129,6 +155,25 @@ fn main() -> eframe::Result {
         }
         return Ok(());
     }
+    let mut startup_fragment: Option<String> = None;
+    if let Some(uri) = first
+        .as_ref()
+        .and_then(|arg| arg.to_str())
+        .filter(|arg| rustidian::url_scheme::is_app_uri(arg))
+    {
+        match resolve_cli_uri(uri) {
+            Ok((path, fragment)) => {
+                first = Some(path.into_os_string());
+                startup_fragment = fragment;
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                std::process::exit(2);
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    macos_url::install();
     // Set once the window exists; launches handed over before then wait in
     // the queue for its first pass.
     #[cfg(unix)]
@@ -138,7 +183,7 @@ fn main() -> eframe::Result {
         let requested = first
             .as_ref()
             .map(|input| std::path::absolute(input).unwrap_or_else(|_| PathBuf::from(input)));
-        match instance::launch(requested.as_deref()) {
+        match instance::launch(requested.as_deref(), startup_fragment.as_deref()) {
             instance::Launch::HandedOff => return Ok(()),
             instance::Launch::Serve(instance) => {
                 let ui_context = ui_context.clone();
@@ -219,14 +264,22 @@ fn main() -> eframe::Result {
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };
+    phase_log::mark("run_native_start");
     let result = eframe::run_native(
         rustidian::APP_NAME,
         options,
         Box::new(move |cc| {
+            phase_log::mark("creation_closure");
             window::close_on_signals(cc.egui_ctx.clone());
             #[cfg(unix)]
             let _ = ui_context.set(cc.egui_ctx.clone());
-            let mut app = app::NotesApp::new(cc, &root, started, startup_document);
+            #[cfg(target_os = "macos")]
+            macos_url::set_waker({
+                let ctx = cc.egui_ctx.clone();
+                move || ctx.request_repaint()
+            });
+            let mut app =
+                app::NotesApp::new(cc, &root, started, startup_document, startup_fragment);
             #[cfg(unix)]
             {
                 app.launches = launches;

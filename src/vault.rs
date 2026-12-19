@@ -168,6 +168,31 @@ impl Document {
         }
     }
 
+    /// A note read straight from its own file before the vault index is ready.
+    pub fn provisional(path: PathBuf, text: String) -> Self {
+        Self {
+            path,
+            original: Some(text.clone()),
+            saved_revision: Self::next_revision(),
+            text,
+            kind: DocumentKind::Note,
+        }
+    }
+
+    /// Reconcile a provisional document with the vault's copy once the index is
+    /// ready. An unedited note follows the vault's freshly read bytes; edits
+    /// made while provisional retain their original bytes for conflict detection.
+    pub fn reconcile(&mut self, fresh: Document) {
+        if !self.dirty() {
+            *self = fresh;
+            return;
+        }
+        self.path = fresh.path;
+        if self.original == fresh.original {
+            self.saved_revision = fresh.saved_revision;
+        }
+    }
+
     pub fn dirty(&self) -> bool {
         matches!(self.kind, DocumentKind::Note) && self.original.as_deref() != Some(&self.text)
     }
@@ -340,14 +365,23 @@ impl Vault {
         let mut attachments = Vec::new();
         let mut folders = Vec::new();
         let mut warnings = Vec::new();
-        let entries = WalkDir::new(&self.root)
+        let mut walk_time = Duration::ZERO;
+        let mut read_time = Duration::ZERO;
+        let mut parse_time = Duration::ZERO;
+        let mut entries = WalkDir::new(&self.root)
             .max_depth(if self.loose { 1 } else { usize::MAX })
             .follow_links(false)
             .into_iter()
             .filter_entry(|entry| {
                 entry.depth() == 0 || !is_ignored_path(Path::new(entry.file_name()))
             });
-        for entry in entries {
+        loop {
+            let tick = Instant::now();
+            let next = entries.next();
+            walk_time += tick.elapsed();
+            let Some(entry) = next else {
+                break;
+            };
             if cancelled() {
                 return Err("Opening cancelled.".into());
             }
@@ -370,8 +404,12 @@ impl Vault {
                 }
                 continue;
             }
-            match fs::read_to_string(entry.path()) {
+            let read_started = Instant::now();
+            let read = fs::read_to_string(entry.path());
+            read_time += read_started.elapsed();
+            match read {
                 Ok(text) => {
+                    let parse_started = Instant::now();
                     let path = entry.path().strip_prefix(&self.root).unwrap();
                     if let Some(&note) = saved.get(path.as_os_str())
                         && note.text == text
@@ -380,6 +418,7 @@ impl Vault {
                     } else {
                         notes.push(Note::new(path.into(), text));
                     }
+                    parse_time += parse_started.elapsed();
                 }
                 Err(error) => warnings.push(format!("{}: {error}", entry.path().display())),
             }
@@ -387,6 +426,7 @@ impl Vault {
         if cancelled() {
             return Err("Opening cancelled.".into());
         }
+        let lookup_started = Instant::now();
         notes.sort_by_cached_key(|note| note.path.to_string_lossy().to_lowercase());
         self.notes = notes;
         self.attachments = attachments;
@@ -396,8 +436,24 @@ impl Vault {
             return Err("Opening cancelled.".into());
         }
         self.rebuild_lookup();
+        let lookup_time = lookup_started.elapsed();
         self.warnings = warnings;
-        self.index_time = start.elapsed();
+        let total = start.elapsed();
+        let total_us = total.as_micros();
+        let named_us = walk_time.as_micros()
+            + read_time.as_micros()
+            + parse_time.as_micros()
+            + lookup_time.as_micros();
+        crate::phase_log::mark(&format!(
+            "scan_phases walk_us={} read_us={} parse_us={} lookup_us={} other_us={} total_us={total_us} folders={}",
+            walk_time.as_micros(),
+            read_time.as_micros(),
+            parse_time.as_micros(),
+            lookup_time.as_micros(),
+            total_us.saturating_sub(named_us),
+            self.folders.len(),
+        ));
+        self.index_time = total;
         Ok(())
     }
 

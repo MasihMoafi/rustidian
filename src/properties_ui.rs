@@ -45,6 +45,10 @@ struct Field {
     items: Vec<String>,
     new_item: String,
     checked: bool,
+    editing: bool,
+    focus_edit: bool,
+    editing_item: Option<usize>,
+    focus_item: Option<usize>,
 }
 impl Field {
     fn new(name: String, value: &Value) -> Self {
@@ -92,6 +96,10 @@ impl Field {
             },
             new_item: String::new(),
             checked: value.as_bool().unwrap_or(false),
+            editing: false,
+            focus_edit: false,
+            editing_item: None,
+            focus_item: None,
         }
     }
     fn value(&self) -> Result<Value, String> {
@@ -110,6 +118,39 @@ impl Field {
     }
 }
 
+/// What one Properties frame asks the document view to do.
+#[derive(Default)]
+pub struct Outcome {
+    /// The user requests another property.
+    pub add: bool,
+    /// The user clicked a wikilink value; open this target like a body link.
+    pub follow: Option<String>,
+}
+
+/// A property value that is nothing but one Obsidian wikilink.
+struct WikiLink {
+    /// The target handed to `follow_link_from`, identical to a body wikilink.
+    target: String,
+    /// The text shown to the reader: the alias when present, else the target.
+    label: String,
+}
+
+/// Parse `[[Note]]`, `[[Note|label]]` and `[[Note#heading]]` the way a body
+/// wikilink is parsed, returning `None` for any other value.
+fn wiki_link(value: &str) -> Option<WikiLink> {
+    let trimmed = value.trim();
+    let (range, target) = rustidian::vault::wiki_spans(trimmed).into_iter().next()?;
+    if range != (0..trimmed.len()) {
+        return None;
+    }
+    let label = target
+        .split_once('|')
+        .map(|(_, label)| label)
+        .unwrap_or(&target)
+        .to_owned();
+    Some(WikiLink { target, label })
+}
+
 #[derive(Default)]
 pub struct Properties {
     path: PathBuf,
@@ -119,8 +160,7 @@ pub struct Properties {
 }
 
 impl Properties {
-    /// Returns true when the user requests another property.
-    pub fn show(&mut self, ui: &mut egui::Ui, tab: &mut Tab) -> bool {
+    pub fn show(&mut self, ui: &mut egui::Ui, tab: &mut Tab) -> Outcome {
         ui.scope(|ui| {
             crate::theme::interface_style(ui);
             self.show_contents(ui, tab)
@@ -128,13 +168,13 @@ impl Properties {
         .inner
     }
 
-    fn show_contents(&mut self, ui: &mut egui::Ui, tab: &mut Tab) -> bool {
+    fn show_contents(&mut self, ui: &mut egui::Ui, tab: &mut Tab) -> Outcome {
         let parsed = match metadata::frontmatter(&tab.document.text) {
             Ok(Some(parsed)) => parsed,
-            Ok(None) => return false,
+            Ok(None) => return Outcome::default(),
             Err(error) => {
                 crate::notices::once(ui.ctx(), ("properties", &tab.document.path), error);
-                return false;
+                return Outcome::default();
             }
         };
         let header = &tab.document.text[parsed.range];
@@ -168,11 +208,12 @@ impl Properties {
         }
         if !open {
             ui.add_space(16.0);
-            return false;
+            return Outcome::default();
         }
         ui.add_space(14.0);
         let mut changed = None;
         let mut removed = None;
+        let mut follow = None;
         const ROW_H: f32 = crate::theme::space::CONTROL;
         let value_width = (ui.available_width() - 166.0).max(120.0);
         egui::Grid::new(ui.scope_id().with(("properties", &tab.document.path)))
@@ -264,13 +305,51 @@ impl Properties {
                     }
                     match field.kind {
                         Kind::Text | Kind::Number => {
+                            let link = if field.kind == Kind::Text && !field.editing {
+                                wiki_link(&field.text)
+                            } else {
+                                None
+                            };
+                            let mut edit_clicked = false;
                             // The same fixed, centred cell as the name, so both share one line.
                             let input = ui
                                 .allocate_ui_with_layout(
                                     egui::vec2(value_width, ROW_H),
                                     egui::Layout::left_to_right(egui::Align::Center),
                                     |ui| {
-                                        ui.add(
+                                        if let Some(link) = &link {
+                                            let response = ui.add(egui::Link::new(
+                                                RichText::new(&link.label).size(
+                                                    crate::theme::document_size(ui, 18.0),
+                                                ),
+                                            ));
+                                            crate::ui_probe::record(
+                                                ui.ctx(),
+                                                format!("property:{}:value", field.name),
+                                                response.rect,
+                                            );
+                                            crate::ui_probe::record(
+                                                ui.ctx(),
+                                                format!("property:{}:link", field.name),
+                                                response.rect,
+                                            );
+                                            if crate::theme::link_clicked(&response) {
+                                                follow = Some(link.target.clone());
+                                            }
+                                            let edit = crate::theme::compact_icon_button(
+                                                ui,
+                                                crate::theme::Icon::Edit,
+                                                "Edit property",
+                                            );
+                                            crate::ui_probe::record(
+                                                ui.ctx(),
+                                                format!("property:{}:edit", field.name),
+                                                edit.rect,
+                                            );
+                                            edit_clicked = edit.clicked();
+                                            return None;
+                                        }
+                                        Some(ui.add(
                                             TextEdit::singleline(&mut field.text)
                                                 .id_salt((&tab.document.path, &field.name))
                                                 .font(FontId::proportional(
@@ -284,16 +363,28 @@ impl Properties {
                                                 } else {
                                                     "Empty"
                                                 }),
-                                        )
+                                        ))
                                     },
                                 )
                                 .inner;
-                            crate::ui_probe::record(
-                                ui.ctx(),
-                                format!("property:{}:value", field.name),
-                                input.rect,
-                            );
-                            edited |= input.changed();
+                            if let Some(input) = input {
+                                crate::ui_probe::record(
+                                    ui.ctx(),
+                                    format!("property:{}:value", field.name),
+                                    input.rect,
+                                );
+                                if field.focus_edit {
+                                    input.request_focus();
+                                    field.focus_edit = false;
+                                }
+                                edited |= input.changed();
+                                if field.editing && input.lost_focus() {
+                                    field.editing = false;
+                                }
+                            } else if edit_clicked {
+                                field.editing = true;
+                                field.focus_edit = true;
+                            }
                         }
                         Kind::Checkbox => {
                             let input = crate::theme::checkbox(ui, &mut field.checked);
@@ -316,9 +407,19 @@ impl Properties {
                                         .items
                                         .iter()
                                         .map(|value| {
+                                            let link = wiki_link(value);
+                                            let shown = link.as_ref().map_or_else(
+                                                || value.clone(),
+                                                |link| link.label.clone(),
+                                            );
+                                            let edit = if link.is_some() {
+                                                crate::theme::space::CONTROL_SM
+                                            } else {
+                                                0.0
+                                            };
                                             fonts
                                                 .layout_no_wrap(
-                                                    value.clone(),
+                                                    shown,
                                                     font.clone(),
                                                     egui::Color32::WHITE,
                                                 )
@@ -326,6 +427,7 @@ impl Properties {
                                                 .x
                                                 .max(20.0)
                                                 + 42.0
+                                                + edit
                                         })
                                         .sum()
                                 });
@@ -333,6 +435,8 @@ impl Properties {
                                 // pushing a fitting row into the taller wrapped layout.
                                 chips + 56.0 <= value_width
                             };
+                            let mut editing_item = field.editing_item;
+                            let mut focus_item = field.focus_item.take();
                             let mut row = |ui: &mut egui::Ui| {
                                 ui.spacing_mut().item_spacing.x = 4.0;
                                 let mut remove = None;
@@ -357,55 +461,120 @@ impl Properties {
                                             ui.with_layout(
                                                 egui::Layout::left_to_right(egui::Align::Center),
                                                 |ui| {
-                                                    let width = ui
-                                                        .fonts_mut(|fonts| {
-                                                            fonts
-                                                                .layout_no_wrap(
-                                                                    value.clone(),
-                                                                    FontId::proportional(
-                                                                        crate::theme::document_size(
-                                                                            ui, 18.0,
+                                                    let editing_this =
+                                                        editing_item == Some(index);
+                                                    let link = if editing_this {
+                                                        None
+                                                    } else {
+                                                        wiki_link(value)
+                                                    };
+                                                    let mut edit_clicked = false;
+                                                    if let Some(link) = &link {
+                                                        let response = ui.add(egui::Link::new(
+                                                            RichText::new(&link.label).size(
+                                                                crate::theme::document_size(
+                                                                    ui, 18.0,
+                                                                ),
+                                                            ),
+                                                        ));
+                                                        crate::ui_probe::record(
+                                                            ui.ctx(),
+                                                            format!(
+                                                                "property:{}:item:{index}:text",
+                                                                field.name
+                                                            ),
+                                                            response.rect,
+                                                        );
+                                                        crate::ui_probe::record(
+                                                            ui.ctx(),
+                                                            format!(
+                                                                "property:{}:item:{index}:link",
+                                                                field.name
+                                                            ),
+                                                            response.rect,
+                                                        );
+                                                        if crate::theme::link_clicked(&response) {
+                                                            follow = Some(link.target.clone());
+                                                        }
+                                                        let edit = crate::theme::compact_icon_button(
+                                                            ui,
+                                                            crate::theme::Icon::Edit,
+                                                            "Edit value",
+                                                        );
+                                                        crate::ui_probe::record(
+                                                            ui.ctx(),
+                                                            format!(
+                                                                "property:{}:item:{index}:edit",
+                                                                field.name
+                                                            ),
+                                                            edit.rect,
+                                                        );
+                                                        edit_clicked = edit.clicked();
+                                                    } else {
+                                                        let width = ui
+                                                            .fonts_mut(|fonts| {
+                                                                fonts
+                                                                    .layout_no_wrap(
+                                                                        value.clone(),
+                                                                        FontId::proportional(
+                                                                            crate::theme::document_size(
+                                                                                ui, 18.0,
+                                                                            ),
                                                                         ),
-                                                                    ),
-                                                                    ui.visuals().text_color(),
-                                                                )
-                                                                .size()
-                                                                .x
-                                                                + 4.0
-                                                        })
-                                                        .clamp(24.0, value_width.max(24.0));
-                                                    let mut input = TextEdit::singleline(value)
-                                                        .id_salt((
-                                                            &tab.document.path,
-                                                            &field.name,
-                                                            index,
-                                                        ))
-                                                        .font(FontId::proportional(
-                                                            crate::theme::document_size(ui, 18.0),
-                                                        ))
-                                                        .frame(egui::Frame::NONE)
-                                                        .margin(egui::Margin::symmetric(2, 0))
-                                                        .desired_width(width);
-                                                    if tags {
-                                                        input = input
-                                                            .text_color(crate::theme::accent(ui));
+                                                                        ui.visuals().text_color(),
+                                                                    )
+                                                                    .size()
+                                                                    .x
+                                                                    + 4.0
+                                                            })
+                                                            .clamp(24.0, value_width.max(24.0));
+                                                        let mut input = TextEdit::singleline(value)
+                                                            .id_salt((
+                                                                &tab.document.path,
+                                                                &field.name,
+                                                                index,
+                                                            ))
+                                                            .font(FontId::proportional(
+                                                                crate::theme::document_size(
+                                                                    ui, 18.0,
+                                                                ),
+                                                            ))
+                                                            .frame(egui::Frame::NONE)
+                                                            .margin(egui::Margin::symmetric(2, 0))
+                                                            .desired_width(width);
+                                                        if tags {
+                                                            input = input.text_color(
+                                                                crate::theme::accent(ui),
+                                                            );
+                                                        }
+                                                        let text = ui.add(input);
+                                                        if focus_item == Some(index) {
+                                                            text.request_focus();
+                                                            focus_item = None;
+                                                        }
+                                                        edited |= text.changed();
+                                                        if editing_this && text.lost_focus() {
+                                                            editing_item = None;
+                                                        }
+                                                        crate::ui_probe::record(
+                                                            ui.ctx(),
+                                                            format!(
+                                                                "property:{}:item:{index}:text",
+                                                                field.name
+                                                            ),
+                                                            text.rect,
+                                                        );
                                                     }
-                                                    let text = ui.add(input);
-                                                    edited |= text.changed();
+                                                    if edit_clicked {
+                                                        editing_item = Some(index);
+                                                        focus_item = Some(index);
+                                                    }
                                                     ui.spacing_mut().button_padding =
                                                         egui::vec2(2.0, 0.0);
                                                     let cross = crate::theme::compact_icon_button(
                                                         ui,
                                                         crate::theme::Icon::Trash,
                                                         "Remove value",
-                                                    );
-                                                    crate::ui_probe::record(
-                                                        ui.ctx(),
-                                                        format!(
-                                                            "property:{}:item:{index}:text",
-                                                            field.name
-                                                        ),
-                                                        text.rect,
                                                     );
                                                     crate::ui_probe::record(
                                                         ui.ctx(),
@@ -429,6 +598,10 @@ impl Properties {
                                 }
                                 if let Some(index) = remove {
                                     field.items.remove(index);
+                                    if editing_item == Some(index) {
+                                        editing_item = None;
+                                        focus_item = None;
+                                    }
                                     edited = true;
                                 }
                                 let entry = ui.add(
@@ -473,6 +646,8 @@ impl Properties {
                             } else {
                                 ui.horizontal_wrapped(|ui| row(ui));
                             }
+                            field.editing_item = editing_item;
+                            field.focus_item = focus_item;
                         }
                         Kind::Other => {
                             ui.label(
@@ -534,6 +709,327 @@ impl Properties {
             .inner
             .clicked();
         ui.add_space(crate::theme::space::XL);
-        add
+        Outcome { add, follow }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eframe::egui::{self, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
+    use std::collections::BTreeMap;
+
+    fn note(text: &str) -> Tab {
+        let mut document = rustidian::vault::Document::new(PathBuf::from("Notes/Source.md"));
+        document.text = text.to_owned();
+        Tab::new(document)
+    }
+
+    struct Frame {
+        outcome: Outcome,
+        texts: Vec<String>,
+    }
+
+    fn frame(
+        ctx: &egui::Context,
+        properties: &mut Properties,
+        tab: &mut Tab,
+        events: Vec<Event>,
+    ) -> Frame {
+        let mut outcome = Outcome::default();
+        let output = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 600.0))),
+                events,
+                ..Default::default()
+            },
+            |ui| outcome = properties.show(ui, tab),
+        );
+        let texts = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::epaint::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect();
+        output.drop_without_applying_deltas();
+        Frame { outcome, texts }
+    }
+
+    fn rect(bounds: &BTreeMap<String, [f32; 4]>, name: &str) -> Rect {
+        let b = bounds.get(name).unwrap_or_else(|| {
+            panic!(
+                "missing probe {name}; recorded {:?}",
+                bounds.keys().collect::<Vec<_>>()
+            )
+        });
+        Rect::from_min_max(Pos2::new(b[0], b[1]), Pos2::new(b[2], b[3]))
+    }
+
+    fn button(at: Pos2, pressed: bool) -> Event {
+        Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        }
+    }
+
+    fn click_at(
+        ctx: &egui::Context,
+        properties: &mut Properties,
+        tab: &mut Tab,
+        at: Pos2,
+    ) -> Frame {
+        frame(ctx, properties, tab, vec![Event::PointerMoved(at)]);
+        frame(ctx, properties, tab, vec![button(at, true)]);
+        frame(ctx, properties, tab, vec![button(at, false)])
+    }
+
+    fn key(key: Key, modifiers: Modifiers) -> Event {
+        Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed: true,
+            repeat: false,
+            modifiers,
+        }
+    }
+
+    #[test]
+    fn properties_panel_renders_wikilink_value_as_a_link_label() {
+        let ctx = egui::Context::default();
+        let mut properties = Properties::default();
+        let mut tab = note("---\ngoals:\n  - '[[Target Note]]'\n---\n\nBody\n");
+        let rendered = frame(&ctx, &mut properties, &mut tab, vec![]);
+        assert!(
+            rendered.texts.iter().any(|text| text == "Target Note"),
+            "expected the wikilink label, got {:?}",
+            rendered.texts
+        );
+        assert!(
+            !rendered.texts.iter().any(|text| text == "[[Target Note]]"),
+            "raw wikilink markup must not be shown as the value"
+        );
+    }
+
+    #[test]
+    fn properties_panel_list_wikilink_click_opens_the_target() {
+        let ctx = egui::Context::default();
+        let mut properties = Properties::default();
+        let mut tab = note("---\ngoals:\n  - '[[Target Note]]'\n---\n\nBody\n");
+        frame(&ctx, &mut properties, &mut tab, vec![]);
+        let bounds = crate::ui_probe::take(&ctx);
+        let at = rect(&bounds, "property:goals:item:0:link").center();
+        let clicked = click_at(&ctx, &mut properties, &mut tab, at);
+        assert_eq!(clicked.outcome.follow.as_deref(), Some("Target Note"));
+    }
+
+    #[test]
+    fn properties_panel_text_wikilink_click_opens_the_target() {
+        let ctx = egui::Context::default();
+        let mut properties = Properties::default();
+        let mut tab = note("---\ngoal: '[[Target Note]]'\n---\n\nBody\n");
+        frame(&ctx, &mut properties, &mut tab, vec![]);
+        let bounds = crate::ui_probe::take(&ctx);
+        let at = rect(&bounds, "property:goal:link").center();
+        let clicked = click_at(&ctx, &mut properties, &mut tab, at);
+        assert_eq!(clicked.outcome.follow.as_deref(), Some("Target Note"));
+    }
+
+    #[test]
+    fn properties_panel_wikilink_forms_match_body_links() {
+        let folder = tempfile::tempdir().unwrap();
+        let target_text = "# Target Note\n\n## Details\n\nBody\n";
+        std::fs::write(folder.path().join("Target Note.md"), target_text).unwrap();
+        let mut vault = rustidian::vault::Vault::open(folder.path()).unwrap();
+        let from = PathBuf::from("Notes/Source.md");
+        let forms = [
+            ("[[Target Note]]", "Target Note", "Target Note"),
+            (
+                "[[Target Note|Shown Label]]",
+                "Shown Label",
+                "Target Note|Shown Label",
+            ),
+            (
+                "[[Target Note#Details]]",
+                "Target Note#Details",
+                "Target Note#Details",
+            ),
+            ("[[Missing Note]]", "Missing Note", "Missing Note"),
+        ];
+        for (value, shown, target) in forms {
+            // Body control probe: the target a body wikilink with this exact text yields.
+            assert_eq!(
+                rustidian::editor::sole_link(value).as_deref(),
+                Some(target),
+                "body control probe for {value}"
+            );
+
+            let ctx = egui::Context::default();
+            let mut properties = Properties::default();
+            let mut tab = note(&format!("---\ngoal: '{value}'\n---\n\nBody\n"));
+            let rendered = frame(&ctx, &mut properties, &mut tab, vec![]);
+            assert!(
+                rendered.texts.iter().any(|text| text == shown),
+                "{value} should display {shown}, got {:?}",
+                rendered.texts
+            );
+            let bounds = crate::ui_probe::take(&ctx);
+            let at = rect(&bounds, "property:goal:link").center();
+            let clicked = click_at(&ctx, &mut properties, &mut tab, at);
+            assert_eq!(
+                clicked.outcome.follow.as_deref(),
+                Some(target),
+                "{value} target"
+            );
+
+            // The same form as a Kind::List item.
+            let ctx = egui::Context::default();
+            let mut properties = Properties::default();
+            let mut tab = note(&format!("---\ngoals:\n  - '{value}'\n---\n\nBody\n"));
+            let rendered = frame(&ctx, &mut properties, &mut tab, vec![]);
+            assert!(
+                rendered.texts.iter().any(|text| text == shown),
+                "list {value} should display {shown}, got {:?}",
+                rendered.texts
+            );
+            let bounds = crate::ui_probe::take(&ctx);
+            let at = rect(&bounds, "property:goals:item:0:link").center();
+            let clicked = click_at(&ctx, &mut properties, &mut tab, at);
+            assert_eq!(
+                clicked.outcome.follow.as_deref(),
+                Some(target),
+                "list {value} target"
+            );
+
+            match value {
+                "[[Target Note#Details]]" => {
+                    assert_eq!(
+                        vault.resolve_destination(&from, target),
+                        Some(PathBuf::from("Target Note.md"))
+                    );
+                    assert!(
+                        rustidian::structure::find_anchor(target_text, "Details").is_some(),
+                        "the #Details fragment resolves to the heading"
+                    );
+                }
+                "[[Missing Note]]" => {
+                    assert_eq!(vault.resolve_destination(&from, target), None);
+                    assert_eq!(
+                        vault.open_link(&from, target).unwrap().path,
+                        PathBuf::from("Missing Note.md"),
+                        "unresolved target creates the note like a body link"
+                    );
+                }
+                _ => {
+                    assert_eq!(
+                        vault.resolve_destination(&from, target),
+                        Some(PathBuf::from("Target Note.md")),
+                        "{value} opens Target Note"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn properties_panel_wikilink_edit_path_still_updates_yaml() {
+        let ctx = egui::Context::default();
+        let mut properties = Properties::default();
+        let mut tab = note("---\ngoals:\n  - '[[Target Note]]'\n---\n\nBody\n");
+        frame(&ctx, &mut properties, &mut tab, vec![]);
+        let bounds = crate::ui_probe::take(&ctx);
+        let edit = rect(&bounds, "property:goals:item:0:edit").center();
+        click_at(&ctx, &mut properties, &mut tab, edit);
+        // Entering edit mode focuses the value's TextEdit on the following frame.
+        frame(&ctx, &mut properties, &mut tab, vec![]);
+        frame(&ctx, &mut properties, &mut tab, vec![]);
+
+        // While editing, clicking the value edits text and never follows the link.
+        let bounds = crate::ui_probe::take(&ctx);
+        let text = rect(&bounds, "property:goals:item:0:text").center();
+        let clicked = click_at(&ctx, &mut properties, &mut tab, text);
+        assert!(
+            clicked.outcome.follow.is_none(),
+            "links must not open while editing"
+        );
+
+        let command = Modifiers::COMMAND;
+        frame(
+            &ctx,
+            &mut properties,
+            &mut tab,
+            vec![Event::ModifiersChanged(command)],
+        );
+        frame(&ctx, &mut properties, &mut tab, vec![key(Key::A, command)]);
+        frame(
+            &ctx,
+            &mut properties,
+            &mut tab,
+            vec![Event::Text("[[Renamed Note]]".into())],
+        );
+        let finished = frame(
+            &ctx,
+            &mut properties,
+            &mut tab,
+            vec![key(Key::Enter, Modifiers::NONE)],
+        );
+        assert!(finished.outcome.follow.is_none());
+
+        let parsed = metadata::frontmatter(&tab.document.text)
+            .unwrap()
+            .expect("frontmatter remains");
+        assert_eq!(
+            parsed.values[Value::String("goals".into())],
+            Value::Sequence(vec![Value::String("[[Renamed Note]]".into())])
+        );
+        assert!(tab.document.text.ends_with("\n\nBody\n"));
+
+        let after = frame(&ctx, &mut properties, &mut tab, vec![]);
+        assert!(
+            after.texts.iter().any(|text| text == "Renamed Note"),
+            "the panel should re-render the edited link, got {:?}",
+            after.texts
+        );
+    }
+
+    #[test]
+    fn properties_panel_plain_text_value_still_edits_yaml() {
+        let ctx = egui::Context::default();
+        let mut properties = Properties::default();
+        let mut tab = note("---\nstatus: draft\n---\n\nBody\n");
+        frame(&ctx, &mut properties, &mut tab, vec![]);
+        let bounds = crate::ui_probe::take(&ctx);
+        let value = rect(&bounds, "property:status:value").center();
+        click_at(&ctx, &mut properties, &mut tab, value);
+        let command = Modifiers::COMMAND;
+        frame(
+            &ctx,
+            &mut properties,
+            &mut tab,
+            vec![Event::ModifiersChanged(command)],
+        );
+        frame(&ctx, &mut properties, &mut tab, vec![key(Key::A, command)]);
+        frame(
+            &ctx,
+            &mut properties,
+            &mut tab,
+            vec![Event::Text("published".into())],
+        );
+        frame(
+            &ctx,
+            &mut properties,
+            &mut tab,
+            vec![key(Key::Enter, Modifiers::NONE)],
+        );
+        let parsed = metadata::frontmatter(&tab.document.text)
+            .unwrap()
+            .expect("frontmatter remains");
+        assert_eq!(
+            parsed.values[Value::String("status".into())].as_str(),
+            Some("published")
+        );
     }
 }
