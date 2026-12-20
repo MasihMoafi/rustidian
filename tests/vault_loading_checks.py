@@ -257,3 +257,81 @@ def run(scope):
                                                                for path, data in snapshots.items()}})
     (h.reports / "native-desktop-vault-loading.json").write_text(json.dumps(evidence, indent=2) + "\n")
     h.results.append("The real chooser closed during named background indexing, cancelled its worker, retained the current Desktop/Home workspace and left every original note byte unchanged")
+
+    # Pinned entries can be removed from the list and stay removed until reopened explicitly.
+    second = h.base / "home/Documents/Second vault"
+    second.mkdir(parents=True)
+    (second / "Home.md").write_text("# Second vault\n\nSECOND_ORIGINAL\n")
+    default_file = h.base / "data/rustidian/default-vault"
+    default_file.write_text(str(second) + "\n")
+    h.environment.pop("RUSTIDIAN_DEFAULT_VAULT", None)
+    h.restart_desktop([])
+    h.title_contains("Second vault")
+    wait(lambda: metric("vault-indexing") == 0, "Second vault indexing did not finish")
+    manager()
+    visible = controls()
+    rows = [name for name in visible if name.startswith("vault-recent:")]
+    assert rows == [f"vault-recent:{desktop}", f"vault-recent:{second}"], rows
+    assert visible[rows[0]][1] < visible[rows[1]][1], (
+        "Desktop must stay pinned above the distinct default vault", rows)
+    h.click_control(f"vault-more:{desktop}")
+    h.click_control(f"vault-forget:{desktop}")
+    saved = json.loads(catalog.read_text())
+    assert str(desktop) not in saved["roots"], saved
+    assert str(desktop) in saved["dismissed"], saved
+    assert f"vault-recent:{desktop}" not in controls(), controls()
+    h.click_control(f"vault-more:{second}")
+    h.click_control(f"vault-forget:{second}")
+    saved = json.loads(catalog.read_text())
+    assert saved["roots"] == [], saved
+    assert saved["dismissed"] == [str(desktop), str(second)], saved
+    h.click_control("vault-manager-close")
+    h.restart_desktop([])
+    h.title_contains("Second vault")
+    wait(lambda: metric("vault-indexing") == 0, "Dismissed default restart did not finish")
+    manager()
+    assert not [name for name in controls() if name.startswith("vault-recent:")], controls()
+    h.click_control("vault-manager-close")
+    h.command("Open settings")
+    h.click_control("settings-page:Files and links")
+    h.click_control("settings-default-vault-clear")
+    assert not default_file.exists(), "Clear default vault must still work when the row is hidden"
+    h.click_control("settings-close")
+    default_file.write_text(str(second) + "\n")
+
+    def reopen_folder(path, title):
+        manager()
+        h.click_control("vault-open")
+        wait(folder_picker, "Open a folder did not show its real native picker")
+        h.xdo("windowfocus", "--sync", folder_picker())
+        h.key("Escape")
+        wait(lambda: folder_picker() is None, "Cancelling the native picker did not close it")
+        h.xdo("windowfocus", "--sync", h.current_window())
+        h.pause()
+        h.click_control("vault-folder")
+        h.key("ctrl+a")
+        h.paste_text(str(path))
+        h.pause()
+        raw_click("vault-confirm")
+        h.title_contains(title)
+        wait(lambda: metric("vault-indexing") == 0, f"{title} indexing did not finish")
+
+    reopen_folder(desktop, "Desktop")
+    manager()
+    visible = controls()
+    rows = [name for name in visible if name.startswith("vault-recent:")]
+    assert rows == [f"vault-recent:{desktop}"], rows
+    h.click_control("vault-manager-close")
+    reopen_folder(second, "Second vault")
+    manager()
+    visible = controls()
+    rows = [name for name in visible if name.startswith("vault-recent:")]
+    assert rows == [f"vault-recent:{desktop}", f"vault-recent:{second}"], rows
+    assert visible[rows[0]][1] < visible[rows[1]][1], (
+        "Explicitly reopened pins return in configured order", rows)
+    h.click_control("vault-manager-close")
+    unchanged()
+    assert (second / "Home.md").read_text() == "# Second vault\n\nSECOND_ORIGINAL\n"
+    saved = json.loads(catalog.read_text())
+    assert saved["dismissed"] == [], saved
+    h.results.append("Pinned Desktop and default vault were removed from the chooser, stayed hidden through restart, cleared the default via Settings while hidden, and explicitly reopened back into configured pin order with original note bytes unchanged")

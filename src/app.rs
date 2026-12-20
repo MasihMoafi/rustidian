@@ -256,6 +256,8 @@ pub struct NotesApp {
     refresh_required: bool,
     loading_root: Option<PathBuf>,
     startup_document: Option<OpenDocument>,
+    /// The pending load is a vault the user opened explicitly (Open folder, chooser).
+    explicit_vault: bool,
     /// A cold link or file launch shows its target before the vault index is ready.
     provisional: Option<ProvisionalState>,
     /// The vault was opened to show one file, not chosen as a vault.
@@ -474,6 +476,7 @@ impl NotesApp {
                 path,
                 fragment: startup_fragment,
             }),
+            explicit_vault: false,
             find: Default::default(),
             editor: Default::default(),
             title: Default::default(),
@@ -1209,11 +1212,18 @@ impl NotesApp {
                             vault.warnings.len()
                         );
                         // A file opened from outside (an agent, `op`) names its folder only to
-                        // read it; that folder is not a vault Masih chose.
-                        if self.startup_document.is_none()
-                            && let Err(error) = self.vault_manager.remember(&vault.root)
-                        {
-                            self.error = Some(error);
+                        // read it; that folder is not a vault Masih chose. An explicit vault
+                        // open restores a removed pin; a startup open leaves it removed.
+                        let explicit_vault = std::mem::take(&mut self.explicit_vault);
+                        if self.startup_document.is_none() {
+                            let result = if explicit_vault {
+                                self.vault_manager.reopen(&vault.root)
+                            } else {
+                                self.vault_manager.remember(&vault.root)
+                            };
+                            if let Err(error) = result {
+                                self.error = Some(error);
+                            }
                         }
                         self.storage.generation += 1;
                         self.vault = Some(vault);
@@ -2340,6 +2350,7 @@ impl NotesApp {
             Pending::Quit | Pending::ConfirmQuit => self.quit(ctx, "unsaved-changes dialog"),
             Pending::ChangeVault => self.ask(Dialog::OpenVault),
             Pending::OpenVault(root, document) => {
+                self.explicit_vault = document.is_none();
                 self.startup_document = document;
                 self.load_vault(&root);
             }
@@ -2843,12 +2854,17 @@ impl NotesApp {
                 // Keep the current editor, Undo and pin intact, including unsaved buffers.
                 self.open_requested_document(document);
             } else {
+                // An explicit reopen brings a removed pinned vault back to the list.
+                if let Err(error) = self.vault_manager.reopen(&root) {
+                    self.error = Some(error);
+                }
                 self.focus_editor();
             }
         } else if self.dirty() {
             self.vault_manager.close();
             self.pending = Some(Pending::OpenVault(root, document));
         } else {
+            self.explicit_vault = document.is_none();
             self.startup_document = document;
             self.load_vault(&root);
         }
@@ -7266,6 +7282,7 @@ impl NotesApp {
         if dialog == Dialog::OpenVault {
             match rustidian::vaults::folder(Path::new(&input)) {
                 Ok(root) => {
+                    self.explicit_vault = true;
                     self.load_vault(&root);
                     return true;
                 }
