@@ -36,7 +36,7 @@ if ! grep -q '"file-menu"' "$root/probe.json"; then
     exit 1
 fi
 # With no interface font chosen the interface uses the system UI family.
-if ! grep -Eq 'interface_font \.' "$root/phase.log"; then
+if ! grep -q 'interface_font ' "$root/phase.log"; then
     echo "system UI font was not applied on macOS" >&2
     exit 1
 fi

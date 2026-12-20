@@ -28,7 +28,7 @@ pub(super) const PALETTE_SHORTCUT: &str = "Ctrl+P";
 /// Render a shortcut for the platform: macOS shows the primary modifier as
 /// Command with the standard key symbols (⌘ ⇧ ⌥); other platforms keep the
 /// stored `Ctrl+…` spelling.
-pub(super) fn display(spec: &str) -> String {
+pub(crate) fn display(spec: &str) -> String {
     display_for(spec, cfg!(target_os = "macos"))
 }
 
@@ -53,7 +53,7 @@ fn display_for(spec: &str, macos: bool) -> String {
     egui::KeyboardShortcut::new(modifiers, key).format(&egui::ModifierNames::SYMBOLS, true)
 }
 
-pub(super) fn label(ctx: &egui::Context, command: &Command) -> String {
+pub(crate) fn label(ctx: &egui::Context, command: &Command) -> String {
     let shortcut = bindings(ctx)
         .remove(command.shortcut)
         .unwrap_or_else(|| command.shortcut.to_owned());
@@ -85,15 +85,24 @@ fn primary(m: egui::Modifiers, macos: bool) -> bool {
 }
 
 /// Whether a pressed key event matches a stored `Ctrl+…` shortcut spec. On
-/// macOS the spec's `Ctrl` is the Command key, as in the command handlers.
+/// macOS the spec's `Ctrl` is the Command key, as in the command handlers —
+/// except tab switching, which stays on physical Control because the system
+/// owns Command-Tab.
 fn chord_matches(pressed: egui::Modifiers, key: Key, spec: &str, macos: bool) -> bool {
     let Some((spec_modifiers, spec_key)) = chord(spec) else {
         return false;
     };
-    spec_key == key
-        && spec_modifiers.alt == pressed.alt
+    if spec_key != key {
+        return false;
+    }
+    let primary_pressed = if macos && spec_key == Key::Tab {
+        pressed.ctrl
+    } else {
+        primary(pressed, macos)
+    };
+    spec_modifiers.alt == pressed.alt
         && spec_modifiers.shift == pressed.shift
-        && spec_modifiers.ctrl == primary(pressed, macos)
+        && spec_modifiers.ctrl == primary_pressed
 }
 
 fn name(m: egui::Modifiers, k: Key) -> String {
@@ -393,6 +402,34 @@ mod tests {
     }
 
     #[test]
+    fn file_menu_labels_use_the_formatted_shortcuts() {
+        let ctx = egui::Context::default();
+        ctx.data_mut(|data| {
+            data.insert_temp(
+                egui::Id::unique(("appearance-preference", "hotkeys")),
+                Bindings::new(),
+            );
+        });
+        let macos = cfg!(target_os = "macos");
+        for (name, shortcut) in [
+            (
+                rustidian::commands::OPEN_FILE,
+                rustidian::commands::OPEN_FILE_SHORTCUT,
+            ),
+            (
+                rustidian::commands::OPEN_FOLDER,
+                rustidian::commands::OPEN_FOLDER_SHORTCUT,
+            ),
+        ] {
+            let command = ALL
+                .iter()
+                .find(|command| command.name == name)
+                .unwrap_or_else(|| panic!("{name} is a command"));
+            assert_eq!(label(&ctx, command), display_for(shortcut, macos), "{name}");
+        }
+    }
+
+    #[test]
     fn palette_hint_shows_command_on_macos() {
         assert_eq!(display_for(PALETTE_SHORTCUT, true), "⌘P");
         assert_eq!(display_for(PALETTE_SHORTCUT, false), "Ctrl+P");
@@ -433,5 +470,107 @@ mod tests {
         };
         assert!(chord_matches(cmd_shift, Key::N, "Ctrl+Shift+N", true));
         assert!(!chord_matches(cmd, Key::N, "Ctrl+Shift+N", true));
+    }
+
+    #[test]
+    fn macos_tab_chords_match_physical_control() {
+        let physical_ctrl = egui::Modifiers {
+            ctrl: true,
+            ..egui::Modifiers::NONE
+        };
+        let cmd = egui::Modifiers {
+            command: true,
+            mac_cmd: true,
+            ..egui::Modifiers::NONE
+        };
+        let physical_ctrl_shift = egui::Modifiers {
+            ctrl: true,
+            shift: true,
+            ..egui::Modifiers::NONE
+        };
+        assert!(chord_matches(physical_ctrl, Key::Tab, "Ctrl+Tab", true));
+        assert!(!chord_matches(cmd, Key::Tab, "Ctrl+Tab", true));
+        assert!(chord_matches(
+            physical_ctrl_shift,
+            Key::Tab,
+            "Ctrl+Shift+Tab",
+            true
+        ));
+        assert!(!chord_matches(
+            physical_ctrl,
+            Key::Tab,
+            "Ctrl+Shift+Tab",
+            true
+        ));
+        let linux_ctrl = egui::Modifiers {
+            ctrl: true,
+            command: true,
+            ..egui::Modifiers::NONE
+        };
+        assert!(chord_matches(linux_ctrl, Key::Tab, "Ctrl+Tab", false));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn remapping_a_tab_shortcut_suppresses_physical_control_on_macos() {
+        let ctx = egui::Context::default();
+        let mut map = Bindings::new();
+        map.insert("Ctrl+Tab".into(), "Ctrl+Alt+J".into());
+        ctx.data_mut(|data| {
+            data.insert_temp(
+                egui::Id::unique(("appearance-preference", "hotkeys")),
+                map.clone(),
+            );
+        });
+        let press = |modifiers, key| egui::Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        let physical_control = egui::Modifiers {
+            ctrl: true,
+            ..egui::Modifiers::NONE
+        };
+        let command_alt = egui::Modifiers {
+            command: true,
+            mac_cmd: true,
+            alt: true,
+            ..egui::Modifiers::NONE
+        };
+        let mut input = egui::RawInput::default();
+        input.events = vec![
+            press(physical_control, Key::Tab),
+            press(command_alt, Key::J),
+        ];
+        let mut remaining = Vec::new();
+        let mut output = ctx.run_pass(input, |ctx| {
+            translate(ctx);
+            remaining = ctx.input(|input| input.events.clone());
+        });
+        output.textures_delta.clear();
+        assert!(
+            !remaining.iter().any(|event| matches!(
+                event,
+                egui::Event::Key {
+                    key: Key::Tab,
+                    modifiers,
+                    ..
+                } if modifiers.ctrl && !modifiers.command
+            )),
+            "the remapped Ctrl+Tab must stop the physical Control chord"
+        );
+        assert!(
+            remaining.iter().any(|event| matches!(
+                event,
+                egui::Event::Key {
+                    key: Key::Tab,
+                    modifiers,
+                    ..
+                } if modifiers.ctrl && modifiers.command
+            )),
+            "the new binding must translate to the Ctrl+Tab chord the next-tab handler consumes"
+        );
     }
 }

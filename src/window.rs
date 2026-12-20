@@ -322,6 +322,16 @@ pub fn take_signal() -> Option<&'static str> {
     .find_map(|(signal, name)| (signal.as_raw() == number).then_some(name))
 }
 
+/// The File menu's shortcut hint, formatted for this platform and the user's
+/// current binding.
+fn menu_shortcut(ctx: &egui::Context, name: &str, default: &str) -> String {
+    rustidian::commands::ALL
+        .iter()
+        .find(|command| command.name == name)
+        .map(|command| crate::app::hotkeys::label(ctx, command))
+        .unwrap_or_else(|| crate::app::hotkeys::display(default))
+}
+
 /// Keep window controls in the native app so hover feedback matches every other control.
 pub fn title_bar(
     ui: &mut egui::Ui,
@@ -365,7 +375,8 @@ pub fn title_bar(
                     ] {
                         let button = ui.add_enabled(
                             file_actions_enabled,
-                            egui::Button::new(label).shortcut_text(shortcut),
+                            egui::Button::new(label)
+                                .shortcut_text(menu_shortcut(ui.ctx(), label, shortcut)),
                         );
                         crate::ui_probe::record(ui.ctx(), probe, button.rect);
                         if button.clicked() {

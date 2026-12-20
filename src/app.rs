@@ -1,7 +1,7 @@
 #[path = "deletion_undo.rs"]
 mod deletion_undo;
 #[path = "hotkeys.rs"]
-mod hotkeys;
+pub(crate) mod hotkeys;
 #[path = "plugin_import.rs"]
 mod plugin_import;
 #[path = "sidebar_layout.rs"]
