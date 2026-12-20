@@ -8462,18 +8462,47 @@ impl eframe::App for NotesApp {
     }
 }
 
+/// What is open in the window; any open surface disables the File actions.
+#[derive(Default)]
+struct FileActionState {
+    dialog: bool,
+    pending: bool,
+    loading: bool,
+    picker: bool,
+    vault_manager: bool,
+    workspace_manager: bool,
+    recovery: bool,
+    file_move: bool,
+}
+
+impl FileActionState {
+    fn enabled(&self) -> bool {
+        !self.dialog
+            && !self.pending
+            && !self.loading
+            && !self.picker
+            && !self.vault_manager
+            && !self.workspace_manager
+            && !self.recovery
+            && !self.file_move
+    }
+}
+
 impl NotesApp {
     /// Whether the File actions (Open file, Open folder) are available now:
     /// disabled while any dialog, picker, pending change or manager is open.
     fn file_actions_enabled(&self) -> bool {
-        self.dialog.is_none()
-            && self.pending.is_none()
-            && self.loading_root.is_none()
-            && !self.open_picker.active()
-            && !self.vault_manager.open
-            && !self.workspace_manager.open
-            && !self.recovery_manager.active()
-            && !self.file_move.active()
+        FileActionState {
+            dialog: self.dialog.is_some(),
+            pending: self.pending.is_some(),
+            loading: self.loading_root.is_some(),
+            picker: self.open_picker.active(),
+            vault_manager: self.vault_manager.open,
+            workspace_manager: self.workspace_manager.open,
+            recovery: self.recovery_manager.active(),
+            file_move: self.file_move.active(),
+        }
+        .enabled()
     }
 
     fn toggle_floating_button(&mut self, ctx: &egui::Context) {
@@ -8656,4 +8685,70 @@ fn consume_configured_shortcut(ctx: &egui::Context, spec: &str) -> bool {
     modifiers.alt = alt;
     modifiers.mac_cmd = super_key;
     ctx.input_mut(|input| input.consume_key(modifiers, key))
+}
+
+#[cfg(test)]
+mod file_action_tests {
+    use super::FileActionState;
+
+    #[test]
+    fn file_actions_are_disabled_while_a_dialog_is_open() {
+        assert!(FileActionState::default().enabled());
+        assert!(
+            !FileActionState {
+                dialog: true,
+                ..Default::default()
+            }
+            .enabled()
+        );
+        assert!(
+            !FileActionState {
+                pending: true,
+                ..Default::default()
+            }
+            .enabled()
+        );
+        assert!(
+            !FileActionState {
+                loading: true,
+                ..Default::default()
+            }
+            .enabled()
+        );
+        assert!(
+            !FileActionState {
+                picker: true,
+                ..Default::default()
+            }
+            .enabled()
+        );
+        assert!(
+            !FileActionState {
+                vault_manager: true,
+                ..Default::default()
+            }
+            .enabled()
+        );
+        assert!(
+            !FileActionState {
+                workspace_manager: true,
+                ..Default::default()
+            }
+            .enabled()
+        );
+        assert!(
+            !FileActionState {
+                recovery: true,
+                ..Default::default()
+            }
+            .enabled()
+        );
+        assert!(
+            !FileActionState {
+                file_move: true,
+                ..Default::default()
+            }
+            .enabled()
+        );
+    }
 }
