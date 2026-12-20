@@ -15,12 +15,13 @@ unsafe extern "C" {
 
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
+    // CoreFoundation declares `Boolean` as `unsigned char`, not C99 `bool`.
     fn CFURLGetFileSystemRepresentation(
         url: *const c_void,
-        resolve: bool,
+        resolve: u8,
         buffer: *mut u8,
         max_length: isize,
-    ) -> bool;
+    ) -> u8;
     fn CFRelease(value: *const c_void);
 }
 
@@ -48,11 +49,11 @@ pub fn system_ui_font() -> Option<(String, egui::FontData)> {
     let mut buffer = vec![0u8; 4096];
     // SAFETY: `url` is a CFURL; the buffer is valid for `buffer.len()` bytes.
     let ok = unsafe {
-        CFURLGetFileSystemRepresentation(url, true, buffer.as_mut_ptr(), buffer.len() as isize)
+        CFURLGetFileSystemRepresentation(url, 1, buffer.as_mut_ptr(), buffer.len() as isize)
     };
     // SAFETY: `CTFontCopyAttribute` returned a +1 reference.
     unsafe { CFRelease(url) };
-    if !ok {
+    if ok == 0 {
         return None;
     }
     let len = buffer.iter().position(|&byte| byte == 0)?;
@@ -62,29 +63,26 @@ pub fn system_ui_font() -> Option<(String, egui::FontData)> {
     data.is_parseable().then_some((family, data))
 }
 
-/// Put the system UI font in front of the interface's proportional family.
-/// Returns the family the interface uses first.
+/// Put the system UI font in front of the interface's proportional family when
+/// no interface font was chosen explicitly. Returns the family in use first.
 pub fn apply_interface_font(
     definitions: &mut egui::FontDefinitions,
     loaded: Option<(String, egui::FontData)>,
-) -> String {
-    if let Some((family, data)) = loaded {
-        definitions
-            .font_data
-            .insert("system-ui".into(), data.into());
-        definitions
-            .families
-            .entry(egui::FontFamily::Proportional)
-            .or_default()
-            .insert(0, "system-ui".into());
-        return family;
+    chosen_interface: &str,
+) -> Option<String> {
+    if !chosen_interface.trim().is_empty() {
+        return None;
     }
+    let (family, data) = loaded?;
+    definitions
+        .font_data
+        .insert("system-ui".into(), data.into());
     definitions
         .families
-        .get(&egui::FontFamily::Proportional)
-        .and_then(|family| family.first())
-        .cloned()
-        .unwrap_or_default()
+        .entry(egui::FontFamily::Proportional)
+        .or_default()
+        .insert(0, "system-ui".into());
+    Some(family)
 }
 
 #[cfg(test)]
@@ -125,8 +123,8 @@ mod tests {
 
         let mut definitions = sample_definitions();
         let before = definitions.families.clone();
-        let installed = apply_interface_font(&mut definitions, Some(loaded));
-        assert_eq!(installed, family);
+        let installed = apply_interface_font(&mut definitions, Some(loaded), "");
+        assert_eq!(installed.as_deref(), Some(family.as_str()));
         assert_eq!(
             definitions.families[&FontFamily::Proportional][0],
             "system-ui"
@@ -147,7 +145,20 @@ mod tests {
     fn interface_font_falls_back_when_the_system_font_is_unavailable() {
         let mut definitions = sample_definitions();
         let before = definitions.families.clone();
-        assert_eq!(apply_interface_font(&mut definitions, None), "inter");
+        assert_eq!(apply_interface_font(&mut definitions, None, ""), None);
         assert_eq!(definitions.families, before);
+    }
+
+    #[test]
+    fn interface_font_respects_an_explicit_interface_choice() {
+        let loaded = system_ui_font().expect("system UI font data");
+        let mut definitions = sample_definitions();
+        let before = definitions.families.clone();
+        assert_eq!(
+            apply_interface_font(&mut definitions, Some(loaded), "Avenir Next"),
+            None
+        );
+        assert_eq!(definitions.families, before);
+        assert!(!definitions.font_data.contains_key("system-ui"));
     }
 }

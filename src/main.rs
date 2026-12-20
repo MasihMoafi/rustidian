@@ -15,8 +15,6 @@ mod image_view;
 #[cfg(unix)]
 mod instance;
 #[cfg(target_os = "macos")]
-mod macos_font;
-#[cfg(target_os = "macos")]
 mod macos_url;
 mod math_inline;
 mod math_ui;

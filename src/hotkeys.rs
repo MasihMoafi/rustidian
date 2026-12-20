@@ -40,13 +40,15 @@ fn display_for(spec: &str, macos: bool) -> String {
         return spec.to_owned();
     };
     // `chord` reads `Ctrl` as both Control and Command so one spec matches
-    // on every platform; on macOS the primary modifier is Command.
+    // on every platform; on macOS the primary modifier is Command. Tab
+    // switching keeps physical Control because the system owns Command-Tab.
+    let physical_control = key == Key::Tab;
     let modifiers = egui::Modifiers {
         alt: modifiers.alt,
-        ctrl: false,
+        ctrl: physical_control && modifiers.ctrl,
         shift: modifiers.shift,
         mac_cmd: false,
-        command: modifiers.ctrl,
+        command: !physical_control && modifiers.ctrl,
     };
     egui::KeyboardShortcut::new(modifiers, key).format(&egui::ModifierNames::SYMBOLS, true)
 }
@@ -76,10 +78,32 @@ fn chord(spec: &str) -> Option<(egui::Modifiers, Key)> {
     Some((m, key))
 }
 
+/// The primary shortcut modifier on this platform: Command on macOS, Control
+/// elsewhere.
+fn primary(m: egui::Modifiers, macos: bool) -> bool {
+    if macos { m.command } else { m.ctrl }
+}
+
+/// Whether a pressed key event matches a stored `Ctrl+…` shortcut spec. On
+/// macOS the spec's `Ctrl` is the Command key, as in the command handlers.
+fn chord_matches(pressed: egui::Modifiers, key: Key, spec: &str, macos: bool) -> bool {
+    let Some((spec_modifiers, spec_key)) = chord(spec) else {
+        return false;
+    };
+    spec_key == key
+        && spec_modifiers.alt == pressed.alt
+        && spec_modifiers.shift == pressed.shift
+        && spec_modifiers.ctrl == primary(pressed, macos)
+}
+
 fn name(m: egui::Modifiers, k: Key) -> String {
     format!(
         "{}{}{}{}",
-        if m.ctrl { "Ctrl+" } else { "" },
+        if primary(m, cfg!(target_os = "macos")) {
+            "Ctrl+"
+        } else {
+            ""
+        },
         if m.shift { "Shift+" } else { "" },
         if m.alt { "Alt+" } else { "" },
         k.name()
@@ -131,11 +155,13 @@ fn assign(
     key: Key,
     voice: &str,
 ) -> Result<(), String> {
+    let macos = cfg!(target_os = "macos");
     let mut map = bindings(ctx);
     let value = name(m, key);
-    if !m.ctrl && !m.alt
-        || m.mac_cmd
-        || m.ctrl
+    let primary_pressed = primary(m, macos);
+    if !primary_pressed && !m.alt
+        || macos && m.ctrl
+        || primary_pressed
             && m.alt
             && !matches!(
                 key,
@@ -149,13 +175,17 @@ fn assign(
                     | Key::PageDown
             )
     {
-        return Err("Use Ctrl or Alt. Reserve AltGr for typing.".into());
+        return Err(if macos {
+            "Use Command or Option.".into()
+        } else {
+            "Use Ctrl or Alt. Reserve AltGr for typing.".into()
+        });
     }
     let used = ALL
         .iter()
-        .any(|c| c.shortcut != default && chord(c.shortcut) == Some((m, key)))
+        .any(|c| c.shortcut != default && chord_matches(m, key, c.shortcut, macos))
         || map.iter().any(|(k, v)| k != default && v == &value)
-        || chord(voice) == Some((m, key))
+        || chord_matches(m, key, voice, macos)
         || [
             "Ctrl+Alt+Up",
             "Ctrl+Alt+Down",
@@ -195,7 +225,7 @@ fn assign(
     if used {
         return Err("Already in use".into());
     }
-    if chord(default) == Some((m, key)) {
+    if chord_matches(m, key, default, macos) {
         map.remove(default);
     } else {
         map.insert(default.into(), value);
@@ -275,14 +305,14 @@ pub(super) fn translate(ctx: &egui::Context) {
     if map.is_empty() {
         return;
     }
+    let macos = cfg!(target_os = "macos");
     ctx.input_mut(|i| {
         i.events.retain_mut(|event| {
             let egui::Event::Key { key, modifiers, .. } = event else {
                 return true;
             };
-            let pressed = (*modifiers, *key);
             for (original, custom) in &map {
-                if chord(custom) == Some(pressed)
+                if chord_matches(*modifiers, *key, custom, macos)
                     && let Some((m, k)) = chord(original)
                 {
                     *modifiers = m;
@@ -290,7 +320,8 @@ pub(super) fn translate(ctx: &egui::Context) {
                     return true;
                 }
             }
-            !map.keys().any(|spec| chord(spec) == Some(pressed))
+            !map.keys()
+                .any(|spec| chord_matches(*modifiers, *key, spec, macos))
         })
     });
 }
@@ -300,19 +331,22 @@ mod tests {
     use super::*;
     use rustidian::commands::ALL;
 
-    /// The macOS label built straight from the shortcut spec: Command first
-    /// for `Ctrl`, then Option, then Shift, matching Apple's modifier order.
+    /// The macOS label built straight from the shortcut spec in egui's symbol
+    /// order: Control, Shift, Option, Command. Tab switching stays on Control.
     fn expected_mac(spec: &str) -> String {
         let mut parts: Vec<&str> = spec.split('+').collect();
         let key = Key::from_name(parts.pop().expect("a key")).expect("a known key");
         let mut label = String::new();
+        if parts.contains(&"Ctrl") && key == Key::Tab {
+            label.push('⌃');
+        }
         if parts.contains(&"Shift") {
             label.push('⇧');
         }
         if parts.contains(&"Alt") {
             label.push('⌥');
         }
-        if parts.contains(&"Ctrl") {
+        if parts.contains(&"Ctrl") && key != Key::Tab {
             label.push('⌘');
         }
         label.push_str(key.symbol_or_name());
@@ -362,5 +396,42 @@ mod tests {
     fn palette_hint_shows_command_on_macos() {
         assert_eq!(display_for(PALETTE_SHORTCUT, true), "⌘P");
         assert_eq!(display_for(PALETTE_SHORTCUT, false), "Ctrl+P");
+    }
+
+    #[test]
+    fn tab_switching_keeps_control_on_macos() {
+        assert_eq!(display_for("Ctrl+Tab", true), "⌃Tab");
+        assert_eq!(display_for("Ctrl+Shift+Tab", true), "⌃⇧Tab");
+        assert_eq!(display_for("Ctrl+Tab", false), "Ctrl+Tab");
+    }
+
+    #[test]
+    fn macos_chords_match_the_command_key() {
+        let cmd = egui::Modifiers {
+            command: true,
+            mac_cmd: true,
+            ..egui::Modifiers::NONE
+        };
+        let physical_ctrl = egui::Modifiers {
+            ctrl: true,
+            ..egui::Modifiers::NONE
+        };
+        let linux_ctrl = egui::Modifiers {
+            ctrl: true,
+            command: true,
+            ..egui::Modifiers::NONE
+        };
+        assert!(chord_matches(cmd, Key::K, "Ctrl+K", true));
+        assert!(!chord_matches(physical_ctrl, Key::K, "Ctrl+K", true));
+        assert!(chord_matches(linux_ctrl, Key::K, "Ctrl+K", false));
+        assert!(!chord_matches(cmd, Key::K, "Ctrl+K", false));
+        let cmd_shift = egui::Modifiers {
+            command: true,
+            mac_cmd: true,
+            shift: true,
+            ..egui::Modifiers::NONE
+        };
+        assert!(chord_matches(cmd_shift, Key::N, "Ctrl+Shift+N", true));
+        assert!(!chord_matches(cmd, Key::N, "Ctrl+Shift+N", true));
     }
 }

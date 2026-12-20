@@ -2607,7 +2607,7 @@ impl NotesApp {
             }) && !self.tabs.is_empty()
             {
                 self.step_tab(true);
-            } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Tab))
+            } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::Tab))
                 && !self.tabs.is_empty()
             {
                 self.step_tab(false);

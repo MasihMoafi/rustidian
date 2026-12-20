@@ -35,6 +35,11 @@ if grep -Eq '"(file-menu|window-title-drag|window:)' "$root/probe.json"; then
     echo "custom title bar rendered on macOS" >&2
     exit 1
 fi
+# With no interface font chosen the interface uses the system UI family.
+if ! grep -Eq 'interface_font \.' "$root/phase.log"; then
+    echo "system UI font was not applied on macOS" >&2
+    exit 1
+fi
 demo="$XDG_DATA_HOME/rustidian/demo-vault/Home.md"
 cmp "$demo" "$bundle/Contents/Resources/demo-vault/Home.md"
 printf 'Keep this edit\n' > "$demo"
