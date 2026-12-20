@@ -2713,7 +2713,7 @@ impl NotesApp {
                                 ),
                                 "agent" => (
                                     Icon::Agent,
-                                    "Agent · Ctrl+Shift+A",
+                                    "Agent",
                                     self.show_right
                                         && self.plugins.panel_tab("agent") == Some(self.right_tab),
                                 ),
@@ -2723,12 +2723,12 @@ impl NotesApp {
                                     self.dialog == Some(Dialog::Settings),
                                 ),
                                 "sidebar" => (Icon::SidebarLeft, "Toggle left sidebar", false),
-                                "new-note" => (Icon::NewNote, "New note · Ctrl+N", false),
+                                "new-note" => (Icon::NewNote, "New note", false),
                                 "graph" => {
                                     (Icon::Graph, "Open graph view", self.view() == View::Graph)
                                 }
                                 "daily-note" => (Icon::DailyNote, "Open today's daily note", false),
-                                "home-note" => (Icon::Home, "Open home note · Ctrl+Alt+H", false),
+                                "home-note" => (Icon::Home, "Open home note", false),
                                 "history" => (
                                     Icon::Recovery,
                                     "Open local history",
@@ -2742,17 +2742,32 @@ impl NotesApp {
                                 "drawing" => (Icon::Edit, "New Excalidraw drawing", false),
                                 "commands" => (
                                     Icon::Commands,
-                                    "Command palette · Ctrl+P",
+                                    "Command palette",
                                     self.dialog == Some(Dialog::Commands),
                                 ),
                                 _ => continue,
+                            };
+                            let tip = match id {
+                                "agent" => format!("Agent · {}", hotkeys::display("Ctrl+Shift+A")),
+                                "new-note" => {
+                                    format!("New note · {}", hotkeys::display("Ctrl+N"))
+                                }
+                                "home-note" => format!(
+                                    "Open home note · {}",
+                                    hotkeys::display(rustidian::commands::OPEN_HOME_SHORTCUT)
+                                ),
+                                "commands" => format!(
+                                    "Command palette · {}",
+                                    hotkeys::display(hotkeys::PALETTE_SHORTCUT)
+                                ),
+                                _ => tip.to_owned(),
                             };
                             if id == "commands" && strip.visible.last() == Some(&id) {
                                 ui.add_space(
                                     (ui.available_height() - theme::space::CONTROL).max(0.0),
                                 );
                             }
-                            let button = theme::icon_toggle(ui, icon, tip, selected);
+                            let button = theme::icon_toggle(ui, icon, &tip, selected);
                             crate::ui_probe::record(ui.ctx(), format!("ribbon-{id}"), button.rect);
                             strip.attach(self, ui, &button, id);
                             if button.clicked() {
@@ -3568,7 +3583,7 @@ impl NotesApp {
                             ui.add_space((ui.available_width() - controls_width).max(0.0));
                             for &id in &strip.visible {
                                 let (icon, tip) = match id {
-                                    "file-new-note" => (Icon::NewNote, "New note · Ctrl+N"),
+                                    "file-new-note" => (Icon::NewNote, "New note"),
                                     "new-folder" => (Icon::NewFolder, "New folder"),
                                     "file-sort" => (Icon::Sort, "Change sort order"),
                                     _ if self.any_folder_open => {
@@ -3576,10 +3591,15 @@ impl NotesApp {
                                     }
                                     _ => (Icon::ExpandAll, "Expand all folders"),
                                 };
+                                let tip = if id == "file-new-note" {
+                                    format!("New note · {}", hotkeys::display("Ctrl+N"))
+                                } else {
+                                    tip.to_owned()
+                                };
                                 let button = theme::icon_toggle(
                                     ui,
                                     icon,
-                                    tip,
+                                    &tip,
                                     id == "new-folder" && self.dialog == Some(Dialog::NewFolder),
                                 );
                                 crate::ui_probe::record(ui.ctx(), id, button.rect);
@@ -8081,6 +8101,11 @@ impl eframe::App for NotesApp {
         }
         #[cfg(target_os = "macos")]
         {
+            for kind in crate::macos_menu::take_pending() {
+                if self.file_actions_enabled() {
+                    self.start_open_picker(kind);
+                }
+            }
             self.pending_uris.extend(crate::macos_url::take_pending());
             if !self.pending_uris.is_empty() {
                 if self.vault.is_some() && self.loading.is_none() {
@@ -8195,14 +8220,22 @@ impl eframe::App for NotesApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.window_title = title;
         }
-        let file_actions_enabled = self.dialog.is_none()
-            && self.pending.is_none()
-            && self.loading_root.is_none()
-            && !self.open_picker.active()
-            && !self.vault_manager.open
-            && !self.workspace_manager.open
-            && !self.recovery_manager.active()
-            && !self.file_move.active();
+        let file_actions_enabled = self.file_actions_enabled();
+        #[cfg(target_os = "macos")]
+        {
+            crate::macos_menu::set_enabled(file_actions_enabled);
+            // A remapped shortcut is handled by the app's own key handler, so
+            // the menu item must not keep the default chord.
+            crate::macos_menu::set_default_shortcut(
+                rustidian::native_picker::Kind::File,
+                !hotkeys::overridden(&ctx, rustidian::commands::OPEN_FILE_SHORTCUT),
+            );
+            crate::macos_menu::set_default_shortcut(
+                rustidian::native_picker::Kind::Folder,
+                !hotkeys::overridden(&ctx, rustidian::commands::OPEN_FOLDER_SHORTCUT),
+            );
+        }
+        #[cfg(not(target_os = "macos"))]
         if let Some(kind) = crate::window::title_bar(ui, &self.window_title, file_actions_enabled) {
             self.start_open_picker(kind);
         }
@@ -8430,6 +8463,19 @@ impl eframe::App for NotesApp {
 }
 
 impl NotesApp {
+    /// Whether the File actions (Open file, Open folder) are available now:
+    /// disabled while any dialog, picker, pending change or manager is open.
+    fn file_actions_enabled(&self) -> bool {
+        self.dialog.is_none()
+            && self.pending.is_none()
+            && self.loading_root.is_none()
+            && !self.open_picker.active()
+            && !self.vault_manager.open
+            && !self.workspace_manager.open
+            && !self.recovery_manager.active()
+            && !self.file_move.active()
+    }
+
     fn toggle_floating_button(&mut self, ctx: &egui::Context) {
         let before = self.voice.clone();
         self.voice.floating_button_hidden = !self.voice.floating_button_hidden;

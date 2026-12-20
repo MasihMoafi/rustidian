@@ -95,9 +95,11 @@ wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 egui-winit = { version = "0.37", default-features = false }
 
-# URL-scheme links arrive as Apple Events (src/macos_url.rs).
+# URL-scheme links arrive as Apple Events (src/macos_url.rs); the File menu
+# lives in the native menu bar (src/macos_menu.rs).
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSMenu", "NSMenuItem", "NSEvent", "NSFont"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["NSAppleEventDescriptor", "NSAppleEventManager", "NSString", "objc2-core-services"] }
 
 [profile.release]

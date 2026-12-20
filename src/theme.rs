@@ -722,6 +722,14 @@ pub fn set_fonts(ctx: &egui::Context, chosen: &fonts::Fonts) -> Vec<String> {
         .into(),
     );
     let missing = fonts::apply(&mut fonts, chosen);
+    #[cfg(target_os = "macos")]
+    {
+        let family = crate::macos_font::apply_interface_font(
+            &mut fonts,
+            crate::macos_font::system_ui_font(),
+        );
+        crate::phase_log::mark(&format!("interface_font {family}"));
+    }
     fonts::set_text_has_true_italic(ctx, fonts::text_uses_true_italic(chosen));
     for family in fonts.families.values_mut() {
         family.push("emoji".into());

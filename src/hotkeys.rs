@@ -21,10 +21,46 @@ fn capture_id() -> egui::Id {
     egui::Id::unique("capture-hotkey")
 }
 
+/// The Command palette hint is not a registry command; its shortcut lives
+/// here so the rendered hint and the binding it shows stay in step.
+pub(super) const PALETTE_SHORTCUT: &str = "Ctrl+P";
+
+/// Render a shortcut for the platform: macOS shows the primary modifier as
+/// Command with the standard key symbols (⌘ ⇧ ⌥); other platforms keep the
+/// stored `Ctrl+…` spelling.
+pub(super) fn display(spec: &str) -> String {
+    display_for(spec, cfg!(target_os = "macos"))
+}
+
+fn display_for(spec: &str, macos: bool) -> String {
+    if !macos {
+        return spec.to_owned();
+    }
+    let Some((modifiers, key)) = chord(spec) else {
+        return spec.to_owned();
+    };
+    // `chord` reads `Ctrl` as both Control and Command so one spec matches
+    // on every platform; on macOS the primary modifier is Command.
+    let modifiers = egui::Modifiers {
+        alt: modifiers.alt,
+        ctrl: false,
+        shift: modifiers.shift,
+        mac_cmd: false,
+        command: modifiers.ctrl,
+    };
+    egui::KeyboardShortcut::new(modifiers, key).format(&egui::ModifierNames::SYMBOLS, true)
+}
+
 pub(super) fn label(ctx: &egui::Context, command: &Command) -> String {
-    bindings(ctx)
+    let shortcut = bindings(ctx)
         .remove(command.shortcut)
-        .unwrap_or_else(|| command.shortcut.to_owned())
+        .unwrap_or_else(|| command.shortcut.to_owned());
+    display(&shortcut)
+}
+
+/// Whether the command's default shortcut has been replaced by a custom chord.
+pub(super) fn overridden(ctx: &egui::Context, shortcut: &str) -> bool {
+    bindings(ctx).contains_key(shortcut)
 }
 
 fn chord(spec: &str) -> Option<(egui::Modifiers, Key)> {
@@ -262,4 +298,74 @@ pub(super) fn translate(ctx: &egui::Context) {
             !map.keys().any(|spec| chord(spec) == Some(pressed))
         })
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustidian::commands::ALL;
+
+    /// The macOS label built straight from the shortcut spec: Command first
+    /// for `Ctrl`, then Option, then Shift, matching Apple's modifier order.
+    fn expected_mac(spec: &str) -> String {
+        let mut parts: Vec<&str> = spec.split('+').collect();
+        let key = Key::from_name(parts.pop().expect("a key")).expect("a known key");
+        let mut label = String::new();
+        if parts.contains(&"Shift") {
+            label.push('⇧');
+        }
+        if parts.contains(&"Alt") {
+            label.push('⌥');
+        }
+        if parts.contains(&"Ctrl") {
+            label.push('⌘');
+        }
+        label.push_str(key.symbol_or_name());
+        label
+    }
+
+    #[test]
+    fn shortcut_hints_match_their_bindings() {
+        for command in ALL.iter().filter(|command| !command.shortcut.is_empty()) {
+            chord(command.shortcut)
+                .unwrap_or_else(|| panic!("{} has an unreadable shortcut", command.name));
+            let mac = display_for(command.shortcut, true);
+            assert_eq!(mac, expected_mac(command.shortcut), "{}", command.name);
+            assert!(
+                !mac.contains("Ctrl"),
+                "{} shows Ctrl on macOS",
+                command.name
+            );
+            assert_eq!(
+                display_for(command.shortcut, false),
+                command.shortcut,
+                "{} changed off macOS",
+                command.name
+            );
+        }
+    }
+
+    #[test]
+    fn file_action_hints_match_the_picker_shortcuts() {
+        let (open_file, key) = chord(rustidian::commands::OPEN_FILE_SHORTCUT).unwrap();
+        assert_eq!(key, Key::O);
+        assert!(open_file.matches_logically(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT));
+        assert_eq!(
+            display_for(rustidian::commands::OPEN_FILE_SHORTCUT, true),
+            "⇧⌘O"
+        );
+        let (open_folder, key) = chord(rustidian::commands::OPEN_FOLDER_SHORTCUT).unwrap();
+        assert_eq!(key, Key::O);
+        assert!(open_folder.matches_logically(egui::Modifiers::COMMAND | egui::Modifiers::ALT));
+        assert_eq!(
+            display_for(rustidian::commands::OPEN_FOLDER_SHORTCUT, true),
+            "⌥⌘O"
+        );
+    }
+
+    #[test]
+    fn palette_hint_shows_command_on_macos() {
+        assert_eq!(display_for(PALETTE_SHORTCUT, true), "⌘P");
+        assert_eq!(display_for(PALETTE_SHORTCUT, false), "Ctrl+P");
+    }
 }
