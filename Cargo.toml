@@ -99,7 +99,7 @@ egui-winit = { version = "0.37", default-features = false }
 # lives in the native menu bar (src/macos_menu.rs).
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSMenu", "NSMenuItem", "NSEvent", "NSFont"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSFont"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["NSAppleEventDescriptor", "NSAppleEventManager", "NSString", "objc2-core-services"] }
 
 [profile.release]

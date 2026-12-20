@@ -8101,11 +8101,6 @@ impl eframe::App for NotesApp {
         }
         #[cfg(target_os = "macos")]
         {
-            for kind in crate::macos_menu::take_pending() {
-                if self.file_actions_enabled() {
-                    self.start_open_picker(kind);
-                }
-            }
             self.pending_uris.extend(crate::macos_url::take_pending());
             if !self.pending_uris.is_empty() {
                 if self.vault.is_some() && self.loading.is_none() {
@@ -8220,24 +8215,21 @@ impl eframe::App for NotesApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.window_title = title;
         }
-        let file_actions_enabled = self.file_actions_enabled();
-        #[cfg(target_os = "macos")]
-        {
-            crate::macos_menu::set_enabled(file_actions_enabled);
-            // A remapped shortcut is handled by the app's own key handler, so
-            // the menu item must not keep the default chord.
-            crate::macos_menu::set_default_shortcut(
-                rustidian::native_picker::Kind::File,
-                !hotkeys::overridden(&ctx, rustidian::commands::OPEN_FILE_SHORTCUT),
-            );
-            crate::macos_menu::set_default_shortcut(
-                rustidian::native_picker::Kind::Folder,
-                !hotkeys::overridden(&ctx, rustidian::commands::OPEN_FOLDER_SHORTCUT),
-            );
-        }
         #[cfg(not(target_os = "macos"))]
-        if let Some(kind) = crate::window::title_bar(ui, &self.window_title, file_actions_enabled) {
-            self.start_open_picker(kind);
+        {
+            let file_actions_enabled = self.dialog.is_none()
+                && self.pending.is_none()
+                && self.loading_root.is_none()
+                && !self.open_picker.active()
+                && !self.vault_manager.open
+                && !self.workspace_manager.open
+                && !self.recovery_manager.active()
+                && !self.file_move.active();
+            if let Some(kind) =
+                crate::window::title_bar(ui, &self.window_title, file_actions_enabled)
+            {
+                self.start_open_picker(kind);
+            }
         }
         let mut status_text_right = 0.0;
         let mut status_controls_left = ctx.content_rect().right();
@@ -8462,49 +8454,7 @@ impl eframe::App for NotesApp {
     }
 }
 
-/// What is open in the window; any open surface disables the File actions.
-#[derive(Default)]
-struct FileActionState {
-    dialog: bool,
-    pending: bool,
-    loading: bool,
-    picker: bool,
-    vault_manager: bool,
-    workspace_manager: bool,
-    recovery: bool,
-    file_move: bool,
-}
-
-impl FileActionState {
-    fn enabled(&self) -> bool {
-        !self.dialog
-            && !self.pending
-            && !self.loading
-            && !self.picker
-            && !self.vault_manager
-            && !self.workspace_manager
-            && !self.recovery
-            && !self.file_move
-    }
-}
-
 impl NotesApp {
-    /// Whether the File actions (Open file, Open folder) are available now:
-    /// disabled while any dialog, picker, pending change or manager is open.
-    fn file_actions_enabled(&self) -> bool {
-        FileActionState {
-            dialog: self.dialog.is_some(),
-            pending: self.pending.is_some(),
-            loading: self.loading_root.is_some(),
-            picker: self.open_picker.active(),
-            vault_manager: self.vault_manager.open,
-            workspace_manager: self.workspace_manager.open,
-            recovery: self.recovery_manager.active(),
-            file_move: self.file_move.active(),
-        }
-        .enabled()
-    }
-
     fn toggle_floating_button(&mut self, ctx: &egui::Context) {
         let before = self.voice.clone();
         self.voice.floating_button_hidden = !self.voice.floating_button_hidden;
@@ -8685,70 +8635,4 @@ fn consume_configured_shortcut(ctx: &egui::Context, spec: &str) -> bool {
     modifiers.alt = alt;
     modifiers.mac_cmd = super_key;
     ctx.input_mut(|input| input.consume_key(modifiers, key))
-}
-
-#[cfg(test)]
-mod file_action_tests {
-    use super::FileActionState;
-
-    #[test]
-    fn file_actions_are_disabled_while_a_dialog_is_open() {
-        assert!(FileActionState::default().enabled());
-        assert!(
-            !FileActionState {
-                dialog: true,
-                ..Default::default()
-            }
-            .enabled()
-        );
-        assert!(
-            !FileActionState {
-                pending: true,
-                ..Default::default()
-            }
-            .enabled()
-        );
-        assert!(
-            !FileActionState {
-                loading: true,
-                ..Default::default()
-            }
-            .enabled()
-        );
-        assert!(
-            !FileActionState {
-                picker: true,
-                ..Default::default()
-            }
-            .enabled()
-        );
-        assert!(
-            !FileActionState {
-                vault_manager: true,
-                ..Default::default()
-            }
-            .enabled()
-        );
-        assert!(
-            !FileActionState {
-                workspace_manager: true,
-                ..Default::default()
-            }
-            .enabled()
-        );
-        assert!(
-            !FileActionState {
-                recovery: true,
-                ..Default::default()
-            }
-            .enabled()
-        );
-        assert!(
-            !FileActionState {
-                file_move: true,
-                ..Default::default()
-            }
-            .enabled()
-        );
-    }
 }
