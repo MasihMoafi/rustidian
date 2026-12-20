@@ -8,6 +8,9 @@ use std::{
 #[derive(Default, Serialize, Deserialize)]
 struct Stored {
     roots: Vec<PathBuf>,
+    /// Pinned folders the user removed from the list; they stay hidden until reopened explicitly.
+    #[serde(default)]
+    dismissed: Vec<PathBuf>,
 }
 
 pub struct Vaults {
@@ -36,6 +39,21 @@ fn default_pins() -> Vec<PathBuf> {
 fn pin_first(roots: &mut Vec<PathBuf>, pinned: &[PathBuf]) {
     roots.retain(|root| !pinned.contains(root));
     roots.splice(0..0, pinned.iter().cloned());
+}
+
+/// Pins still in effect: the configured pins minus the ones the user removed.
+fn active_pins(pinned: &[PathBuf], dismissed: &[PathBuf]) -> Vec<PathBuf> {
+    pinned
+        .iter()
+        .filter(|pin| !dismissed.contains(pin))
+        .cloned()
+        .collect()
+}
+
+/// Put the active pins first without touching roots the user chose to keep.
+fn normalize(stored: &mut Stored, pinned: &[PathBuf]) {
+    let active = active_pins(pinned, &stored.dismissed);
+    pin_first(&mut stored.roots, &active);
 }
 
 pub fn location() -> Option<PathBuf> {
@@ -345,7 +363,7 @@ impl Vaults {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Stored::default(),
             Err(error) => return Err(format!("Cannot read the vault list: {error}")),
         };
-        pin_first(&mut stored.roots, &pinned);
+        normalize(&mut stored, &pinned);
         Ok(Self {
             location,
             stored,
@@ -357,19 +375,44 @@ impl Vaults {
         &self.stored.roots
     }
 
+    /// Record a vault opened by the app itself (startup, last-opened). A pin the
+    /// user removed from the list stays removed until it is opened explicitly.
     pub fn remember(&mut self, root: &Path) -> Result<(), String> {
         let root = folder(root)?;
-        self.update(|roots| {
-            roots.retain(|path| *path != root);
-            roots.insert(0, root);
+        self.update(|stored| {
+            if stored.dismissed.contains(&root) {
+                return;
+            }
+            stored.roots.retain(|path| *path != root);
+            stored.roots.insert(0, root);
         })
     }
 
-    pub fn forget(&mut self, root: &Path) -> Result<(), String> {
-        self.update(|roots| roots.retain(|path| path != root))
+    /// Record a vault the user opened explicitly (Open folder, chooser): it
+    /// returns to the list and its pin, in the configured pin order.
+    pub fn reopen(&mut self, root: &Path) -> Result<(), String> {
+        let root = folder(root)?;
+        self.update(|stored| {
+            stored.dismissed.retain(|path| path != &root);
+            stored.roots.retain(|path| *path != root);
+            stored.roots.insert(0, root);
+        })
     }
 
-    fn update(&mut self, change: impl FnOnce(&mut Vec<PathBuf>)) -> Result<(), String> {
+    /// Remove a vault from the list. A pin the user removes is remembered as
+    /// dismissed so the next load does not put it back on top.
+    pub fn forget(&mut self, root: &Path) -> Result<(), String> {
+        let pinned = self.pinned.clone();
+        let root = root.to_path_buf();
+        self.update(|stored| {
+            stored.roots.retain(|path| path != &root);
+            if pinned.contains(&root) && !stored.dismissed.contains(&root) {
+                stored.dismissed.push(root);
+            }
+        })
+    }
+
+    fn update(&mut self, change: impl FnOnce(&mut Stored)) -> Result<(), String> {
         let parent = self
             .location
             .parent()
@@ -388,19 +431,18 @@ impl Vaults {
             })
             .map_err(|error| format!("Cannot lock the vault list: {error}"))?;
         let mut latest = Self::load_pinned(self.location.clone(), self.pinned.clone())?.stored;
-        let before = latest.roots.clone();
-        change(&mut latest.roots);
-        pin_first(&mut latest.roots, &self.pinned);
-        if latest.roots == before {
+        let before = (latest.roots.clone(), latest.dismissed.clone());
+        change(&mut latest);
+        normalize(&mut latest, &self.pinned);
+        if (latest.roots.clone(), latest.dismissed.clone()) == before {
             self.stored = latest;
             Ok(())
         } else {
-            self.write(latest.roots)
+            self.write(latest)
         }
     }
 
-    fn write(&mut self, roots: Vec<PathBuf>) -> Result<(), String> {
-        let stored = Stored { roots };
+    fn write(&mut self, stored: Stored) -> Result<(), String> {
         let bytes = serde_json::to_vec_pretty(&stored).map_err(|error| error.to_string())?;
         let parent = self
             .location
@@ -496,6 +538,167 @@ mod tests {
             Vaults::load_pinned(location, pins).unwrap().roots(),
             expected
         );
+    }
+
+    #[test]
+    fn a_pinned_vault_can_be_removed_and_stays_removed_until_reopened() {
+        let base = tempfile::tempdir().unwrap();
+        let [desktop, main, other] =
+            ["Desktop", "Main", "Other"].map(|name| base.path().join(name));
+        for folder in [&desktop, &main, &other] {
+            fs::create_dir_all(folder).unwrap();
+        }
+        let pins = vec![
+            desktop.canonicalize().unwrap(),
+            main.canonicalize().unwrap(),
+        ];
+        let other = other.canonicalize().unwrap();
+        let location = base.path().join("state/vaults.json");
+        let mut list = Vaults::load_pinned(location.clone(), pins.clone()).unwrap();
+        list.remember(&other).unwrap();
+        assert_eq!(
+            list.roots(),
+            [pins[0].clone(), pins[1].clone(), other.clone()]
+        );
+
+        list.forget(&pins[0]).unwrap();
+        assert_eq!(list.roots(), [pins[1].clone(), other.clone()]);
+        let saved: serde_json::Value =
+            serde_json::from_slice(&fs::read(&location).unwrap()).unwrap();
+        let dismissed: Vec<PathBuf> = serde_json::from_value(saved["dismissed"].clone()).unwrap();
+        assert_eq!(dismissed, [pins[0].clone()]);
+        assert_eq!(
+            Vaults::load_pinned(location.clone(), pins.clone())
+                .unwrap()
+                .roots(),
+            [pins[1].clone(), other.clone()],
+            "a removed pin stays removed after reload"
+        );
+        // An automatic open does not undo the removal.
+        list.remember(&pins[0]).unwrap();
+        assert_eq!(list.roots(), [pins[1].clone(), other.clone()]);
+        // An explicit reopen restores the pin in its configured position.
+        list.reopen(&pins[0]).unwrap();
+        assert_eq!(
+            list.roots(),
+            [pins[0].clone(), pins[1].clone(), other.clone()]
+        );
+        let saved: serde_json::Value =
+            serde_json::from_slice(&fs::read(&location).unwrap()).unwrap();
+        let dismissed: Vec<PathBuf> = serde_json::from_value(saved["dismissed"].clone()).unwrap();
+        assert!(dismissed.is_empty());
+    }
+
+    #[test]
+    fn a_legacy_list_without_dismissed_loads_and_keeps_metadata_through_other_writes() {
+        let base = tempfile::tempdir().unwrap();
+        let [desktop, other] = ["Desktop", "Other"].map(|name| base.path().join(name));
+        for folder in [&desktop, &other] {
+            fs::create_dir_all(folder).unwrap();
+        }
+        let pins = vec![desktop.canonicalize().unwrap()];
+        let other = other.canonicalize().unwrap();
+        let location = base.path().join("vaults.json");
+        fs::write(
+            &location,
+            format!("{{\"roots\": [\"{}\"]}}", other.display()),
+        )
+        .unwrap();
+        let mut list = Vaults::load_pinned(location.clone(), pins.clone()).unwrap();
+        assert_eq!(list.roots(), [pins[0].clone(), other.clone()]);
+        list.forget(&pins[0]).unwrap();
+        assert_eq!(list.roots(), std::slice::from_ref(&other));
+        // Vaults::load (no pins) preserves the dismissal through unrelated writes.
+        let mut plain = Vaults::load(location.clone()).unwrap();
+        assert_eq!(plain.roots(), std::slice::from_ref(&other));
+        let fresh = base.path().join("Fresh");
+        fs::create_dir_all(&fresh).unwrap();
+        let fresh = fresh.canonicalize().unwrap();
+        plain.remember(&fresh).unwrap();
+        assert_eq!(plain.roots(), [fresh.clone(), other.clone()]);
+        let reloaded = Vaults::load_pinned(location.clone(), pins.clone()).unwrap();
+        assert_eq!(reloaded.roots(), [fresh, other]);
+        let saved: serde_json::Value =
+            serde_json::from_slice(&fs::read(&location).unwrap()).unwrap();
+        let dismissed: Vec<PathBuf> = serde_json::from_value(saved["dismissed"].clone()).unwrap();
+        assert_eq!(dismissed, [pins[0].clone()]);
+    }
+
+    #[test]
+    fn removing_every_pinned_vault_leaves_an_empty_list() {
+        let base = tempfile::tempdir().unwrap();
+        let [desktop, main] = ["Desktop", "Main"].map(|name| base.path().join(name));
+        for folder in [&desktop, &main] {
+            fs::create_dir_all(folder).unwrap();
+        }
+        let pins = vec![
+            desktop.canonicalize().unwrap(),
+            main.canonicalize().unwrap(),
+        ];
+        let location = base.path().join("vaults.json");
+        let mut list = Vaults::load_pinned(location.clone(), pins.clone()).unwrap();
+        assert_eq!(list.roots(), pins);
+        list.forget(&pins[0]).unwrap();
+        list.forget(&pins[1]).unwrap();
+        assert!(list.roots().is_empty());
+        assert!(
+            Vaults::load_pinned(location, pins)
+                .unwrap()
+                .roots()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn another_writer_preserves_a_removed_pin() {
+        let base = tempfile::tempdir().unwrap();
+        let [desktop, main, other] =
+            ["Desktop", "Main", "Other"].map(|name| base.path().join(name));
+        for folder in [&desktop, &main, &other] {
+            fs::create_dir_all(folder).unwrap();
+        }
+        let pins = vec![
+            desktop.canonicalize().unwrap(),
+            main.canonicalize().unwrap(),
+        ];
+        let other = other.canonicalize().unwrap();
+        let location = base.path().join("vaults.json");
+        let mut first = Vaults::load_pinned(location.clone(), pins.clone()).unwrap();
+        let mut second = Vaults::load_pinned(location.clone(), pins.clone()).unwrap();
+        first.forget(&pins[0]).unwrap();
+        second.remember(&other).unwrap();
+        let saved = Vaults::load_pinned(location.clone(), pins.clone()).unwrap();
+        assert_eq!(saved.roots(), [pins[1].clone(), other]);
+        let raw: serde_json::Value = serde_json::from_slice(&fs::read(&location).unwrap()).unwrap();
+        let dismissed: Vec<PathBuf> = serde_json::from_value(raw["dismissed"].clone()).unwrap();
+        assert_eq!(dismissed, [pins[0].clone()]);
+    }
+
+    #[test]
+    fn a_dismissed_default_stays_eligible_at_startup_but_hidden_in_the_list() {
+        let base = tempfile::tempdir().unwrap();
+        let default = base.path().join("Default");
+        fs::create_dir_all(&default).unwrap();
+        let default = default.canonicalize().unwrap();
+        let pins = vec![default.clone()];
+        let location = base.path().join("vaults.json");
+        let mut list = Vaults::load_pinned(location.clone(), pins.clone()).unwrap();
+        list.forget(&default).unwrap();
+        assert!(list.roots().is_empty());
+        assert_eq!(
+            startup_vault(Some(&default), None, || None),
+            Some(default.clone()),
+            "the dismissed path is still eligible as the startup default"
+        );
+        let mut restarted = Vaults::load_pinned(location, pins).unwrap();
+        assert!(restarted.roots().is_empty());
+        restarted.remember(&default).unwrap();
+        assert!(
+            restarted.roots().is_empty(),
+            "a normal launch does not unhide the dismissed default"
+        );
+        restarted.reopen(&default).unwrap();
+        assert_eq!(restarted.roots(), [default]);
     }
 
     #[test]

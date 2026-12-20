@@ -75,6 +75,13 @@ impl Manager {
             .remember(root)
     }
 
+    pub fn reopen(&mut self, root: &Path) -> Result<(), String> {
+        self.list
+            .as_mut()
+            .map_err(|error| error.clone())?
+            .reopen(root)
+    }
+
     pub fn show_create(&mut self, current: Option<&Path>) {
         self.show_chooser(current);
         self.page = Page::Create;
