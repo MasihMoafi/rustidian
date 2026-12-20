@@ -29,10 +29,10 @@ launch() {
     return 1
 }
 launch Home.md
-# macOS keeps the in-app File menu until the native File menu replacement
-# lands: the custom title bar with its File menu is drawn on every platform.
-if ! grep -q '"file-menu"' "$root/probe.json"; then
-    echo "in-app File menu was not rendered on macOS" >&2
+# macOS uses the native window frame and menu bar: the custom title bar
+# (in-app File menu, drag region, window buttons) must not be drawn.
+if grep -Eq '"(file-menu|window-title-drag|window:)' "$root/probe.json"; then
+    echo "custom title bar rendered on macOS" >&2
     exit 1
 fi
 # With no interface font chosen the interface uses the system UI family.

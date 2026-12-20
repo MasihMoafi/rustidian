@@ -15,6 +15,8 @@ mod image_view;
 #[cfg(unix)]
 mod instance;
 #[cfg(target_os = "macos")]
+mod macos_menu;
+#[cfg(target_os = "macos")]
 mod macos_url;
 mod math_inline;
 mod math_ui;
@@ -267,7 +269,9 @@ fn main() -> eframe::Result {
             .with_title(rustidian::APP_NAME)
             .with_app_id("rustidian")
             .with_icon(std::sync::Arc::new(icon))
-            .with_decorations(false)
+            // macOS keeps the native window frame (traffic lights, resize,
+            // fullscreen); other platforms draw the custom title bar.
+            .with_decorations(cfg!(target_os = "macos"))
             .with_inner_size([1380.0, 900.0])
             .with_min_inner_size([860.0, 560.0]),
         renderer: eframe::Renderer::Glow,
@@ -287,6 +291,11 @@ fn main() -> eframe::Result {
                 let ctx = cc.egui_ctx.clone();
                 move || ctx.request_repaint()
             });
+            #[cfg(target_os = "macos")]
+            macos_menu::set_waker({
+                let ctx = cc.egui_ctx.clone();
+                move || ctx.request_repaint()
+            });
             let mut app = app::NotesApp::new(
                 cc,
                 &root,
@@ -295,6 +304,8 @@ fn main() -> eframe::Result {
                 startup_fragment,
                 startup_explicit,
             );
+            #[cfg(target_os = "macos")]
+            macos_menu::install();
             #[cfg(unix)]
             {
                 app.launches = launches;
