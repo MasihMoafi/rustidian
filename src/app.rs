@@ -338,29 +338,29 @@ enum TabPointerAction {
     Unpin,
 }
 
-/// Decide a tab click's action: the close/pin cross takes priority; a middle
-/// click closes an unpinned tab without activating it and a pinned tab ignores
-/// middle clicks; a primary click on the tab activates it.
+/// Decide a tab click's action from the click state of the tab and its
+/// close/pin cross: the cross takes priority; a middle click closes an
+/// unpinned tab without activating it and a pinned tab ignores middle clicks;
+/// a primary click on the tab activates it.
 fn tab_pointer_action(
-    response: &egui::Response,
-    closing: &egui::Response,
+    closing_clicked: bool,
+    middle_clicked: bool,
+    clicked: bool,
     pinned: bool,
 ) -> TabPointerAction {
-    if closing.clicked() {
+    if closing_clicked {
         if pinned {
             TabPointerAction::Unpin
         } else {
             TabPointerAction::Close
         }
-    } else if response.clicked_by(egui::PointerButton::Middle)
-        || closing.clicked_by(egui::PointerButton::Middle)
-    {
+    } else if middle_clicked {
         if pinned {
             TabPointerAction::None
         } else {
             TabPointerAction::Close
         }
-    } else if response.clicked() {
+    } else if clicked {
         TabPointerAction::Activate
     } else {
         TabPointerAction::None
@@ -5809,9 +5809,15 @@ impl NotesApp {
                                                     cross,
                                                 );
                                             }
-                                            match tab_pointer_action(
-                                                &response, &closing, tab.pinned,
-                                            ) {
+                                            let action = tab_pointer_action(
+                                                closing.clicked(),
+                                                response.clicked_by(egui::PointerButton::Middle)
+                                                    || closing
+                                                        .clicked_by(egui::PointerButton::Middle),
+                                                response.clicked(),
+                                                tab.pinned,
+                                            );
+                                            match action {
                                                 TabPointerAction::Unpin => pin = Some(index),
                                                 TabPointerAction::Close => close = Some(index),
                                                 TabPointerAction::Activate => {
@@ -8727,7 +8733,13 @@ mod tests {
         );
         crate::ui_probe::record(ui.ctx(), "tab-full:Notes/Test.md", rect);
         crate::ui_probe::record(ui.ctx(), "close-tab:Notes/Test.md", cross);
-        *action = tab_pointer_action(&response, &closing, pinned);
+        *action = tab_pointer_action(
+            closing.clicked(),
+            response.clicked_by(egui::PointerButton::Middle)
+                || closing.clicked_by(egui::PointerButton::Middle),
+            response.clicked(),
+            pinned,
+        );
     }
 
     fn frame(ctx: &egui::Context, pinned: bool, events: Vec<Event>, action: &mut TabPointerAction) {
