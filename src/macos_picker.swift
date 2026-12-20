@@ -24,10 +24,16 @@ func takeFocus() {
     if app.isActive && panel.isKeyWindow {
         return
     }
-    guard attempts < 30 else { return }
+    guard attempts < 100 else { return }
     attempts += 1
     NSRunningApplication.current.activate(options: [.activateAllWindows])
+    if #available(macOS 14.0, *) {
+        app.activate()
+    } else {
+        app.activate(ignoringOtherApps: true)
+    }
     panel.makeKeyAndOrderFront(nil)
+    panel.orderFrontRegardless()
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { takeFocus() }
 }
 DispatchQueue.main.async { takeFocus() }
