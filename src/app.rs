@@ -329,6 +329,59 @@ pub struct NotesApp {
     pub(crate) always_update_links: bool,
 }
 
+/// What a click on a tab in the strip performs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TabPointerAction {
+    None,
+    Activate,
+    Close,
+    Unpin,
+}
+
+/// Decide a tab click's action from the click state of the tab and its
+/// close/pin cross: the cross takes priority; a middle click closes an
+/// unpinned tab without activating it and a pinned tab ignores middle clicks;
+/// a primary click on the tab activates it.
+fn tab_pointer_action(
+    closing_clicked: bool,
+    middle_clicked: bool,
+    clicked: bool,
+    pinned: bool,
+) -> TabPointerAction {
+    if closing_clicked {
+        if pinned {
+            TabPointerAction::Unpin
+        } else {
+            TabPointerAction::Close
+        }
+    } else if middle_clicked {
+        if pinned {
+            TabPointerAction::None
+        } else {
+            TabPointerAction::Close
+        }
+    } else if clicked {
+        TabPointerAction::Activate
+    } else {
+        TabPointerAction::None
+    }
+}
+
+/// The pending action a close request leaves for the unsaved-changes dialog
+/// when a tab with unsaved edits (or a save in flight) cannot be saved, or
+/// `None` when the tab has nothing to save.
+fn close_tab_pending(tab: &Tab, autosave_busy: bool) -> Option<Pending> {
+    (tab.document.dirty() || autosave_busy).then(|| Pending::CloseTab(tab.id()))
+}
+
+/// The active index after removing the tab at `index` from a strip of
+/// `remaining` tabs: closing a tab before the active one shifts it left, so
+/// the active tab's id stays active.
+fn close_tab_active(active: usize, index: usize, remaining: usize) -> usize {
+    let active = if index < active { active - 1 } else { active };
+    active.min(remaining.saturating_sub(1))
+}
+
 impl NotesApp {
     pub fn new(
         cc: &eframe::CreationContext<'_>,
@@ -2183,17 +2236,12 @@ impl NotesApp {
             return;
         }
         let id = self.tabs[index].id();
-        if self.defer_saves(
-            vec![id],
-            true,
-            Some(Pending::CloseTab(id)),
-            false,
-            move |app| {
-                if let Some(index) = app.tabs.iter().position(|tab| tab.id() == id) {
-                    app.close_tab(index);
-                }
-            },
-        ) {
+        let pending = close_tab_pending(&self.tabs[index], self.autosave.busy(id));
+        if self.defer_saves(vec![id], true, pending, false, move |app| {
+            if let Some(index) = app.tabs.iter().position(|tab| tab.id() == id) {
+                app.close_tab(index);
+            }
+        }) {
             return;
         }
         self.close_tab(index);
@@ -2203,10 +2251,7 @@ impl NotesApp {
         if let Some(closed) = self.tabs.remove(index).into_closed() {
             self.closed_tabs.push(closed);
         }
-        if index < self.active {
-            self.active -= 1;
-        }
-        self.active = self.active.min(self.tabs.len().saturating_sub(1));
+        self.active = close_tab_active(self.active, index, self.tabs.len());
         self.focus_editor();
     }
 
@@ -5609,8 +5654,12 @@ impl NotesApp {
                                                 ui.scope_id().with(("tab", tab.id())),
                                                 egui::Sense::click_and_drag(),
                                             );
-                                            response.dnd_set_drag_payload(DraggedTab(tab.id()));
-                                            if response.drag_started() {
+                                            if response.dragged_by(egui::PointerButton::Primary) {
+                                                response.dnd_set_drag_payload(DraggedTab(tab.id()));
+                                            }
+                                            if response
+                                                .drag_started_by(egui::PointerButton::Primary)
+                                            {
                                                 self.active = index;
                                                 self.editor.focus = false;
                                                 response.request_focus();
@@ -5760,16 +5809,23 @@ impl NotesApp {
                                                     cross,
                                                 );
                                             }
-                                            if closing.clicked() {
-                                                if tab.pinned {
-                                                    pin = Some(index);
-                                                } else {
-                                                    close = Some(index);
+                                            let action = tab_pointer_action(
+                                                closing.clicked(),
+                                                response.clicked_by(egui::PointerButton::Middle)
+                                                    || closing
+                                                        .clicked_by(egui::PointerButton::Middle),
+                                                response.clicked(),
+                                                tab.pinned,
+                                            );
+                                            match action {
+                                                TabPointerAction::Unpin => pin = Some(index),
+                                                TabPointerAction::Close => close = Some(index),
+                                                TabPointerAction::Activate => {
+                                                    self.active = index;
+                                                    self.editor.focus = false;
+                                                    response.request_focus();
                                                 }
-                                            } else if response.clicked() {
-                                                self.active = index;
-                                                self.editor.focus = false;
-                                                response.request_focus();
+                                                TabPointerAction::None => {}
                                             }
                                             if response.has_focus() {
                                                 ui.memory_mut(|memory| {
@@ -8651,4 +8707,205 @@ fn consume_configured_shortcut(ctx: &egui::Context, spec: &str) -> bool {
     modifiers.alt = alt;
     modifiers.mac_cmd = super_key;
     ctx.input_mut(|input| input.consume_key(modifiers, key))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eframe::egui::{self, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
+    use std::collections::BTreeMap;
+
+    fn tab_widgets(ui: &mut egui::Ui, pinned: bool, action: &mut TabPointerAction) {
+        let (_, rect) = ui.allocate_space(egui::vec2(120.0, 33.0));
+        let response = ui.interact(
+            rect,
+            egui::Id::unique("tab-under-test"),
+            egui::Sense::click_and_drag(),
+        );
+        let cross = egui::Rect::from_center_size(
+            rect.right_center() - egui::vec2(16.0, 0.0),
+            egui::vec2(24.0, 26.0),
+        );
+        let closing = ui.interact(
+            cross,
+            egui::Id::unique("close-tab-under-test"),
+            egui::Sense::click(),
+        );
+        crate::ui_probe::record(ui.ctx(), "tab-full:Notes/Test.md", rect);
+        crate::ui_probe::record(ui.ctx(), "close-tab:Notes/Test.md", cross);
+        *action = tab_pointer_action(
+            closing.clicked(),
+            response.clicked_by(egui::PointerButton::Middle)
+                || closing.clicked_by(egui::PointerButton::Middle),
+            response.clicked(),
+            pinned,
+        );
+    }
+
+    fn frame(ctx: &egui::Context, pinned: bool, events: Vec<Event>, action: &mut TabPointerAction) {
+        let output = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 60.0))),
+                events,
+                ..Default::default()
+            },
+            |ui| tab_widgets(ui, pinned, action),
+        );
+        output.drop_without_applying_deltas();
+    }
+
+    fn probe_bounds(ctx: &egui::Context, pinned: bool) -> BTreeMap<String, [f32; 4]> {
+        let mut action = TabPointerAction::None;
+        frame(ctx, pinned, vec![], &mut action);
+        crate::ui_probe::take(ctx)
+    }
+
+    fn rect(bounds: &BTreeMap<String, [f32; 4]>, name: &str) -> Rect {
+        let b = bounds.get(name).unwrap_or_else(|| {
+            panic!(
+                "missing probe {name}; recorded {:?}",
+                bounds.keys().collect::<Vec<_>>()
+            )
+        });
+        Rect::from_min_max(Pos2::new(b[0], b[1]), Pos2::new(b[2], b[3]))
+    }
+
+    fn button(at: Pos2, button: PointerButton, pressed: bool) -> Event {
+        Event::PointerButton {
+            pos: at,
+            button,
+            pressed,
+            modifiers: Modifiers::NONE,
+        }
+    }
+
+    fn click(
+        ctx: &egui::Context,
+        pinned: bool,
+        at: Pos2,
+        button: PointerButton,
+    ) -> TabPointerAction {
+        let mut action = TabPointerAction::None;
+        frame(ctx, pinned, vec![Event::PointerMoved(at)], &mut action);
+        frame(
+            ctx,
+            pinned,
+            vec![self::button(at, button, true)],
+            &mut action,
+        );
+        frame(
+            ctx,
+            pinned,
+            vec![self::button(at, button, false)],
+            &mut action,
+        );
+        action
+    }
+
+    #[test]
+    fn middle_click_closes_unpinned_tab_without_activating_it() {
+        let ctx = egui::Context::default();
+        let bounds = probe_bounds(&ctx, false);
+        let at = rect(&bounds, "tab-full:Notes/Test.md").center();
+        let action = click(&ctx, false, at, PointerButton::Middle);
+        assert_eq!(action, TabPointerAction::Close);
+        assert_ne!(action, TabPointerAction::Activate);
+
+        // Control: a primary click on the same tab still activates it.
+        let ctx = egui::Context::default();
+        let bounds = probe_bounds(&ctx, false);
+        let at = rect(&bounds, "tab-full:Notes/Test.md").center();
+        assert_eq!(
+            click(&ctx, false, at, PointerButton::Primary),
+            TabPointerAction::Activate
+        );
+    }
+
+    #[test]
+    fn middle_click_leaves_pinned_tab_unaffected() {
+        let ctx = egui::Context::default();
+        let bounds = probe_bounds(&ctx, true);
+        let at = rect(&bounds, "tab-full:Notes/Test.md").center();
+        assert_eq!(
+            click(&ctx, true, at, PointerButton::Middle),
+            TabPointerAction::None
+        );
+
+        // Control: the cross on a pinned tab still unpins with a primary click.
+        let ctx = egui::Context::default();
+        let bounds = probe_bounds(&ctx, true);
+        let cross = rect(&bounds, "close-tab:Notes/Test.md").center();
+        assert_eq!(
+            click(&ctx, true, cross, PointerButton::Primary),
+            TabPointerAction::Unpin
+        );
+    }
+
+    #[test]
+    fn middle_click_on_dirty_tab_routes_through_close_confirmation() {
+        let ctx = egui::Context::default();
+        let bounds = probe_bounds(&ctx, false);
+        let at = rect(&bounds, "tab-full:Notes/Test.md").center();
+        assert_eq!(
+            click(&ctx, false, at, PointerButton::Middle),
+            TabPointerAction::Close
+        );
+
+        let dirty = Tab::new(Document::new(PathBuf::from("Notes/Dirty.md")));
+        assert!(dirty.document.dirty());
+        assert!(matches!(
+            close_tab_pending(&dirty, false),
+            Some(Pending::CloseTab(id)) if id == dirty.id()
+        ));
+        let clean = Tab::new(Document::provisional(
+            PathBuf::from("Notes/Clean.md"),
+            "# Clean\n".to_owned(),
+        ));
+        assert!(!clean.document.dirty());
+        assert!(close_tab_pending(&clean, false).is_none());
+    }
+
+    #[test]
+    fn middle_click_close_keeps_the_active_tab() {
+        let tabs = [
+            Tab::new(Document::provisional(
+                PathBuf::from("Notes/A.md"),
+                "# A\n".to_owned(),
+            )),
+            Tab::new(Document::provisional(
+                PathBuf::from("Notes/B.md"),
+                "# B\n".to_owned(),
+            )),
+            Tab::new(Document::provisional(
+                PathBuf::from("Notes/C.md"),
+                "# C\n".to_owned(),
+            )),
+        ];
+        let active = 1;
+        let active_id = tabs[active].id();
+
+        // Middle-click a tab to the right of the active one.
+        let ctx = egui::Context::default();
+        let bounds = probe_bounds(&ctx, false);
+        let at = rect(&bounds, "tab-full:Notes/Test.md").center();
+        assert_eq!(
+            click(&ctx, false, at, PointerButton::Middle),
+            TabPointerAction::Close
+        );
+
+        let index = 2;
+        let remaining: Vec<&Tab> = tabs
+            .iter()
+            .enumerate()
+            .filter(|(position, _)| *position != index)
+            .map(|(_, tab)| tab)
+            .collect();
+        let next_active = close_tab_active(active, index, remaining.len());
+        assert_eq!(remaining.len(), 2, "closing a tab removes one tab");
+        assert_eq!(
+            remaining[next_active].id(),
+            active_id,
+            "the active tab stays active"
+        );
+    }
 }
