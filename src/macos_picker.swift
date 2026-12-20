@@ -15,7 +15,22 @@ panel.allowsMultipleSelection = false
 if args.count == 4 {
     panel.directoryURL = URL(fileURLWithPath: args[3], isDirectory: true)
 }
-app.activate(ignoringOtherApps: true)
+// A helper launched by the app starts in the background. Asking to activate
+// before the panel is on screen can be dropped, leaving the panel visible but
+// inactive with its Open button disabled; activate once the panel is up and
+// re-assert until it is the key window.
+var attempts = 0
+func takeFocus() {
+    if app.isActive && panel.isKeyWindow {
+        return
+    }
+    guard attempts < 30 else { return }
+    attempts += 1
+    NSRunningApplication.current.activate(options: [.activateAllWindows])
+    panel.makeKeyAndOrderFront(nil)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { takeFocus() }
+}
+DispatchQueue.main.async { takeFocus() }
 if panel.runModal() == .OK, let url = panel.url {
     print(url.path)
 }
