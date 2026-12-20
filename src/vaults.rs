@@ -607,10 +607,10 @@ mod tests {
         let mut list = Vaults::load_pinned(location.clone(), pins.clone()).unwrap();
         assert_eq!(list.roots(), [pins[0].clone(), other.clone()]);
         list.forget(&pins[0]).unwrap();
-        assert_eq!(list.roots(), [other.clone()]);
+        assert_eq!(list.roots(), std::slice::from_ref(&other));
         // Vaults::load (no pins) preserves the dismissal through unrelated writes.
         let mut plain = Vaults::load(location.clone()).unwrap();
-        assert_eq!(plain.roots(), [other.clone()]);
+        assert_eq!(plain.roots(), std::slice::from_ref(&other));
         plain.remember(&other).unwrap();
         let saved: serde_json::Value =
             serde_json::from_slice(&fs::read(&location).unwrap()).unwrap();
