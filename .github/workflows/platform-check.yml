@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   desktop:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 35
     env:
       CARGO_PROFILE_DEV_DEBUG: '0'
