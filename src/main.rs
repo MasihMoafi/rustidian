@@ -258,10 +258,15 @@ fn main() -> eframe::Result {
     // A CLI folder or vault URL is an explicit vault choice; a file, note URL or
     // argument-less startup keeps a removed pin removed.
     let startup_explicit = launched_with_input && startup_document.is_none();
+    // eframe otherwise sets the Dock icon to its own default logo on macOS; the
+    // bundled brand icon matches the app bundle's Rustidian.icns.
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/brand/rustidian.png"))
+        .expect("the bundled Rustidian brand icon is a valid PNG");
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title(rustidian::APP_NAME)
             .with_app_id("rustidian")
+            .with_icon(std::sync::Arc::new(icon))
             .with_decorations(false)
             .with_inner_size([1380.0, 900.0])
             .with_min_inner_size([860.0, 560.0]),
