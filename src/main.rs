@@ -258,9 +258,7 @@ fn main() -> eframe::Result {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title(rustidian::APP_NAME)
             .with_app_id("rustidian")
-            // macOS keeps the native window frame (traffic lights, resize,
-            // fullscreen); other platforms draw the custom title bar.
-            .with_decorations(cfg!(target_os = "macos"))
+            .with_decorations(false)
             .with_inner_size([1380.0, 900.0])
             .with_min_inner_size([860.0, 560.0]),
         renderer: eframe::Renderer::Glow,

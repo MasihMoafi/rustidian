@@ -63,8 +63,9 @@ pub fn system_ui_font() -> Option<(String, egui::FontData)> {
     data.is_parseable().then_some((family, data))
 }
 
-/// Put the system UI font in front of the interface's proportional family when
-/// no interface font was chosen explicitly. Returns the family in use first.
+/// Put the system UI font in front of the interface's proportional, semibold,
+/// bold and italic families when no interface font was chosen explicitly.
+/// Returns the family in use first.
 pub fn apply_interface_font(
     definitions: &mut egui::FontDefinitions,
     loaded: Option<(String, egui::FontData)>,
@@ -77,12 +78,24 @@ pub fn apply_interface_font(
     definitions
         .font_data
         .insert("system-ui".into(), data.into());
-    definitions
-        .families
-        .entry(egui::FontFamily::Proportional)
-        .or_default()
-        .insert(0, "system-ui".into());
+    for key in interface_families() {
+        definitions
+            .families
+            .entry(key)
+            .or_default()
+            .insert(0, "system-ui".into());
+    }
     Some(family)
+}
+
+/// The interface font families: proportional (regular) and the named faces.
+fn interface_families() -> [egui::FontFamily; 4] {
+    [
+        egui::FontFamily::Proportional,
+        egui::FontFamily::Name("semibold".into()),
+        egui::FontFamily::Name("bold".into()),
+        egui::FontFamily::Name("italic".into()),
+    ]
 }
 
 #[cfg(test)]
@@ -106,6 +119,11 @@ mod tests {
         definitions
             .families
             .insert(FontFamily::Monospace, vec!["mono".into()]);
+        for face in ["semibold", "bold", "italic"] {
+            definitions
+                .families
+                .insert(FontFamily::Name(face.into()), vec!["inter".into()]);
+        }
         for face in ["text-regular", "text-semibold", "text-bold", "text-italic"] {
             definitions
                 .families
@@ -125,10 +143,14 @@ mod tests {
         let before = definitions.families.clone();
         let installed = apply_interface_font(&mut definitions, Some(loaded), "");
         assert_eq!(installed.as_deref(), Some(family.as_str()));
-        assert_eq!(
-            definitions.families[&FontFamily::Proportional][0],
-            "system-ui"
-        );
+        for key in [
+            FontFamily::Proportional,
+            FontFamily::Name("semibold".into()),
+            FontFamily::Name("bold".into()),
+            FontFamily::Name("italic".into()),
+        ] {
+            assert_eq!(definitions.families[&key][0], "system-ui", "{key:?}");
+        }
         assert!(definitions.font_data.contains_key("system-ui"));
         // Note text and code keep their own families.
         for face in ["text-regular", "text-semibold", "text-bold", "text-italic"] {
