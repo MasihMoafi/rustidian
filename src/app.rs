@@ -1,7 +1,7 @@
 #[path = "deletion_undo.rs"]
 mod deletion_undo;
 #[path = "hotkeys.rs"]
-mod hotkeys;
+pub(crate) mod hotkeys;
 #[path = "plugin_import.rs"]
 mod plugin_import;
 #[path = "sidebar_layout.rs"]
@@ -2677,7 +2677,7 @@ impl NotesApp {
             }) && !self.tabs.is_empty()
             {
                 self.step_tab(true);
-            } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Tab))
+            } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::Tab))
                 && !self.tabs.is_empty()
             {
                 self.step_tab(false);
@@ -2783,7 +2783,7 @@ impl NotesApp {
                                 ),
                                 "agent" => (
                                     Icon::Agent,
-                                    "Agent · Ctrl+Shift+A",
+                                    "Agent",
                                     self.show_right
                                         && self.plugins.panel_tab("agent") == Some(self.right_tab),
                                 ),
@@ -2793,12 +2793,12 @@ impl NotesApp {
                                     self.dialog == Some(Dialog::Settings),
                                 ),
                                 "sidebar" => (Icon::SidebarLeft, "Toggle left sidebar", false),
-                                "new-note" => (Icon::NewNote, "New note · Ctrl+N", false),
+                                "new-note" => (Icon::NewNote, "New note", false),
                                 "graph" => {
                                     (Icon::Graph, "Open graph view", self.view() == View::Graph)
                                 }
                                 "daily-note" => (Icon::DailyNote, "Open today's daily note", false),
-                                "home-note" => (Icon::Home, "Open home note · Ctrl+Alt+H", false),
+                                "home-note" => (Icon::Home, "Open home note", false),
                                 "history" => (
                                     Icon::Recovery,
                                     "Open local history",
@@ -2812,17 +2812,32 @@ impl NotesApp {
                                 "drawing" => (Icon::Edit, "New Excalidraw drawing", false),
                                 "commands" => (
                                     Icon::Commands,
-                                    "Command palette · Ctrl+P",
+                                    "Command palette",
                                     self.dialog == Some(Dialog::Commands),
                                 ),
                                 _ => continue,
+                            };
+                            let tip = match id {
+                                "agent" => format!("Agent · {}", hotkeys::display("Ctrl+Shift+A")),
+                                "new-note" => {
+                                    format!("New note · {}", hotkeys::display("Ctrl+N"))
+                                }
+                                "home-note" => format!(
+                                    "Open home note · {}",
+                                    hotkeys::display(rustidian::commands::OPEN_HOME_SHORTCUT)
+                                ),
+                                "commands" => format!(
+                                    "Command palette · {}",
+                                    hotkeys::display(hotkeys::PALETTE_SHORTCUT)
+                                ),
+                                _ => tip.to_owned(),
                             };
                             if id == "commands" && strip.visible.last() == Some(&id) {
                                 ui.add_space(
                                     (ui.available_height() - theme::space::CONTROL).max(0.0),
                                 );
                             }
-                            let button = theme::icon_toggle(ui, icon, tip, selected);
+                            let button = theme::icon_toggle(ui, icon, &tip, selected);
                             crate::ui_probe::record(ui.ctx(), format!("ribbon-{id}"), button.rect);
                             strip.attach(self, ui, &button, id);
                             if button.clicked() {
@@ -3650,7 +3665,7 @@ impl NotesApp {
                             ui.add_space((ui.available_width() - controls_width).max(0.0));
                             for &id in &strip.visible {
                                 let (icon, tip) = match id {
-                                    "file-new-note" => (Icon::NewNote, "New note · Ctrl+N"),
+                                    "file-new-note" => (Icon::NewNote, "New note"),
                                     "new-folder" => (Icon::NewFolder, "New folder"),
                                     "file-sort" => (Icon::Sort, "Change sort order"),
                                     _ if self.any_folder_open => {
@@ -3658,10 +3673,15 @@ impl NotesApp {
                                     }
                                     _ => (Icon::ExpandAll, "Expand all folders"),
                                 };
+                                let tip = if id == "file-new-note" {
+                                    format!("New note · {}", hotkeys::display("Ctrl+N"))
+                                } else {
+                                    tip.to_owned()
+                                };
                                 let button = theme::icon_toggle(
                                     ui,
                                     icon,
-                                    tip,
+                                    &tip,
                                     id == "new-folder" && self.dialog == Some(Dialog::NewFolder),
                                 );
                                 crate::ui_probe::record(ui.ctx(), id, button.rect);
