@@ -19,6 +19,7 @@ jobs:
         with:
           cache-on-failure: true
       - run: cargo +1.95.0 build --locked --bin rustidian
+      - run: cargo +1.95.0 test --locked --bin rustidian --no-fail-fast
       - run: cargo +1.95.0 test --locked --test operations_behavior --test folder_move_behavior --test file_move_behavior --no-fail-fast
       - name: Package and launch the app
         run: |

@@ -1,11 +1,5 @@
-use crate::theme;
-#[cfg(not(target_os = "macos"))]
-use crate::theme::Icon;
-#[cfg(any(not(target_os = "macos"), test))]
-use eframe::egui::PointerButton;
-use eframe::egui::{self, ViewportCommand};
-#[cfg(not(target_os = "macos"))]
-use eframe::egui::{Align, Color32, FontId, Layout, Sense};
+use crate::theme::{self, Icon};
+use eframe::egui::{self, Align, Color32, FontId, Layout, PointerButton, Sense, ViewportCommand};
 use std::sync::atomic::{AtomicI32, Ordering};
 
 /// Leave Rustidian's exact Ctrl+Q as the only quit key. egui's built-in one
@@ -328,9 +322,17 @@ pub fn take_signal() -> Option<&'static str> {
     .find_map(|(signal, name)| (signal.as_raw() == number).then_some(name))
 }
 
+/// The File menu's shortcut hint, formatted for this platform and the user's
+/// current binding.
+fn menu_shortcut(ctx: &egui::Context, name: &str, default: &str) -> String {
+    rustidian::commands::ALL
+        .iter()
+        .find(|command| command.name == name)
+        .map(|command| crate::app::hotkeys::label(ctx, command))
+        .unwrap_or_else(|| crate::app::hotkeys::display(default))
+}
+
 /// Keep window controls in the native app so hover feedback matches every other control.
-/// macOS uses the native window frame instead.
-#[cfg(not(target_os = "macos"))]
 pub fn title_bar(
     ui: &mut egui::Ui,
     title: &str,
@@ -373,7 +375,8 @@ pub fn title_bar(
                     ] {
                         let button = ui.add_enabled(
                             file_actions_enabled,
-                            egui::Button::new(label).shortcut_text(shortcut),
+                            egui::Button::new(label)
+                                .shortcut_text(menu_shortcut(ui.ctx(), label, shortcut)),
                         );
                         crate::ui_probe::record(ui.ctx(), probe, button.rect);
                         if button.clicked() {
@@ -463,7 +466,6 @@ pub fn title_bar(
     action
 }
 
-#[cfg(not(target_os = "macos"))]
 fn control(ui: &mut egui::Ui, icon: Icon, label: &str, close: bool) -> egui::Response {
     // Not focusable: Tab, Space and Enter must never press a window button.
     let (rect, response) = ui.allocate_exact_size(egui::vec2(34.0, 28.0), Sense::CLICK);
@@ -489,7 +491,6 @@ fn control(ui: &mut egui::Ui, icon: Icon, label: &str, close: bool) -> egui::Res
     response.on_hover_text(label)
 }
 
-#[cfg(not(target_os = "macos"))]
 fn resize_edges(ui: &egui::Ui) {
     use egui::{CursorIcon, ResizeDirection};
     let (position, pressed, locked) = ui.input(|input| {

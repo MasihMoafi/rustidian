@@ -1,7 +1,7 @@
 #[path = "deletion_undo.rs"]
 mod deletion_undo;
 #[path = "hotkeys.rs"]
-mod hotkeys;
+pub(crate) mod hotkeys;
 #[path = "plugin_import.rs"]
 mod plugin_import;
 #[path = "sidebar_layout.rs"]
@@ -8215,21 +8215,16 @@ impl eframe::App for NotesApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.window_title = title;
         }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let file_actions_enabled = self.dialog.is_none()
-                && self.pending.is_none()
-                && self.loading_root.is_none()
-                && !self.open_picker.active()
-                && !self.vault_manager.open
-                && !self.workspace_manager.open
-                && !self.recovery_manager.active()
-                && !self.file_move.active();
-            if let Some(kind) =
-                crate::window::title_bar(ui, &self.window_title, file_actions_enabled)
-            {
-                self.start_open_picker(kind);
-            }
+        let file_actions_enabled = self.dialog.is_none()
+            && self.pending.is_none()
+            && self.loading_root.is_none()
+            && !self.open_picker.active()
+            && !self.vault_manager.open
+            && !self.workspace_manager.open
+            && !self.recovery_manager.active()
+            && !self.file_move.active();
+        if let Some(kind) = crate::window::title_bar(ui, &self.window_title, file_actions_enabled) {
+            self.start_open_picker(kind);
         }
         let mut status_text_right = 0.0;
         let mut status_controls_left = ctx.content_rect().right();

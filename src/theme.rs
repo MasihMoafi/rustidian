@@ -728,7 +728,7 @@ pub fn set_fonts(ctx: &egui::Context, chosen: &fonts::Fonts) -> Vec<String> {
     #[cfg(target_os = "macos")]
     if let Some(family) = macos_font::apply_interface_font(
         &mut fonts,
-        macos_font::system_ui_font(),
+        macos_font::system_ui_fonts(),
         &chosen.interface,
     ) {
         rustidian::phase_log::mark(&format!("interface_font {family}"));

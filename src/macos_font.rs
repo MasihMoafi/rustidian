@@ -11,6 +11,13 @@ use objc2_app_kit::NSFont;
 unsafe extern "C" {
     static kCTFontURLAttribute: *const c_void;
     fn CTFontCopyAttribute(font: *const c_void, attribute: *const c_void) -> *const c_void;
+    fn CTFontCreateCopyWithSymbolicTraits(
+        font: *const c_void,
+        size: f64,
+        matrix: *const c_void,
+        sym_trait_value: u32,
+        sym_trait_mask: u32,
+    ) -> *const c_void;
 }
 
 #[link(name = "CoreFoundation", kind = "framework")]
@@ -25,24 +32,29 @@ unsafe extern "C" {
     fn CFRelease(value: *const c_void);
 }
 
+/// The `CTFontSymbolicTraits` italic bit (`CTFontTraits.h`).
+const CT_FONT_ITALIC_TRAIT: u32 = 1 << 0;
+
 /// The system UI font family name, as AppKit reports it.
 pub fn system_ui_family() -> Option<String> {
     let font = NSFont::systemFontOfSize(14.0);
     font.familyName().map(|name| name.to_string())
 }
 
-/// The system UI font's family name and its file bytes.
-pub fn system_ui_font() -> Option<(String, egui::FontData)> {
-    let family = system_ui_family()?;
-    let font = NSFont::systemFontOfSize(14.0);
-    // SAFETY: `NSFont` is toll-free bridged to `CTFont`; `kCTFontURLAttribute`
-    // yields a +1 `CFURL` for the font file.
-    let url = unsafe {
-        CTFontCopyAttribute(
-            &*font as *const NSFont as *const c_void,
-            kCTFontURLAttribute,
-        )
-    };
+/// The system UI font faces for the interface: regular, semibold, bold and italic.
+pub struct SystemUiFonts {
+    pub family: String,
+    pub regular: egui::FontData,
+    pub semibold: egui::FontData,
+    pub bold: egui::FontData,
+    pub italic: egui::FontData,
+}
+
+/// The font file behind a CoreText font object.
+fn font_file_bytes(font: *const c_void) -> Option<Vec<u8>> {
+    // SAFETY: `font` is a `CTFont`; `kCTFontURLAttribute` yields a +1 `CFURL`
+    // for the font file.
+    let url = unsafe { CTFontCopyAttribute(font, kCTFontURLAttribute) };
     if url.is_null() {
         return None;
     }
@@ -58,36 +70,105 @@ pub fn system_ui_font() -> Option<(String, egui::FontData)> {
     }
     let len = buffer.iter().position(|&byte| byte == 0)?;
     let path = PathBuf::from(std::ffi::OsStr::from_bytes(&buffer[..len]));
-    let bytes = std::fs::read(path).ok()?;
-    let data = egui::FontData::from_owned(bytes);
-    data.is_parseable().then_some((family, data))
+    std::fs::read(path).ok()
 }
 
-/// Put the system UI font in front of the interface's proportional family when
-/// no interface font was chosen explicitly. Returns the family in use first.
+/// The system font's bytes at an explicit weight on the `wght` variation axis.
+fn weighted(bytes: &[u8], weight: f32) -> egui::FontData {
+    let mut data = egui::FontData::from_owned(bytes.to_vec());
+    data.tweak.coords = egui::epaint::text::VariationCoords::new([(b"wght", weight)]);
+    data
+}
+
+/// The system UI font's family name and its interface faces. Semibold and bold
+/// use the system font's `wght` axis; italic uses the system italic font file.
+pub fn system_ui_fonts() -> Option<SystemUiFonts> {
+    let family = system_ui_family()?;
+    let font = NSFont::systemFontOfSize(14.0);
+    let regular_bytes = font_file_bytes(&*font as *const NSFont as *const c_void)?;
+    let regular = egui::FontData::from_owned(regular_bytes.clone());
+    if !regular.is_parseable() {
+        return None;
+    }
+    // SAFETY: `NSFont` is toll-free bridged to `CTFont`; the italic copy is a
+    // +1 `CTFont` for the system italic font.
+    let italic_font = unsafe {
+        CTFontCreateCopyWithSymbolicTraits(
+            &*font as *const NSFont as *const c_void,
+            14.0,
+            std::ptr::null(),
+            CT_FONT_ITALIC_TRAIT,
+            CT_FONT_ITALIC_TRAIT,
+        )
+    };
+    let italic_bytes = if italic_font.is_null() {
+        regular_bytes.clone()
+    } else {
+        // SAFETY: the copy returned a +1 `CTFont`; release it after reading.
+        let bytes = font_file_bytes(italic_font).unwrap_or_else(|| regular_bytes.clone());
+        unsafe { CFRelease(italic_font) };
+        bytes
+    };
+    Some(SystemUiFonts {
+        family,
+        semibold: weighted(&regular_bytes, 600.0),
+        bold: weighted(&regular_bytes, 700.0),
+        regular,
+        italic: egui::FontData::from_owned(italic_bytes),
+    })
+}
+
+/// Put the system UI font in front of the interface's proportional, semibold,
+/// bold and italic families when no interface font was chosen explicitly.
+/// Returns the family in use first.
 pub fn apply_interface_font(
     definitions: &mut egui::FontDefinitions,
-    loaded: Option<(String, egui::FontData)>,
+    loaded: Option<SystemUiFonts>,
     chosen_interface: &str,
 ) -> Option<String> {
     if !chosen_interface.trim().is_empty() {
         return None;
     }
-    let (family, data) = loaded?;
+    let fonts = loaded?;
     definitions
         .font_data
-        .insert("system-ui".into(), data.into());
+        .insert("system-ui".into(), fonts.regular.into());
     definitions
-        .families
-        .entry(egui::FontFamily::Proportional)
-        .or_default()
-        .insert(0, "system-ui".into());
-    Some(family)
+        .font_data
+        .insert("system-ui-semibold".into(), fonts.semibold.into());
+    definitions
+        .font_data
+        .insert("system-ui-bold".into(), fonts.bold.into());
+    definitions
+        .font_data
+        .insert("system-ui-italic".into(), fonts.italic.into());
+    for (family, key) in interface_families() {
+        definitions
+            .families
+            .entry(family)
+            .or_default()
+            .insert(0, key.into());
+    }
+    Some(fonts.family)
+}
+
+/// The interface font families and the system font key each one puts first.
+fn interface_families() -> [(egui::FontFamily, &'static str); 4] {
+    [
+        (egui::FontFamily::Proportional, "system-ui"),
+        (
+            egui::FontFamily::Name("semibold".into()),
+            "system-ui-semibold",
+        ),
+        (egui::FontFamily::Name("bold".into()), "system-ui-bold"),
+        (egui::FontFamily::Name("italic".into()), "system-ui-italic"),
+    ]
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eframe::egui::epaint::text::VariationCoords;
     use eframe::egui::{FontData, FontDefinitions, FontFamily};
 
     fn sample_definitions() -> FontDefinitions {
@@ -106,6 +187,11 @@ mod tests {
         definitions
             .families
             .insert(FontFamily::Monospace, vec!["mono".into()]);
+        for face in ["semibold", "bold", "italic"] {
+            definitions
+                .families
+                .insert(FontFamily::Name(face.into()), vec!["inter".into()]);
+        }
         for face in ["text-regular", "text-semibold", "text-bold", "text-italic"] {
             definitions
                 .families
@@ -117,19 +203,45 @@ mod tests {
     #[test]
     fn macos_interface_font_is_the_system_ui_family() {
         let family = system_ui_family().expect("system UI font family");
-        let loaded = system_ui_font().expect("system UI font data");
-        assert_eq!(loaded.0, family);
-        assert!(loaded.1.is_parseable());
+        let loaded = system_ui_fonts().expect("system UI font data");
+        assert_eq!(loaded.family, family);
+        assert!(loaded.regular.is_parseable());
+        assert!(loaded.semibold.is_parseable());
+        assert!(loaded.bold.is_parseable());
+        assert!(loaded.italic.is_parseable());
+        assert!(
+            loaded
+                .regular
+                .variation_axes()
+                .iter()
+                .any(|axis| axis.tag.to_be_bytes() == *b"wght"),
+            "the system font must carry a weight axis"
+        );
+        assert_ne!(
+            loaded.italic.bytes(),
+            loaded.regular.bytes(),
+            "the italic face must be the system italic font"
+        );
 
         let mut definitions = sample_definitions();
         let before = definitions.families.clone();
         let installed = apply_interface_font(&mut definitions, Some(loaded), "");
         assert_eq!(installed.as_deref(), Some(family.as_str()));
+        for (key, font) in interface_families() {
+            assert_eq!(definitions.families[&key][0], font, "{key:?}");
+        }
         assert_eq!(
-            definitions.families[&FontFamily::Proportional][0],
-            "system-ui"
+            definitions.font_data["system-ui-semibold"].tweak.coords,
+            VariationCoords::new([(b"wght", 600.0)])
         );
-        assert!(definitions.font_data.contains_key("system-ui"));
+        assert_eq!(
+            definitions.font_data["system-ui-bold"].tweak.coords,
+            VariationCoords::new([(b"wght", 700.0)])
+        );
+        assert_eq!(
+            definitions.font_data["system-ui"].tweak.coords,
+            VariationCoords::default()
+        );
         // Note text and code keep their own families.
         for face in ["text-regular", "text-semibold", "text-bold", "text-italic"] {
             let key = FontFamily::Name(face.into());
@@ -147,11 +259,12 @@ mod tests {
         let before = definitions.families.clone();
         assert_eq!(apply_interface_font(&mut definitions, None, ""), None);
         assert_eq!(definitions.families, before);
+        assert!(!definitions.font_data.contains_key("system-ui"));
     }
 
     #[test]
     fn interface_font_respects_an_explicit_interface_choice() {
-        let loaded = system_ui_font().expect("system UI font data");
+        let loaded = system_ui_fonts().expect("system UI font data");
         let mut definitions = sample_definitions();
         let before = definitions.families.clone();
         assert_eq!(
@@ -160,5 +273,8 @@ mod tests {
         );
         assert_eq!(definitions.families, before);
         assert!(!definitions.font_data.contains_key("system-ui"));
+        assert!(!definitions.font_data.contains_key("system-ui-semibold"));
+        assert!(!definitions.font_data.contains_key("system-ui-bold"));
+        assert!(!definitions.font_data.contains_key("system-ui-italic"));
     }
 }
