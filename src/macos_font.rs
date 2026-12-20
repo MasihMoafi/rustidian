@@ -73,9 +73,10 @@ fn font_file_bytes(font: *const c_void) -> Option<Vec<u8>> {
     std::fs::read(path).ok()
 }
 
-/// The system font's bytes at an explicit weight on the `wght` variation axis.
-fn weighted(bytes: &[u8], weight: f32) -> egui::FontData {
-    let mut data = egui::FontData::from_owned(bytes.to_vec());
+/// The system font at an explicit weight on the `wght` variation axis. Cloning
+/// `FontData` shares the font file bytes; only the variation coordinates differ.
+fn weighted(font: &egui::FontData, weight: f32) -> egui::FontData {
+    let mut data = font.clone();
     data.tweak.coords = egui::epaint::text::VariationCoords::new([(b"wght", weight)]);
     data
 }
@@ -86,7 +87,7 @@ pub fn system_ui_fonts() -> Option<SystemUiFonts> {
     let family = system_ui_family()?;
     let font = NSFont::systemFontOfSize(14.0);
     let regular_bytes = font_file_bytes(&*font as *const NSFont as *const c_void)?;
-    let regular = egui::FontData::from_owned(regular_bytes.clone());
+    let regular = egui::FontData::from_owned(regular_bytes);
     if !regular.is_parseable() {
         return None;
     }
@@ -101,20 +102,20 @@ pub fn system_ui_fonts() -> Option<SystemUiFonts> {
             CT_FONT_ITALIC_TRAIT,
         )
     };
-    let italic_bytes = if italic_font.is_null() {
-        regular_bytes.clone()
+    let italic = if italic_font.is_null() {
+        regular.clone()
     } else {
         // SAFETY: the copy returned a +1 `CTFont`; release it after reading.
-        let bytes = font_file_bytes(italic_font).unwrap_or_else(|| regular_bytes.clone());
+        let bytes = font_file_bytes(italic_font).map(egui::FontData::from_owned);
         unsafe { CFRelease(italic_font) };
-        bytes
+        bytes.unwrap_or_else(|| regular.clone())
     };
     Some(SystemUiFonts {
         family,
-        semibold: weighted(&regular_bytes, 600.0),
-        bold: weighted(&regular_bytes, 700.0),
+        semibold: weighted(&regular, 600.0),
+        bold: weighted(&regular, 700.0),
         regular,
-        italic: egui::FontData::from_owned(italic_bytes),
+        italic,
     })
 }
 
@@ -170,6 +171,7 @@ mod tests {
     use super::*;
     use eframe::egui::epaint::text::VariationCoords;
     use eframe::egui::{FontData, FontDefinitions, FontFamily};
+    use std::sync::Arc;
 
     fn sample_definitions() -> FontDefinitions {
         let mut definitions = FontDefinitions::empty();
@@ -242,6 +244,15 @@ mod tests {
             definitions.font_data["system-ui"].tweak.coords,
             VariationCoords::default()
         );
+        for key in ["system-ui-semibold", "system-ui-bold"] {
+            assert!(
+                Arc::ptr_eq(
+                    &definitions.font_data["system-ui"].font,
+                    &definitions.font_data[key].font
+                ),
+                "{key} must share the system font bytes"
+            );
+        }
         // Note text and code keep their own families.
         for face in ["text-regular", "text-semibold", "text-bold", "text-italic"] {
             let key = FontFamily::Name(face.into());
