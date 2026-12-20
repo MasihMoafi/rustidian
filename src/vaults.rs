@@ -611,7 +611,13 @@ mod tests {
         // Vaults::load (no pins) preserves the dismissal through unrelated writes.
         let mut plain = Vaults::load(location.clone()).unwrap();
         assert_eq!(plain.roots(), std::slice::from_ref(&other));
-        plain.remember(&other).unwrap();
+        let fresh = base.path().join("Fresh");
+        fs::create_dir_all(&fresh).unwrap();
+        let fresh = fresh.canonicalize().unwrap();
+        plain.remember(&fresh).unwrap();
+        assert_eq!(plain.roots(), [fresh.clone(), other.clone()]);
+        let reloaded = Vaults::load_pinned(location.clone(), pins.clone()).unwrap();
+        assert_eq!(reloaded.roots(), [fresh, other]);
         let saved: serde_json::Value =
             serde_json::from_slice(&fs::read(&location).unwrap()).unwrap();
         let dismissed: Vec<PathBuf> = serde_json::from_value(saved["dismissed"].clone()).unwrap();

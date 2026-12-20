@@ -74,6 +74,16 @@ struct OpenDocument {
     fragment: Option<String>,
 }
 
+/// One request to load a vault: the root, a document to show, and whether the
+/// user chose the vault itself (Open folder, chooser, vault URL, CLI folder)
+/// rather than a file or an automatic startup open.
+#[derive(Clone)]
+struct VaultRequest {
+    root: PathBuf,
+    document: Option<OpenDocument>,
+    explicit: bool,
+}
+
 #[derive(Clone)]
 enum Pending {
     CloseTab(u64),
@@ -83,7 +93,7 @@ enum Pending {
     /// Ctrl+Q's "Quit Rustidian?" question, asked when nothing is unsaved.
     ConfirmQuit,
     ChangeVault,
-    OpenVault(PathBuf, Option<OpenDocument>),
+    OpenVault(VaultRequest),
     LoadWorkspace(String),
     RestoreSnapshot(Box<crate::recovery_ui::Restore>),
 }
@@ -256,7 +266,7 @@ pub struct NotesApp {
     refresh_required: bool,
     loading_root: Option<PathBuf>,
     startup_document: Option<OpenDocument>,
-    /// The pending load is a vault the user opened explicitly (Open folder, chooser).
+    /// The pending load is a vault the user opened explicitly (Open folder, chooser, vault URL, CLI folder).
     explicit_vault: bool,
     /// A cold link or file launch shows its target before the vault index is ready.
     provisional: Option<ProvisionalState>,
@@ -326,6 +336,7 @@ impl NotesApp {
         started: Instant,
         startup_document: Option<PathBuf>,
         startup_fragment: Option<String>,
+        startup_explicit: bool,
     ) -> Self {
         crate::phase_log::mark("app_new_start");
         theme::apply_appearance(&cc.egui_ctx, theme::palette::app_wide_appearance());
@@ -346,12 +357,13 @@ impl NotesApp {
         // A macOS URL link can arrive before the window is created; open its
         // vault directly instead of loading the startup vault first.
         #[cfg(target_os = "macos")]
-        let (root, startup_document, startup_fragment, early_urls, early_error) = {
+        let (root, startup_document, startup_fragment, early_urls, early_error, explicit) = {
             use rustidian::url_scheme::{ResolveContext, Resolved, resolve_str};
             let urls = crate::macos_url::take_pending();
             let mut target_root = root.to_path_buf();
             let mut document = startup_document;
             let mut fragment = startup_fragment;
+            let mut explicit = startup_explicit;
             let mut error = None;
             if let Some(first) = urls.first() {
                 let registered = rustidian::vaults::Vaults::open().ok();
@@ -378,11 +390,13 @@ impl NotesApp {
                         };
                         target_root = root;
                         fragment = anchor;
+                        explicit = false;
                     }
                     Ok(Resolved::Vault { root }) => {
                         target_root = root;
                         document = None;
                         fragment = None;
+                        explicit = true;
                     }
                     Err(message) => error = Some(message),
                 }
@@ -393,10 +407,15 @@ impl NotesApp {
                 fragment,
                 urls.into_iter().skip(1).collect::<Vec<_>>(),
                 error,
+                explicit,
             )
         };
         #[cfg(not(target_os = "macos"))]
-        let root = root.to_path_buf();
+        let (root, explicit) = (root.to_path_buf(), startup_explicit);
+        let startup_document = startup_document.map(|path| OpenDocument {
+            path,
+            fragment: startup_fragment,
+        });
         let startup_for_file = startup_document.is_some();
         let mut app = Self {
             vault: None,
@@ -472,11 +491,8 @@ impl NotesApp {
             loading_root: None,
             provisional: None,
             vault_for_file: startup_for_file,
-            startup_document: startup_document.map(|path| OpenDocument {
-                path,
-                fragment: startup_fragment,
-            }),
-            explicit_vault: false,
+            startup_document: startup_document.clone(),
+            explicit_vault: explicit,
             find: Default::default(),
             editor: Default::default(),
             title: Default::default(),
@@ -539,7 +555,11 @@ impl NotesApp {
             app.pending_uris.extend(early_urls);
         }
         app.open_provisional(&root);
-        app.load_vault(&root);
+        app.load_vault(VaultRequest {
+            root,
+            document: startup_document,
+            explicit,
+        });
         crate::phase_log::mark("app_new_done");
         app
     }
@@ -765,14 +785,17 @@ impl NotesApp {
         self.focus_editor();
     }
 
-    fn load_vault(&mut self, root: &Path) {
+    fn load_vault(&mut self, request: VaultRequest) {
         crate::phase_log::mark("vault_load_start");
-        let next = root.to_owned();
+        let deferred = request.clone();
         if self.defer_saves(self.tab_ids(), false, None, false, move |app| {
-            app.load_vault(&next)
+            app.load_vault(deferred)
         }) {
             return;
         }
+        let root = request.root;
+        self.startup_document = request.document;
+        self.explicit_vault = request.explicit;
         self.settle_saves();
         self.storage.generation += 1;
         if let Some(copying) = &self.storage.copying
@@ -784,9 +807,9 @@ impl NotesApp {
             .dispatch(&crate::plugins::PluginEvent::VaultClosed);
         self.page_pan = Default::default();
         self.persist_session();
-        self.loading_root = Some(root.to_owned());
+        self.loading_root = Some(root.clone());
         self.vault_for_file = self.startup_document.is_some();
-        self.queue_index(root.to_owned());
+        self.queue_index(root);
         self.status = "Opening vault…".into();
     }
 
@@ -1213,7 +1236,8 @@ impl NotesApp {
                         );
                         // A file opened from outside (an agent, `op`) names its folder only to
                         // read it; that folder is not a vault Masih chose. An explicit vault
-                        // open restores a removed pin; a startup open leaves it removed.
+                        // open (Open folder, chooser, vault URL, CLI folder) restores a removed
+                        // pin; a file or automatic startup open leaves it removed.
                         let explicit_vault = std::mem::take(&mut self.explicit_vault);
                         if self.startup_document.is_none() {
                             let result = if explicit_vault {
@@ -1337,6 +1361,7 @@ impl NotesApp {
                         .extend(self.recovery_index_paths.drain());
                     let rescan = self.loading_root.take().is_none();
                     self.startup_document = None;
+                    self.explicit_vault = false;
                     self.provisional = None;
                     if self.vault_manager.open && !rescan {
                         self.vault_manager.show_error(error.clone());
@@ -1824,14 +1849,7 @@ impl NotesApp {
 
     fn open_resolved(&mut self, resolved: rustidian::url_scheme::Resolved) {
         match resolved {
-            rustidian::url_scheme::Resolved::Vault { root } => {
-                if self.vault.as_ref().is_some_and(|vault| vault.root == root) {
-                    self.vault_manager.close();
-                    self.focus_editor();
-                } else {
-                    self.request_open_input(root, None);
-                }
-            }
+            rustidian::url_scheme::Resolved::Vault { root } => self.request_open_input(root, None),
             rustidian::url_scheme::Resolved::Note {
                 root,
                 path,
@@ -2349,11 +2367,7 @@ impl NotesApp {
             Pending::CloseTabsToRight(keep) => self.close_tabs_to_right(keep),
             Pending::Quit | Pending::ConfirmQuit => self.quit(ctx, "unsaved-changes dialog"),
             Pending::ChangeVault => self.ask(Dialog::OpenVault),
-            Pending::OpenVault(root, document) => {
-                self.explicit_vault = document.is_none();
-                self.startup_document = document;
-                self.load_vault(&root);
-            }
+            Pending::OpenVault(request) => self.load_vault(request),
             Pending::LoadWorkspace(name) => self.load_workspace(&name),
             Pending::RestoreSnapshot(request) => self.restore_snapshot(*request),
         }
@@ -2848,6 +2862,7 @@ impl NotesApp {
     }
 
     fn request_open_input(&mut self, root: PathBuf, document: Option<OpenDocument>) {
+        let explicit = document.is_none();
         if self.vault.as_ref().is_some_and(|vault| vault.root == root) {
             self.vault_manager.close();
             if let Some(document) = document {
@@ -2862,11 +2877,17 @@ impl NotesApp {
             }
         } else if self.dirty() {
             self.vault_manager.close();
-            self.pending = Some(Pending::OpenVault(root, document));
+            self.pending = Some(Pending::OpenVault(VaultRequest {
+                root,
+                document,
+                explicit,
+            }));
         } else {
-            self.explicit_vault = document.is_none();
-            self.startup_document = document;
-            self.load_vault(&root);
+            self.load_vault(VaultRequest {
+                root,
+                document,
+                explicit,
+            });
         }
     }
 
@@ -7282,8 +7303,11 @@ impl NotesApp {
         if dialog == Dialog::OpenVault {
             match rustidian::vaults::folder(Path::new(&input)) {
                 Ok(root) => {
-                    self.explicit_vault = true;
-                    self.load_vault(&root);
+                    self.load_vault(VaultRequest {
+                        root,
+                        document: None,
+                        explicit: true,
+                    });
                     return true;
                 }
                 Err(error) => {

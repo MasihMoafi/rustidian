@@ -204,6 +204,7 @@ fn main() -> eframe::Result {
         .is_none()
         .then(rustidian::vaults::last_opened)
         .flatten();
+    let launched_with_input = first.is_some();
     let input = first.map(PathBuf::from).unwrap_or_else(|| {
         rustidian::vaults::startup_vault(
             default_vault.as_deref(),
@@ -254,6 +255,9 @@ fn main() -> eframe::Result {
             std::process::exit(2);
         }
     };
+    // A CLI folder or vault URL is an explicit vault choice; a file, note URL or
+    // argument-less startup keeps a removed pin removed.
+    let startup_explicit = launched_with_input && startup_document.is_none();
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title(rustidian::APP_NAME)
@@ -278,8 +282,14 @@ fn main() -> eframe::Result {
                 let ctx = cc.egui_ctx.clone();
                 move || ctx.request_repaint()
             });
-            let mut app =
-                app::NotesApp::new(cc, &root, started, startup_document, startup_fragment);
+            let mut app = app::NotesApp::new(
+                cc,
+                &root,
+                started,
+                startup_document,
+                startup_fragment,
+                startup_explicit,
+            );
             #[cfg(unix)]
             {
                 app.launches = launches;
