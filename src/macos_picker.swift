@@ -33,14 +33,9 @@ if args.count == 4 {
 // away: stop so the panel never comes over that app.
 var deadline: Date?
 func takeFocus() {
-    let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
-    debug("tick active=\(app.isActive) key=\(panel.isKeyWindow) front=\(frontmost.map(String.init) ?? "none")")
+    debug("tick active=\(app.isActive) key=\(panel.isKeyWindow)")
     if app.isActive && panel.isKeyWindow {
         debug("stop focused")
-        return
-    }
-    if frontmost != ownPid && frontmost != nil && launcher != nil && frontmost != launcher {
-        debug("stop switched")
         return
     }
     let limit = deadline ?? Date().addingTimeInterval(2)
