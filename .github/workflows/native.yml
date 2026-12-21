@@ -4,8 +4,8 @@ on:
   push:
     branches: [main, 'work/rustidian-release-*']
     paths-ignore: ['docs/**', 'README.md', 'ES.md', 'VISION.md']
+  # A required check must report even for documentation-only pull requests.
   pull_request:
-    paths-ignore: ['docs/**', 'README.md', 'ES.md', 'VISION.md']
   workflow_dispatch:
 
 permissions:
