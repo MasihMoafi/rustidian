@@ -465,13 +465,13 @@ def run(scope):
         wait(lambda: entered_index.exists(),
              "The content index worker never reached its gated read")
         # Open a distinct note and search by filename while the index is held.
-        h.click_control("file:p/Group000/Note05.md")
-        wait(lambda: "tab:p/Group000/Note05.md" in controls(),
+        h.click_control("file:o/Group001/Note05.md")
+        wait(lambda: "tab:o/Group001/Note05.md" in controls(),
              "Opening a fixture note failed while the content index was held")
         h.title_contains("Note05")
         h.key("ctrl+o")
-        h.type_text("Group000/Note05")
-        wait(lambda: any(name.startswith("quick-open:") and "Note05" in name for name in controls()),
+        h.type_text("Group001/Note05")
+        wait(lambda: "quick-open:o/Group001/Note05.md" in controls(),
              "Filename search did not find a fixture note while the content index was held")
         h.key("Escape")
         # Reopening and dismissing the chooser must not cancel the content index.
