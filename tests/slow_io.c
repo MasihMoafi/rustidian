@@ -46,7 +46,7 @@ static void gate(const char *operation, int fd) {
 
 DIR *opendir(const char *name) {
     DIR *(*real)(const char *) = dlsym(RTLD_NEXT, "opendir");
-    if (name && strstr(name, "/Loading Desktop")) gate_path("list", name);
+    if (strstr(name, "/Loading Desktop")) gate_path("list", name);
     return real(name);
 }
 
