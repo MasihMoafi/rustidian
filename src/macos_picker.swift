@@ -5,6 +5,11 @@ import AppKit
 // later switch to another app can be told apart from a slow first activation.
 let launcher = NSWorkspace.shared.frontmostApplication?.processIdentifier
 let ownPid = ProcessInfo.processInfo.processIdentifier
+let debugStart = Date()
+func debug(_ text: String) {
+    FileHandle.standardError.write(Data("picker \(String(format: "%.2f", Date().timeIntervalSince(debugStart))) \(text)\n".utf8))
+}
+debug("start launcher=\(launcher.map(String.init) ?? "none") own=\(ownPid)")
 
 let args = CommandLine.arguments
 guard args.count == 3 || args.count == 4, ["file", "folder"].contains(args[1]) else {
@@ -28,16 +33,22 @@ if args.count == 4 {
 // away: stop so the panel never comes over that app.
 var deadline: Date?
 func takeFocus() {
+    let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
+    debug("tick active=\(app.isActive) key=\(panel.isKeyWindow) front=\(frontmost.map(String.init) ?? "none")")
     if app.isActive && panel.isKeyWindow {
+        debug("stop focused")
         return
     }
-    let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
     if frontmost != ownPid && frontmost != nil && launcher != nil && frontmost != launcher {
+        debug("stop switched")
         return
     }
     let limit = deadline ?? Date().addingTimeInterval(2)
     deadline = limit
-    guard Date() < limit else { return }
+    guard Date() < limit else {
+        debug("stop deadline")
+        return
+    }
     NSRunningApplication.current.activate(options: [.activateAllWindows])
     if #available(macOS 14.0, *) {
         app.activate()
