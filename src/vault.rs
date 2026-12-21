@@ -590,7 +590,12 @@ impl Vault {
             return Err("Opening cancelled.".into());
         }
         let lookup_started = Instant::now();
-        notes.sort_by_cached_key(|note| note.path.to_string_lossy().to_lowercase());
+        notes.sort_by_cached_key(|note| {
+            (
+                note.path.to_string_lossy().to_lowercase(),
+                note.path.clone(),
+            )
+        });
         self.notes = notes;
         self.attachments = attachments;
         folders.sort();
