@@ -6437,7 +6437,10 @@ impl NotesApp {
             if let Some(root) = root {
                 self.request_vault(root);
             } else if !self.vault_manager.open {
-                if self.loading_root.take().is_some() {
+                if self.opening_unlisted() {
+                    // The chooser closed while a switch was still uncommitted:
+                    // cancel it. A listed vault keeps its background content index.
+                    self.loading_root = None;
                     self.vault_listed = false;
                     self.loading = None;
                     self.status = "Ready".into();

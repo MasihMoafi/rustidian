@@ -444,30 +444,33 @@ def run(scope):
     (h.reports / "native-desktop-vault-loading.json").write_text(json.dumps(evidence, indent=2) + "\n")
     h.results.append("Pinned Desktop and default vault were removed from the chooser, stayed hidden through restart, cleared and re-saved the default via Settings while hidden, and explicitly reopened (folder chooser same-root, vault URL link, vault URL launch, folder chooser) back into configured pin order with original note bytes unchanged")
 
-    # Opening the same vault shows the vault usable (tree and active note)
-    # while its content index still runs; the index then finishes.
-    fill_folder_field(slow)
-    h.key("ctrl+a")
-    h.key("ctrl+c")
-    h.pause()
-    raw_click("vault-confirm")
-    h.title_contains("Loading Desktop")
-    usable_while_indexing = False
-    deadline = time.monotonic() + 90
-    while time.monotonic() < deadline:
-        current = controls()
-        has_tree = any(name.startswith(("file:p/Group", "file:o/Group")) for name in current)
-        has_note = any(name.startswith("tab:") for name in current)
-        if has_tree and has_note and metric("vault-indexing") == 1:
-            usable_while_indexing = True
-        if metric("vault-indexing") == 0 and has_tree and has_note:
-            break
-        time.sleep(0.02)
-    assert usable_while_indexing, (
-        "The vault must be usable (file tree and active note) before its content index finishes")
+    # Opening the same vault shows the vault usable (tree, active note and
+    # filename search) while the content index is held, then the index finishes.
+    index_gate = Path(h.environment["RUSTIDIAN_TEST_IO_GATE"] + ".index")
+    index_gate.touch()
+    try:
+        fill_folder_field(slow)
+        h.key("ctrl+a")
+        h.key("ctrl+c")
+        h.pause()
+        raw_click("vault-confirm")
+        h.title_contains("Loading Desktop")
+        wait(lambda: any(name.startswith(("file:p/Group", "file:o/Group")) for name in controls())
+             and any(name.startswith("tab:") for name in controls()),
+             "The opened vault's tree and active note did not appear while the index was held")
+        wait(lambda: metric("vault-indexing") == 1,
+             "The content index must still be running while the vault is usable")
+        h.open_note("Note00")
+        h.key("ctrl+o")
+        h.type_text("Note01")
+        wait(lambda: any(name.startswith("quick-open:") for name in controls()),
+             "Filename search did not work while the content index was held")
+        h.key("Escape")
+        usable_while_indexing = True
+        evidence.append({"state": "path-first-open", "usable_while_indexing": usable_while_indexing,
+                         "indexing": metric("vault-indexing")})
+    finally:
+        index_gate.unlink(missing_ok=True)
     wait(lambda: metric("vault-indexing") == 0, "Loading Desktop indexing did not finish", timeout=90)
-    h.open_note("Note00")
-    evidence.append({"state": "path-first-open", "usable_while_indexing": usable_while_indexing,
-                     "indexing": metric("vault-indexing")})
-    h.results.append("Opening the large fixture vault showed its file tree and active note while the content index still ran, and the index then finished")
+    h.results.append("Opening the large fixture vault showed its file tree, active note and filename search while the content index was held, and the index then finished")
     (h.reports / "native-desktop-vault-loading.json").write_text(json.dumps(evidence, indent=2) + "\n")

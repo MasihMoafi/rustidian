@@ -420,3 +420,31 @@ fn extension_less_text_files_move_but_never_take_an_unopenable_numbered_name() {
     );
     assert!(!root.path().join("Makefile").exists());
 }
+
+#[test]
+fn renaming_while_the_vault_is_a_path_only_listing_still_updates_links() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("Old.md"), "# Old\n").unwrap();
+    fs::write(root.path().join("Ref.md"), "# Ref\n\n[[Old]]\n").unwrap();
+    let listing = Vault::list_cancellable(root.path(), false, || false).unwrap();
+    let mut vault = Vault::from_listing(&listing);
+    assert!(
+        vault.notes.iter().all(|note| note.text.is_empty()),
+        "the path-only listing carries no note text"
+    );
+    let plan = vault
+        .plan_rename(Path::new("Old.md"), Path::new("New.md"))
+        .unwrap();
+    let outcome = vault.rename_note(plan).unwrap();
+    assert!(outcome.warnings.is_empty());
+    assert_eq!(
+        fs::read_to_string(root.path().join("Ref.md")).unwrap(),
+        "# Ref\n\n[[New]]\n"
+    );
+    // After reopening the vault the saved link points at the new name.
+    let reopened = Vault::open(root.path()).unwrap();
+    assert_eq!(
+        reopened.resolve(Path::new("Ref.md"), "New").as_deref(),
+        Some(Path::new("New.md"))
+    );
+}
