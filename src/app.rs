@@ -1059,8 +1059,10 @@ impl NotesApp {
             }
         }
         if listed {
+            // The status-bar progress label next to the spinner shows the index;
+            // the left status keeps the note count like the finished index does.
             self.status = format!(
-                "Indexing {} notes…",
+                "{} notes",
                 self.vault.as_ref().map_or(0, |vault| vault.notes.len())
             );
         }
