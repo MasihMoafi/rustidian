@@ -184,7 +184,7 @@ def main():
             original_launcher = "[Desktop Entry]\nType=Application\nName=Rustidian\nExec=/usr/bin/true %f\nIcon=old-teal\nStartupWMClass=rustidian\nActions=Example;\n\n[Desktop Action Example]\nName=Keep this action\nExec=/usr/bin/true\nIcon=keep-action-icon\n"
             system_launcher.write_text(original_launcher)
         # Keep native GTK pickers on this test display instead of the user's portal.
-        if args.section in ("background-io", "all"):
+        if args.section in ("background-io", "desktop-vault", "all"):
             slow_io = base / "slow-io.so"
             subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-Wall", "-Wextra", "-Werror",
                             "-o", str(slow_io), str(ROOT / "tests/slow_io.c"), "-ldl"], check=True)
