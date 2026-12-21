@@ -61,6 +61,7 @@ pub(crate) fn label(ctx: &egui::Context, command: &Command) -> String {
 }
 
 /// Whether the command's default shortcut has been replaced by a custom chord.
+#[cfg(target_os = "macos")]
 pub(super) fn overridden(ctx: &egui::Context, shortcut: &str) -> bool {
     bindings(ctx).contains_key(shortcut)
 }
