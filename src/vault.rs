@@ -3,6 +3,7 @@ use std::{
     fs,
     io::Write,
     path::{Component, Path, PathBuf},
+    sync::atomic::Ordering,
     time::{Duration, Instant},
 };
 use tempfile::NamedTempFile;
@@ -103,6 +104,12 @@ impl Note {
             tags: metadata.tags,
             folded: std::sync::OnceLock::new(),
         }))
+    }
+
+    /// Whether two notes share the same parsed snapshot (an unchanged note
+    /// reused from the previous index instead of parsed again).
+    pub fn shares_data(&self, other: &Note) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
     }
 
     /// A note known only by its path, before the content index reads its file.
@@ -301,6 +308,47 @@ fn next_vault_revision() -> u64 {
     REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Shared progress of a background content index: Markdown files processed out
+/// of the files found by the walk. The listing phase leaves `total` at zero.
+#[derive(Default)]
+pub struct IndexProgress {
+    processed: std::sync::atomic::AtomicUsize,
+    total: std::sync::atomic::AtomicUsize,
+}
+
+impl IndexProgress {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn set_total(&self, total: usize) {
+        self.total
+            .store(total, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn add_processed(&self, count: usize) {
+        self.processed
+            .fetch_add(count, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn processed(&self) -> usize {
+        self.processed.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub fn total(&self) -> usize {
+        self.total.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+/// Worker threads reading and parsing the content index: one fewer than the
+/// available CPUs, leaving a core for the window, and at least one.
+pub fn index_workers() -> usize {
+    std::thread::available_parallelism()
+        .map_or(1, |count| count.get())
+        .saturating_sub(1)
+        .max(1)
+}
+
 impl Vault {
     pub fn revision(&self) -> u64 {
         self.revision
@@ -316,9 +364,9 @@ impl Vault {
     pub fn open_cancellable(
         root: &Path,
         for_file: bool,
-        cancelled: impl Fn() -> bool,
+        cancelled: impl Fn() -> bool + Sync,
     ) -> Result<Self> {
-        Self::open_with_snapshot(root, for_file, &[], cancelled)
+        Self::open_with_snapshot_progress(root, for_file, &[], cancelled, None)
     }
 
     /// Reuse parsed Markdown on refresh only after comparing the actual saved bytes.
@@ -326,29 +374,41 @@ impl Vault {
         root: &Path,
         for_file: bool,
         previous: &[Note],
-        cancelled: impl Fn() -> bool,
+        cancelled: impl Fn() -> bool + Sync,
+    ) -> Result<Self> {
+        Self::open_with_snapshot_progress(root, for_file, previous, cancelled, None)
+    }
+
+    /// Open with a shared progress counter for the background content index.
+    pub fn open_with_snapshot_progress(
+        root: &Path,
+        for_file: bool,
+        previous: &[Note],
+        cancelled: impl Fn() -> bool + Sync,
+        progress: Option<&IndexProgress>,
     ) -> Result<Self> {
         let default = for_file
             .then(crate::vaults::default_vault)
             .flatten()
             .and_then(|vault| vault.canonicalize().ok());
-        Self::scan(root, default.as_deref(), previous, cancelled)
+        Self::scan(root, default.as_deref(), previous, cancelled, progress)
     }
 
     /// Open `root` where `default` is the default vault.
     pub fn open_beside(
         root: &Path,
         default: Option<&Path>,
-        cancelled: impl Fn() -> bool,
+        cancelled: impl Fn() -> bool + Sync,
     ) -> Result<Self> {
-        Self::scan(root, default, &[], cancelled)
+        Self::scan(root, default, &[], cancelled, None)
     }
 
     fn scan(
         root: &Path,
         default: Option<&Path>,
         previous: &[Note],
-        cancelled: impl Fn() -> bool,
+        cancelled: impl Fn() -> bool + Sync,
+        progress: Option<&IndexProgress>,
     ) -> Result<Self> {
         let root = root
             .canonicalize()
@@ -370,7 +430,7 @@ impl Vault {
             incoming: std::sync::OnceLock::new(),
             revision: next_vault_revision(),
         };
-        vault.refresh_cancellable(previous, cancelled)?;
+        vault.refresh_cancellable(previous, cancelled, progress)?;
         Ok(vault)
     }
 
@@ -498,26 +558,22 @@ impl Vault {
     fn refresh_cancellable(
         &mut self,
         previous: &[Note],
-        cancelled: impl Fn() -> bool,
+        cancelled: impl Fn() -> bool + Sync,
+        progress: Option<&IndexProgress>,
     ) -> Result<()> {
         if !self.root.is_dir() {
             return Err("The vault folder is no longer available.".into());
         }
         let start = Instant::now();
-        let mut saved = HashMap::with_capacity(previous.len());
+        let mut saved: HashMap<&std::ffi::OsStr, &Note> = HashMap::with_capacity(previous.len());
         for note in previous {
-            if cancelled() {
-                return Err("Opening cancelled.".into());
-            }
             saved.insert(note.path.as_os_str(), note);
         }
-        let mut notes = Vec::with_capacity(previous.len());
+        let mut markdown: Vec<PathBuf> = Vec::new();
         let mut attachments = Vec::new();
         let mut folders = Vec::new();
         let mut warnings = Vec::new();
         let mut walk_time = Duration::ZERO;
-        let mut read_time = Duration::ZERO;
-        let mut parse_time = Duration::ZERO;
         let mut entries = WalkDir::new(&self.root)
             .max_depth(if self.loose { 1 } else { usize::MAX })
             .follow_links(false)
@@ -554,33 +610,112 @@ impl Vault {
                 }
                 continue;
             }
-            let read_started = Instant::now();
-            let read = fs::read_to_string(entry.path());
-            read_time += read_started.elapsed();
-            match read {
-                Ok(text) => {
-                    let parse_started = Instant::now();
-                    let path = entry.path().strip_prefix(&self.root).unwrap();
-                    if let Some(&note) = saved.get(path.as_os_str())
-                        && note.text == text
-                    {
-                        notes.push(note.clone());
-                    } else {
-                        notes.push(Note::new(path.into(), text));
-                    }
-                    parse_time += parse_started.elapsed();
-                }
-                Err(error) => warnings.push(format!("{}: {error}", entry.path().display())),
-            }
+            markdown.push(entry.path().strip_prefix(&self.root).unwrap().into());
         }
         if cancelled() {
             return Err("Opening cancelled.".into());
         }
+        // Sort once by (lowercased lossy path, original path) so the parallel
+        // workers' ordinal-tagged results merge into the same order every run.
+        markdown.sort_by_cached_key(|path| (path.to_string_lossy().to_lowercase(), path.clone()));
+        folders.sort();
+        let total = markdown.len();
+        if let Some(progress) = progress {
+            progress.set_total(total);
+        }
+        // Read and parse on a bounded worker pool; results are tagged with the
+        // sorted ordinal and merged in that order below.
+        let workers = index_workers().min(total.max(1));
+        let batch = 16usize;
+        let cursor = std::sync::atomic::AtomicUsize::new(0);
+        let collected: std::sync::Mutex<Vec<(usize, std::result::Result<Note, String>)>> =
+            std::sync::Mutex::new(Vec::with_capacity(total));
+        let read_nanos = std::sync::atomic::AtomicU64::new(0);
+        let parse_nanos = std::sync::atomic::AtomicU64::new(0);
+        let cancelled_ref = &cancelled;
+        let root = &self.root;
+        let saved = &saved;
+        if total > 0 {
+            std::thread::scope(|scope| {
+                for _ in 0..workers {
+                    scope.spawn(|| {
+                        let mut local = Vec::new();
+                        loop {
+                            if cancelled_ref() {
+                                break;
+                            }
+                            let first = cursor.fetch_add(batch, Ordering::Relaxed);
+                            if first >= total {
+                                break;
+                            }
+                            let last = (first + batch).min(total);
+                            for (ordinal, path) in
+                                markdown.iter().enumerate().take(last).skip(first)
+                            {
+                                if cancelled_ref() {
+                                    break;
+                                }
+                                let absolute = root.join(path);
+                                let read_started = Instant::now();
+                                let read = fs::read_to_string(&absolute);
+                                read_nanos.fetch_add(
+                                    read_started.elapsed().as_nanos() as u64,
+                                    Ordering::Relaxed,
+                                );
+                                if cancelled_ref() {
+                                    break;
+                                }
+                                let outcome = match read {
+                                    Ok(text) => {
+                                        let parse_started = Instant::now();
+                                        let note = match saved.get(path.as_os_str()) {
+                                            Some(&note) if note.text == text => note.clone(),
+                                            _ => Note::new(path.clone(), text),
+                                        };
+                                        parse_nanos.fetch_add(
+                                            parse_started.elapsed().as_nanos() as u64,
+                                            Ordering::Relaxed,
+                                        );
+                                        Ok(note)
+                                    }
+                                    Err(error) => Err(format!("{}: {error}", absolute.display())),
+                                };
+                                if cancelled_ref() {
+                                    break;
+                                }
+                                local.push((ordinal, outcome));
+                                if let Some(progress) = progress {
+                                    progress.add_processed(1);
+                                }
+                            }
+                        }
+                        if !local.is_empty() {
+                            collected
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .extend(local);
+                        }
+                    });
+                }
+            });
+        }
+        if cancelled() {
+            return Err("Opening cancelled.".into());
+        }
+        let mut merged = collected
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        merged.sort_by_key(|(ordinal, _)| *ordinal);
+        let mut notes = Vec::with_capacity(merged.len());
+        for (_, outcome) in merged {
+            match outcome {
+                Ok(note) => notes.push(note),
+                Err(warning) => warnings.push(warning),
+            }
+        }
         let lookup_started = Instant::now();
-        notes.sort_by_cached_key(|note| note.path.to_string_lossy().to_lowercase());
         self.notes = notes;
         self.attachments = attachments;
-        folders.sort();
         self.folders = folders;
         if cancelled() {
             return Err("Opening cancelled.".into());
@@ -588,22 +723,22 @@ impl Vault {
         self.rebuild_lookup();
         let lookup_time = lookup_started.elapsed();
         self.warnings = warnings;
-        let total = start.elapsed();
-        let total_us = total.as_micros();
-        let named_us = walk_time.as_micros()
-            + read_time.as_micros()
-            + parse_time.as_micros()
-            + lookup_time.as_micros();
+        let total_elapsed = start.elapsed();
+        let total_us = total_elapsed.as_micros();
+        let read_us = u128::from(read_nanos.load(Ordering::Relaxed) / 1000);
+        let parse_us = u128::from(parse_nanos.load(Ordering::Relaxed) / 1000);
+        let named_us = walk_time.as_micros() + read_us + parse_us + lookup_time.as_micros();
         crate::phase_log::mark(&format!(
-            "scan_phases walk_us={} read_us={} parse_us={} lookup_us={} other_us={} total_us={total_us} folders={}",
+            "scan_phases walk_us={} read_us={} parse_us={} lookup_us={} other_us={} total_us={total_us} folders={} workers={}",
             walk_time.as_micros(),
-            read_time.as_micros(),
-            parse_time.as_micros(),
+            read_us,
+            parse_us,
             lookup_time.as_micros(),
             total_us.saturating_sub(named_us),
             self.folders.len(),
+            workers,
         ));
-        self.index_time = total;
+        self.index_time = total_elapsed;
         Ok(())
     }
 

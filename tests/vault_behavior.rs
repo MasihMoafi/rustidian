@@ -745,3 +745,78 @@ fn a_path_only_listing_makes_the_vault_usable_before_any_note_is_read() {
     assert_eq!(listing.notes, paths);
     assert!(listing.warnings.is_empty());
 }
+
+#[test]
+fn parallel_index_reuses_unchanged_notes_and_keeps_the_sorted_order() {
+    let dir = tempdir().unwrap();
+    for group in ["Beta", "alpha", "Gamma"] {
+        fs::create_dir(dir.path().join(group)).unwrap();
+        for number in 0..24 {
+            fs::write(
+                dir.path().join(group).join(format!("Note{number:02}.md")),
+                format!("# {group} {number}\n\nbody [[Home]]\n"),
+            )
+            .unwrap();
+        }
+    }
+    fs::write(dir.path().join("Home.md"), "# Home\n").unwrap();
+    let first = Vault::open(dir.path()).unwrap();
+    assert_eq!(first.notes.len(), 73);
+
+    let changed = dir.path().join("alpha/Note07.md");
+    fs::write(&changed, "# alpha 7 changed\n").unwrap();
+    let progress = rustidian::vault::IndexProgress::new();
+    let second = Vault::open_with_snapshot_progress(
+        dir.path(),
+        false,
+        &first.notes,
+        || false,
+        Some(&progress),
+    )
+    .unwrap();
+
+    let first_paths: Vec<PathBuf> = first.notes.iter().map(|note| note.path.clone()).collect();
+    let second_paths: Vec<PathBuf> = second.notes.iter().map(|note| note.path.clone()).collect();
+    assert_eq!(
+        first_paths, second_paths,
+        "the parallel merge keeps the sorted order"
+    );
+    let mut expected = first_paths.clone();
+    expected.sort_by_cached_key(|path| (path.to_string_lossy().to_lowercase(), path.clone()));
+    assert_eq!(second_paths, expected);
+    assert_eq!(progress.total(), 73);
+    assert_eq!(progress.processed(), 73);
+
+    for (before, after) in first.notes.iter().zip(second.notes.iter()) {
+        if after.path == Path::new("alpha/Note07.md") {
+            assert_eq!(after.text, "# alpha 7 changed\n");
+            assert!(!after.shares_data(before));
+        } else {
+            assert!(
+                after.shares_data(before),
+                "{} was unchanged and must be reused",
+                after.path.display()
+            );
+        }
+    }
+}
+
+#[test]
+fn cancelled_index_reports_cancellation_before_publishing_notes() {
+    let dir = tempdir().unwrap();
+    for number in 0..40 {
+        fs::write(
+            dir.path().join(format!("Note{number:02}.md")),
+            format!("# Note {number}\n"),
+        )
+        .unwrap();
+    }
+    let cancelled = std::sync::atomic::AtomicBool::new(true);
+    let result = Vault::open_with_snapshot(dir.path(), false, &[], || {
+        cancelled.load(std::sync::atomic::Ordering::Relaxed)
+    });
+    match result {
+        Err(error) => assert_eq!(error, "Opening cancelled."),
+        Ok(_) => panic!("a cancelled index must not publish a vault"),
+    }
+}
