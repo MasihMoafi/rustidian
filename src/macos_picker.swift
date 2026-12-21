@@ -1,22 +1,12 @@
 // Run AppKit on its own main thread so the editor can keep repainting.
 import AppKit
 
-// Remember which app launched the helper before the panel is created, so a
-// later switch to another app can be told apart from a slow first activation.
-
 let args = CommandLine.arguments
 guard args.count == 3 || args.count == 4, ["file", "folder"].contains(args[1]) else {
     exit(2)
 }
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
-let launcher = NSWorkspace.shared.frontmostApplication?.processIdentifier
-let ownPid = ProcessInfo.processInfo.processIdentifier
-let debugStart = Date()
-func debug(_ text: String) {
-    FileHandle.standardError.write(Data("picker \(String(format: "%.2f", Date().timeIntervalSince(debugStart))) \(text)\n".utf8))
-}
-debug("start launcher=\(launcher.map(String.init) ?? "none") own=\(ownPid)")
 let panel = NSOpenPanel()
 panel.title = args[2]
 panel.canChooseFiles = args[1] == "file"
@@ -33,17 +23,12 @@ if args.count == 4 {
 // away: stop so the panel never comes over that app.
 var deadline: Date?
 func takeFocus() {
-    debug("tick active=\(app.isActive) key=\(panel.isKeyWindow)")
     if app.isActive && panel.isKeyWindow {
-        debug("stop focused")
         return
     }
     let limit = deadline ?? Date().addingTimeInterval(2)
     deadline = limit
-    guard Date() < limit else {
-        debug("stop deadline")
-        return
-    }
+    guard Date() < limit else { return }
     NSRunningApplication.current.activate(options: [.activateAllWindows])
     if #available(macOS 14.0, *) {
         app.activate()
