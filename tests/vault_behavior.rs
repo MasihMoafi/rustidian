@@ -820,3 +820,44 @@ fn cancelled_index_reports_cancellation_before_publishing_notes() {
         Ok(_) => panic!("a cancelled index must not publish a vault"),
     }
 }
+
+#[test]
+fn parallel_index_with_four_workers_keeps_the_sorted_order() {
+    let dir = tempdir().unwrap();
+    for number in 0..120 {
+        fs::write(
+            dir.path().join(format!("Note{number:03}.md")),
+            format!("# Note {number}\n\n[[Note000]]\n"),
+        )
+        .unwrap();
+    }
+    let single = Vault::open_with_workers(dir.path(), false, &[], || false, 1).unwrap();
+    let four = Vault::open_with_workers(dir.path(), false, &[], || false, 4).unwrap();
+    let single_paths: Vec<PathBuf> = single.notes.iter().map(|note| note.path.clone()).collect();
+    let four_paths: Vec<PathBuf> = four.notes.iter().map(|note| note.path.clone()).collect();
+    assert_eq!(single_paths, four_paths);
+    assert_eq!(four.notes.len(), 120);
+}
+
+#[test]
+fn cancelling_inside_the_worker_pool_does_not_publish_a_partial_index() {
+    let dir = tempdir().unwrap();
+    for number in 0..60 {
+        fs::write(
+            dir.path().join(format!("Note{number:02}.md")),
+            format!("# Note {number}\n"),
+        )
+        .unwrap();
+    }
+    let calls = std::sync::atomic::AtomicUsize::new(0);
+    let cancelled = || calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) > 65;
+    let result = Vault::open_with_workers(dir.path(), false, &[], cancelled, 4);
+    match result {
+        Err(error) => assert_eq!(error, "Opening cancelled."),
+        Ok(_) => panic!("a cancellation observed inside the pool must not publish a partial index"),
+    }
+    assert!(
+        calls.load(std::sync::atomic::Ordering::Relaxed) > 65,
+        "the cancellation flipped after the walk, inside the pool"
+    );
+}

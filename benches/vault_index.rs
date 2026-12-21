@@ -118,18 +118,30 @@ fn assert_same_index(first: &rustidian::vault::Vault, second: &rustidian::vault:
         Some(target.as_path()),
         "the link target resolves"
     );
-    let backlinks = first.backlinks(&target);
+    let backlinks: Vec<PathBuf> = first
+        .backlinks(&target)
+        .iter()
+        .map(|note| note.path.clone())
+        .collect();
     assert!(!backlinks.is_empty(), "the link target has backlinks");
+    // Note 1 is generated as 20 Areas/Group001/Level1/note-00001.md and links
+    // [[Note00000]], so the backlink source is a known generated note.
+    let source = PathBuf::from("20 Areas/Group001/Level1/note-00001.md");
+    assert!(
+        backlinks.contains(&source),
+        "the generated source note is a backlink of {target:?}"
+    );
     assert_eq!(
         resolved,
         second.resolve(Path::new("20 Areas/x.md"), "Note00000"),
         "same lookup contents"
     );
-    assert_eq!(
-        backlinks.len(),
-        second.backlinks(&target).len(),
-        "same backlink lookup contents"
-    );
+    let second_backlinks: Vec<PathBuf> = second
+        .backlinks(&target)
+        .iter()
+        .map(|note| note.path.clone())
+        .collect();
+    assert_eq!(backlinks, second_backlinks, "same ordered backlinks");
 }
 
 fn metadata_parse(criterion: &mut Criterion) {
@@ -172,8 +184,19 @@ fn vault_index_build(criterion: &mut Criterion, class: &str, fixture: &Fixture) 
         rustidian::vault::Vault::open_with_workers(&fixture.root, false, &[], || false, available)
             .expect("production-worker index");
     assert_same_index(&first, &parallel);
+    // On a 1-2 CPU machine `available` is 1, so compare a multi-worker run too.
+    let multi = rustidian::vault::Vault::open_with_workers(
+        &fixture.root,
+        false,
+        &[],
+        || false,
+        available.max(4),
+    )
+    .expect("multi-worker index");
+    assert_same_index(&first, &multi);
     assert_eq!(first.notes.len(), fixture.notes);
     assert_eq!(parallel.notes.len(), fixture.notes);
+    assert_eq!(multi.notes.len(), fixture.notes);
     let indexed_bytes: usize = first.notes.iter().map(|note| note.text.len()).sum();
     assert_eq!(
         indexed_bytes, fixture.bytes,
@@ -198,16 +221,16 @@ fn vault_index_build(criterion: &mut Criterion, class: &str, fixture: &Fixture) 
                 BenchmarkId::new(format!("trial{trial}"), label),
                 &workers,
                 |bencher, &workers| {
-                    bencher.iter(|| {
-                        let vault = rustidian::vault::Vault::open_with_workers(
+                    // Return the vault so Criterion drops it outside the timed region.
+                    bencher.iter_with_large_drop(|| {
+                        rustidian::vault::Vault::open_with_workers(
                             black_box(&fixture.root),
                             false,
                             &[],
                             || false,
                             workers,
                         )
-                        .expect("fixture index");
-                        black_box(vault.notes.len())
+                        .expect("fixture index")
                     });
                 },
             );
@@ -219,16 +242,15 @@ fn vault_index_build(criterion: &mut Criterion, class: &str, fixture: &Fixture) 
             BenchmarkId::new("warm_rebuild", label),
             &workers,
             |bencher, &workers| {
-                bencher.iter(|| {
-                    let vault = rustidian::vault::Vault::open_with_workers(
+                bencher.iter_with_large_drop(|| {
+                    rustidian::vault::Vault::open_with_workers(
                         black_box(&fixture.root),
                         false,
                         &first.notes,
                         || false,
                         workers,
                     )
-                    .expect("fixture rebuild");
-                    black_box(vault.notes.len())
+                    .expect("fixture rebuild")
                 });
             },
         );

@@ -351,6 +351,45 @@ pub fn index_workers() -> usize {
         .max(1)
 }
 
+/// Read a note under the vault root without following symlinks at any path
+/// component, so a file swapped for a link after the walk cannot be read.
+fn read_vault_file(root: &Path, relative: &Path) -> std::io::Result<String> {
+    #[cfg(unix)]
+    {
+        use rustix::fs::{CWD, Mode, OFlags, openat};
+        let directory = || OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let mut current = openat(CWD, root, directory(), Mode::empty())?;
+        let mut components = relative.components().peekable();
+        while let Some(component) = components.next() {
+            let std::path::Component::Normal(name) = component else {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "note path must stay inside the vault",
+                ));
+            };
+            let last = components.peek().is_none();
+            let flags = if last {
+                OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC
+            } else {
+                directory()
+            };
+            current = openat(&current, name, flags, Mode::empty())?;
+        }
+        let file = std::fs::File::from(current);
+        if !file.metadata()?.is_file() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "note is not a regular file",
+            ));
+        }
+        std::io::read_to_string(file)
+    }
+    #[cfg(not(unix))]
+    {
+        fs::read_to_string(root.join(relative))
+    }
+}
+
 impl Vault {
     pub fn revision(&self) -> u64 {
         self.revision
@@ -668,84 +707,101 @@ impl Vault {
         }
         // Read and parse on a bounded worker pool; results are tagged with the
         // sorted ordinal and merged in that order below.
+        let batch = 16usize;
         let workers = workers
             .unwrap_or_else(index_workers)
             .max(1)
-            .min(total.max(1));
-        let batch = 16usize;
+            .min(total.div_ceil(batch).max(1));
         let cursor = std::sync::atomic::AtomicUsize::new(0);
         let collected: std::sync::Mutex<Vec<(usize, std::result::Result<Note, String>)>> =
             std::sync::Mutex::new(Vec::with_capacity(total));
         let read_nanos = std::sync::atomic::AtomicU64::new(0);
         let parse_nanos = std::sync::atomic::AtomicU64::new(0);
+        // Any worker seeing cancellation latches it, so the caller cannot
+        // publish a partial index when the predicate flips while workers run.
+        let cancelled_seen = std::sync::atomic::AtomicBool::new(false);
         let cancelled_ref = &cancelled;
+        let cancelled_seen_ref = &cancelled_seen;
         let root = &self.root;
         let saved = &saved;
+        let pool_started = Instant::now();
         if total > 0 {
-            std::thread::scope(|scope| {
-                for _ in 0..workers {
-                    scope.spawn(|| {
-                        let mut local = Vec::new();
-                        loop {
-                            if cancelled_ref() {
-                                break;
-                            }
-                            let first = cursor.fetch_add(batch, Ordering::Relaxed);
-                            if first >= total {
-                                break;
-                            }
-                            let last = (first + batch).min(total);
-                            for (ordinal, path) in
-                                markdown.iter().enumerate().take(last).skip(first)
-                            {
-                                if cancelled_ref() {
-                                    break;
-                                }
-                                let absolute = root.join(path);
-                                let read_started = Instant::now();
-                                let read = fs::read_to_string(&absolute);
-                                read_nanos.fetch_add(
-                                    read_started.elapsed().as_nanos() as u64,
+            let work = || {
+                let mut local = Vec::new();
+                loop {
+                    if cancelled_ref() {
+                        cancelled_seen_ref.store(true, Ordering::Relaxed);
+                        break;
+                    }
+                    let first = cursor.fetch_add(batch, Ordering::Relaxed);
+                    if first >= total {
+                        break;
+                    }
+                    let last = (first + batch).min(total);
+                    for (ordinal, path) in markdown.iter().enumerate().take(last).skip(first) {
+                        if cancelled_ref() {
+                            cancelled_seen_ref.store(true, Ordering::Relaxed);
+                            break;
+                        }
+                        let absolute = root.join(path);
+                        let read_started = Instant::now();
+                        let read = read_vault_file(root, path);
+                        read_nanos
+                            .fetch_add(read_started.elapsed().as_nanos() as u64, Ordering::Relaxed);
+                        if cancelled_ref() {
+                            cancelled_seen_ref.store(true, Ordering::Relaxed);
+                            break;
+                        }
+                        let outcome = match read {
+                            Ok(text) => {
+                                let parse_started = Instant::now();
+                                let note = match saved.get(path.as_os_str()) {
+                                    Some(&note) if note.text == text => note.clone(),
+                                    _ => Note::new(path.clone(), text),
+                                };
+                                parse_nanos.fetch_add(
+                                    parse_started.elapsed().as_nanos() as u64,
                                     Ordering::Relaxed,
                                 );
-                                if cancelled_ref() {
-                                    break;
-                                }
-                                let outcome = match read {
-                                    Ok(text) => {
-                                        let parse_started = Instant::now();
-                                        let note = match saved.get(path.as_os_str()) {
-                                            Some(&note) if note.text == text => note.clone(),
-                                            _ => Note::new(path.clone(), text),
-                                        };
-                                        parse_nanos.fetch_add(
-                                            parse_started.elapsed().as_nanos() as u64,
-                                            Ordering::Relaxed,
-                                        );
-                                        Ok(note)
-                                    }
-                                    Err(error) => Err(format!("{}: {error}", absolute.display())),
-                                };
-                                if cancelled_ref() {
-                                    break;
-                                }
-                                local.push((ordinal, outcome));
-                                if let Some(progress) = progress {
-                                    progress.add_processed(1);
-                                }
+                                Ok(note)
                             }
+                            Err(error) => Err(format!("{}: {error}", absolute.display())),
+                        };
+                        if cancelled_ref() {
+                            cancelled_seen_ref.store(true, Ordering::Relaxed);
+                            break;
                         }
-                        if !local.is_empty() {
-                            collected
-                                .lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                                .extend(local);
+                        local.push((ordinal, outcome));
+                        if let Some(progress) = progress {
+                            progress.add_processed(1);
                         }
-                    });
+                    }
+                }
+                if !local.is_empty() {
+                    collected
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .extend(local);
+                }
+            };
+            std::thread::scope(|scope| {
+                let mut started = 0usize;
+                for _ in 0..workers {
+                    let spawned = std::thread::Builder::new()
+                        .name("rustidian-index-read".into())
+                        .spawn_scoped(scope, &work);
+                    if spawned.is_ok() {
+                        started += 1;
+                    }
+                }
+                if started == 0 {
+                    // The OS refused every thread: index on the calling thread.
+                    work();
                 }
             });
         }
-        if cancelled() {
+        let pool_time = pool_started.elapsed();
+        if cancelled() || cancelled_seen.load(Ordering::Relaxed) {
             return Err("Opening cancelled.".into());
         }
         let merge_started = Instant::now();
@@ -770,6 +826,9 @@ impl Vault {
             return Err("Opening cancelled.".into());
         }
         self.rebuild_lookup();
+        if cancelled() || cancelled_seen.load(Ordering::Relaxed) {
+            return Err("Opening cancelled.".into());
+        }
         let lookup_time = lookup_started.elapsed();
         self.warnings = warnings;
         let total_elapsed = start.elapsed();
@@ -781,14 +840,16 @@ impl Vault {
         let parse_worker_us = u128::from(parse_nanos.load(Ordering::Relaxed) / 1000);
         let serial_us = walk_time.as_micros()
             + sort_time.as_micros()
+            + pool_time.as_micros()
             + merge_time.as_micros()
             + lookup_time.as_micros();
         crate::phase_log::mark(&format!(
-            "scan_phases walk_us={} sort_us={} read_worker_us={} parse_worker_us={} merge_us={} lookup_us={} other_us={} total_us={total_us} folders={} workers={}",
+            "scan_phases walk_us={} sort_us={} read_worker_us={} parse_worker_us={} pool_us={} merge_us={} lookup_us={} other_us={} total_us={total_us} folders={} workers={}",
             walk_time.as_micros(),
             sort_time.as_micros(),
             read_worker_us,
             parse_worker_us,
+            pool_time.as_micros(),
             merge_time.as_micros(),
             lookup_time.as_micros(),
             total_us.saturating_sub(serial_us),
