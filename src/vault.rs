@@ -456,7 +456,11 @@ impl Vault {
             return Err("Opening cancelled.".into());
         }
         let sort_started = Instant::now();
-        notes.sort_by_cached_key(|path: &PathBuf| path.to_string_lossy().to_lowercase());
+        // Same comparator as the content index so a case collision keeps its
+        // order when the index replaces the listing.
+        notes.sort_by_cached_key(|path: &PathBuf| {
+            (path.to_string_lossy().to_lowercase(), path.clone())
+        });
         folders.sort();
         let sort_time = sort_started.elapsed();
         crate::phase_log::mark(&format!(

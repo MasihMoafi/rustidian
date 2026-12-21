@@ -745,3 +745,19 @@ fn a_path_only_listing_makes_the_vault_usable_before_any_note_is_read() {
     assert_eq!(listing.notes, paths);
     assert!(listing.warnings.is_empty());
 }
+
+#[test]
+fn listing_and_index_keep_the_same_order_for_case_colliding_names() {
+    let dir = tempdir().unwrap();
+    fs::write(dir.path().join("a.md"), "# a\n").unwrap();
+    fs::write(dir.path().join("A.md"), "# A\n").unwrap();
+    if fs::read_dir(dir.path()).unwrap().count() < 2 {
+        // Case-insensitive filesystem: both names are one file; nothing to order.
+        return;
+    }
+    let listing = Vault::list_cancellable(dir.path(), false, || false).unwrap();
+    let opened = Vault::open(dir.path()).unwrap();
+    let paths: Vec<PathBuf> = opened.notes.iter().map(|note| note.path.clone()).collect();
+    assert_eq!(listing.notes, paths);
+    assert_eq!(listing.notes.len(), 2);
+}
