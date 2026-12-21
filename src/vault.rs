@@ -391,7 +391,37 @@ impl Vault {
             .then(crate::vaults::default_vault)
             .flatten()
             .and_then(|vault| vault.canonicalize().ok());
-        Self::scan(root, default.as_deref(), previous, cancelled, progress)
+        Self::scan(
+            root,
+            default.as_deref(),
+            previous,
+            cancelled,
+            progress,
+            None,
+        )
+    }
+
+    /// Open with an explicit content-index worker count (benchmarks compare
+    /// one worker with the production count on the same fixture).
+    pub fn open_with_workers(
+        root: &Path,
+        for_file: bool,
+        previous: &[Note],
+        cancelled: impl Fn() -> bool + Sync,
+        workers: usize,
+    ) -> Result<Self> {
+        let default = for_file
+            .then(crate::vaults::default_vault)
+            .flatten()
+            .and_then(|vault| vault.canonicalize().ok());
+        Self::scan(
+            root,
+            default.as_deref(),
+            previous,
+            cancelled,
+            None,
+            Some(workers.max(1)),
+        )
     }
 
     /// Open `root` where `default` is the default vault.
@@ -400,7 +430,7 @@ impl Vault {
         default: Option<&Path>,
         cancelled: impl Fn() -> bool + Sync,
     ) -> Result<Self> {
-        Self::scan(root, default, &[], cancelled, None)
+        Self::scan(root, default, &[], cancelled, None, None)
     }
 
     fn scan(
@@ -409,6 +439,7 @@ impl Vault {
         previous: &[Note],
         cancelled: impl Fn() -> bool + Sync,
         progress: Option<&IndexProgress>,
+        workers: Option<usize>,
     ) -> Result<Self> {
         let root = root
             .canonicalize()
@@ -430,7 +461,7 @@ impl Vault {
             incoming: std::sync::OnceLock::new(),
             revision: next_vault_revision(),
         };
-        vault.refresh_cancellable(previous, cancelled, progress)?;
+        vault.refresh_cancellable(previous, cancelled, progress, workers)?;
         Ok(vault)
     }
 
@@ -560,6 +591,7 @@ impl Vault {
         previous: &[Note],
         cancelled: impl Fn() -> bool + Sync,
         progress: Option<&IndexProgress>,
+        workers: Option<usize>,
     ) -> Result<()> {
         if !self.root.is_dir() {
             return Err("The vault folder is no longer available.".into());
@@ -625,7 +657,10 @@ impl Vault {
         }
         // Read and parse on a bounded worker pool; results are tagged with the
         // sorted ordinal and merged in that order below.
-        let workers = index_workers().min(total.max(1));
+        let workers = workers
+            .unwrap_or_else(index_workers)
+            .max(1)
+            .min(total.max(1));
         let batch = 16usize;
         let cursor = std::sync::atomic::AtomicUsize::new(0);
         let collected: std::sync::Mutex<Vec<(usize, std::result::Result<Note, String>)>> =
