@@ -649,8 +649,10 @@ impl Vault {
         }
         // Sort once by (lowercased lossy path, original path) so the parallel
         // workers' ordinal-tagged results merge into the same order every run.
+        let sort_started = Instant::now();
         markdown.sort_by_cached_key(|path| (path.to_string_lossy().to_lowercase(), path.clone()));
         folders.sort();
+        let sort_time = sort_started.elapsed();
         let total = markdown.len();
         if let Some(progress) = progress {
             progress.set_total(total);
@@ -737,6 +739,7 @@ impl Vault {
         if cancelled() {
             return Err("Opening cancelled.".into());
         }
+        let merge_started = Instant::now();
         let mut merged = collected
             .into_inner()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -748,6 +751,7 @@ impl Vault {
                 Err(warning) => warnings.push(warning),
             }
         }
+        let merge_time = merge_started.elapsed();
         let lookup_started = Instant::now();
         self.notes = notes;
         self.attachments = attachments;
@@ -760,16 +764,24 @@ impl Vault {
         self.warnings = warnings;
         let total_elapsed = start.elapsed();
         let total_us = total_elapsed.as_micros();
-        let read_us = u128::from(read_nanos.load(Ordering::Relaxed) / 1000);
-        let parse_us = u128::from(parse_nanos.load(Ordering::Relaxed) / 1000);
-        let named_us = walk_time.as_micros() + read_us + parse_us + lookup_time.as_micros();
+        // Worker totals are sums across threads and can exceed wall time; they
+        // are reported separately from the non-overlapping single-threaded
+        // phases (walk, sort, merge, lookup) whose remainder is `other_us`.
+        let read_worker_us = u128::from(read_nanos.load(Ordering::Relaxed) / 1000);
+        let parse_worker_us = u128::from(parse_nanos.load(Ordering::Relaxed) / 1000);
+        let serial_us = walk_time.as_micros()
+            + sort_time.as_micros()
+            + merge_time.as_micros()
+            + lookup_time.as_micros();
         crate::phase_log::mark(&format!(
-            "scan_phases walk_us={} read_us={} parse_us={} lookup_us={} other_us={} total_us={total_us} folders={} workers={}",
+            "scan_phases walk_us={} sort_us={} read_worker_us={} parse_worker_us={} merge_us={} lookup_us={} other_us={} total_us={total_us} folders={} workers={}",
             walk_time.as_micros(),
-            read_us,
-            parse_us,
+            sort_time.as_micros(),
+            read_worker_us,
+            parse_worker_us,
+            merge_time.as_micros(),
             lookup_time.as_micros(),
-            total_us.saturating_sub(named_us),
+            total_us.saturating_sub(serial_us),
             self.folders.len(),
             workers,
         ));

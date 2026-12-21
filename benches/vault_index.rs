@@ -76,7 +76,7 @@ fn fixture(notes: usize) -> Fixture {
             ));
         }
         text.push_str(&format!("# Note {number}\n\n"));
-        text.push_str("[[Note00001]] and #tag/reference and **bold** words.\n\n");
+        text.push_str("[[Note00000]] and #tag/reference and **bold** words.\n\n");
         let mut line = 0usize;
         while text.len() < size {
             text.push_str(&format!(
@@ -107,16 +107,27 @@ fn assert_same_index(first: &rustidian::vault::Vault, second: &rustidian::vault:
     assert_eq!(first.folders, second.folders, "same folders");
     assert_eq!(first.attachments, second.attachments, "same attachments");
     assert_eq!(first.warnings, second.warnings, "same warnings");
-    let query = Path::new("Note00001.md");
-    let target = "Note00001";
+    // Note 0 is generated as 10 Projects/Note00000.md and every note links
+    // [[Note00000]]; the lookup must resolve to that real note and find its
+    // backlinks, not pass on two misses.
+    let target = PathBuf::from("10 Projects/Note00000.md");
+    assert!(first.notes.iter().any(|note| note.path == target));
+    let resolved = first.resolve(Path::new("20 Areas/x.md"), "Note00000");
     assert_eq!(
-        first.resolve(Path::new("20 Areas/x.md"), target),
-        second.resolve(Path::new("20 Areas/x.md"), target),
+        resolved.as_deref(),
+        Some(target.as_path()),
+        "the link target resolves"
+    );
+    let backlinks = first.backlinks(&target);
+    assert!(!backlinks.is_empty(), "the link target has backlinks");
+    assert_eq!(
+        resolved,
+        second.resolve(Path::new("20 Areas/x.md"), "Note00000"),
         "same lookup contents"
     );
     assert_eq!(
-        first.backlinks(query).len(),
-        second.backlinks(query).len(),
+        backlinks.len(),
+        second.backlinks(&target).len(),
         "same backlink lookup contents"
     );
 }
