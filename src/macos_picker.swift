@@ -3,7 +3,10 @@ import AppKit
 
 // Remember which app launched the helper before the panel is created, so a
 // later switch to another app can be told apart from a slow first activation.
-let launcher = NSWorkspace.shared.frontmostApplication?.processIdentifier
+// The Rustidian app passes its own process id; a direct launch falls back to
+// the app that is frontmost when the helper starts.
+let launcher = ProcessInfo.processInfo.environment["RUSTIDIAN_PICKER_LAUNCHER_PID"]
+    .flatMap { pid_t($0) } ?? NSWorkspace.shared.frontmostApplication?.processIdentifier
 let ownPid = ProcessInfo.processInfo.processIdentifier
 
 let args = CommandLine.arguments
@@ -25,26 +28,47 @@ if args.count == 4 {
 // inactive with its Open button disabled; activate once the panel is up and
 // retry for at most two seconds while the launching app stays in front. If
 // another app comes in front of the launching app, the user has switched
-// away: stop so the panel never comes over that app.
-var deadline: Date?
+// away: stop so the panel never comes over that app. The deprecated
+// activate(ignoringOtherApps:) call stays alongside the macOS 14 API because
+// macOS 15 still grants it where the newer call is refused.
+var switchedAway = false
+let observer = NSWorkspace.shared.notificationCenter.addObserver(
+    forName: NSWorkspace.didActivateApplicationNotification,
+    object: nil,
+    queue: .main
+) { notification in
+    guard let activated = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else {
+        return
+    }
+    if activated.processIdentifier != ownPid && activated.processIdentifier != launcher {
+        switchedAway = true
+    }
+}
+var deadline: TimeInterval?
 func takeFocus() {
     if app.isActive && panel.isKeyWindow {
         return
     }
-    let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
-    if frontmost != ownPid && frontmost != nil && launcher != nil && frontmost != launcher {
+    if switchedAway {
         return
     }
-    let limit = deadline ?? Date().addingTimeInterval(2)
+    let now = ProcessInfo.processInfo.systemUptime
+    let limit = deadline ?? now + 2
     deadline = limit
-    guard Date() < limit else { return }
+    guard now < limit else { return }
+    guard let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier else {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { takeFocus() }
+        return
+    }
+    if frontmost != ownPid && frontmost != launcher {
+        return
+    }
     NSRunningApplication.current.activate(options: [.activateAllWindows])
     if #available(macOS 14.0, *) {
         app.activate()
     }
     app.activate(ignoringOtherApps: true)
     panel.makeKeyAndOrderFront(nil)
-    panel.orderFrontRegardless()
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { takeFocus() }
 }
 DispatchQueue.main.async { takeFocus() }
