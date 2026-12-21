@@ -270,33 +270,6 @@ def run(scope):
                                                                for path, data in snapshots.items()}})
     h.results.append("The real chooser closed during named background indexing, cancelled its worker, retained the current Desktop/Home workspace and left every original note byte unchanged")
 
-    # Opening the same vault shows the vault usable (tree and active note)
-    # while its content index still runs; the index then finishes.
-    fill_folder_field(slow)
-    h.key("ctrl+a")
-    h.key("ctrl+c")
-    h.pause()
-    raw_click("vault-confirm")
-    h.title_contains("Loading Desktop")
-    usable_while_indexing = False
-    deadline = time.monotonic() + 90
-    while time.monotonic() < deadline:
-        current = controls()
-        has_tree = any(name.startswith(("file:p/Group", "file:o/Group")) for name in current)
-        has_note = any(name.startswith("tab:") for name in current)
-        if has_tree and has_note and metric("vault-indexing") == 1:
-            usable_while_indexing = True
-        if metric("vault-indexing") == 0 and has_tree and has_note:
-            break
-        time.sleep(0.02)
-    assert usable_while_indexing, (
-        "The vault must be usable (file tree and active note) before its content index finishes")
-    wait(lambda: metric("vault-indexing") == 0, "Loading Desktop indexing did not finish", timeout=90)
-    h.open_note("Note00")
-    evidence.append({"state": "path-first-open", "usable_while_indexing": usable_while_indexing,
-                     "indexing": metric("vault-indexing")})
-    h.results.append("Opening the large fixture vault showed its file tree and active note while the content index still ran, and the index then finished")
-
     def reopen_folder(path, title):
         fill_folder_field(path)
         raw_click("vault-confirm")
@@ -470,3 +443,31 @@ def run(scope):
     evidence.append({"state": "final", "roots": saved["roots"], "dismissed": saved["dismissed"]})
     (h.reports / "native-desktop-vault-loading.json").write_text(json.dumps(evidence, indent=2) + "\n")
     h.results.append("Pinned Desktop and default vault were removed from the chooser, stayed hidden through restart, cleared and re-saved the default via Settings while hidden, and explicitly reopened (folder chooser same-root, vault URL link, vault URL launch, folder chooser) back into configured pin order with original note bytes unchanged")
+
+    # Opening the same vault shows the vault usable (tree and active note)
+    # while its content index still runs; the index then finishes.
+    fill_folder_field(slow)
+    h.key("ctrl+a")
+    h.key("ctrl+c")
+    h.pause()
+    raw_click("vault-confirm")
+    h.title_contains("Loading Desktop")
+    usable_while_indexing = False
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        current = controls()
+        has_tree = any(name.startswith(("file:p/Group", "file:o/Group")) for name in current)
+        has_note = any(name.startswith("tab:") for name in current)
+        if has_tree and has_note and metric("vault-indexing") == 1:
+            usable_while_indexing = True
+        if metric("vault-indexing") == 0 and has_tree and has_note:
+            break
+        time.sleep(0.02)
+    assert usable_while_indexing, (
+        "The vault must be usable (file tree and active note) before its content index finishes")
+    wait(lambda: metric("vault-indexing") == 0, "Loading Desktop indexing did not finish", timeout=90)
+    h.open_note("Note00")
+    evidence.append({"state": "path-first-open", "usable_while_indexing": usable_while_indexing,
+                     "indexing": metric("vault-indexing")})
+    h.results.append("Opening the large fixture vault showed its file tree and active note while the content index still ran, and the index then finished")
+    (h.reports / "native-desktop-vault-loading.json").write_text(json.dumps(evidence, indent=2) + "\n")
