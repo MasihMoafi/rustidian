@@ -4,7 +4,8 @@
 //! large class (the 39,000-note private-agent scale). Fixture creation warms
 //! the page cache, so the rebuild cases below measure warm-cache rebuilds;
 //! the cold-start numbers come from the app's `RUSTIDIAN_PHASE_LOG` run.
-use criterion::{BenchmarkId, Criterion, Throughput, black_box, criterion_group, criterion_main};
+use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
+use std::hint::black_box;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tempfile::TempDir;
