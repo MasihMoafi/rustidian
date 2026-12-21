@@ -2,6 +2,8 @@ name: Verify Mac distribution
 on:
   push:
     branches: [work/rustidian-release-mac-015]
+  pull_request:
+    branches: [work/rustidian-release-mac-015]
 permissions:
   contents: read
 jobs:
@@ -54,7 +56,8 @@ jobs:
           shasum -a 256 "$name" | tee "$name.sha256"
       - name: Check editing, links, vaults, search and file operations
         run: cargo test --release --locked --test operations_behavior --test folder_move_behavior --test file_move_behavior --test editor_behavior --test vault_behavior --test search_behavior --test opening_behavior --no-fail-fast
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - if: github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: mac-${{ matrix.arch }}
           path: Rustidian-0.1.15-macOS-*.zip*
