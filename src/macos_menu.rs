@@ -130,6 +130,47 @@ pub fn install() {
     std::mem::forget(target);
 }
 
+/// Record every installed main-menu item, its action selector and its target
+/// class in the phase log, so the packaged launch test proves the native File
+/// actions are present after `install()`.
+pub fn probe_installed() {
+    if !crate::phase_log::enabled() {
+        return;
+    }
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let Some(main) = NSApplication::sharedApplication(mtm).mainMenu() else {
+        return;
+    };
+    for menu_index in 0..main.numberOfItems() {
+        let Some(parent) = main.itemAtIndex(menu_index) else {
+            continue;
+        };
+        let Some(submenu) = parent.submenu() else {
+            continue;
+        };
+        let menu_title = parent.title();
+        for item_index in 0..submenu.numberOfItems() {
+            let Some(item) = submenu.itemAtIndex(item_index) else {
+                continue;
+            };
+            let action = item
+                .action()
+                .map(|action| action.name().to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let target = item
+                .target()
+                .map(|target| target.class().name().to_string_lossy().into_owned())
+                .unwrap_or_default();
+            crate::phase_log::mark(&format!(
+                "native_menu {menu_title}/{} action={action} target={target}",
+                item.title()
+            ));
+        }
+    }
+}
+
 /// Update whether the File actions are available; AppKit reads it through
 /// `validateMenuItem:` before enabling the items.
 pub fn set_enabled(enabled: bool) {

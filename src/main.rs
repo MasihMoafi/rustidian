@@ -305,7 +305,10 @@ fn main() -> eframe::Result {
                 startup_explicit,
             );
             #[cfg(target_os = "macos")]
-            macos_menu::install();
+            {
+                macos_menu::install();
+                macos_menu::probe_installed();
+            }
             #[cfg(unix)]
             {
                 app.launches = launches;

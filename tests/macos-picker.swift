@@ -75,3 +75,56 @@ for (kind, target) in [("file", note), ("folder", root), ("file", nil)] {
     }
     print("Verified", kind, target == nil ? "cancellation" : "selection")
 }
+
+func secondApp(excluding launcher: pid_t?) -> NSRunningApplication? {
+    if let other = NSWorkspace.shared.runningApplications.first(where: {
+        $0.activationPolicy == .regular && $0.processIdentifier != launcher
+    }) {
+        return other
+    }
+    let url = URL(fileURLWithPath: "/System/Applications/TextEdit.app")
+    let configuration = NSWorkspace.OpenConfiguration()
+    configuration.activates = false
+    var launched: NSRunningApplication?
+    var finished = false
+    NSWorkspace.shared.openApplication(at: url, configuration: configuration) { app, _ in
+        launched = app
+        finished = true
+    }
+    let deadline = Date().addingTimeInterval(15)
+    while !finished && Date() < deadline {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+    }
+    return launched
+}
+
+// Switching to another app while the picker starts must leave that app in
+// front: the helper stops retrying instead of pulling the panel over it.
+let launcher = NSWorkspace.shared.frontmostApplication?.processIdentifier
+guard let other = secondApp(excluding: launcher) else {
+    print("No second app is available to switch to")
+    exit(1)
+}
+let switching = Process()
+switching.executableURL = helper
+switching.arguments = ["file", "Open file", root.path]
+try switching.run()
+// Let the helper record the launching app before switching away, while the
+// panel is still starting up.
+Thread.sleep(forTimeInterval: 0.5)
+other.activate(options: [.activateAllWindows])
+let switchedAt = Date()
+var stoleFocus = false
+while Date().timeIntervalSince(switchedAt) < 2.5 {
+    RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+    if NSWorkspace.shared.frontmostApplication?.processIdentifier == switching.processIdentifier {
+        stoleFocus = true
+        break
+    }
+}
+if switching.isRunning { switching.terminate() }
+if stoleFocus {
+    print("The picker pulled focus back from", other.localizedName ?? "another app")
+    exit(1)
+}
+print("Verified switching apps during picker startup leaves", other.localizedName ?? "the other app", "in front")

@@ -40,6 +40,16 @@ if ! grep -q 'interface_font ' "$root/phase.log"; then
     echo "system UI font was not applied on macOS" >&2
     exit 1
 fi
+# The native File menu carries both actions with a live target; without them
+# the app has no visible Open file… / Open folder… command on macOS.
+if ! grep -Eq 'native_menu File/Open file.* action=openFile: target=RustidianFileMenuTarget$' "$root/phase.log"; then
+    echo "native File → Open file… menu item is missing" >&2
+    exit 1
+fi
+if ! grep -Eq 'native_menu File/Open folder.* action=openFolder: target=RustidianFileMenuTarget$' "$root/phase.log"; then
+    echo "native File → Open folder… menu item is missing" >&2
+    exit 1
+fi
 demo="$XDG_DATA_HOME/rustidian/demo-vault/Home.md"
 cmp "$demo" "$bundle/Contents/Resources/demo-vault/Home.md"
 printf 'Keep this edit\n' > "$demo"
