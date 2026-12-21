@@ -258,18 +258,30 @@ fn main() -> eframe::Result {
     // A CLI folder or vault URL is an explicit vault choice; a file, note URL or
     // argument-less startup keeps a removed pin removed.
     let startup_explicit = launched_with_input && startup_document.is_none();
-    // eframe otherwise sets the Dock icon to its own default logo on macOS; the
-    // bundled brand icon matches the app bundle's Rustidian.icns.
-    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/brand/rustidian.png"))
-        .expect("the bundled Rustidian brand icon is a valid PNG");
+    // macOS renders the bundle's Rustidian.icns inside the system tile and
+    // derives the Dock icon from it; overriding it at runtime with the raw
+    // transparent PNG drops the tile and enlarges the icon. An empty icon
+    // suppresses eframe's default egui logo so the bundle icon stays. Linux
+    // and Windows keep the bundled brand icon as the window icon.
+    let mut viewport = eframe::egui::ViewportBuilder::default()
+        .with_title(rustidian::APP_NAME)
+        .with_app_id("rustidian")
+        .with_decorations(false)
+        .with_inner_size([1380.0, 900.0])
+        .with_min_inner_size([860.0, 560.0]);
+    #[cfg(target_os = "macos")]
+    {
+        viewport = viewport.with_icon(std::sync::Arc::new(eframe::egui::IconData::default()));
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let icon =
+            eframe::icon_data::from_png_bytes(include_bytes!("../assets/brand/rustidian.png"))
+                .expect("the bundled Rustidian brand icon is a valid PNG");
+        viewport = viewport.with_icon(std::sync::Arc::new(icon));
+    }
     let options = eframe::NativeOptions {
-        viewport: eframe::egui::ViewportBuilder::default()
-            .with_title(rustidian::APP_NAME)
-            .with_app_id("rustidian")
-            .with_icon(std::sync::Arc::new(icon))
-            .with_decorations(false)
-            .with_inner_size([1380.0, 900.0])
-            .with_min_inner_size([860.0, 560.0]),
+        viewport,
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };
