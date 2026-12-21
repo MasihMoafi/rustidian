@@ -3,13 +3,6 @@ import AppKit
 
 // Remember which app launched the helper before the panel is created, so a
 // later switch to another app can be told apart from a slow first activation.
-let launcher = NSWorkspace.shared.frontmostApplication?.processIdentifier
-let ownPid = ProcessInfo.processInfo.processIdentifier
-let debugStart = Date()
-func debug(_ text: String) {
-    FileHandle.standardError.write(Data("picker \(String(format: "%.2f", Date().timeIntervalSince(debugStart))) \(text)\n".utf8))
-}
-debug("start launcher=\(launcher.map(String.init) ?? "none") own=\(ownPid)")
 
 let args = CommandLine.arguments
 guard args.count == 3 || args.count == 4, ["file", "folder"].contains(args[1]) else {
@@ -17,6 +10,13 @@ guard args.count == 3 || args.count == 4, ["file", "folder"].contains(args[1]) e
 }
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
+let launcher = NSWorkspace.shared.frontmostApplication?.processIdentifier
+let ownPid = ProcessInfo.processInfo.processIdentifier
+let debugStart = Date()
+func debug(_ text: String) {
+    FileHandle.standardError.write(Data("picker \(String(format: "%.2f", Date().timeIntervalSince(debugStart))) \(text)\n".utf8))
+}
+debug("start launcher=\(launcher.map(String.init) ?? "none") own=\(ownPid)")
 let panel = NSOpenPanel()
 panel.title = args[2]
 panel.canChooseFiles = args[1] == "file"
