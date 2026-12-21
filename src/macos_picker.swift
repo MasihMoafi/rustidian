@@ -1,6 +1,11 @@
 // Run AppKit on its own main thread so the editor can keep repainting.
 import AppKit
 
+// Remember which app launched the helper before the panel is created, so a
+// later switch to another app can be told apart from a slow first activation.
+let launcher = NSWorkspace.shared.frontmostApplication?.processIdentifier
+let ownPid = ProcessInfo.processInfo.processIdentifier
+
 let args = CommandLine.arguments
 guard args.count == 3 || args.count == 4, ["file", "folder"].contains(args[1]) else {
     exit(2)
@@ -26,15 +31,18 @@ func takeFocus() {
     if app.isActive && panel.isKeyWindow {
         return
     }
+    let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
+    if frontmost != ownPid && frontmost != nil && launcher != nil && frontmost != launcher {
+        return
+    }
     let limit = deadline ?? Date().addingTimeInterval(2)
     deadline = limit
     guard Date() < limit else { return }
     NSRunningApplication.current.activate(options: [.activateAllWindows])
     if #available(macOS 14.0, *) {
         app.activate()
-    } else {
-        app.activate(ignoringOtherApps: true)
     }
+    app.activate(ignoringOtherApps: true)
     panel.makeKeyAndOrderFront(nil)
     panel.orderFrontRegardless()
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { takeFocus() }
