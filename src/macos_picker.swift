@@ -23,10 +23,9 @@ if args.count == 4 {
 // A helper launched by the app starts in the background. Asking to activate
 // before the panel is on screen can be dropped, leaving the panel visible but
 // inactive with its Open button disabled; activate once the panel is up and
-// retry for at most two seconds. If another app comes in front of the
-// launching app, the user has switched away: stop so the panel never comes
-// over that app.
-var attempts = 0
+// retry for at most two seconds while the launching app stays in front. If
+// another app comes in front of the launching app, the user has switched
+// away: stop so the panel never comes over that app.
 var deadline: Date?
 func takeFocus() {
     if app.isActive && panel.isKeyWindow {
@@ -39,7 +38,6 @@ func takeFocus() {
     let limit = deadline ?? Date().addingTimeInterval(2)
     deadline = limit
     guard Date() < limit else { return }
-    attempts += 1
     NSRunningApplication.current.activate(options: [.activateAllWindows])
     if #available(macOS 14.0, *) {
         app.activate()
@@ -47,9 +45,7 @@ func takeFocus() {
         app.activate(ignoringOtherApps: true)
     }
     panel.makeKeyAndOrderFront(nil)
-    if attempts == 1 {
-        panel.orderFrontRegardless()
-    }
+    panel.orderFrontRegardless()
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { takeFocus() }
 }
 DispatchQueue.main.async { takeFocus() }
