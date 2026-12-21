@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/prctl.h>
 #include <sys/sendfile.h>
 #include <time.h>
 #include <unistd.h>
@@ -55,9 +56,15 @@ int fsync(int fd) {
     gate("save", fd);
     return real(fd);
 }
+static int index_thread(void) {
+    char name[16] = {0};
+    if (prctl(PR_GET_NAME, name) != 0) return 0;
+    return strncmp(name, "rustidian-index", 15) == 0;
+}
 ssize_t read(int fd, void *buffer, size_t count) {
     ssize_t (*real)(int, void *, size_t) = dlsym(RTLD_NEXT, "read");
     gate("copy", fd);
+    if (index_thread()) gate("index", fd);
     return real(fd, buffer, count);
 }
 ssize_t copy_file_range(int in, off64_t *in_offset, int out, off64_t *out_offset, size_t count, unsigned int flags) {

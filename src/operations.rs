@@ -570,6 +570,9 @@ impl Vault {
     }
 
     fn plan_entry_move(&self, from: &Path, to: &Path, links: bool) -> Result<RenamePlan> {
+        if !self.content_indexed() {
+            return Err("Notes are still being indexed. Try again in a moment.".into());
+        }
         if from == to {
             return Err("Choose a different name.".into());
         }
