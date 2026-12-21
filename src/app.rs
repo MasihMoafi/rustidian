@@ -281,6 +281,9 @@ pub struct NotesApp {
     /// The path-only listing for the pending open is installed: the vault is
     /// usable while the content index still builds.
     vault_listed: bool,
+    /// Root of a listed vault whose content index is not complete yet; a
+    /// cancelled or failed switch restarts its index.
+    listed_root: Option<PathBuf>,
     startup_document: Option<OpenDocument>,
     /// The pending load is a vault the user opened explicitly (Open folder, chooser, vault URL, CLI folder).
     explicit_vault: bool,
@@ -559,6 +562,7 @@ impl NotesApp {
             refresh_required: false,
             loading_root: None,
             vault_listed: false,
+            listed_root: None,
             provisional: None,
             vault_for_file: startup_for_file,
             startup_document: startup_document.clone(),
@@ -890,6 +894,22 @@ impl NotesApp {
         self.loading_root.is_some() && !self.vault_listed
     }
 
+    /// A path-only vault is installed without its content index because a
+    /// pending switch replaced the index worker: restart its index so the
+    /// vault reconciles normally instead of staying path-only.
+    fn resume_listed_index(&mut self) {
+        let Some(root) = self.listed_root.clone() else {
+            return;
+        };
+        if self.vault.as_ref().is_none_or(|vault| vault.root != root) {
+            self.listed_root = None;
+            return;
+        }
+        self.loading_root = Some(root.clone());
+        self.vault_listed = true;
+        self.queue_index(root);
+    }
+
     /// Install the path-only listing sent before the content index: the tree,
     /// filename search and the active note become usable while the index builds.
     fn apply_listing(&mut self, ctx: &egui::Context, prepared: PreparedListing) {
@@ -1012,6 +1032,11 @@ impl NotesApp {
         self.storage.generation += 1;
         self.vault = Some(vault);
         self.vault_listed = listed;
+        self.listed_root = if listed {
+            self.vault.as_ref().map(|vault| vault.root.clone())
+        } else {
+            None
+        };
         self.vault_manager.close();
         crate::phase_log::mark(&format!(
             "{} {}",
@@ -1121,8 +1146,12 @@ impl NotesApp {
                     })?;
                     crate::phase_log::mark("index_vault_opened");
                     drop(previous);
-                    if let Some(path) = &document {
-                        vault.open_tab(path)?;
+                    if let Some(path) = &document
+                        && let Err(error) = vault.open_tab(path)
+                    {
+                        // The listing already opened the startup document; a
+                        // failed re-open here must not abort the content index.
+                        eprintln!("startup document not reopened by index worker: {error}");
                     }
                     crate::phase_log::mark("index_document_opened");
                     if cancelled.load(Ordering::Relaxed) {
@@ -1450,11 +1479,21 @@ impl NotesApp {
                             let mut moved = Vec::new();
                             let mut gone = Vec::new();
                             for tab in &mut self.tabs {
-                                if !tab.document.dirty() && !tab.document.is_blank() {
+                                // Deferred large and paged tabs stay as they are:
+                                // reading them synchronously here would freeze the window.
+                                if !tab.document.dirty()
+                                    && !tab.document.is_blank()
+                                    && tab.document.loading().is_none()
+                                    && tab.pages.is_none()
+                                {
                                     let path = tab.document.path.clone();
                                     if !vault.root.join(&path).exists() {
                                         match vault.find_moved(&path, &tab.document.text) {
                                             Some(to) => moved.push((path, to)),
+                                            // A catch-up rescan covered by the watcher
+                                            // follows; let it find an external move
+                                            // before closing the tab.
+                                            None if opening && watched => {}
                                             None => gone.push(tab.id()),
                                         }
                                         continue;
@@ -1475,6 +1514,9 @@ impl NotesApp {
                             self.search_cache.invalidate();
                             self.storage.generation += 1;
                             self.vault = Some(vault);
+                            if opening {
+                                self.listed_root = None;
+                            }
                             let changed = !moved.is_empty() || !gone.is_empty();
                             for (from, to) in moved {
                                 self.relocate_tabs(&from, &to);
@@ -1487,6 +1529,35 @@ impl NotesApp {
                             }
                             if changed {
                                 self.persist_session();
+                            }
+                            if opening && self.tabs.iter().all(|tab| tab.document.is_blank()) {
+                                // The listing's first note was unreadable (e.g. invalid
+                                // UTF-8): open the first readable note from the index.
+                                let candidates: Vec<PathBuf> = self
+                                    .vault
+                                    .as_ref()
+                                    .map(|vault| {
+                                        let mut paths: Vec<PathBuf> = vault
+                                            .notes
+                                            .iter()
+                                            .map(|note| note.path.clone())
+                                            .collect();
+                                        if let Some(index) = paths
+                                            .iter()
+                                            .position(|path| path == Path::new("Home.md"))
+                                        {
+                                            paths.remove(index);
+                                            paths.insert(0, PathBuf::from("Home.md"));
+                                        }
+                                        paths
+                                    })
+                                    .unwrap_or_default();
+                                for path in candidates {
+                                    self.open_note(&path);
+                                    if !self.tabs.iter().all(|tab| tab.document.is_blank()) {
+                                        break;
+                                    }
+                                }
                             }
                         }
                         if let Some(vault) = &self.vault {
@@ -1519,7 +1590,9 @@ impl NotesApp {
                     Err(error) => {
                         self.recovery_changed_paths
                             .extend(self.recovery_index_paths.drain());
-                        let rescan = self.loading_root.take().is_none();
+                        let failed_root = self.loading_root.take();
+                        let rescan = failed_root.is_none();
+                        let listed_root = self.listed_root.clone();
                         self.vault_listed = false;
                         self.startup_document = None;
                         self.explicit_vault = false;
@@ -1531,6 +1604,17 @@ impl NotesApp {
                             crate::notices::once(ctx, FOLDER_ACCESS, error);
                         } else {
                             self.error = Some(error);
+                        }
+                        match listed_root {
+                            // A pending switch failed; the previously listed vault
+                            // still needs its content index.
+                            Some(root) if failed_root.as_deref() != Some(root.as_path()) => {
+                                self.resume_listed_index();
+                            }
+                            Some(root) if failed_root.as_deref() == Some(root.as_path()) => {
+                                self.listed_root = None;
+                            }
+                            _ => {}
                         }
                     }
                 }
@@ -6444,6 +6528,7 @@ impl NotesApp {
                     self.vault_listed = false;
                     self.loading = None;
                     self.status = "Ready".into();
+                    self.resume_listed_index();
                 }
                 self.focus_editor();
             }

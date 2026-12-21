@@ -422,16 +422,31 @@ fn extension_less_text_files_move_but_never_take_an_unopenable_numbered_name() {
 }
 
 #[test]
-fn renaming_while_the_vault_is_a_path_only_listing_still_updates_links() {
+fn renaming_waits_for_the_content_index_then_updates_links() {
     let root = tempfile::tempdir().unwrap();
     fs::write(root.path().join("Old.md"), "# Old\n").unwrap();
     fs::write(root.path().join("Ref.md"), "# Ref\n\n[[Old]]\n").unwrap();
     let listing = Vault::list_cancellable(root.path(), false, || false).unwrap();
-    let mut vault = Vault::from_listing(&listing);
+    let mut listed = Vault::from_listing(&listing);
     assert!(
-        vault.notes.iter().all(|note| note.text.is_empty()),
+        listed.notes.iter().all(|note| note.text.is_empty()),
         "the path-only listing carries no note text"
     );
+    // While the content index builds, a rename that rewrites links is deferred
+    // instead of planning against empty note text.
+    let error = listed
+        .plan_rename(Path::new("Old.md"), Path::new("New.md"))
+        .err()
+        .expect("a path-only listing must defer link-updating renames");
+    assert!(error.contains("still being indexed"), "{error}");
+    assert_eq!(
+        fs::read_to_string(root.path().join("Ref.md")).unwrap(),
+        "# Ref\n\n[[Old]]\n"
+    );
+
+    // With the content index complete the rename rewrites the unopened note.
+    let mut vault = Vault::open(root.path()).unwrap();
+    assert!(vault.content_indexed());
     let plan = vault
         .plan_rename(Path::new("Old.md"), Path::new("New.md"))
         .unwrap();

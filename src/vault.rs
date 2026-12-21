@@ -294,6 +294,8 @@ pub struct Vault {
     names: HashMap<String, Vec<usize>>,
     incoming: std::sync::OnceLock<HashMap<PathBuf, Vec<usize>>>,
     revision: u64,
+    /// False for a path-only listing until the content index reads the notes.
+    content_indexed: bool,
 }
 
 fn next_vault_revision() -> u64 {
@@ -304,6 +306,11 @@ fn next_vault_revision() -> u64 {
 impl Vault {
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// Whether every note carries its content (the content index has run).
+    pub fn content_indexed(&self) -> bool {
+        self.content_indexed
     }
 
     pub fn open(root: &Path) -> Result<Self> {
@@ -369,6 +376,7 @@ impl Vault {
             names: HashMap::new(),
             incoming: std::sync::OnceLock::new(),
             revision: next_vault_revision(),
+            content_indexed: false,
         };
         vault.refresh_cancellable(previous, cancelled)?;
         Ok(vault)
@@ -490,6 +498,7 @@ impl Vault {
             names: HashMap::new(),
             incoming: std::sync::OnceLock::new(),
             revision: next_vault_revision(),
+            content_indexed: false,
         };
         vault.rebuild_lookup();
         vault
@@ -582,6 +591,7 @@ impl Vault {
         self.attachments = attachments;
         folders.sort();
         self.folders = folders;
+        self.content_indexed = true;
         if cancelled() {
             return Err("Opening cancelled.".into());
         }

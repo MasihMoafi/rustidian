@@ -250,9 +250,9 @@ def run(scope):
                          "loading": metric("vault-loading"), "indexing": metric("vault-indexing")})
         cancel_started = time.monotonic()
         raw_click("vault-manager-close")
-        gate_file.unlink(missing_ok=True)
         wait(lambda: "vault-manager" not in controls() and metric("vault-loading") == 0,
              "Closing the busy chooser did not cancel the pending vault switch")
+        gate_file.unlink(missing_ok=True)
         wait(lambda: not workers() and watches() == baseline_watches,
              "Cancelled vault work left a worker or changed the current vault's watches")
     finally:
@@ -447,6 +447,8 @@ def run(scope):
     # Opening the same vault shows the vault usable (tree, active note and
     # filename search) while the content index is held, then the index finishes.
     index_gate = Path(h.environment["RUSTIDIAN_TEST_IO_GATE"] + ".index")
+    entered_index = Path(h.environment["RUSTIDIAN_TEST_IO_GATE"] + ".entered-index")
+    entered_index.unlink(missing_ok=True)
     index_gate.touch()
     try:
         fill_folder_field(slow)
@@ -460,17 +462,51 @@ def run(scope):
              "The opened vault's tree and active note did not appear while the index was held")
         wait(lambda: metric("vault-indexing") == 1,
              "The content index must still be running while the vault is usable")
-        h.open_note("Note00")
+        wait(lambda: entered_index.exists(),
+             "The content index worker never reached its gated read")
+        # Open a distinct note and search by filename while the index is held.
+        h.click_control("file:p/Group000/Note05.md")
+        wait(lambda: "tab:p/Group000/Note05.md" in controls(),
+             "Opening a fixture note failed while the content index was held")
+        h.title_contains("Note05")
         h.key("ctrl+o")
-        h.type_text("Note01")
-        wait(lambda: any(name.startswith("quick-open:") for name in controls()),
-             "Filename search did not work while the content index was held")
+        h.type_text("Group000/Note05")
+        wait(lambda: any(name.startswith("quick-open:") and "Note05" in name for name in controls()),
+             "Filename search did not find a fixture note while the content index was held")
         h.key("Escape")
+        # Reopening and dismissing the chooser must not cancel the content index.
+        manager()
+        h.click_control("vault-manager-close")
+        wait(lambda: "vault-manager" not in controls(), "The chooser did not close")
+        assert metric("vault-indexing") == 1, "Dismissing the chooser cancelled the content index"
         usable_while_indexing = True
         evidence.append({"state": "path-first-open", "usable_while_indexing": usable_while_indexing,
-                         "indexing": metric("vault-indexing")})
+                         "indexing": metric("vault-indexing"),
+                         "index_gate_entered": entered_index.exists()})
     finally:
         index_gate.unlink(missing_ok=True)
+        entered_index.unlink(missing_ok=True)
     wait(lambda: metric("vault-indexing") == 0, "Loading Desktop indexing did not finish", timeout=90)
-    h.results.append("Opening the large fixture vault showed its file tree, active note and filename search while the content index was held, and the index then finished")
+    # Full-text search finishes after the index and a later external edit appears.
+    h.key("ctrl+shift+f")
+    h.key("ctrl+a")
+    h.type_text("Note05")
+    wait(lambda: any(name.startswith("search-title:") for name in controls()),
+         "Full-text search returned no results after indexing finished")
+    h.key("Escape")
+    edited = slow / "p/Group000/Note06.md"
+    original_note = edited.read_text()
+    try:
+        edited.write_text(original_note + "\nEXTERNAL_AFTER_INDEX\n")
+        wait(lambda: metric("vault-indexing") == 0, "External edit refresh did not finish", timeout=30)
+        h.key("ctrl+shift+f")
+        h.key("ctrl+a")
+        h.type_text("EXTERNAL_AFTER_INDEX")
+        wait(lambda: "search-title:p/Group000/Note06.md" in controls(),
+             "An external edit after indexing was not picked up by search")
+        h.key("Escape")
+    finally:
+        edited.write_text(original_note)
+        wait(lambda: metric("vault-indexing") == 0, "Restoring the external edit did not finish", timeout=30)
+    h.results.append("Opening the large fixture vault showed its file tree, active note and filename search while the content index was held, the chooser reopened and closed without cancelling the index, full-text search worked after indexing, and a later external edit appeared")
     (h.reports / "native-desktop-vault-loading.json").write_text(json.dumps(evidence, indent=2) + "\n")

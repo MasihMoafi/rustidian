@@ -570,6 +570,9 @@ impl Vault {
     }
 
     fn plan_entry_move(&self, from: &Path, to: &Path, links: bool) -> Result<RenamePlan> {
+        if !self.content_indexed() {
+            return Err("Notes are still being indexed. Try again in a moment.".into());
+        }
         if from == to {
             return Err("Choose a different name.".into());
         }
@@ -714,18 +717,9 @@ impl Vault {
         };
         let mut rewrites = Vec::new();
         for note in &self.notes {
-            // A path-only listing carries no note text while the content index
-            // builds; read the note's file so link rewriting never plans against
-            // an empty note.
-            let complete = if note.text.is_empty() {
-                self.read(&note.path)?.text
-            } else {
-                note.text.clone()
-            };
-            let text = complete.as_str();
             let note_destination = relocate(&note.path);
             let mut changes = Vec::new();
-            for (range, target) in wiki_spans(text) {
+            for (range, target) in wiki_spans(&note.text) {
                 if let Some(resolved) = self.resolve_destination(&note.path, &target)
                     && (relocate(&resolved) != resolved
                         || shadowed(&note_destination, &target, &resolved)
@@ -751,7 +745,7 @@ impl Vault {
                         link.push('#');
                         link.push_str(fragment);
                     }
-                    let raw_target = &text[range.start + 2..range.end - 2];
+                    let raw_target = &note.text[range.start + 2..range.end - 2];
                     if let Some((raw_name, alias)) = raw_target.split_once('|') {
                         if raw_name.ends_with('\\') {
                             link.push('\\');
@@ -767,13 +761,14 @@ impl Vault {
                     });
                 }
             }
-            let parser = Parser::new(text);
+            let parser = Parser::new(&note.text);
             let mut markdown_links = Vec::new();
             for (_, definition) in parser.reference_definitions().iter() {
-                let raw = &text[definition.span.clone()];
+                let raw = &note.text[definition.span.clone()];
                 if let Some(start) =
                     label_end(raw).filter(|end| raw.as_bytes().get(end + 1) == Some(&b':'))
-                    && let Some(range) = destination_range(text, definition.span.clone(), start + 2)
+                    && let Some(range) =
+                        destination_range(&note.text, definition.span.clone(), start + 2)
                 {
                     markdown_links.push((definition.dest.to_string(), range));
                 }
@@ -782,10 +777,10 @@ impl Vault {
                 if let Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. }) =
                     event
                 {
-                    let raw = &text[range.clone()];
+                    let raw = &note.text[range.clone()];
                     if let Some(start) =
                         label_end(raw).filter(|end| raw.as_bytes().get(end + 1) == Some(&b'('))
-                        && let Some(range) = destination_range(text, range, start + 2)
+                        && let Some(range) = destination_range(&note.text, range, start + 2)
                     {
                         markdown_links.push((dest_url.into_string(), range));
                     }
@@ -816,7 +811,7 @@ impl Vault {
                 continue;
             }
             let document = self.read(&note.path)?;
-            if document.text != text {
+            if document.text != note.text {
                 return Err(format!(
                     "{} changed outside the app. Refresh the vault before renaming.",
                     note.path.display()
