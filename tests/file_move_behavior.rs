@@ -427,7 +427,7 @@ fn renaming_waits_for_the_content_index_then_updates_links() {
     fs::write(root.path().join("Old.md"), "# Old\n").unwrap();
     fs::write(root.path().join("Ref.md"), "# Ref\n\n[[Old]]\n").unwrap();
     let listing = Vault::list_cancellable(root.path(), false, || false).unwrap();
-    let mut listed = Vault::from_listing(&listing);
+    let listed = Vault::from_listing(&listing);
     assert!(
         listed.notes.iter().all(|note| note.text.is_empty()),
         "the path-only listing carries no note text"
