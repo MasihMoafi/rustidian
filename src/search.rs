@@ -65,6 +65,17 @@ impl FileMatcher {
         matcher
     }
 
+    /// Filename search from note and attachment paths alone, before the content
+    /// index has parsed any aliases.
+    pub fn from_paths(notes: &[PathBuf], attachments: &[PathBuf]) -> Self {
+        let mut matcher = Self::new(notes.iter().cloned());
+        matcher.entries.extend(attachments.iter().map(|path| Entry {
+            path: path.clone(),
+            label: path.to_string_lossy().into_owned(),
+        }));
+        matcher
+    }
+
     pub fn new(paths: impl IntoIterator<Item = PathBuf>) -> Self {
         let entries = paths
             .into_iter()

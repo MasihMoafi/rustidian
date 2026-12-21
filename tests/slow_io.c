@@ -1,5 +1,6 @@
 /* Linux GUI fixture: hold real filesystem calls until the harness removes a gate. */
 #define _GNU_SOURCE
+#include <dirent.h>
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -10,24 +11,20 @@
 #include <time.h>
 #include <unistd.h>
 
-static void gate(const char *operation, int fd) {
+static void gate_path(const char *operation, const char *path) {
     const char *prefix = getenv("RUSTIDIAN_TEST_IO_GATE");
     if (!prefix) return;
-    char blocked[PATH_MAX], entered[PATH_MAX], link[64], path[PATH_MAX];
+    char blocked[PATH_MAX], entered[PATH_MAX];
     snprintf(blocked, sizeof blocked, "%s.%s", prefix, operation);
     if (access(blocked, F_OK)) return;
-    snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
-    ssize_t count = readlink(link, path, sizeof path - 1);
-    if (count < 0) return;
-    path[count] = 0;
-    if (!strstr(path, "/Test Vault/")) return;
+    if (!strstr(path, "/Test Vault/") && !strstr(path, "/Loading Desktop")) return;
     if (!strcmp(operation, "copy") && !strstr(path, "/.rustidian-copy-")) return;
     snprintf(entered, sizeof entered, "%s.entered-%s", prefix, operation);
     int marker = open(entered, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
     if (marker >= 0) {
-        ssize_t written = write(marker, path, (size_t)count);
+        ssize_t written = write(marker, path, strlen(path));
         close(marker);
-        if (written != count) return;
+        if (written != (ssize_t)strlen(path)) return;
     }
     struct timespec start, now;
     clock_gettime(CLOCK_MONOTONIC, &start);
@@ -36,6 +33,21 @@ static void gate(const char *operation, int fd) {
         if (now.tv_sec - start.tv_sec >= 15) break;
         usleep(10000);
     }
+}
+
+static void gate(const char *operation, int fd) {
+    char link[64], path[PATH_MAX];
+    snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
+    ssize_t count = readlink(link, path, sizeof path - 1);
+    if (count < 0) return;
+    path[count] = 0;
+    gate_path(operation, path);
+}
+
+DIR *opendir(const char *name) {
+    DIR *(*real)(const char *) = dlsym(RTLD_NEXT, "opendir");
+    if (name && strstr(name, "/Loading Desktop")) gate_path("list", name);
+    return real(name);
 }
 
 int fsync(int fd) {

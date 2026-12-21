@@ -694,3 +694,54 @@ fn invalid_tail_never_becomes_an_editable_prefix() {
     assert!(vault.prepare_save(&tab).is_err());
     assert_eq!(fs::read(dir.path().join(name)).unwrap(), bytes);
 }
+
+#[test]
+fn a_path_only_listing_makes_the_vault_usable_before_any_note_is_read() {
+    let dir = tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("Notes")).unwrap();
+    fs::create_dir_all(dir.path().join("Assets")).unwrap();
+    fs::create_dir_all(dir.path().join("node_modules")).unwrap();
+    fs::write(dir.path().join("Notes/Home.md"), "# Home\n\n[[Other]]\n").unwrap();
+    fs::write(dir.path().join("Notes/Other.md"), "# Other\n\nbody\n").unwrap();
+    fs::write(dir.path().join("Assets/diagram.png"), [0u8; 8]).unwrap();
+    fs::write(dir.path().join("node_modules/ignored.md"), "ignored\n").unwrap();
+
+    let listing = Vault::list_cancellable(dir.path(), false, || false).unwrap();
+    assert_eq!(
+        listing.notes,
+        vec![
+            PathBuf::from("Notes/Home.md"),
+            PathBuf::from("Notes/Other.md")
+        ]
+    );
+    assert_eq!(
+        listing.attachments,
+        vec![PathBuf::from("Assets/diagram.png")]
+    );
+    assert_eq!(
+        listing.folders,
+        vec![PathBuf::from("Assets"), PathBuf::from("Notes")]
+    );
+    assert_eq!(listing.first_note(), Some(PathBuf::from("Notes/Home.md")));
+
+    // The listing vault carries paths and lookups only; no note text was read.
+    let vault = Vault::from_listing(&listing);
+    assert_eq!(vault.notes.len(), 2);
+    assert!(vault.notes.iter().all(|note| note.text.is_empty()));
+
+    // Filename search and opening the active note work from the listing alone.
+    let mut matcher =
+        rustidian::search::FileMatcher::from_paths(&listing.notes, &listing.attachments);
+    assert_eq!(
+        matcher.rank("Other", 1),
+        vec![PathBuf::from("Notes/Other.md")]
+    );
+    let tab = vault.open_tab(Path::new("Notes/Other.md")).unwrap();
+    assert_eq!(tab.text, "# Other\n\nbody\n");
+
+    // The full index keeps the listing's note order.
+    let opened = Vault::open(dir.path()).unwrap();
+    let paths: Vec<PathBuf> = opened.notes.iter().map(|note| note.path.clone()).collect();
+    assert_eq!(listing.notes, paths);
+    assert!(listing.warnings.is_empty());
+}

@@ -118,6 +118,19 @@ struct PreparedVault {
     watch_warning: Option<String>,
 }
 
+/// A path-only vault listing, sent first so the tree, filename search and the
+/// active note are usable while the content index builds in the background.
+struct PreparedListing {
+    vault: Vault,
+    tree: Tree,
+    files: rustidian::search::FileMatcher,
+}
+
+enum IndexEvent {
+    Listing(PreparedListing),
+    Ready(PreparedVault),
+}
+
 /// The note shown from its own file while the vault index is still building.
 struct ProvisionalState {
     tab_id: u64,
@@ -173,7 +186,7 @@ struct Monitoring {
 }
 
 struct Loading {
-    receiver: Receiver<Result<PreparedVault, String>>,
+    receiver: Receiver<Result<IndexEvent, String>>,
     cancelled: Arc<AtomicBool>,
 }
 
@@ -265,6 +278,9 @@ pub struct NotesApp {
     /// Events were lost or folders gained watches: the refresh must re-index.
     refresh_required: bool,
     loading_root: Option<PathBuf>,
+    /// The path-only listing for the pending open is installed: the vault is
+    /// usable while the content index still builds.
+    vault_listed: bool,
     startup_document: Option<OpenDocument>,
     /// The pending load is a vault the user opened explicitly (Open folder, chooser, vault URL, CLI folder).
     explicit_vault: bool,
@@ -542,6 +558,7 @@ impl NotesApp {
             refresh_paths: Default::default(),
             refresh_required: false,
             loading_root: None,
+            vault_listed: false,
             provisional: None,
             vault_for_file: startup_for_file,
             startup_document: startup_document.clone(),
@@ -861,9 +878,176 @@ impl NotesApp {
         self.page_pan = Default::default();
         self.persist_session();
         self.loading_root = Some(root.clone());
+        self.vault_listed = false;
         self.vault_for_file = self.startup_document.is_some();
         self.queue_index(root);
         self.status = "Opening vault…".into();
+    }
+
+    /// A vault open whose path-only listing has not landed yet: the window shows
+    /// the opening placeholder and blocks edits until the listing arrives.
+    fn opening_unlisted(&self) -> bool {
+        self.loading_root.is_some() && !self.vault_listed
+    }
+
+    /// Install the path-only listing sent before the content index: the tree,
+    /// filename search and the active note become usable while the index builds.
+    fn apply_listing(&mut self, ctx: &egui::Context, prepared: PreparedListing) {
+        if self.loading_root.is_none() {
+            return;
+        }
+        let PreparedListing { vault, tree, files } = prepared;
+        self.install_vault(ctx, vault, tree, files, true);
+    }
+
+    /// Make `vault` the open vault: reset the per-vault workspace state, restore
+    /// the saved session (or open the active note) and show it. `listed` marks a
+    /// path-only listing whose content index still builds in the background.
+    fn install_vault(
+        &mut self,
+        ctx: &egui::Context,
+        vault: Vault,
+        tree: Tree,
+        files: rustidian::search::FileMatcher,
+        listed: bool,
+    ) {
+        self.file_move = Default::default();
+        self.page_preview.close();
+        self.closed_tabs.clear();
+        self.deletions.clear();
+        self.always_update_links =
+            rustidian::paths::read_obsidian::<serde_json::Value>(&vault.root, "app.json")
+                .unwrap_or_else(|error| {
+                    self.error = Some(error);
+                    Default::default()
+                })
+                .get("alwaysUpdateLinks")
+                .and_then(|value| value.as_bool())
+                .unwrap_or(false);
+        self.workspace_manager.open = false;
+        self.recovery_manager = Default::default();
+        self.recovery_recorder = None;
+        self.recovery_history = None;
+        self.recovery_revisions.clear();
+        self.recovery_changed_paths.clear();
+        self.recovery_index_paths.clear();
+        self.recovery_saved.clear();
+        self.recovery_config = rustidian::recovery::Config::from_obsidian(&vault.root)
+            .unwrap_or_else(|error| {
+                self.error = Some(error);
+                Default::default()
+            });
+        self.sidebar_widths = [300.0, 234.0];
+        self.restore_sidebars = [true; 2];
+        self.bookmarks = Default::default();
+        self.right_tab = 0;
+        self.ui_zoom = 1.0;
+        let appearance =
+            rustidian::paths::read_obsidian::<serde_json::Value>(&vault.root, "appearance.json")
+                .unwrap_or_else(|error| {
+                    self.error = Some(error);
+                    Default::default()
+                });
+        self.fonts = theme::fonts::Fonts::from_obsidian(&appearance);
+        self.document_font_size = appearance
+            .get("baseFontSize")
+            .and_then(serde_json::Value::as_u64)
+            .map_or(theme::DEFAULT_DOCUMENT_FONT_SIZE, |size| {
+                size.clamp(10, 30) as u8
+            });
+        self.editor_preferences = Default::default();
+        self.autosave_enabled = true;
+        ctx.set_zoom_factor(1.0);
+        self.show_bookmarks = false;
+        self.sort_descending = false;
+        self.folder_toggle = Default::default();
+        self.any_folder_open = false;
+        self.reveal_folder = None;
+        self.reset_tree_scroll = true;
+        let (note_aids, import_errors) =
+            rustidian::note_aids::Config::from_obsidian_partial(&vault.root);
+        self.note_aids = note_aids;
+        if !import_errors.is_empty() {
+            self.error = Some(import_errors.join("\n"));
+        }
+        let first = vault
+            .notes
+            .iter()
+            .find(|n| n.path == Path::new("Home.md"))
+            .or_else(|| vault.notes.first())
+            .map(|n| n.path.clone());
+        let had_provisional = self.provisional.is_some();
+        let provisional = self.take_provisional();
+        self.tabs.clear();
+        self.active = 0;
+        self.search.clear();
+        self.refresh_due = None;
+        self.refresh_paths.clear();
+        self.refresh_required = false;
+        self.tree = tree;
+        self.files = files;
+        self.search_cache.invalidate();
+        eprintln!(
+            "vault={} notes={} index_us={} warnings={}",
+            vault.root.display(),
+            vault.notes.len(),
+            vault.index_time.as_micros(),
+            vault.warnings.len()
+        );
+        // A file opened from outside (an agent, `op`) names its folder only to
+        // read it; that folder is not a vault Masih chose. An explicit vault
+        // open (Open folder, chooser, vault URL, CLI folder) restores a removed
+        // pin; a file or automatic startup open leaves it removed.
+        let explicit_vault = std::mem::take(&mut self.explicit_vault);
+        if self.startup_document.is_none() {
+            let result = if explicit_vault {
+                self.vault_manager.reopen(&vault.root)
+            } else {
+                self.vault_manager.remember(&vault.root)
+            };
+            if let Err(error) = result {
+                self.error = Some(error);
+            }
+        }
+        self.storage.generation += 1;
+        self.vault = Some(vault);
+        self.vault_listed = listed;
+        self.vault_manager.close();
+        crate::phase_log::mark(&format!(
+            "{} {}",
+            if listed {
+                "listing_installed"
+            } else {
+                "vault_ready"
+            },
+            self.vault
+                .as_ref()
+                .map(|vault| vault.root.display().to_string())
+                .unwrap_or_default()
+        ));
+        crate::phase_log::mark("session_restore_start");
+        let restored = self.restore_session(ctx);
+        crate::phase_log::mark("session_restore_end");
+        self.missing_fonts = theme::set_fonts(ctx, &self.fonts);
+        if had_provisional {
+            self.startup_document = None;
+            if let Some(provisional) = provisional {
+                self.reconcile_provisional(provisional);
+            }
+        } else {
+            if !restored && let Some(path) = first {
+                self.open_note(&path);
+            }
+            if let Some(document) = self.startup_document.take() {
+                self.open_requested_document(document);
+            }
+        }
+        if listed {
+            self.status = format!(
+                "Indexing {} notes…",
+                self.vault.as_ref().map_or(0, |vault| vault.notes.len())
+            );
+        }
     }
 
     fn queue_index(&mut self, root: PathBuf) {
@@ -877,6 +1061,7 @@ impl NotesApp {
         });
         let ctx = self.ctx.clone();
         let for_file = self.vault_for_file;
+        let listing = self.loading_root.is_some() && !self.vault_listed;
         let document = self
             .loading_root
             .is_some()
@@ -894,6 +1079,42 @@ impl NotesApp {
             .name("rustidian-index".into())
             .spawn(move || {
                 crate::phase_log::mark("index_worker_start");
+                if listing {
+                    let prepare_listing = || -> Result<PreparedListing, String> {
+                        let listing = Vault::list_cancellable(&root, for_file, || {
+                            cancelled.load(Ordering::Relaxed)
+                        })?;
+                        crate::phase_log::mark("listing_paths_walked");
+                        let tree = Tree::from_paths(
+                            &listing.notes,
+                            &listing.attachments,
+                            &listing.folders,
+                        );
+                        crate::phase_log::mark("listing_tree_built");
+                        let files = rustidian::search::FileMatcher::from_paths(
+                            &listing.notes,
+                            &listing.attachments,
+                        );
+                        let vault = Vault::from_listing(&listing);
+                        crate::phase_log::mark("listing_ready");
+                        Ok(PreparedListing { vault, tree, files })
+                    };
+                    match prepare_listing() {
+                        Ok(prepared) => {
+                            if cancelled.load(Ordering::Relaxed) {
+                                return;
+                            }
+                            crate::phase_log::mark("listing_worker_sent");
+                            let _ = sender.send(Ok(IndexEvent::Listing(prepared)));
+                            ctx.request_repaint();
+                        }
+                        Err(error) => {
+                            let _ = sender.send(Err(error));
+                            ctx.request_repaint();
+                            return;
+                        }
+                    }
+                }
                 let prepare = || -> Result<_, String> {
                     let vault = Vault::open_with_snapshot(&root, for_file, &previous, || {
                         cancelled.load(Ordering::Relaxed)
@@ -996,7 +1217,7 @@ impl NotesApp {
                             return;
                         }
                         crate::phase_log::mark("index_worker_sent");
-                        let _ = sender.send(Ok(prepared));
+                        let _ = sender.send(Ok(IndexEvent::Ready(prepared)));
                         ctx.request_repaint();
                     }
                     Err(error) => {
@@ -1165,264 +1386,152 @@ impl NotesApp {
                 )),
             });
         if let Some(result) = result {
-            crate::phase_log::mark("prepared_vault_received");
-            self.loading = None;
-            match result {
-                Ok(prepared) => {
-                    let PreparedVault {
-                        mut vault,
-                        tree,
-                        files,
-                        monitoring,
-                        watched,
-                        watch_warning,
-                    } = prepared;
-                    if let Some(Monitoring {
-                        watcher,
-                        events,
-                        overflow,
-                    }) = monitoring
-                    {
-                        self.watcher = watcher;
-                        self.watch_events = Some(events);
-                        self.watch_overflow = overflow;
-                    }
-                    if let Some(warning) = watch_warning {
-                        crate::notices::once(ctx, FOLDER_ACCESS, warning);
-                    }
-                    let opening = self.loading_root.take().is_some();
-                    if opening {
-                        self.graph.reset();
-                    } else {
-                        self.graph.invalidate();
-                    }
-                    if opening {
-                        self.file_move = Default::default();
-                        self.page_preview.close();
-                        self.closed_tabs.clear();
-                        self.deletions.clear();
-                        self.always_update_links = rustidian::paths::read_obsidian::<
-                            serde_json::Value,
-                        >(
-                            &vault.root, "app.json"
-                        )
-                        .unwrap_or_else(|error| {
-                            self.error = Some(error);
-                            Default::default()
-                        })
-                        .get("alwaysUpdateLinks")
-                        .and_then(|value| value.as_bool())
-                        .unwrap_or(false);
-                        self.workspace_manager.open = false;
-                        self.recovery_manager = Default::default();
-                        self.recovery_recorder = None;
-                        self.recovery_history = None;
-                        self.recovery_revisions.clear();
-                        self.recovery_changed_paths.clear();
-                        self.recovery_index_paths.clear();
-                        self.recovery_saved.clear();
-                        self.recovery_config = rustidian::recovery::Config::from_obsidian(
-                            &vault.root,
-                        )
-                        .unwrap_or_else(|error| {
-                            self.error = Some(error);
-                            Default::default()
-                        });
-                        self.sidebar_widths = [300.0, 234.0];
-                        self.restore_sidebars = [true; 2];
-                        self.bookmarks = Default::default();
-                        self.right_tab = 0;
-                        self.ui_zoom = 1.0;
-                        let appearance = rustidian::paths::read_obsidian::<serde_json::Value>(
-                            &vault.root,
-                            "appearance.json",
-                        )
-                        .unwrap_or_else(|error| {
-                            self.error = Some(error);
-                            Default::default()
-                        });
-                        self.fonts = theme::fonts::Fonts::from_obsidian(&appearance);
-                        self.document_font_size = appearance
-                            .get("baseFontSize")
-                            .and_then(serde_json::Value::as_u64)
-                            .map_or(theme::DEFAULT_DOCUMENT_FONT_SIZE, |size| {
-                                size.clamp(10, 30) as u8
-                            });
-                        self.editor_preferences = Default::default();
-                        self.autosave_enabled = true;
-                        ctx.set_zoom_factor(1.0);
-                        self.show_bookmarks = false;
-                        self.sort_descending = false;
-                        self.folder_toggle = Default::default();
-                        self.any_folder_open = false;
-                        self.reveal_folder = None;
-                        self.reset_tree_scroll = true;
-                        let (note_aids, import_errors) =
-                            rustidian::note_aids::Config::from_obsidian_partial(&vault.root);
-                        self.note_aids = note_aids;
-                        if !import_errors.is_empty() {
-                            self.error = Some(import_errors.join("\n"));
-                        }
-                        let first = vault
-                            .notes
-                            .iter()
-                            .find(|n| n.path == Path::new("Home.md"))
-                            .or_else(|| vault.notes.first())
-                            .map(|n| n.path.clone());
-                        let had_provisional = self.provisional.is_some();
-                        let provisional = self.take_provisional();
-                        self.tabs.clear();
-                        self.active = 0;
-                        self.search.clear();
-                        self.refresh_due = None;
-                        self.refresh_paths.clear();
-                        self.refresh_required = false;
-                        self.tree = tree;
-                        self.files = files;
-                        self.search_cache.invalidate();
-                        eprintln!(
-                            "vault={} notes={} index_us={} warnings={}",
-                            vault.root.display(),
-                            vault.notes.len(),
-                            vault.index_time.as_micros(),
-                            vault.warnings.len()
-                        );
-                        // A file opened from outside (an agent, `op`) names its folder only to
-                        // read it; that folder is not a vault Masih chose. An explicit vault
-                        // open (Open folder, chooser, vault URL, CLI folder) restores a removed
-                        // pin; a file or automatic startup open leaves it removed.
-                        let explicit_vault = std::mem::take(&mut self.explicit_vault);
-                        if self.startup_document.is_none() {
-                            let result = if explicit_vault {
-                                self.vault_manager.reopen(&vault.root)
-                            } else {
-                                self.vault_manager.remember(&vault.root)
-                            };
-                            if let Err(error) = result {
-                                self.error = Some(error);
-                            }
-                        }
-                        self.storage.generation += 1;
-                        self.vault = Some(vault);
-                        self.vault_manager.close();
-                        crate::phase_log::mark(&format!(
-                            "vault_ready {}",
-                            self.vault
-                                .as_ref()
-                                .map(|vault| vault.root.display().to_string())
-                                .unwrap_or_default()
-                        ));
-                        crate::phase_log::mark("session_restore_start");
-                        let restored = self.restore_session(ctx);
-                        crate::phase_log::mark("session_restore_end");
-                        self.missing_fonts = theme::set_fonts(ctx, &self.fonts);
-                        if had_provisional {
-                            self.startup_document = None;
-                            if let Some(provisional) = provisional {
-                                self.reconcile_provisional(provisional);
-                            }
-                        } else {
-                            if !restored && let Some(path) = first {
-                                self.open_note(&path);
-                            }
-                            if let Some(document) = self.startup_document.take() {
-                                self.open_requested_document(document);
-                            }
-                        }
-                    } else {
-                        // Indexing already read these saved bytes off the UI thread.
-                        // Capture changed files even when they have no editor tab.
-                        for path in self.recovery_index_paths.drain() {
-                            if let Some(text) = vault.indexed_text(&path) {
-                                self.recovery_saved.insert(path, text.to_owned());
-                            }
-                        }
-                        // A rescan must not forget files opened from outside the vault.
-                        if let Some(old) = &self.vault {
-                            vault.keep_guests(old);
-                        }
-                        // A clean tab whose file vanished follows the file if it
-                        // moved, and closes quietly if it was deleted.
-                        let mut moved = Vec::new();
-                        let mut gone = Vec::new();
-                        for tab in &mut self.tabs {
-                            if !tab.document.dirty() && !tab.document.is_blank() {
-                                let path = tab.document.path.clone();
-                                if !vault.root.join(&path).exists() {
-                                    match vault.find_moved(&path, &tab.document.text) {
-                                        Some(to) => moved.push((path, to)),
-                                        None => gone.push(tab.id()),
-                                    }
-                                    continue;
-                                }
-                                match vault.open_document(&path) {
-                                    Ok(document) if document.text != tab.document.text => {
-                                        tab.replace(document)
-                                    }
-                                    Err(error) => crate::notices::once(ctx, FOLDER_ACCESS, error),
-                                    _ => {}
-                                }
-                            }
-                        }
-                        self.tree = tree;
-                        self.files = files;
-                        self.search_cache.invalidate();
-                        self.storage.generation += 1;
-                        self.vault = Some(vault);
-                        let changed = !moved.is_empty() || !gone.is_empty();
-                        for (from, to) in moved {
-                            self.relocate_tabs(&from, &to);
-                        }
-                        for id in gone {
-                            if let Some(index) = self.tabs.iter().position(|tab| tab.id() == id) {
-                                self.close_tab(index);
-                            }
-                        }
-                        if changed {
-                            self.persist_session();
-                        }
-                    }
-                    if let Some(vault) = &self.vault {
-                        self.status = format!("{} notes", vault.notes.len());
-                        if !vault.warnings.is_empty() {
-                            // Each path goes to the log; the window gets one short line,
-                            // once per vault, however often the folder is rescanned.
-                            for warning in &vault.warnings {
-                                eprintln!("not indexed: {warning}");
-                            }
-                            let count = vault.warnings.len();
-                            crate::notices::once(
-                                ctx,
-                                FOLDER_ACCESS,
-                                format!(
-                                    "{count} item{} could not be indexed",
-                                    if count == 1 { "" } else { "s" }
-                                ),
-                            );
-                        }
-                    }
-                    if watched {
-                        // Catch changes between the scan and completed registration once;
-                        // the follow-up scan reuses these watches.
-                        self.refresh_required = true;
-                        self.refresh_due = Some(Instant::now() + Duration::from_millis(150));
-                    }
-                    self.cache = CommonMarkCache::default();
+            let result = match result {
+                Ok(IndexEvent::Listing(listing)) => {
+                    crate::phase_log::mark("listing_received");
+                    self.apply_listing(ctx, listing);
+                    None
                 }
-                Err(error) => {
-                    self.recovery_changed_paths
-                        .extend(self.recovery_index_paths.drain());
-                    let rescan = self.loading_root.take().is_none();
-                    self.startup_document = None;
-                    self.explicit_vault = false;
-                    self.provisional = None;
-                    if self.vault_manager.open && !rescan {
-                        self.vault_manager.show_error(error.clone());
+                Ok(IndexEvent::Ready(prepared)) => Some(Ok(prepared)),
+                Err(error) => Some(Err(error)),
+            };
+            if let Some(result) = result {
+                crate::phase_log::mark("prepared_vault_received");
+                self.loading = None;
+                match result {
+                    Ok(prepared) => {
+                        let PreparedVault {
+                            mut vault,
+                            tree,
+                            files,
+                            monitoring,
+                            watched,
+                            watch_warning,
+                        } = prepared;
+                        if let Some(Monitoring {
+                            watcher,
+                            events,
+                            overflow,
+                        }) = monitoring
+                        {
+                            self.watcher = watcher;
+                            self.watch_events = Some(events);
+                            self.watch_overflow = overflow;
+                        }
+                        if let Some(warning) = watch_warning {
+                            crate::notices::once(ctx, FOLDER_ACCESS, warning);
+                        }
+                        let opening = self.loading_root.take().is_some();
+                        let listed = std::mem::take(&mut self.vault_listed);
+                        if opening && listed {
+                            crate::phase_log::mark(&format!(
+                                "vault_ready {}",
+                                vault.root.display()
+                            ));
+                        }
+                        if opening && !listed {
+                            self.graph.reset();
+                            self.install_vault(ctx, vault, tree, files, false);
+                        } else {
+                            self.graph.invalidate();
+                            // Indexing already read these saved bytes off the UI thread.
+                            // Capture changed files even when they have no editor tab.
+                            for path in self.recovery_index_paths.drain() {
+                                if let Some(text) = vault.indexed_text(&path) {
+                                    self.recovery_saved.insert(path, text.to_owned());
+                                }
+                            }
+                            // A rescan must not forget files opened from outside the vault.
+                            if let Some(old) = &self.vault {
+                                vault.keep_guests(old);
+                            }
+                            // A clean tab whose file vanished follows the file if it
+                            // moved, and closes quietly if it was deleted.
+                            let mut moved = Vec::new();
+                            let mut gone = Vec::new();
+                            for tab in &mut self.tabs {
+                                if !tab.document.dirty() && !tab.document.is_blank() {
+                                    let path = tab.document.path.clone();
+                                    if !vault.root.join(&path).exists() {
+                                        match vault.find_moved(&path, &tab.document.text) {
+                                            Some(to) => moved.push((path, to)),
+                                            None => gone.push(tab.id()),
+                                        }
+                                        continue;
+                                    }
+                                    match vault.open_document(&path) {
+                                        Ok(document) if document.text != tab.document.text => {
+                                            tab.replace(document)
+                                        }
+                                        Err(error) => {
+                                            crate::notices::once(ctx, FOLDER_ACCESS, error)
+                                        }
+                                        _ => {}
+                                    }
+                                }
+                            }
+                            self.tree = tree;
+                            self.files = files;
+                            self.search_cache.invalidate();
+                            self.storage.generation += 1;
+                            self.vault = Some(vault);
+                            let changed = !moved.is_empty() || !gone.is_empty();
+                            for (from, to) in moved {
+                                self.relocate_tabs(&from, &to);
+                            }
+                            for id in gone {
+                                if let Some(index) = self.tabs.iter().position(|tab| tab.id() == id)
+                                {
+                                    self.close_tab(index);
+                                }
+                            }
+                            if changed {
+                                self.persist_session();
+                            }
+                        }
+                        if let Some(vault) = &self.vault {
+                            self.status = format!("{} notes", vault.notes.len());
+                            if !vault.warnings.is_empty() {
+                                // Each path goes to the log; the window gets one short line,
+                                // once per vault, however often the folder is rescanned.
+                                for warning in &vault.warnings {
+                                    eprintln!("not indexed: {warning}");
+                                }
+                                let count = vault.warnings.len();
+                                crate::notices::once(
+                                    ctx,
+                                    FOLDER_ACCESS,
+                                    format!(
+                                        "{count} item{} could not be indexed",
+                                        if count == 1 { "" } else { "s" }
+                                    ),
+                                );
+                            }
+                        }
+                        if watched {
+                            // Catch changes between the scan and completed registration once;
+                            // the follow-up scan reuses these watches.
+                            self.refresh_required = true;
+                            self.refresh_due = Some(Instant::now() + Duration::from_millis(150));
+                        }
+                        self.cache = CommonMarkCache::default();
                     }
-                    if rescan {
-                        crate::notices::once(ctx, FOLDER_ACCESS, error);
-                    } else {
-                        self.error = Some(error);
+                    Err(error) => {
+                        self.recovery_changed_paths
+                            .extend(self.recovery_index_paths.drain());
+                        let rescan = self.loading_root.take().is_none();
+                        self.vault_listed = false;
+                        self.startup_document = None;
+                        self.explicit_vault = false;
+                        self.provisional = None;
+                        if self.vault_manager.open && !rescan {
+                            self.vault_manager.show_error(error.clone());
+                        }
+                        if rescan {
+                            crate::notices::once(ctx, FOLDER_ACCESS, error);
+                        } else {
+                            self.error = Some(error);
+                        }
                     }
                 }
             }
@@ -1430,7 +1539,7 @@ impl NotesApp {
         let mut saves = Vec::new();
         for (index, tab) in self.tabs.iter().enumerate() {
             if self.autosave_enabled
-                && self.loading_root.is_none()
+                && !self.opening_unlisted()
                 && !self.open_picker.active()
                 && tab.document.dirty()
                 && !tab.autosave_failed
@@ -1871,7 +1980,7 @@ impl NotesApp {
     /// Open an `obsidian://` or `rustidian://` link inside the app.
     fn open_app_uri(&mut self, uri: &str) {
         use rustidian::url_scheme::{ResolveContext, resolve_str};
-        if self.vault.is_none() || self.loading.is_some() {
+        if self.vault.is_none() || self.opening_unlisted() {
             #[cfg(target_os = "macos")]
             {
                 self.pending_uris.push(uri.to_owned());
@@ -2525,7 +2634,7 @@ impl NotesApp {
         if self.pending.is_some() {
             return;
         }
-        if self.loading_root.is_some()
+        if self.opening_unlisted()
             || self.open_picker.active()
             || self.vault_manager.open
             || self.workspace_manager.open
@@ -4522,7 +4631,7 @@ impl NotesApp {
             || self.dialog.is_some()
             || self.open_picker.active()
             || self.pending.is_some()
-            || self.loading_root.is_some()
+            || self.opening_unlisted()
             || self.vault_manager.open
             || self.workspace_manager.open
             || self.recovery_manager.active()
@@ -4577,7 +4686,7 @@ impl NotesApp {
                 if self.open_picker.active() {
                     ui.disable();
                 }
-                if self.loading_root.is_some() && !self.has_provisional() {
+                if self.opening_unlisted() && !self.has_provisional() {
                     ui.centered_and_justified(|ui| {
                         ui.label("Opening vault…");
                     });
@@ -4598,7 +4707,7 @@ impl NotesApp {
                     ui.vertical_centered(|ui| {
                         ui.add_space((ui.available_height() * 0.35).max(60.0));
                         ui.label(
-                            RichText::new(if self.loading.is_some() {
+                            RichText::new(if self.opening_unlisted() {
                                 "Opening vault…"
                             } else {
                                 "No file is open"
@@ -6323,12 +6432,13 @@ impl NotesApp {
             let root = self.vault_manager.show(
                 ctx,
                 self.vault.as_ref().map(|vault| vault.root.as_path()),
-                self.loading_root.is_some(),
+                self.opening_unlisted(),
             );
             if let Some(root) = root {
                 self.request_vault(root);
             } else if !self.vault_manager.open {
                 if self.loading_root.take().is_some() {
+                    self.vault_listed = false;
                     self.loading = None;
                     self.status = "Ready".into();
                 }
@@ -8200,7 +8310,7 @@ impl eframe::App for NotesApp {
         {
             self.pending_uris.extend(crate::macos_url::take_pending());
             if !self.pending_uris.is_empty() {
-                if self.vault.is_some() && self.loading.is_none() {
+                if self.vault.is_some() && !self.opening_unlisted() {
                     let urls = std::mem::take(&mut self.pending_uris);
                     for url in urls {
                         self.open_app_uri(&url);
@@ -8314,7 +8424,7 @@ impl eframe::App for NotesApp {
         }
         let file_actions_enabled = self.dialog.is_none()
             && self.pending.is_none()
-            && self.loading_root.is_none()
+            && !self.opening_unlisted()
             && !self.open_picker.active()
             && !self.vault_manager.open
             && !self.workspace_manager.open
@@ -8356,6 +8466,11 @@ impl eframe::App for NotesApp {
                         message.rect,
                     );
                     status_text_right = message.rect.right();
+                    if self.loading.is_some() && self.vault_listed {
+                        // Non-blocking: the vault is usable while its content index builds.
+                        let spinner = ui.add(egui::Spinner::new().size(12.0));
+                        crate::ui_probe::record(ui.ctx(), "vault-indexing-indicator", spinner.rect);
+                    }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.add_space(theme::space::M);
                         if let Some(index) = failed_tab {
@@ -8487,7 +8602,7 @@ impl eframe::App for NotesApp {
         if self.rename_job.is_none()
             && self.pending.is_none()
             && !self.open_picker.active()
-            && self.loading_root.is_none()
+            && !self.opening_unlisted()
             && !self.vault_manager.open
             && !self.workspace_manager.open
             && !self.recovery_manager.active()

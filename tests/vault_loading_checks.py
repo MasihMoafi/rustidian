@@ -236,20 +236,27 @@ def run(scope):
                                       text=True, timeout=3)
     assert entered == str(slow), ("The Folder field must contain the exact loading fixture", entered)
     h.pause()
-    raw_click("vault-confirm")
-    wait(lambda: metric("vault-loading") == 1 and workers(),
-         "Opening a bounded real vault must expose its busy state and named indexing worker")
-    busy_workers = set(workers())
-    evidence.append({"state": "loading", "worker_tids": sorted(busy_workers),
-                     "baseline_watches": len(baseline_watches),
-                     "fixture_files": 3072, "fixture_bytes": 3072 * len(payload.encode()),
-                     "loading": metric("vault-loading"), "indexing": metric("vault-indexing")})
-    cancel_started = time.monotonic()
-    raw_click("vault-manager-close")
-    wait(lambda: "vault-manager" not in controls() and metric("vault-loading") == 0,
-         "Closing the busy chooser did not cancel the pending vault switch")
-    wait(lambda: not workers() and watches() == baseline_watches,
-         "Cancelled vault work left a worker or changed the current vault's watches")
+    # Hold the path-only listing walk so the chooser stays busy until cancelled.
+    gate_file = Path(h.environment["RUSTIDIAN_TEST_IO_GATE"] + ".list")
+    gate_file.touch()
+    try:
+        raw_click("vault-confirm")
+        wait(lambda: metric("vault-loading") == 1 and workers(),
+             "Opening a bounded real vault must expose its busy state and named indexing worker")
+        busy_workers = set(workers())
+        evidence.append({"state": "loading", "worker_tids": sorted(busy_workers),
+                         "baseline_watches": len(baseline_watches),
+                         "fixture_files": 3072, "fixture_bytes": 3072 * len(payload.encode()),
+                         "loading": metric("vault-loading"), "indexing": metric("vault-indexing")})
+        cancel_started = time.monotonic()
+        raw_click("vault-manager-close")
+        gate_file.unlink(missing_ok=True)
+        wait(lambda: "vault-manager" not in controls() and metric("vault-loading") == 0,
+             "Closing the busy chooser did not cancel the pending vault switch")
+        wait(lambda: not workers() and watches() == baseline_watches,
+             "Cancelled vault work left a worker or changed the current vault's watches")
+    finally:
+        gate_file.unlink(missing_ok=True)
     cancel_ms = (time.monotonic() - cancel_started) * 1000
     h.title_contains("Desktop")
     h.title_contains("Home")
@@ -262,6 +269,33 @@ def run(scope):
                      "roots": roots(), "original_sha256": {path.name: hashlib.sha256(data).hexdigest()
                                                                for path, data in snapshots.items()}})
     h.results.append("The real chooser closed during named background indexing, cancelled its worker, retained the current Desktop/Home workspace and left every original note byte unchanged")
+
+    # Opening the same vault shows the vault usable (tree and active note)
+    # while its content index still runs; the index then finishes.
+    fill_folder_field(slow)
+    h.key("ctrl+a")
+    h.key("ctrl+c")
+    h.pause()
+    raw_click("vault-confirm")
+    h.title_contains("Loading Desktop")
+    usable_while_indexing = False
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        current = controls()
+        has_tree = any(name.startswith(("file:p/Group", "file:o/Group")) for name in current)
+        has_note = any(name.startswith("tab:") for name in current)
+        if has_tree and has_note and metric("vault-indexing") == 1:
+            usable_while_indexing = True
+        if metric("vault-indexing") == 0 and has_tree and has_note:
+            break
+        time.sleep(0.02)
+    assert usable_while_indexing, (
+        "The vault must be usable (file tree and active note) before its content index finishes")
+    wait(lambda: metric("vault-indexing") == 0, "Loading Desktop indexing did not finish", timeout=90)
+    h.open_note("Note00")
+    evidence.append({"state": "path-first-open", "usable_while_indexing": usable_while_indexing,
+                     "indexing": metric("vault-indexing")})
+    h.results.append("Opening the large fixture vault showed its file tree and active note while the content index still ran, and the index then finished")
 
     def reopen_folder(path, title):
         fill_folder_field(path)
