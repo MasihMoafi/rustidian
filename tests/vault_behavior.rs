@@ -861,3 +861,19 @@ fn cancelling_inside_the_worker_pool_does_not_publish_a_partial_index() {
         "the cancellation flipped after the walk, inside the pool"
     );
 }
+
+#[test]
+fn listing_and_index_keep_the_same_order_for_case_colliding_names() {
+    let dir = tempdir().unwrap();
+    fs::write(dir.path().join("a.md"), "# a\n").unwrap();
+    fs::write(dir.path().join("A.md"), "# A\n").unwrap();
+    if fs::read_dir(dir.path()).unwrap().count() < 2 {
+        // Case-insensitive filesystem: both names are one file; nothing to order.
+        return;
+    }
+    let listing = Vault::list_cancellable(dir.path(), false, || false).unwrap();
+    let opened = Vault::open(dir.path()).unwrap();
+    let paths: Vec<PathBuf> = opened.notes.iter().map(|note| note.path.clone()).collect();
+    assert_eq!(listing.notes, paths);
+    assert_eq!(listing.notes.len(), 2);
+}
