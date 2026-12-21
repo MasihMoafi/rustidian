@@ -23,23 +23,20 @@ if args.count == 4 {
 // A helper launched by the app starts in the background. Asking to activate
 // before the panel is on screen can be dropped, leaving the panel visible but
 // inactive with its Open button disabled; activate once the panel is up and
-// retry for at most one second. Once the helper has been active, or another
-// app comes in front of the launching app, the user has switched away: stop
-// so the panel never comes over that app.
+// retry for at most two seconds. If another app comes in front of the
+// launching app, the user has switched away: stop so the panel never comes
+// over that app.
 var attempts = 0
-var becameActive = false
 var deadline: Date?
 func takeFocus() {
     if app.isActive && panel.isKeyWindow {
         return
     }
     let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
-    if frontmost == ownPid {
-        becameActive = true
-    } else if becameActive || (frontmost != nil && launcher != nil && frontmost != launcher) {
+    if frontmost != ownPid && frontmost != nil && launcher != nil && frontmost != launcher {
         return
     }
-    let limit = deadline ?? Date().addingTimeInterval(1)
+    let limit = deadline ?? Date().addingTimeInterval(2)
     deadline = limit
     guard Date() < limit else { return }
     attempts += 1
