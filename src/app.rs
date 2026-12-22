@@ -343,6 +343,9 @@ pub struct NotesApp {
     listed: Option<ListedVault>,
     /// The pending or current vault load's open mode.
     open: VaultOpenMode,
+    /// The open mode the active vault was installed with; a cancelled or failed
+    /// switch restores it so later rescans keep the same scope.
+    vault_mode: VaultOpenMode,
     /// A cold link or file launch shows its target before the vault index is ready.
     provisional: Option<ProvisionalState>,
     find: crate::editor_ui::Find,
@@ -623,6 +626,7 @@ impl NotesApp {
                 startup_document: startup_document.clone(),
                 explicit,
             },
+            vault_mode: VaultOpenMode::default(),
             find: Default::default(),
             editor: Default::default(),
             title: Default::default(),
@@ -1094,6 +1098,7 @@ impl NotesApp {
         self.storage.generation += 1;
         self.vault = Some(vault);
         self.vault_listed = listed;
+        self.vault_mode = self.open.resumed();
         self.listed = if listed {
             self.vault
                 .as_ref()
@@ -1327,6 +1332,10 @@ impl NotesApp {
         if let Err(error) = spawned {
             self.loading = None;
             self.loading_root = None;
+            if self.vault.is_some() {
+                self.vault_listed = self.listed.is_some();
+                self.open = self.vault_mode.clone();
+            }
             crate::notices::once(
                 &self.ctx,
                 "index-worker",
@@ -1686,8 +1695,18 @@ impl NotesApp {
                                 if failed_root.as_deref() == Some(listed.root.as_path()) =>
                             {
                                 self.listed = None;
+                                if self.vault.is_some() {
+                                    self.open = self.vault_mode.clone();
+                                }
                             }
-                            _ => {}
+                            _ => {
+                                // A pending switch failed while the active vault
+                                // was fully indexed: restore its open mode so a
+                                // later rescan keeps the same scope.
+                                if failed_root.is_some() && self.vault.is_some() {
+                                    self.open = self.vault_mode.clone();
+                                }
+                            }
                         }
                     }
                 }
@@ -6601,6 +6620,9 @@ impl NotesApp {
                     self.vault_listed = false;
                     self.loading = None;
                     self.status = "Ready".into();
+                    if self.vault.is_some() {
+                        self.open = self.vault_mode.clone();
+                    }
                     self.resume_listed_index();
                 }
                 self.focus_editor();

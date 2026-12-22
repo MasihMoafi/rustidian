@@ -534,9 +534,17 @@ def run(scope):
         h.key("Escape")
         h.key("ctrl+shift+f")
         h.key("ctrl+a")
+        h.type_text("LOOSE_INFO")
+        wait(lambda: "search-title:info.md" in controls(),
+             "Full-text search did not find the loose file")
+        h.key("ctrl+a")
         h.type_text("NESTED_VAULT_SENTINEL")
+        wait(lambda: "search-title:info.md" not in controls(),
+             "Search did not replace the loose file result")
         assert not [name for name in controls() if name.startswith("search-title:")], controls()
         h.key("Escape")
+        h.click_control("files-tab")
+        wait(lambda: "file:info.md" in controls(), "The Files tree did not return")
         files = sorted(name for name in controls() if name.startswith("file:"))
         assert files == ["file:info.md"], files
 
@@ -560,13 +568,16 @@ def run(scope):
         try:
             raw_click("vault-confirm")
             wait(lambda: metric("vault-loading") == 1 and workers(), "The folder switch did not start")
+            entered_index.unlink(missing_ok=True)
             raw_click("vault-manager-close")
-            wait(lambda: "vault-manager" not in controls() and metric("vault-loading") == 0,
+            wait(lambda: "vault-manager" not in controls() and metric("vault-loading") == 1,
                  "Closing the chooser did not cancel the pending switch")
+            wait(lambda: entered_index.exists(),
+                 "The resumed loose file content index never reached its gated read")
         finally:
             list_gate.unlink(missing_ok=True)
         index_gate.unlink(missing_ok=True)
-        wait(lambda: metric("vault-indexing") == 0 and not workers(),
+        wait(lambda: metric("vault-indexing") == 0 and metric("vault-loading") == 0 and not workers(),
              "The resumed loose file index did not finish after the cancel", timeout=30)
         h.title_contains("info")
         loose_paths_stay_out()
@@ -579,23 +590,28 @@ def run(scope):
         h.restart_desktop([loose / "info.md"])
         loose_listing_held()
         fill_folder_field(slow)
+        entered_index.unlink(missing_ok=True)
         entered_resolve.unlink(missing_ok=True)
         resolve_gate.touch()
         moved = h.base / "Loading Desktop moved"
         try:
             raw_click("vault-confirm")
-            wait(lambda: entered_resolve.exists(), "The pending switch worker never reached its gated resolve")
+            wait(lambda: entered_resolve.exists() and str(slow) in entered_resolve.read_text(),
+                 "The pending switch worker never reached its gated resolve")
             slow.rename(moved)
             try:
                 resolve_gate.unlink(missing_ok=True)
-                wait(lambda: metric("vault-loading") == 0 and "vault-manager" not in controls(),
-                     "The failed switch did not settle", timeout=30)
+                wait(lambda: entered_index.exists(),
+                     "The failed switch did not resume the listed vault's index", timeout=30)
             finally:
                 moved.rename(slow)
         finally:
             resolve_gate.unlink(missing_ok=True)
+        if "vault-manager" in controls():
+            raw_click("vault-manager-close")
+            wait(lambda: "vault-manager" not in controls(), "The chooser did not close after the failed switch")
         index_gate.unlink(missing_ok=True)
-        wait(lambda: metric("vault-indexing") == 0 and not workers(),
+        wait(lambda: metric("vault-indexing") == 0 and metric("vault-loading") == 0 and not workers(),
              "The resumed loose file index did not finish after the failure", timeout=30)
         h.title_contains("info")
         loose_paths_stay_out()
