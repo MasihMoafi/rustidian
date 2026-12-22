@@ -65,12 +65,12 @@ pub struct RenameOutcome {
 }
 
 impl Vault {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub fn duplicate_folder(&mut self, from: &Path) -> Result<PathBuf> {
         self.duplicate_folder_cancellable(from, || false)
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub fn duplicate_folder_cancellable(
         &mut self,
         from: &Path,
@@ -79,7 +79,7 @@ impl Vault {
         self.copy_folder_into(from, from.parent().unwrap_or(Path::new("")), cancelled)
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub fn copy_folder_into(
         &mut self,
         from: &Path,
@@ -253,12 +253,12 @@ impl Vault {
         destination
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     pub fn duplicate_folder(&mut self, _from: &Path) -> Result<PathBuf> {
-        Err("Guarded folder copying is currently available on Linux.".into())
+        Err("Guarded folder copying is currently available on Linux and macOS.".into())
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     pub fn duplicate_folder_cancellable(
         &mut self,
         from: &Path,
@@ -267,7 +267,7 @@ impl Vault {
         self.duplicate_folder(from)
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     pub fn copy_folder_into(
         &mut self,
         from: &Path,
@@ -860,7 +860,7 @@ impl Vault {
                 ));
             }
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
             use std::os::unix::fs::MetadataExt;
             let metadata = std::fs::symlink_metadata(&original)
@@ -884,8 +884,8 @@ impl Vault {
             rename_noreplace(&original, &destination)
                 .map_err(|error| format!("Cannot rename file or folder: {error}"))?;
         }
-        #[cfg(not(target_os = "linux"))]
-        return Err("Guarded renaming is currently available on Linux.".into());
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        return Err("Guarded renaming is currently available on Linux and macOS.".into());
         for note in &mut self.notes {
             // Mutating an unchanged path would copy the entire shared note.
             if note.path == plan.from || (folder && note.path.starts_with(&plan.from)) {
@@ -986,7 +986,7 @@ impl Vault {
 
 // Find the label boundary before looking for a destination. Titles can contain
 // the same delimiters, and inline code can contain brackets inside the label.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn rename_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
     use rustix::fs::{CWD, RenameFlags, renameat, renameat_with};
     match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {

@@ -108,6 +108,27 @@ def run(scope):
                                capture_output=True, text=True, timeout=3)
         return found.stdout.splitlines()[-1] if found.returncode == 0 else None
 
+    def fill_folder_field(path):
+        manager()
+        h.click_control("vault-open")
+        # Open deliberately starts the native picker. Cancel that real picker to
+        # exercise the manual Folder field, then let the parent page settle.
+        wait(folder_picker, "Open a folder did not show its real native picker")
+        h.xdo("windowfocus", "--sync", folder_picker())
+        h.key("Escape")
+        wait(lambda: folder_picker() is None, "Cancelling the native picker did not close it")
+        wait(lambda: "vault-loading-spinner" not in controls(),
+             "The chooser stayed disabled after cancelling the native picker")
+        h.xdo("windowfocus", "--sync", h.current_window())
+        h.pause()
+        h.click_control("vault-folder")
+        h.key("ctrl+a")
+        h.paste_text(str(path))
+        h.pause()
+
+    def rows_now():
+        return [name for name in controls() if name.startswith("vault-recent:")]
+
     wait(lambda: metric("vault-indexing") == 0, "Desktop initial indexing did not finish")
     h.title_contains("Desktop")
     assert roots() == [str(desktop)], roots()
@@ -207,22 +228,7 @@ def run(scope):
     wait(lambda: metric("vault-indexing") == 0, "The active Desktop indexing did not settle")
     baseline_watches = watches()
     assert baseline_watches and not workers(), "The active Desktop must be watched with no indexing worker left"
-    manager()
-    h.click_control("vault-open")
-    # Open deliberately starts the native picker. Cancel that real picker to
-    # exercise the manual Folder field, then let the parent page settle.
-    wait(folder_picker, "Open a folder did not show its real native picker")
-    h.xdo("windowfocus", "--sync", folder_picker())
-    h.key("Escape")
-    wait(lambda: folder_picker() is None, "Cancelling the native picker did not close it")
-    wait(lambda: "vault-loading-spinner" not in controls(),
-         "The chooser stayed disabled after cancelling the native picker")
-    h.xdo("windowfocus", "--sync", h.current_window())
-    h.pause()
-    h.click_control("vault-folder")
-    h.key("ctrl+a")
-    h.paste_text(str(slow))
-    h.pause()
+    fill_folder_field(slow)
     h.key("ctrl+a")
     h.key("ctrl+c")
     entered = subprocess.check_output(["xclip", "-selection", "clipboard", "-out",
@@ -255,5 +261,178 @@ def run(scope):
                      "loading": metric("vault-loading"), "indexing": metric("vault-indexing"),
                      "roots": roots(), "original_sha256": {path.name: hashlib.sha256(data).hexdigest()
                                                                for path, data in snapshots.items()}})
-    (h.reports / "native-desktop-vault-loading.json").write_text(json.dumps(evidence, indent=2) + "\n")
     h.results.append("The real chooser closed during named background indexing, cancelled its worker, retained the current Desktop/Home workspace and left every original note byte unchanged")
+
+    def reopen_folder(path, title):
+        fill_folder_field(path)
+        raw_click("vault-confirm")
+        h.title_contains(title)
+        wait(lambda: metric("vault-indexing") == 0, f"{title} indexing did not finish")
+
+    def hidden_rows():
+        assert not rows_now(), controls()
+
+    # Pinned entries can be removed from the list and stay removed until reopened explicitly.
+    second = h.base / "home/Documents/Second vault"
+    nested = second / "Sub/Nested note.md"
+    nested.parent.mkdir(parents=True)
+    (second / "Home.md").write_text("# Second vault\n\nSECOND_ORIGINAL\n")
+    nested.write_text("# Nested note\n\nNESTED_ORIGINAL\n")
+    (second / "Vault link.md").write_text(
+        "# Vault link\n\n[second](rustidian://open?vault=Second%20vault)\n")
+    default_file = h.base / "data/rustidian/default-vault"
+    h.environment.pop("RUSTIDIAN_DEFAULT_VAULT", None)
+
+    # Open the second vault explicitly, then save it as the default through Settings.
+    reopen_folder(second, "Second vault")
+    h.command("Open settings")
+    h.click_control("settings-page:Files and links")
+    h.click_control("settings-default-vault-current")
+    assert default_file.read_text().strip() == str(second), default_file.read_text()
+    h.click_control("settings-close")
+    h.restart_desktop([])
+    h.title_contains("Second vault")
+    wait(lambda: metric("vault-indexing") == 0, "Second vault indexing did not finish")
+    manager()
+    visible = controls()
+    rows = rows_now()
+    assert rows == [f"vault-recent:{desktop}", f"vault-recent:{second}"], rows
+    assert visible[rows[0]][1] < visible[rows[1]][1], (
+        "Desktop must stay pinned above the distinct default vault", rows)
+    evidence.append({"state": "pinned-order", "rows": rows,
+                     "top": [visible[rows[0]][1], visible[rows[1]][1]]})
+    h.click_control(f"vault-more:{desktop}")
+    h.click_control(f"vault-forget:{desktop}")
+    wait(lambda: f"vault-recent:{desktop}" not in controls(), "Removed Desktop row stayed in the chooser")
+    saved = json.loads(catalog.read_text())
+    assert str(desktop) not in saved["roots"], saved
+    assert str(desktop) in saved["dismissed"], saved
+    h.click_control(f"vault-more:{second}")
+    h.click_control(f"vault-forget:{second}")
+    wait(lambda: not rows_now(), "Removed pinned rows stayed in the chooser")
+    saved = json.loads(catalog.read_text())
+    assert saved["roots"] == [], saved
+    assert saved["dismissed"] == [str(desktop), str(second)], saved
+    evidence.append({"state": "pins-removed", "roots": saved["roots"],
+                     "dismissed": saved["dismissed"]})
+    h.click_control("vault-manager-close")
+    h.restart_desktop([])
+    h.title_contains("Second vault")
+    wait(lambda: metric("vault-indexing") == 0, "Dismissed default restart did not finish")
+    manager()
+    hidden_rows()
+    h.click_control("vault-manager-close")
+    saved = json.loads(catalog.read_text())
+    assert saved["roots"] == [] and saved["dismissed"] == [str(desktop), str(second)], saved
+    evidence.append({"state": "dismissed-default-restart", "rows": [], "roots": saved["roots"],
+                     "dismissed": saved["dismissed"]})
+    h.command("Open settings")
+    h.click_control("settings-page:Files and links")
+    h.click_control("settings-default-vault-clear")
+    assert not default_file.exists(), "Clear default vault must still work when the row is hidden"
+    # Saving the dismissed active vault as the default again must not restore its row.
+    h.click_control("settings-default-vault-current")
+    assert default_file.read_text().strip() == str(second), default_file.read_text()
+    h.click_control("settings-close")
+    manager()
+    hidden_rows()
+    h.click_control("vault-manager-close")
+    saved = json.loads(catalog.read_text())
+    assert saved["roots"] == [] and saved["dismissed"] == [str(desktop), str(second)], saved
+    evidence.append({"state": "default-set-while-dismissed", "rows": [], "roots": saved["roots"],
+                     "dismissed": saved["dismissed"]})
+
+    # Reopening the active, dismissed vault through the folder chooser restores its pin.
+    reopen_folder(second, "Second vault")
+    saved = json.loads(catalog.read_text())
+    assert saved["roots"] == [str(second)], saved
+    assert saved["dismissed"] == [str(desktop)], saved
+    manager()
+    rows = rows_now()
+    assert rows == [f"vault-recent:{second}"], rows
+    h.click_control("vault-manager-close")
+    evidence.append({"state": "same-root-reopened", "rows": rows, "roots": saved["roots"],
+                     "dismissed": saved["dismissed"]})
+
+    # Remove it again, then reopen it through a vault URL link in its own note.
+    manager()
+    h.click_control(f"vault-more:{second}")
+    h.click_control(f"vault-forget:{second}")
+    wait(lambda: not rows_now(), "Removed Second vault row stayed in the chooser")
+    h.click_control("vault-manager-close")
+    saved = json.loads(catalog.read_text())
+    assert saved["roots"] == [] and saved["dismissed"] == [str(desktop), str(second)], saved
+    h.open_note("Vault link")
+    h.click_control("editor-link:rustidian://open?vault=Second%20vault")
+    saved = json.loads(catalog.read_text())
+    assert saved["roots"] == [str(second)], saved
+    assert saved["dismissed"] == [str(desktop)], saved
+    manager()
+    rows = rows_now()
+    assert rows == [f"vault-recent:{second}"], rows
+    h.click_control("vault-manager-close")
+    evidence.append({"state": "same-root-url-reopened", "rows": rows, "roots": saved["roots"],
+                     "dismissed": saved["dismissed"]})
+
+    # Remove it again; a nested file and a note URL keep the dismissal and resolve the vault root.
+    manager()
+    h.click_control(f"vault-more:{second}")
+    h.click_control(f"vault-forget:{second}")
+    wait(lambda: not rows_now(), "Removed Second vault row stayed in the chooser")
+    h.click_control("vault-manager-close")
+    h.restart_desktop([nested])
+    h.title_contains("Nested note")
+    h.title_contains("Second vault")
+    wait(lambda: metric("vault-indexing") == 0, "Nested file launch did not finish")
+    manager()
+    hidden_rows()
+    h.click_control("vault-manager-close")
+    saved = json.loads(catalog.read_text())
+    assert saved["roots"] == [] and saved["dismissed"] == [str(desktop), str(second)], saved
+    evidence.append({"state": "nested-file-preserved-dismissal", "rows": [], "roots": saved["roots"],
+                     "dismissed": saved["dismissed"]})
+    h.restart_desktop(["rustidian://open?vault=Second%20vault&file=Sub%2FNested%20note"])
+    h.title_contains("Nested note")
+    h.title_contains("Second vault")
+    wait(lambda: metric("vault-indexing") == 0, "Nested note URL launch did not finish")
+    manager()
+    hidden_rows()
+    h.click_control("vault-manager-close")
+    saved = json.loads(catalog.read_text())
+    assert saved["roots"] == [] and saved["dismissed"] == [str(desktop), str(second)], saved
+    evidence.append({"state": "note-url-preserved-dismissal", "rows": [], "roots": saved["roots"],
+                     "dismissed": saved["dismissed"]})
+
+    # A vault URL launch is an explicit reopen and restores the pin.
+    h.restart_desktop(["rustidian://open?vault=Second%20vault"])
+    h.title_contains("Second vault")
+    wait(lambda: metric("vault-indexing") == 0, "Second vault URL launch did not finish")
+    saved = json.loads(catalog.read_text())
+    assert saved["roots"] == [str(second)], saved
+    assert saved["dismissed"] == [str(desktop)], saved
+    manager()
+    rows = rows_now()
+    assert rows == [f"vault-recent:{second}"], rows
+    h.click_control("vault-manager-close")
+    evidence.append({"state": "vault-url-restored-pin", "rows": rows, "roots": saved["roots"],
+                     "dismissed": saved["dismissed"]})
+
+    # Reopening Desktop restores configured pin order.
+    reopen_folder(desktop, "Desktop")
+    manager()
+    visible = controls()
+    rows = rows_now()
+    assert rows == [f"vault-recent:{desktop}", f"vault-recent:{second}"], rows
+    assert visible[rows[0]][1] < visible[rows[1]][1], (
+        "Explicitly reopened pins return in configured order", rows)
+    evidence.append({"state": "reopened-order", "rows": rows,
+                     "top": [visible[rows[0]][1], visible[rows[1]][1]]})
+    h.click_control("vault-manager-close")
+    unchanged()
+    assert (second / "Home.md").read_text() == "# Second vault\n\nSECOND_ORIGINAL\n"
+    assert nested.read_text() == "# Nested note\n\nNESTED_ORIGINAL\n"
+    saved = json.loads(catalog.read_text())
+    assert saved["dismissed"] == [], saved
+    evidence.append({"state": "final", "roots": saved["roots"], "dismissed": saved["dismissed"]})
+    (h.reports / "native-desktop-vault-loading.json").write_text(json.dumps(evidence, indent=2) + "\n")
+    h.results.append("Pinned Desktop and default vault were removed from the chooser, stayed hidden through restart, cleared and re-saved the default via Settings while hidden, and explicitly reopened (folder chooser same-root, vault URL link, vault URL launch, folder chooser) back into configured pin order with original note bytes unchanged")

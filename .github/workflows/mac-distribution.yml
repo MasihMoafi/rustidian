@@ -1,0 +1,65 @@
+name: Verify Mac distribution
+on:
+  push:
+    branches: [work/rustidian-release-mac-015]
+  pull_request:
+    branches: [work/rustidian-release-mac-015]
+permissions:
+  contents: read
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { host: macos-15, arch: arm64 }
+          - { host: macos-15-intel, arch: x86_64 }
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 50
+    env:
+      ARCH: ${{ matrix.arch }}
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: '2'
+      RUSTUP_TOOLCHAIN: '1.95.0'
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: |
+          test "$(uname -m)" = "$ARCH"
+          sw_vers
+          rustup toolchain install 1.95.0 --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          cache-on-failure: true
+      - name: Build optimized desktop
+        run: cargo build --locked --release --bin rustidian
+      - name: Verify the exact archive on a clean vault
+        run: |
+          set -euo pipefail
+          bash scripts/package-macos.sh target/release/rustidian Rustidian.app
+          name="Rustidian-0.1.15-macOS-$ARCH.zip"
+          ditto -c -k --keepParent Rustidian.app "$name"
+          dest="$RUNNER_TEMP/Test Install"
+          ditto -x -k "$name" "$dest"
+          app="$dest/Rustidian.app"
+          codesign --verify --deep --strict "$app"
+          for binary in "$app"/Contents/MacOS/*; do
+            lipo "$binary" -verify_arch "$ARCH"
+            otool -L "$binary"
+            if otool -L "$binary" | grep -Eq '^[[:space:]]+(/opt/|/usr/local/|/Users/)'; then exit 1; fi
+          done
+          bash tests/macos-launch.sh "$app"
+          swift tests/macos-picker.swift "$app/Contents/MacOS/rustidian-picker"
+          shasum -a 256 "$name" | tee "$name.sha256"
+      - name: Check editing, links, vaults, search and file operations
+        run: cargo test --release --locked --test operations_behavior --test folder_move_behavior --test file_move_behavior --test editor_behavior --test vault_behavior --test search_behavior --test opening_behavior --no-fail-fast
+      - if: github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: mac-${{ matrix.arch }}
+          path: Rustidian-0.1.15-macOS-*.zip*
+          if-no-files-found: error
+          retention-days: 7

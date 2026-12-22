@@ -291,6 +291,62 @@ impl NotesApp {
     }
 }
 
+/// Merge the provisional tab shown before the vault index was ready into the
+/// tabs restored from the last session. The provisional tab keeps its identity,
+/// its current scroll and any edit made while provisional; a restored tab for
+/// the same note is merged into it instead of duplicated. Returns the tabs, the
+/// active index, and the heading fragment still to apply (None once the user
+/// has scrolled or the restored tab's saved position applies instead).
+pub(crate) fn merge_provisional(
+    provisional: Tab,
+    mut tabs: Vec<Tab>,
+    fresh: Option<Document>,
+    fragment: Option<String>,
+) -> (Vec<Tab>, usize, Option<String>) {
+    let path = provisional.document.path.clone();
+    let mut merged = provisional;
+    let mut fragment = fragment;
+    let position = tabs
+        .iter()
+        .position(|tab| tab.document.path == path && tab.view != View::Graph);
+    if let Some(index) = position {
+        let restored = tabs.remove(index);
+        let restored_view = restored.view;
+        let restored_editing = restored.editing_view();
+        let restored_pinned = restored.pinned;
+        let restored_scroll = restored.restore_scroll;
+        let restored_history = restored.history;
+        merged
+            .document
+            .reconcile(fresh.unwrap_or(restored.document));
+        merged.pinned = restored_pinned;
+        merged.set_view(restored_editing);
+        merged.set_view(restored_view);
+        merged.history = restored_history;
+        if merged.scroll_y > 0.0 {
+            merged.restore_scroll = None;
+            fragment = None;
+        } else if fragment.is_some() {
+            merged.restore_scroll = None;
+        } else if let Some(offset) = restored_scroll {
+            merged.restore_scroll = Some(offset);
+            merged.scroll_y = offset;
+        }
+        tabs.insert(index, merged);
+        (tabs, index, fragment)
+    } else {
+        if let Some(fresh) = fresh {
+            merged.document.reconcile(fresh);
+        }
+        if merged.scroll_y > 0.0 {
+            fragment = None;
+        }
+        tabs.push(merged);
+        let active = tabs.len() - 1;
+        (tabs, active, fragment)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -339,6 +395,142 @@ mod tests {
     }
 
     use super::Session;
+
+    #[test]
+    fn provisional_tab_keeps_identity_scroll_and_merges_the_restored_tab() {
+        use rustidian::{
+            tab::{Tab, View},
+            vault::{Document, Vault},
+        };
+        use std::path::Path;
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("Home.md"), "# Home\n").unwrap();
+        std::fs::write(root.path().join("Target.md"), "# Target\n\nBody.\n").unwrap();
+        let vault = Vault::open(root.path()).unwrap();
+        let provisional = {
+            let mut tab = Tab::new(Document::provisional(
+                "Target.md".into(),
+                "# Target\n\nBody.\n".into(),
+            ));
+            tab.scroll_y = 42.0;
+            tab
+        };
+        let id = provisional.id();
+        let restored_home = Tab::new(vault.open_tab(Path::new("Home.md")).unwrap());
+        let mut restored_target = Tab::new(vault.open_tab(Path::new("Target.md")).unwrap());
+        restored_target.set_view(View::Read);
+        restored_target.pinned = true;
+        restored_target.restore_scroll = Some(300.0);
+        let (tabs, active, fragment) = super::merge_provisional(
+            provisional,
+            vec![restored_home, restored_target],
+            Some(vault.open_tab(Path::new("Target.md")).unwrap()),
+            Some("Body".into()),
+        );
+        assert_eq!(tabs.len(), 2, "restored tab must merge, not duplicate");
+        assert_eq!(active, 1);
+        assert_eq!(tabs[active].id(), id, "provisional identity kept");
+        assert_eq!(tabs[active].scroll_y, 42.0, "provisional scroll kept");
+        assert_eq!(fragment, None, "user scroll wins over the fragment");
+        assert!(tabs[active].pinned, "restored pinned state merged");
+        assert_eq!(tabs[active].view, View::Read, "restored view merged");
+    }
+
+    #[test]
+    fn provisional_tab_keeps_the_fragment_until_reconciliation_applies_it() {
+        use rustidian::{
+            tab::Tab,
+            vault::{Document, Vault},
+        };
+        use std::path::Path;
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("Target.md"), "# Target\n\nBody.\n").unwrap();
+        let vault = Vault::open(root.path()).unwrap();
+        let provisional = Tab::new(Document::provisional(
+            "Target.md".into(),
+            "# Target\n\nBody.\n".into(),
+        ));
+        let id = provisional.id();
+        let restored_target = Tab::new(vault.open_tab(Path::new("Target.md")).unwrap());
+        let (tabs, active, fragment) = super::merge_provisional(
+            provisional,
+            vec![restored_target],
+            Some(vault.open_tab(Path::new("Target.md")).unwrap()),
+            Some("Body".into()),
+        );
+        assert_eq!(tabs.len(), 1, "restored tab must merge, not duplicate");
+        assert_eq!(tabs[active].id(), id, "provisional identity kept");
+        assert_eq!(
+            fragment,
+            Some("Body".into()),
+            "the heading fragment is retained for reconciliation"
+        );
+    }
+
+    #[test]
+    fn provisional_edits_do_not_overwrite_concurrent_disk_changes() {
+        use rustidian::vault::{Document, Vault};
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("Target.md");
+        std::fs::write(&path, "original").unwrap();
+        let mut edited = Document::provisional("Target.md".into(), "original".into());
+        edited.text.push_str(" edited");
+        std::fs::write(&path, "different on disk").unwrap();
+        let mut vault = Vault::open(root.path()).unwrap();
+        edited.reconcile(vault.open_tab("Target.md".as_ref()).unwrap());
+        assert_eq!(edited.text, "original edited");
+        assert!(edited.dirty());
+        assert!(vault.save(&mut edited).is_err());
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "different on disk");
+    }
+
+    #[test]
+    fn provisional_tab_preserves_an_edit_and_adopts_the_vault_copy_when_clean() {
+        use rustidian::{
+            tab::Tab,
+            vault::{Document, Vault},
+        };
+        use std::path::Path;
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("Target.md"), "# Target\n\nBody.\n").unwrap();
+        let vault = Vault::open(root.path()).unwrap();
+
+        let mut edited = Tab::new(Document::provisional(
+            "Target.md".into(),
+            "# Target\n\nBody.\n".into(),
+        ));
+        edited
+            .document
+            .text
+            .push_str("\nedited while provisional\n");
+        edited.edited();
+        assert!(edited.document.dirty());
+        let fresh = vault.open_tab(Path::new("Target.md")).unwrap();
+        let restored = Tab::new(fresh.clone());
+        let (tabs, active, _) = super::merge_provisional(edited, vec![restored], Some(fresh), None);
+        assert_eq!(tabs.len(), 1, "restored tab must merge, not duplicate");
+        assert!(
+            tabs[active]
+                .document
+                .text
+                .ends_with("edited while provisional\n"),
+            "the provisional-window edit must survive reconciliation"
+        );
+        assert!(
+            tabs[active].document.dirty(),
+            "the preserved edit must stay unsaved against the vault copy"
+        );
+        assert_eq!(
+            tabs[active].document.saved_text(),
+            Some("# Target\n\nBody.\n")
+        );
+
+        let clean = Tab::new(Document::provisional("Target.md".into(), "stale".into()));
+        let fresh = vault.open_tab(Path::new("Target.md")).unwrap();
+        let (tabs, active, _) = super::merge_provisional(clean, Vec::new(), Some(fresh), None);
+        assert_eq!(tabs[active].document.text, "# Target\n\nBody.\n");
+        assert!(!tabs[active].document.dirty());
+    }
 
     #[test]
     fn restoration_keeps_the_selected_duplicate_path_view_after_skipping_missing_files() {

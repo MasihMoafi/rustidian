@@ -6,6 +6,23 @@ pub fn read_obsidian<T: serde::de::DeserializeOwned + Default>(
     root: &Path,
     name: &str,
 ) -> Result<T, String> {
+    read_obsidian_relative(root, name)
+}
+
+/// Read a small settings file nested under `.obsidian/`, such as
+/// `plugins/periodic-notes/data.json`; every folder on the way must be an
+/// ordinary directory, never a symlink.
+pub fn read_obsidian_nested<T: serde::de::DeserializeOwned + Default>(
+    root: &Path,
+    name: &str,
+) -> Result<T, String> {
+    read_obsidian_relative(root, name)
+}
+
+fn read_obsidian_relative<T: serde::de::DeserializeOwned + Default>(
+    root: &Path,
+    name: &str,
+) -> Result<T, String> {
     let folder = root.join(".obsidian");
     match std::fs::symlink_metadata(&folder) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(T::default()),
@@ -16,14 +33,33 @@ pub fn read_obsidian<T: serde::de::DeserializeOwned + Default>(
             );
         }
     }
-    let path = folder.join(name);
-    let meta = match std::fs::symlink_metadata(&path) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(T::default()),
-        Err(error) => return Err(format!("Cannot read note settings: {error}")),
-        Ok(meta) => meta,
-    };
-    if !meta.is_file() || meta.file_type().is_symlink() || meta.len() > 65536 {
+    let relative = Path::new(name);
+    if relative.as_os_str().is_empty()
+        || relative
+            .components()
+            .any(|part| !matches!(part, Component::Normal(_)))
+    {
         return Err("Note settings must be small ordinary JSON files.".into());
+    }
+    let mut path = folder;
+    let mut components = relative.components().peekable();
+    while let Some(part) = components.next() {
+        path.push(part);
+        let meta = match std::fs::symlink_metadata(&path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(T::default()),
+            Err(error) => return Err(format!("Cannot read note settings: {error}")),
+            Ok(meta) => meta,
+        };
+        if meta.file_type().is_symlink() {
+            return Err("Note settings must be small ordinary JSON files.".into());
+        }
+        if components.peek().is_some() {
+            if !meta.is_dir() {
+                return Ok(T::default());
+            }
+        } else if !meta.is_file() || meta.len() > 65536 {
+            return Err("Note settings must be small ordinary JSON files.".into());
+        }
     }
     let bytes =
         std::fs::read(path).map_err(|error| format!("Cannot read note settings: {error}"))?;

@@ -32,6 +32,10 @@ pub const OPEN_AGENT: &str = "Agent: Open agent tab";
 pub const OPEN_GRAPH: &str = "Graph view: Open graph view";
 pub const OPEN_HOME: &str = "Home note: Open home note";
 pub const OPEN_HOME_SHORTCUT: &str = "Ctrl+Alt+H";
+pub const OPEN_WEEKLY_NOTE: &str = "Periodic notes: Open this week's weekly note";
+pub const OPEN_MONTHLY_NOTE: &str = "Periodic notes: Open this month's monthly note";
+pub const OPEN_QUARTERLY_NOTE: &str = "Periodic notes: Open this quarter's quarterly note";
+pub const OPEN_YEARLY_NOTE: &str = "Periodic notes: Open this year's yearly note";
 pub const OPEN_LOCAL_GRAPH: &str = "Graph view: Open local graph";
 pub const INCREASE_FONT_SIZE: &str = "Increase font size";
 pub const DECREASE_FONT_SIZE: &str = "Decrease font size";
@@ -213,6 +217,26 @@ pub const ALL: &[Command] = &[
     },
     Command {
         name: "Daily notes: Open today's daily note",
+        shortcut: "",
+        scope: Scope::Global,
+    },
+    Command {
+        name: OPEN_WEEKLY_NOTE,
+        shortcut: "",
+        scope: Scope::Global,
+    },
+    Command {
+        name: OPEN_MONTHLY_NOTE,
+        shortcut: "",
+        scope: Scope::Global,
+    },
+    Command {
+        name: OPEN_QUARTERLY_NOTE,
+        shortcut: "",
+        scope: Scope::Global,
+    },
+    Command {
+        name: OPEN_YEARLY_NOTE,
         shortcut: "",
         scope: Scope::Global,
     },

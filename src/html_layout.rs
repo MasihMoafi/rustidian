@@ -135,7 +135,7 @@ pub fn elements(source: &str) -> Vec<Element> {
     }
     for tag in opened {
         // An unfinished media element still gets a card while it is being edited.
-        if tag.name == "video" {
+        if matches!(tag.name.as_str(), "video" | "iframe") {
             result.push(Element {
                 range: tag.range.clone(),
                 body: tag.range.end..tag.range.end,
@@ -152,7 +152,7 @@ pub fn blocks(source: &str) -> Vec<Element> {
     outermost(elements(source).into_iter().filter(|element| {
         matches!(
             element.tag.name.as_str(),
-            "table" | "picture" | "video" | "details"
+            "table" | "picture" | "video" | "details" | "iframe"
         )
     }))
 }
@@ -192,7 +192,7 @@ pub fn live_blocks(source: &str) -> Vec<Element> {
     outermost(elements(source).into_iter().filter(|element| {
         matches!(
             element.tag.name.as_str(),
-            "table" | "picture" | "video" | "details" | "p" | "a"
+            "table" | "picture" | "video" | "details" | "p" | "a" | "iframe"
         )
     }))
 }
@@ -258,6 +258,88 @@ pub fn picture_image(source: &str, dark: bool) -> Option<HtmlTag> {
         }
     }
     Some(image)
+}
+
+/// The browser link an `<iframe>` embed stands for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Embed {
+    /// Opened in the browser when the card or link is clicked.
+    pub url: String,
+    /// Shown on the card: the embed title, or the URL when there is none.
+    pub title: String,
+    /// The YouTube video id for a YouTube embed.
+    pub video: Option<String>,
+}
+
+/// The video id of a YouTube embed, watch or short link, if the URL is one.
+pub fn youtube_video_id(url: &str) -> Option<String> {
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))?;
+    let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let host = authority
+        .rsplit('@')
+        .next()?
+        .split(':')
+        .next()?
+        .to_ascii_lowercase();
+    let host = host
+        .strip_prefix("www.")
+        .or_else(|| host.strip_prefix("m."))
+        .unwrap_or(&host);
+    let (path, query) = path.split_once('?').unwrap_or((path, ""));
+    let path = path.trim_end_matches('/');
+    let id = |value: &str| {
+        (!value.is_empty()
+            && value
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_')))
+        .then(|| value.to_owned())
+    };
+    match host {
+        "youtu.be" => id(path),
+        "youtube.com" | "youtube-nocookie.com" | "music.youtube.com" => {
+            let mut parts = path.split('/');
+            match parts.next()? {
+                "embed" | "shorts" | "live" | "v" => parts.next().and_then(id),
+                "watch" => query
+                    .split('&')
+                    .find_map(|pair| pair.strip_prefix("v="))
+                    .and_then(id),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// The link an `<iframe>` embed opens in the browser: a YouTube embed becomes
+/// its watch link, any other http(s) embed keeps its `src`.
+pub fn iframe_embed(tag: &HtmlTag) -> Option<Embed> {
+    let src = tag.attribute("src")?.trim();
+    let url = if let Some(rest) = src.strip_prefix("//") {
+        format!("https://{rest}")
+    } else if src.starts_with("https://") || src.starts_with("http://") {
+        src.to_owned()
+    } else {
+        return None;
+    };
+    let title = tag
+        .attribute("title")
+        .map(str::trim)
+        .filter(|title| !title.is_empty());
+    if let Some(video) = youtube_video_id(&url) {
+        return Some(Embed {
+            url: format!("https://www.youtube.com/watch?v={video}"),
+            title: title.map_or_else(|| format!("YouTube video {video}"), str::to_owned),
+            video: Some(video),
+        });
+    }
+    Some(Embed {
+        title: title.map_or_else(|| url.clone(), str::to_owned),
+        url,
+        video: None,
+    })
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -689,6 +771,45 @@ mod tests {
             &source[layout.centered[0].clone()],
             "<p align=\"center\"><img src=\"a.gif\" alt=\"A\"></p>"
         );
+    }
+
+    #[test]
+    fn iframe_embeds_become_blocks_and_resolve_to_browser_links() {
+        let source = "<iframe title=\"Talk\" src=\"https://www.youtube.com/embed/ib2m9HVX7as?feature=oembed\" width=\"200\"></iframe>\n";
+        let blocks = blocks(source);
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].tag.name, "iframe");
+        let embed = iframe_embed(&blocks[0].tag).unwrap();
+        assert_eq!(embed.video.as_deref(), Some("ib2m9HVX7as"));
+        assert_eq!(embed.url, "https://www.youtube.com/watch?v=ib2m9HVX7as");
+        assert_eq!(embed.title, "Talk");
+        let (markdown, fragments) = reading_source(source);
+        assert_eq!(
+            markdown,
+            "<rustidianfragment index=\"0\"></rustidianfragment>\n"
+        );
+        assert_eq!(fragments[0].range, 0..source.len() - 1);
+        assert_eq!(live_blocks(source).len(), 1);
+        let map = tokens("<iframe src=\"https://example.com/maps/embed?pb=1\"></iframe>");
+        let Token::Tag(tag) = &map[0] else { panic!() };
+        let embed = iframe_embed(tag).unwrap();
+        assert_eq!(embed.video, None);
+        assert_eq!(embed.url, "https://example.com/maps/embed?pb=1");
+        assert_eq!(embed.title, "https://example.com/maps/embed?pb=1");
+        assert_eq!(
+            youtube_video_id("https://youtu.be/ib2m9HVX7as").as_deref(),
+            Some("ib2m9HVX7as")
+        );
+        assert_eq!(
+            youtube_video_id("https://www.youtube.com/watch?v=ib2m9HVX7as&t=1").as_deref(),
+            Some("ib2m9HVX7as")
+        );
+        assert_eq!(youtube_video_id("https://example.com/embed/abc"), None);
+        let script = tokens("<iframe src=\"javascript:alert(1)\"></iframe>");
+        let Token::Tag(tag) = &script[0] else {
+            panic!()
+        };
+        assert_eq!(iframe_embed(tag), None);
     }
 
     #[test]

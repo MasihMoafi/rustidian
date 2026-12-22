@@ -12130,7 +12130,7 @@ int rename(const char *source, const char *destination) {
                 nonlocal app, window
                 close_tabs()
                 originals={p.relative_to(fixture).as_posix():p.read_bytes() for p in fixture.rglob("*.md")}
-                notes={"Pinned first.md":b"# Pinned first\n\n[[Pinned third]]\n", "Pinned second.md":b"# Pinned second\n\nKeep second.\n", "Pinned third.md":b"# Pinned third\n\nKeep third.\n", "Pinned fourth.md":b"# Pinned fourth\n\nKeep fourth.\n"}
+                notes={"Pinned first.md":b"# Pinned first\n\n[[Pinned third]]\n", "Pinned second.md":b"# Pinned second\n\nKeep second.\n", "Pinned third.md":b"# Pinned third\n\nKeep third.\n", "Pinned fourth.md":b"# Pinned fourth\n\nKeep fourth.\n", "Middle one.md":b"# Middle one\n\nKeep one.\n", "Middle two.md":b"# Middle two\n\nKeep two.\n", "Middle three.md":b"# Middle three\n\nKeep three.\n"}
                 for name,data in notes.items():(fixture/name).write_bytes(data)
                 (fixture/"Dedupe one.md").write_text("# Dedupe one\n")
                 (fixture/"Dedupe two.md").write_text("# Dedupe two\n")
@@ -12155,6 +12155,44 @@ int rename(const char *source, const char *destination) {
                 dedupe_tabs={name.removeprefix("tab-full:") for name in controls if name.startswith("tab-full:Dedupe ")}
                 assert dedupe_tabs == {"Dedupe one.md"}, dedupe_tabs
                 results.append("Opening a file from a blank tab activated its existing document tab instead of filling the blank with a duplicate")
+
+                close_tabs()
+                open_note("Middle one")
+                key("ctrl+t")
+                open_note("Middle two")
+                key("ctrl+t")
+                open_note("Middle three")
+                def middle_order():
+                    controls=json.loads((base/"ui-probe.json").read_text())
+                    return [name.removeprefix("tab-full:Middle ").removesuffix(".md") for name,rect in sorted(controls.items(),key=lambda item:item[1][0]) if name.startswith("tab-full:Middle ")]
+                def wait_middle_order(expected):
+                    deadline=time.monotonic()+3
+                    while middle_order()!=expected and time.monotonic()<deadline:time.sleep(.03)
+                    assert middle_order()==expected,(expected,middle_order())
+                wait_middle_order(["one","two","three"])
+                click_control("tab-full:Middle two.md",button="2")
+                wait_middle_order(["one","three"])
+                title_contains("Middle three")
+                source=control_bounds("tab-full:Middle one.md")
+                target=control_bounds("tab-full:Middle three.md")
+                start=(source[0]+20,(source[1]+source[3])/2)
+                end=(target[2]-12,start[1])
+                xdo("mousemove","--sync",str(round(start[0])),str(round(start[1])),"mousedown","2")
+                try:
+                    for step in range(1,21):
+                        point=[round(start[axis]+(end[axis]-start[axis])*step/20) for axis in (0,1)]
+                        xdo("mousemove","--sync",str(point[0]),str(point[1]))
+                        time.sleep(.02)
+                finally:
+                    xdo("mouseup","2")
+                pause()
+                wait_middle_order(["one","three"])
+                title_contains("Middle three")
+                click_control("tab-full:Middle three.md",button="2")
+                wait_middle_order(["one"])
+                title_contains("Middle one")
+                results.append("A real middle click closed background and active tabs without switching first, while a middle-button drag neither reordered nor closed them")
+
                 close_tabs()
                 open_note("Pinned first")
                 key("ctrl+p");type_text("Save note");assert control_bounds("command:Save note");key("Escape")

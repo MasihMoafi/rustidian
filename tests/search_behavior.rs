@@ -249,3 +249,16 @@ fn ctrl_o_finds_folders_by_name_least_nested_first() {
         ]
     );
 }
+
+#[test]
+fn search_returns_a_known_note_for_a_known_query() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("Start Day.md"), "# Start Day\n").unwrap();
+    std::fs::write(root.path().join("Other.md"), "# Other\n").unwrap();
+    let vault = rustidian::vault::Vault::open(root.path()).unwrap();
+    let mut matcher = FileMatcher::from_vault(&vault);
+    assert_eq!(
+        matcher.rank("Start Day", 1),
+        vec![PathBuf::from("Start Day.md")]
+    );
+}
