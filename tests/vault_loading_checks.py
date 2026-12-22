@@ -635,43 +635,116 @@ def run(scope):
         default_file.write_text(previous_default)
 
     # The content-index fallback only runs when the listing's automatic open
-    # failed and the user has not changed the tab state since: closing the only
-    # tab during indexing leaves zero tabs, while an unreadable first note still
-    # falls back to a readable one.
-    index_gate.touch()
-    entered_index.unlink(missing_ok=True)
-    h.restart_desktop([loose / "info.md"])
-    h.title_contains("info")
-    wait(lambda: "tab:info.md" in controls(),
-         "The loose file listing did not show its tab before closing")
-    wait(lambda: entered_index.exists(), "The loose file content index never reached its gated read")
-    h.key("ctrl+w")
-    wait(lambda: not any(name.startswith(("tab:", "tab-full:")) for name in controls()),
-         "Closing the only tab did not leave zero tabs")
-    index_gate.unlink(missing_ok=True)
-    wait(lambda: metric("vault-indexing") == 0 and metric("vault-loading") == 0 and not workers(),
-         "The loose file index did not finish after closing its tab", timeout=30)
-    assert not [name for name in controls() if name.startswith(("tab:", "tab-full:"))], controls()
-    evidence.append({"state": "closed-first-note-stays-closed",
-                     "tabs": sorted(name for name in controls() if name.startswith(("tab:", "tab-full:")))})
-
+    # failed and the user has not changed the tab state since.
+    home_vault = h.base / "Loose Desktop Home"
+    home_vault.mkdir(parents=True, exist_ok=True)
+    (home_vault / "Home.md").write_text("# Home\n\nHOME_NOTE\n")
+    (home_vault / "Second.md").write_text("# Second\n\nSECOND_NOTE\n")
     unreadable = h.base / "Loose Desktop Unreadable"
     unreadable.mkdir(parents=True, exist_ok=True)
     (unreadable / "Home.md").write_bytes(b"\xff\xfe# unreadable\n")
     (unreadable / "Second.md").write_text("# Second\n\nSECOND_NOTE\n")
-    entered_index.unlink(missing_ok=True)
-    index_gate.touch()
-    fill_folder_field(unreadable)
-    raw_click("vault-confirm")
-    wait(lambda: "file:Second.md" in controls() and entered_index.exists(),
-         "The unreadable-first-note listing did not appear while its index was held")
-    index_gate.unlink(missing_ok=True)
-    wait(lambda: metric("vault-indexing") == 0 and metric("vault-loading") == 0 and not workers(),
-         "The unreadable-first-note index did not finish", timeout=30)
-    wait(lambda: "tab:Second.md" in controls(),
-         "The unreadable first note did not fall back to a readable note")
-    assert "tab:Home.md" not in controls(), controls()
-    evidence.append({"state": "unreadable-first-note-fallback",
-                     "tabs": sorted(name for name in controls() if name.startswith(("tab:", "tab-full:")))})
-    h.results.append("Closing the only note tab while the content index was held left zero tabs after indexing, and an unreadable Home.md still fell back to opening Second.md from the finished index")
+    unreadable_closed = h.base / "Loose Desktop Unreadable Closed"
+    unreadable_closed.mkdir(parents=True, exist_ok=True)
+    (unreadable_closed / "Home.md").write_bytes(b"\xff\xfe# unreadable\n")
+    (unreadable_closed / "Second.md").write_text("# Second\n\nSECOND_NOTE\n")
+    unreadable_blank = h.base / "Loose Desktop Unreadable Blank"
+    unreadable_blank.mkdir(parents=True, exist_ok=True)
+    (unreadable_blank / "Home.md").write_bytes(b"\xff\xfe# unreadable\n")
+    (unreadable_blank / "Second.md").write_text("# Second\n\nSECOND_NOTE\n")
+    file_vault = h.base / "Loading Desktop File"
+    file_vault.mkdir(parents=True, exist_ok=True)
+    (file_vault / "info.md").write_text("# info\n\nFILE_NOTE\n")
+
+    def no_tabs():
+        return not any(name.startswith(("tab:", "tab-full:")) for name in controls())
+
+    def tabs_now():
+        return sorted(name for name in controls() if name.startswith(("tab:", "tab-full:")))
+
+    def index_settled(message):
+        wait(lambda: metric("vault-indexing") == 0 and metric("vault-loading") == 0 and not workers(),
+             message, timeout=30)
+
+    try:
+        # Fresh vault with a readable Home.md: closing the only tab during the
+        # held index leaves zero tabs when the index finishes.
+        index_gate.touch()
+        entered_index.unlink(missing_ok=True)
+        fill_folder_field(home_vault)
+        raw_click("vault-confirm")
+        wait(lambda: "tab:Home.md" in controls() and entered_index.exists(),
+             "The readable Home.md did not open while its index was held")
+        h.key("ctrl+w")
+        wait(no_tabs, "Closing the only Home tab did not leave zero tabs")
+        index_gate.unlink(missing_ok=True)
+        index_settled("The Home vault index did not finish after closing its tab")
+        assert no_tabs(), controls()
+        evidence.append({"state": "closed-home-stays-closed", "tabs": tabs_now()})
+
+        # An unreadable Home.md still falls back to the first readable note.
+        entered_index.unlink(missing_ok=True)
+        index_gate.touch()
+        fill_folder_field(unreadable)
+        raw_click("vault-confirm")
+        wait(lambda: "file:Second.md" in controls() and entered_index.exists(),
+             "The unreadable-first-note listing did not appear while its index was held")
+        assert no_tabs(), "The unreadable first note must not open a tab"
+        index_gate.unlink(missing_ok=True)
+        index_settled("The unreadable-first-note index did not finish")
+        wait(lambda: "tab:Second.md" in controls(),
+             "The unreadable first note did not fall back to a readable note")
+        assert "tab:Home.md" not in controls(), controls()
+        evidence.append({"state": "unreadable-first-note-fallback", "tabs": tabs_now()})
+
+        # Opening and closing Second.md during the held index is a user-chosen
+        # tab state; the fallback must not reopen it when the index finishes.
+        entered_index.unlink(missing_ok=True)
+        index_gate.touch()
+        fill_folder_field(unreadable_closed)
+        raw_click("vault-confirm")
+        wait(lambda: "file:Second.md" in controls() and entered_index.exists(),
+             "The unreadable-first-note listing did not appear while its index was held")
+        h.click_control("file:Second.md")
+        wait(lambda: "tab:Second.md" in controls(), "Opening Second.md during the held index failed")
+        h.key("ctrl+w")
+        wait(no_tabs, "Closing Second.md did not leave zero tabs")
+        index_gate.unlink(missing_ok=True)
+        index_settled("The unreadable-first-note index did not finish after closing Second.md")
+        assert no_tabs(), controls()
+        evidence.append({"state": "closed-user-opened-note-stays-closed", "tabs": tabs_now()})
+
+        # A deliberately blank tab stays blank when the index finishes.
+        entered_index.unlink(missing_ok=True)
+        index_gate.touch()
+        fill_folder_field(unreadable_blank)
+        raw_click("vault-confirm")
+        wait(lambda: "file:Second.md" in controls() and entered_index.exists(),
+             "The unreadable-first-note listing did not appear while its index was held")
+        h.key("ctrl+t")
+        wait(lambda: tabs_now() == ["tab:", "tab-full:"], "A blank tab did not open during the held index")
+        index_gate.unlink(missing_ok=True)
+        index_settled("The unreadable-first-note index did not finish with the blank tab open")
+        assert tabs_now() == ["tab:", "tab-full:"], controls()
+        evidence.append({"state": "blank-tab-stays-blank", "tabs": tabs_now()})
+
+        # Closing the provisional tab of a cold file launch while the listing
+        # is held leaves zero tabs after the index finishes.
+        list_gate.touch()
+        h.restart_desktop([file_vault / "info.md"])
+        h.title_contains("info")
+        wait(lambda: "tab:info.md" in controls(),
+             "The cold file launch did not show its provisional tab while the listing was held")
+        wait(lambda: "close-tab:info.md" in controls(),
+             "The provisional tab close control did not appear")
+        h.click_control("close-tab:info.md")
+        wait(no_tabs, "Closing the provisional tab during the held listing did not leave zero tabs")
+        list_gate.unlink(missing_ok=True)
+        index_settled("The file-launch vault did not finish after closing its provisional tab")
+        assert no_tabs(), controls()
+        evidence.append({"state": "closed-provisional-tab-stays-closed", "tabs": tabs_now()})
+        h.results.append("Closing Home.md, a user-opened Second.md, or a cold-launch provisional tab during the held index left zero tabs after indexing, a deliberately blank tab stayed blank, and an unreadable Home.md still fell back to opening Second.md")
+    finally:
+        index_gate.unlink(missing_ok=True)
+        list_gate.unlink(missing_ok=True)
     (h.reports / "native-desktop-vault-loading.json").write_text(json.dumps(evidence, indent=2) + "\n")

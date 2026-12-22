@@ -1167,15 +1167,15 @@ impl NotesApp {
             if let Some(provisional) = provisional {
                 self.reconcile_provisional(provisional);
             }
-            auto_open_failed = self.tabs.iter().all(|tab| tab.document.is_blank());
         } else {
             if !restored && let Some(path) = first {
                 self.open_note(&path);
                 auto_open_failed = self.tabs.iter().all(|tab| tab.document.is_blank());
             }
             if let Some(document) = self.open.startup_document.take() {
+                let html = rustidian::html_import::is_html(&document.path);
                 self.open_requested_document(document);
-                if self.tabs.iter().all(|tab| tab.document.is_blank()) {
+                if !restored && !html && self.tabs.iter().all(|tab| tab.document.is_blank()) {
                     auto_open_failed = true;
                 }
             }
@@ -2009,6 +2009,7 @@ impl NotesApp {
     }
 
     fn open_note_at(&mut self, path: &Path, new_tab: bool) {
+        self.initial_open_fallback = None;
         crate::phase_log::mark("open_note");
         self.record_open(path);
         if !self.open_html_in_browser(path) {
@@ -2017,6 +2018,7 @@ impl NotesApp {
     }
 
     fn open_source_note_at(&mut self, path: &Path, new_tab: bool) {
+        self.initial_open_fallback = None;
         let new_tab = new_tab
             || self
                 .tabs
@@ -2472,6 +2474,7 @@ impl NotesApp {
     }
 
     fn new_tab(&mut self) {
+        self.initial_open_fallback = None;
         let mut tab = Tab::new(Document::blank());
         self.editor_preferences.apply(&mut tab);
         self.tabs.push(tab);
@@ -2480,6 +2483,7 @@ impl NotesApp {
     }
 
     fn step_tab(&mut self, back: bool) {
+        self.initial_open_fallback = None;
         if !self.tabs.is_empty() {
             let delta = if back { self.tabs.len() - 1 } else { 1 };
             self.active = (self.active + delta) % self.tabs.len();
@@ -2626,6 +2630,7 @@ impl NotesApp {
     }
 
     fn close_tab(&mut self, index: usize) {
+        self.initial_open_fallback = None;
         if let Some(closed) = self.tabs.remove(index).into_closed() {
             self.closed_tabs.push(closed);
         }
