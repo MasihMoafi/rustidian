@@ -3265,10 +3265,21 @@ impl NotesApp {
 
     fn request_open_input(&mut self, root: PathBuf, document: Option<OpenDocument>) {
         let explicit = document.is_none();
-        if self.vault.as_ref().is_some_and(|vault| {
-            vault.root == root && (vault.content_indexed() || self.loading.is_some())
-        }) {
+        if self.vault.as_ref().is_some_and(|vault| vault.root == root) {
             self.vault_manager.close();
+            if self
+                .vault
+                .as_ref()
+                .is_some_and(|vault| !vault.content_indexed())
+                && self.loading.is_none()
+                && self.loading_root.is_none()
+            {
+                // A failed content index left a usable path-only vault: retry
+                // its index in place, keeping the open tabs and their history.
+                self.open = self.vault_mode.clone();
+                self.vault_listed = true;
+                self.queue_index(root.clone());
+            }
             if let Some(document) = document {
                 // Keep the current editor, Undo and pin intact, including unsaved buffers.
                 self.open_requested_document(document);
