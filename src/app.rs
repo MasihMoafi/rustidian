@@ -8810,6 +8810,7 @@ impl eframe::App for NotesApp {
                         let progress = self.index_progress_text();
                         let label = ui.label(RichText::new(progress).size(11.0).weak());
                         crate::ui_probe::record(ui.ctx(), "vault-indexing-progress", label.rect);
+                        status_text_right = label.rect.right();
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.add_space(theme::space::M);
