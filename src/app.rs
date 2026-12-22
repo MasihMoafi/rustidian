@@ -355,6 +355,10 @@ pub struct NotesApp {
     /// Root of the vault the installed watcher belongs to, so a refresh never
     /// reuses another vault's watcher.
     watcher_root: Option<PathBuf>,
+    /// Tab state at a listing install whose automatic open failed; the content
+    /// index fallback opens the first readable note only if the state is
+    /// unchanged when the index finishes.
+    initial_open_fallback: Option<(Vec<u64>, usize)>,
     /// A cold link or file launch shows its target before the vault index is ready.
     provisional: Option<ProvisionalState>,
     find: crate::editor_ui::Find,
@@ -639,6 +643,7 @@ impl NotesApp {
             index_spawn_retried: false,
             refresh_pending: false,
             watcher_root: None,
+            initial_open_fallback: None,
             find: Default::default(),
             editor: Default::default(),
             title: Default::default(),
@@ -952,6 +957,11 @@ impl NotesApp {
             .dispatch(&crate::plugins::PluginEvent::VaultClosed);
         self.page_pan = Default::default();
         self.persist_session();
+        if self.loading.is_some() && self.loading_root.is_none() {
+            // A refresh of the active vault was running; rerun it if this
+            // switch is cancelled or fails.
+            self.refresh_pending = true;
+        }
         self.loading_root = Some(root.clone());
         self.vault_listed = false;
         self.queue_index(root);
@@ -1151,19 +1161,33 @@ impl NotesApp {
         let restored = self.restore_session(ctx);
         crate::phase_log::mark("session_restore_end");
         self.missing_fonts = theme::set_fonts(ctx, &self.fonts);
+        let mut auto_open_failed = false;
         if had_provisional {
             self.open.startup_document = None;
             if let Some(provisional) = provisional {
                 self.reconcile_provisional(provisional);
             }
+            auto_open_failed = self.tabs.iter().all(|tab| tab.document.is_blank());
         } else {
             if !restored && let Some(path) = first {
                 self.open_note(&path);
+                auto_open_failed = self.tabs.iter().all(|tab| tab.document.is_blank());
             }
             if let Some(document) = self.open.startup_document.take() {
                 self.open_requested_document(document);
+                if self.tabs.iter().all(|tab| tab.document.is_blank()) {
+                    auto_open_failed = true;
+                }
             }
         }
+        self.initial_open_fallback = if listed && auto_open_failed {
+            Some((
+                self.tabs.iter().map(Tab::id).collect::<Vec<_>>(),
+                self.active,
+            ))
+        } else {
+            None
+        };
         if listed {
             self.status = format!(
                 "Indexing {} notes…",
@@ -1665,7 +1689,17 @@ impl NotesApp {
                             if changed {
                                 self.persist_session();
                             }
-                            if opening && self.tabs.iter().all(|tab| tab.document.is_blank()) {
+                            let fallback_state_matches = self
+                                .initial_open_fallback
+                                .as_ref()
+                                .is_some_and(|(ids, active)| {
+                                    *active == self.active
+                                        && self.tabs.iter().map(Tab::id).collect::<Vec<_>>() == *ids
+                                });
+                            if opening
+                                && fallback_state_matches
+                                && self.tabs.iter().all(|tab| tab.document.is_blank())
+                            {
                                 // The listing's first note was unreadable (e.g. invalid
                                 // UTF-8): open the first readable note from the index.
                                 let candidates: Vec<PathBuf> = self
@@ -1694,6 +1728,7 @@ impl NotesApp {
                                     }
                                 }
                             }
+                            self.initial_open_fallback = None;
                         }
                         if let Some(vault) = &self.vault {
                             self.status = format!("{} notes", vault.notes.len());
