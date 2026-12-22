@@ -620,6 +620,8 @@ pub fn png(
     use image::ImageEncoder;
     let svg = svg(elements, files, background);
     let mut options = resvg::usvg::Options::default();
+    // Drawings embed their images. Never resolve a drawing's href against the filesystem.
+    options.image_href_resolver.resolve_string = Box::new(|_, _| None);
     for face in super::fonts::FACES {
         options.fontdb_mut().load_font_data(face.bytes.to_vec());
     }
