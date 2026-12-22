@@ -3897,6 +3897,7 @@ impl NotesApp {
         };
         match load() {
             Ok((layout, restored)) => {
+                self.initial_open_fallback = None;
                 self.tabs = restored.tabs;
                 self.active = restored.active;
                 self.show_left = layout.left;

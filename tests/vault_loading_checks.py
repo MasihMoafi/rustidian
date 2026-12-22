@@ -673,7 +673,8 @@ def run(scope):
         entered_index.unlink(missing_ok=True)
         fill_folder_field(home_vault)
         raw_click("vault-confirm")
-        wait(lambda: "tab:Home.md" in controls() and entered_index.exists(),
+        wait(lambda: "tab:Home.md" in controls() and entered_index.exists()
+             and str(home_vault) in entered_index.read_text(),
              "The readable Home.md did not open while its index was held")
         h.key("ctrl+w")
         wait(no_tabs, "Closing the only Home tab did not leave zero tabs")
@@ -687,7 +688,8 @@ def run(scope):
         index_gate.touch()
         fill_folder_field(unreadable)
         raw_click("vault-confirm")
-        wait(lambda: "file:Second.md" in controls() and entered_index.exists(),
+        wait(lambda: "file:Second.md" in controls() and entered_index.exists()
+             and str(unreadable) in entered_index.read_text(),
              "The unreadable-first-note listing did not appear while its index was held")
         assert no_tabs(), "The unreadable first note must not open a tab"
         index_gate.unlink(missing_ok=True)
@@ -703,7 +705,8 @@ def run(scope):
         index_gate.touch()
         fill_folder_field(unreadable_closed)
         raw_click("vault-confirm")
-        wait(lambda: "file:Second.md" in controls() and entered_index.exists(),
+        wait(lambda: "file:Second.md" in controls() and entered_index.exists()
+             and str(unreadable_closed) in entered_index.read_text(),
              "The unreadable-first-note listing did not appear while its index was held")
         h.click_control("file:Second.md")
         wait(lambda: "tab:Second.md" in controls(), "Opening Second.md during the held index failed")
@@ -719,7 +722,8 @@ def run(scope):
         index_gate.touch()
         fill_folder_field(unreadable_blank)
         raw_click("vault-confirm")
-        wait(lambda: "file:Second.md" in controls() and entered_index.exists(),
+        wait(lambda: "file:Second.md" in controls() and entered_index.exists()
+             and str(unreadable_blank) in entered_index.read_text(),
              "The unreadable-first-note listing did not appear while its index was held")
         h.key("ctrl+t")
         wait(lambda: tabs_now() == ["tab:", "tab-full:"], "A blank tab did not open during the held index")
@@ -743,7 +747,7 @@ def run(scope):
         index_settled("The file-launch vault did not finish after closing its provisional tab")
         assert no_tabs(), controls()
         evidence.append({"state": "closed-provisional-tab-stays-closed", "tabs": tabs_now()})
-        h.results.append("Closing Home.md, a user-opened Second.md, or a cold-launch provisional tab during the held index left zero tabs after indexing, a deliberately blank tab stayed blank, and an unreadable Home.md still fell back to opening Second.md")
+        h.results.append("Closing Home.md or a user-opened Second.md during the held index, or a cold-launch provisional tab while the listing was held, left zero tabs after indexing; a deliberately blank tab stayed blank, and an unreadable Home.md still fell back to opening Second.md")
     finally:
         index_gate.unlink(missing_ok=True)
         list_gate.unlink(missing_ok=True)
