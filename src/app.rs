@@ -351,6 +351,12 @@ pub struct NotesApp {
     /// A listed vault's content index was retried once after a worker spawn
     /// failure; a second failure reports instead of looping.
     index_spawn_retried: bool,
+    /// A refresh of the active vault was skipped because a pending switch owned
+    /// the index worker; run it once that switch is cancelled or fails.
+    refresh_pending: bool,
+    /// Root of the vault the installed watcher belongs to, so a refresh never
+    /// reuses another vault's watcher.
+    watcher_root: Option<PathBuf>,
     /// A cold link or file launch shows its target before the vault index is ready.
     provisional: Option<ProvisionalState>,
     find: crate::editor_ui::Find,
@@ -633,6 +639,8 @@ impl NotesApp {
             },
             vault_mode: VaultOpenMode::default(),
             index_spawn_retried: false,
+            refresh_pending: false,
+            watcher_root: None,
             find: Default::default(),
             editor: Default::default(),
             title: Default::default(),
@@ -989,11 +997,26 @@ impl NotesApp {
         }
         self.loading_root = Some(listed.root.clone());
         self.vault_listed = true;
+        // The resumed index rescans the active vault, covering a refresh that
+        // was skipped while the switch was pending.
+        self.refresh_pending = false;
         // Restore the listed vault's own open mode: the cancelled or failed
         // switch may have replaced the file scope, startup document and
         // explicit flag before its listing arrived.
         self.open = listed.resume_mode();
         self.queue_index(listed.root);
+    }
+
+    /// Runs a refresh of the active vault that was skipped while a pending
+    /// switch owned the index worker.
+    fn flush_refresh_pending(&mut self) {
+        if !self.refresh_pending || self.loading.is_some() || self.loading_root.is_some() {
+            return;
+        }
+        self.refresh_pending = false;
+        if let Some(root) = self.vault.as_ref().map(|vault| vault.root.clone()) {
+            self.queue_index(root);
+        }
     }
 
     /// Install the path-only listing sent before the content index: the tree,
@@ -1119,6 +1142,7 @@ impl NotesApp {
         self.vault = Some(vault);
         self.vault_listed = listed;
         self.vault_mode = self.open.resumed();
+        self.refresh_pending = false;
         self.listed = if listed {
             self.vault
                 .as_ref()
@@ -1167,6 +1191,12 @@ impl NotesApp {
     }
 
     fn queue_index(&mut self, root: PathBuf) {
+        if self.opening_unlisted() && self.loading_root.as_deref() != Some(root.as_path()) {
+            // A pending switch owns the index worker; refresh the active vault
+            // once that switch is cancelled or fails.
+            self.refresh_pending = true;
+            return;
+        }
         self.recovery_index_paths
             .extend(self.recovery_changed_paths.drain());
         let (sender, receiver) = mpsc::channel();
@@ -1200,7 +1230,10 @@ impl NotesApp {
         let previous = refreshing
             .map(|vault| vault.notes.clone())
             .unwrap_or_default();
-        let current_watch = refreshing.and_then(|_| self.watcher.clone());
+        let watcher_matches = self.watcher_root.as_deref() == Some(root.as_path());
+        let current_watch = refreshing
+            .and_then(|_| self.watcher.clone())
+            .filter(|_| watcher_matches);
         let spawned = std::thread::Builder::new()
             .name("rustidian-index".into())
             .spawn(move || {
@@ -1386,6 +1419,7 @@ impl NotesApp {
             }
             self.index_spawn_retried = false;
             self.vault_listed = false;
+            self.flush_refresh_pending();
         } else {
             self.index_spawn_retried = false;
         }
@@ -1569,6 +1603,7 @@ impl NotesApp {
                         }) = monitoring
                         {
                             self.watcher = watcher;
+                            self.watcher_root = Some(vault.root.clone());
                             self.watch_events = Some(events);
                             self.watch_overflow = overflow;
                         }
@@ -1639,9 +1674,8 @@ impl NotesApp {
                             self.search_cache.invalidate();
                             self.storage.generation += 1;
                             self.vault = Some(vault);
-                            if opening {
-                                self.listed = None;
-                            }
+                            self.listed = None;
+                            self.refresh_pending = false;
                             let changed = !moved.is_empty() || !gone.is_empty();
                             for (from, to) in moved {
                                 self.relocate_tabs(&from, &to);
@@ -1755,6 +1789,7 @@ impl NotesApp {
                                 }
                             }
                         }
+                        self.flush_refresh_pending();
                     }
                 }
             }
@@ -3257,6 +3292,18 @@ impl NotesApp {
         let explicit = document.is_none();
         if self.vault.as_ref().is_some_and(|vault| vault.root == root) {
             self.vault_manager.close();
+            if self
+                .vault
+                .as_ref()
+                .is_some_and(|vault| !vault.content_indexed())
+                && self.loading.is_none()
+                && self.loading_root.is_none()
+            {
+                // A failed content index left a usable path-only vault: retry
+                // its index in place, keeping the open tabs and their history.
+                self.listed = Some(ListedVault::capture(root.clone(), &self.vault_mode));
+                self.resume_listed_index();
+            }
             if let Some(document) = document {
                 // Keep the current editor, Undo and pin intact, including unsaved buffers.
                 self.open_requested_document(document);
@@ -6676,6 +6723,7 @@ impl NotesApp {
                         self.open = self.vault_mode.clone();
                     }
                     self.resume_listed_index();
+                    self.flush_refresh_pending();
                 }
                 self.focus_editor();
             }

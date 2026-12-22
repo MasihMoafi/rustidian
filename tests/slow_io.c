@@ -32,7 +32,7 @@ static void gate_path(const char *operation, const char *path) {
     clock_gettime(CLOCK_MONOTONIC, &start);
     while (!access(blocked, F_OK)) {
         clock_gettime(CLOCK_MONOTONIC, &now);
-        if (now.tv_sec - start.tv_sec >= 15) break;
+        if (now.tv_sec - start.tv_sec >= 60) break;
         usleep(10000);
     }
 }
