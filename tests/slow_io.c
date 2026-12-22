@@ -18,7 +18,8 @@ static void gate_path(const char *operation, const char *path) {
     char blocked[PATH_MAX], entered[PATH_MAX];
     snprintf(blocked, sizeof blocked, "%s.%s", prefix, operation);
     if (access(blocked, F_OK)) return;
-    if (!strstr(path, "/Test Vault/") && !strstr(path, "/Loading Desktop")) return;
+    if (!strstr(path, "/Test Vault/") && !strstr(path, "/Loading Desktop")
+        && !strstr(path, "/Loose Desktop")) return;
     if (!strcmp(operation, "copy") && !strstr(path, "/.rustidian-copy-")) return;
     snprintf(entered, sizeof entered, "%s.entered-%s", prefix, operation);
     int marker = open(entered, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
@@ -60,6 +61,13 @@ static int index_thread(void) {
     char name[16] = {0};
     if (prctl(PR_GET_NAME, name) != 0) return 0;
     return strncmp(name, "rustidian-index", 15) == 0;
+}
+char *realpath(const char *path, char *resolved) {
+    char *(*real)(const char *, char *) = dlsym(RTLD_NEXT, "realpath");
+    // Only the index worker waits on its own root resolve, so the UI thread's
+    // folder validation still returns and the worker can be held mid-switch.
+    if (index_thread()) gate_path("resolve", path);
+    return real(path, resolved);
 }
 ssize_t read(int fd, void *buffer, size_t count) {
     ssize_t (*real)(int, void *, size_t) = dlsym(RTLD_NEXT, "read");
