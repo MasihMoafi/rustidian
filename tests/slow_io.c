@@ -18,7 +18,8 @@ static void gate_path(const char *operation, const char *path) {
     char blocked[PATH_MAX], entered[PATH_MAX];
     snprintf(blocked, sizeof blocked, "%s.%s", prefix, operation);
     if (access(blocked, F_OK)) return;
-    if (!strstr(path, "/Test Vault/") && !strstr(path, "/Loading Desktop")) return;
+    if (!strstr(path, "/Test Vault/") && !strstr(path, "/Loading Desktop")
+        && !strstr(path, "/Loose Desktop")) return;
     if (!strcmp(operation, "copy") && !strstr(path, "/.rustidian-copy-")) return;
     snprintf(entered, sizeof entered, "%s.entered-%s", prefix, operation);
     int marker = open(entered, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);

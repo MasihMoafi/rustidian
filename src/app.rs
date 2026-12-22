@@ -346,6 +346,9 @@ pub struct NotesApp {
     /// The open mode the active vault was installed with; a cancelled or failed
     /// switch restores it so later rescans keep the same scope.
     vault_mode: VaultOpenMode,
+    /// A listed vault's content index was retried once after a worker spawn
+    /// failure; a second failure reports instead of looping.
+    index_spawn_retried: bool,
     /// A cold link or file launch shows its target before the vault index is ready.
     provisional: Option<ProvisionalState>,
     find: crate::editor_ui::Find,
@@ -627,6 +630,7 @@ impl NotesApp {
                 explicit,
             },
             vault_mode: VaultOpenMode::default(),
+            index_spawn_retried: false,
             find: Default::default(),
             editor: Default::default(),
             title: Default::default(),
@@ -1336,11 +1340,25 @@ impl NotesApp {
                 self.vault_listed = self.listed.is_some();
                 self.open = self.vault_mode.clone();
             }
+            if let Some(listed) = self.listed.clone()
+                && self
+                    .vault
+                    .as_ref()
+                    .is_some_and(|vault| vault.root == listed.root)
+                && !self.index_spawn_retried
+            {
+                self.index_spawn_retried = true;
+                self.resume_listed_index();
+                return;
+            }
+            self.index_spawn_retried = false;
             crate::notices::once(
                 &self.ctx,
                 "index-worker",
                 format!("Cannot start vault indexing: {error}"),
             );
+        } else {
+            self.index_spawn_retried = false;
         }
     }
 
@@ -4072,6 +4090,11 @@ impl NotesApp {
                             .collect();
                         self.search_cache
                             .update(&self.search, vault, &guests, move || wake.request_repaint());
+                        crate::ui_probe::metric(
+                            ui.ctx(),
+                            "search-pending",
+                            f32::from(u8::from(self.search_cache.pending)),
+                        );
                         let results = &self.search_cache.paths;
                         if input.changed() {
                             self.search_selected = 0;

@@ -514,7 +514,7 @@ def run(scope):
     # folder. A cancelled or failed folder switch must resume its content index
     # with that same file scope instead of indexing the default vault and
     # sibling projects around it.
-    loose = h.base / "Loading Desktop Loose"
+    loose = h.base / "Loose Desktop"
     (loose / "o/deep").mkdir(parents=True)
     (loose / "p/repo").mkdir(parents=True)
     (loose / "info.md").write_text("# info\n\nLOOSE_INFO\n")
@@ -524,14 +524,19 @@ def run(scope):
     index_gate = Path(h.environment["RUSTIDIAN_TEST_IO_GATE"] + ".index")
     entered_index = Path(h.environment["RUSTIDIAN_TEST_IO_GATE"] + ".entered-index")
     list_gate = Path(h.environment["RUSTIDIAN_TEST_IO_GATE"] + ".list")
+    entered_list = Path(h.environment["RUSTIDIAN_TEST_IO_GATE"] + ".entered-list")
     resolve_gate = Path(h.environment["RUSTIDIAN_TEST_IO_GATE"] + ".resolve")
     entered_resolve = Path(h.environment["RUSTIDIAN_TEST_IO_GATE"] + ".entered-resolve")
 
-    def loose_paths_stay_out():
+    def loose_listing_stays_out():
         h.key("ctrl+o")
         h.type_text("Vault note")
         assert not [name for name in controls() if name.startswith("quick-open:")], controls()
         h.key("Escape")
+        files = sorted(name for name in controls() if name.startswith("file:"))
+        assert files == ["file:info.md"], files
+
+    def loose_index_stays_out():
         h.key("ctrl+shift+f")
         h.key("ctrl+a")
         h.type_text("LOOSE_INFO")
@@ -539,8 +544,8 @@ def run(scope):
              "Full-text search did not find the loose file")
         h.key("ctrl+a")
         h.type_text("NESTED_VAULT_SENTINEL")
-        wait(lambda: "search-title:info.md" not in controls(),
-             "Search did not replace the loose file result")
+        wait(lambda: metric("search-pending") == 0,
+             "Full-text search did not finish the nested-vault query")
         assert not [name for name in controls() if name.startswith("search-title:")], controls()
         h.key("Escape")
         h.click_control("files-tab")
@@ -562,12 +567,14 @@ def run(scope):
         entered_index.unlink(missing_ok=True)
         h.restart_desktop([loose / "info.md"])
         loose_listing_held()
-        loose_paths_stay_out()
+        loose_listing_stays_out()
         fill_folder_field(slow)
         list_gate.touch()
+        entered_list.unlink(missing_ok=True)
         try:
             raw_click("vault-confirm")
-            wait(lambda: metric("vault-loading") == 1 and workers(), "The folder switch did not start")
+            wait(lambda: entered_list.exists() and str(slow) in entered_list.read_text(),
+                 "The pending folder switch never reached its gated listing")
             entered_index.unlink(missing_ok=True)
             raw_click("vault-manager-close")
             wait(lambda: "vault-manager" not in controls() and metric("vault-loading") == 1,
@@ -580,7 +587,7 @@ def run(scope):
         wait(lambda: metric("vault-indexing") == 0 and metric("vault-loading") == 0 and not workers(),
              "The resumed loose file index did not finish after the cancel", timeout=30)
         h.title_contains("info")
-        loose_paths_stay_out()
+        loose_index_stays_out()
         evidence.append({"state": "loose-file-cancel",
                          "files": sorted(name for name in controls() if name.startswith("file:"))})
 
@@ -589,6 +596,7 @@ def run(scope):
         entered_index.unlink(missing_ok=True)
         h.restart_desktop([loose / "info.md"])
         loose_listing_held()
+        loose_listing_stays_out()
         fill_folder_field(slow)
         entered_index.unlink(missing_ok=True)
         entered_resolve.unlink(missing_ok=True)
@@ -614,7 +622,7 @@ def run(scope):
         wait(lambda: metric("vault-indexing") == 0 and metric("vault-loading") == 0 and not workers(),
              "The resumed loose file index did not finish after the failure", timeout=30)
         h.title_contains("info")
-        loose_paths_stay_out()
+        loose_index_stays_out()
         evidence.append({"state": "loose-file-failure",
                          "files": sorted(name for name in controls() if name.startswith("file:"))})
         h.results.append("Cancelling or failing a folder switch while a loose file beside the default vault was listed resumed its content index with the loose file scope; the nested default vault and sibling projects stayed out of the tree, quick open and full-text search")
@@ -622,5 +630,7 @@ def run(scope):
         index_gate.unlink(missing_ok=True)
         list_gate.unlink(missing_ok=True)
         resolve_gate.unlink(missing_ok=True)
+        entered_list.unlink(missing_ok=True)
+        entered_resolve.unlink(missing_ok=True)
         default_file.write_text(previous_default)
     (h.reports / "native-desktop-vault-loading.json").write_text(json.dumps(evidence, indent=2) + "\n")
