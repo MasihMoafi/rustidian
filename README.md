@@ -4,11 +4,11 @@
 
 # Rustidian
 
-**Open your Obsidian vault on Linux or macOS. Edit your Markdown notes in place.**
+**A native Markdown editor for Linux and macOS (preview). Open your Obsidian vault in place.**
 
 [**Download for Linux**](https://github.com/MasihMoafi/rustidian/releases/latest) · [**Download for macOS (preview)**](https://github.com/MasihMoafi/rustidian/releases/tag/v0.1.15-macos.1)
 
-[Explore a sample vault](https://masihmoafi.com/rustidian/draw/index.html) · [Install](#quick-start) · [Compare with Obsidian](#speed-and-memory)
+[Project overview](https://masihmoafi.com/projects/rustidian) · [Explore a sample vault](https://masihmoafi.com/rustidian/draw/index.html) · [Install](#quick-start) · [Compare with Obsidian](#speed-and-memory)
 
 ![In Your Hands. Two figures touch noses beneath a golden moon, framed by flowers and stars.](docs/images/in-your-hands.png)
 
@@ -22,7 +22,7 @@
 
 </div>
 
-Rustidian is a native Rust notebook. Open a folder of Markdown files and start typing. Your links, drawings and notes stay on disk, where you can edit them with other tools.
+Rustidian is a local-first note-taking app built with Rust and egui. Open a folder of Markdown files, type `[[` to link two notes and follow the backlinks to see what points here. Your files stay on disk, where you can edit them with other tools.
 
 **Try it in a minute.** [Open the sample notebook](https://masihmoafi.com/rustidian/draw/index.html), follow **Field recording**, then return to **The Listening Sea** and choose **Edit drawing**. Move the lantern boat closer to the whale.
 
@@ -182,8 +182,9 @@ After the check passes, run `sudo apt install ./rustidian-linux-amd64.deb` in th
 Rustidian opens a demo notebook on first launch. Try this before you bring in your own notes.
 
 1. Press **Ctrl+O**, type **First steps** and press **Enter**.
-2. Add a line like `Back to [[Home]].` and press **Ctrl+S**. If the note opens in Reading view, press **Ctrl+E** first.
-3. Press **Ctrl+E** to switch to Reading view and click **Home** to follow the link.
+2. Add `My first link: [[Home]]` below the heading and press **Ctrl+S**. If the note opens in Reading view, press **Ctrl+E** first.
+3. Press **Ctrl+E** to switch to Reading view and click **Home** on the new line.
+4. Quit Rustidian, open it again and find **First steps**. Look for **My first link**. The Home link at the bottom was already there.
 
 Press **Ctrl+P** and choose **Open local graph** to see the notes linked to **Home**.
 
@@ -256,7 +257,7 @@ Rustidian is written in Rust with egui. [Start contributing](CONTRIBUTING.md) wi
 <!-- more-projects:start -->
 ## More projects
 
-- [Elpis](https://github.com/MasihMoafi/Elpis): a coding agent for the terminal and desktop, with explicit context control
+- [Elpis](https://github.com/MasihMoafi/Elpis): a coding agent harness for Linux with an [Electron desktop app](https://elpis.masihmoafi.com/#desktop-app) and a Rust terminal
 - [rag-mcp](https://github.com/MasihMoafi/rag-mcp): local hybrid search over your documents, as a CLI and MCP server
 - [Skills](https://github.com/MasihMoafi/skills): SKILL.md workflows for coding agents
 - [WhisperType](https://github.com/MasihMoafi/WhisperType): local voice input for developers
