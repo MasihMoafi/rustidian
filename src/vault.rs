@@ -369,7 +369,9 @@ fn read_vault_file(root: &Path, relative: &Path) -> std::io::Result<String> {
             };
             let last = components.peek().is_none();
             let flags = if last {
-                OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC
+                // A path swapped for a FIFO after the walk must not block the
+                // worker in open; the regular-file check below rejects it.
+                OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK
             } else {
                 directory()
             };

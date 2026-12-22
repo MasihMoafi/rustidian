@@ -863,6 +863,32 @@ fn cancelling_inside_the_worker_pool_does_not_publish_a_partial_index() {
 }
 
 #[test]
+fn a_worker_seeing_cancellation_blocks_publish_even_when_the_predicate_clears() {
+    let dir = tempdir().unwrap();
+    for number in 0..60 {
+        fs::write(
+            dir.path().join(format!("Note{number:02}.md")),
+            format!("# Note {number}\n"),
+        )
+        .unwrap();
+    }
+    let calls = std::sync::atomic::AtomicUsize::new(0);
+    // Calls 0..=60 are the walk entries and 61 is the post-walk check; the
+    // first pool check gets call 62. Every later call, including the final
+    // publish checks, returns false, so only the worker latch rejects it.
+    let cancelled = || calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 62;
+    let result = Vault::open_with_workers(dir.path(), false, &[], cancelled, 4);
+    match result {
+        Err(error) => assert_eq!(error, "Opening cancelled."),
+        Ok(_) => panic!("a cancellation observed by a worker must not publish a partial index"),
+    }
+    assert!(
+        calls.load(std::sync::atomic::Ordering::Relaxed) > 62,
+        "the one-shot cancellation fired inside the worker pool"
+    );
+}
+
+#[test]
 fn listing_and_index_keep_the_same_order_for_case_colliding_names() {
     let dir = tempdir().unwrap();
     fs::write(dir.path().join("a.md"), "# a\n").unwrap();
