@@ -1158,11 +1158,14 @@ impl NotesApp {
             cancelled: cancelled.clone(),
         });
         let ctx = self.ctx.clone();
-        let for_file = self.open.for_file;
-        let listing = self.loading_root.is_some() && !self.vault_listed;
-        let document = self
-            .loading_root
-            .is_some()
+        let opening_root = self.loading_root.as_deref() == Some(root.as_path());
+        let for_file = if opening_root {
+            self.open.for_file
+        } else {
+            self.vault_mode.for_file
+        };
+        let listing = opening_root && !self.vault_listed;
+        let document = opening_root
             .then(|| {
                 self.open
                     .startup_document
@@ -1334,17 +1337,23 @@ impl NotesApp {
                 }
             });
         if let Err(error) = spawned {
+            let failed_root = self.loading_root.take();
             self.loading = None;
-            self.loading_root = None;
             if self.vault.is_some() {
-                self.vault_listed = self.listed.is_some();
                 self.open = self.vault_mode.clone();
             }
-            if let Some(listed) = self.listed.clone()
-                && self
-                    .vault
-                    .as_ref()
-                    .is_some_and(|vault| vault.root == listed.root)
+            crate::notices::once(
+                &self.ctx,
+                "index-worker",
+                format!("Cannot start vault indexing: {error}"),
+            );
+            if failed_root.is_some()
+                && self.listed.is_some()
+                && self.vault.as_ref().is_some_and(|vault| {
+                    self.listed
+                        .as_ref()
+                        .is_some_and(|listed| vault.root == listed.root)
+                })
                 && !self.index_spawn_retried
             {
                 self.index_spawn_retried = true;
@@ -1352,11 +1361,7 @@ impl NotesApp {
                 return;
             }
             self.index_spawn_retried = false;
-            crate::notices::once(
-                &self.ctx,
-                "index-worker",
-                format!("Cannot start vault indexing: {error}"),
-            );
+            self.vault_listed = false;
         } else {
             self.index_spawn_retried = false;
         }

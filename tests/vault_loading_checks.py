@@ -515,8 +515,8 @@ def run(scope):
     # with that same file scope instead of indexing the default vault and
     # sibling projects around it.
     loose = h.base / "Loose Desktop"
-    (loose / "o/deep").mkdir(parents=True)
-    (loose / "p/repo").mkdir(parents=True)
+    (loose / "o/deep").mkdir(parents=True, exist_ok=True)
+    (loose / "p/repo").mkdir(parents=True, exist_ok=True)
     (loose / "info.md").write_text("# info\n\nLOOSE_INFO\n")
     (loose / "o/deep/Vault note.md").write_text("# Vault note\n\nNESTED_VAULT_SENTINEL\n")
     (loose / "p/repo/README.md").write_text("# README\n\nSIBLING_PROJECT_SENTINEL\n")
