@@ -357,6 +357,10 @@ pub struct NotesApp {
     /// Root of the vault the installed watcher belongs to, so a refresh never
     /// reuses another vault's watcher.
     watcher_root: Option<PathBuf>,
+    /// Tab state at a listing install whose automatic open failed; the content
+    /// index fallback opens the first readable note only if the state is
+    /// unchanged when the index finishes.
+    initial_open_fallback: Option<(Vec<u64>, usize)>,
     /// A cold link or file launch shows its target before the vault index is ready.
     provisional: Option<ProvisionalState>,
     find: crate::editor_ui::Find,
@@ -641,6 +645,7 @@ impl NotesApp {
             index_spawn_retried: false,
             refresh_pending: false,
             watcher_root: None,
+            initial_open_fallback: None,
             find: Default::default(),
             editor: Default::default(),
             title: Default::default(),
@@ -954,6 +959,11 @@ impl NotesApp {
             .dispatch(&crate::plugins::PluginEvent::VaultClosed);
         self.page_pan = Default::default();
         self.persist_session();
+        if self.loading.is_some() && self.loading_root.is_none() {
+            // A refresh of the active vault was running; rerun it if this
+            // switch is cancelled or fails.
+            self.refresh_pending = true;
+        }
         self.loading_root = Some(root.clone());
         self.vault_listed = false;
         self.queue_index(root);
@@ -1167,6 +1177,7 @@ impl NotesApp {
         let restored = self.restore_session(ctx);
         crate::phase_log::mark("session_restore_end");
         self.missing_fonts = theme::set_fonts(ctx, &self.fonts);
+        let mut auto_open_failed = false;
         if had_provisional {
             self.open.startup_document = None;
             if let Some(provisional) = provisional {
@@ -1175,11 +1186,24 @@ impl NotesApp {
         } else {
             if !restored && let Some(path) = first {
                 self.open_note(&path);
+                auto_open_failed = self.tabs.iter().all(|tab| tab.document.is_blank());
             }
             if let Some(document) = self.open.startup_document.take() {
+                let html = rustidian::html_import::is_html(&document.path);
                 self.open_requested_document(document);
+                if !restored && !html && self.tabs.iter().all(|tab| tab.document.is_blank()) {
+                    auto_open_failed = true;
+                }
             }
         }
+        self.initial_open_fallback = if listed && auto_open_failed {
+            Some((
+                self.tabs.iter().map(Tab::id).collect::<Vec<_>>(),
+                self.active,
+            ))
+        } else {
+            None
+        };
         if listed {
             // The status-bar progress label next to the spinner shows the index;
             // the left status keeps the note count like the finished index does.
@@ -1689,7 +1713,17 @@ impl NotesApp {
                             if changed {
                                 self.persist_session();
                             }
-                            if opening && self.tabs.iter().all(|tab| tab.document.is_blank()) {
+                            let fallback_state_matches = self
+                                .initial_open_fallback
+                                .as_ref()
+                                .is_some_and(|(ids, active)| {
+                                    *active == self.active
+                                        && self.tabs.iter().map(Tab::id).collect::<Vec<_>>() == *ids
+                                });
+                            if opening
+                                && fallback_state_matches
+                                && self.tabs.iter().all(|tab| tab.document.is_blank())
+                            {
                                 // The listing's first note was unreadable (e.g. invalid
                                 // UTF-8): open the first readable note from the index.
                                 let candidates: Vec<PathBuf> = self
@@ -1718,6 +1752,7 @@ impl NotesApp {
                                     }
                                 }
                             }
+                            self.initial_open_fallback = None;
                         }
                         if let Some(vault) = &self.vault {
                             self.status = format!("{} notes", vault.notes.len());
@@ -1998,6 +2033,7 @@ impl NotesApp {
     }
 
     fn open_note_at(&mut self, path: &Path, new_tab: bool) {
+        self.initial_open_fallback = None;
         crate::phase_log::mark("open_note");
         self.record_open(path);
         if !self.open_html_in_browser(path) {
@@ -2006,6 +2042,7 @@ impl NotesApp {
     }
 
     fn open_source_note_at(&mut self, path: &Path, new_tab: bool) {
+        self.initial_open_fallback = None;
         let new_tab = new_tab
             || self
                 .tabs
@@ -2461,6 +2498,7 @@ impl NotesApp {
     }
 
     fn new_tab(&mut self) {
+        self.initial_open_fallback = None;
         let mut tab = Tab::new(Document::blank());
         self.editor_preferences.apply(&mut tab);
         self.tabs.push(tab);
@@ -2469,6 +2507,7 @@ impl NotesApp {
     }
 
     fn step_tab(&mut self, back: bool) {
+        self.initial_open_fallback = None;
         if !self.tabs.is_empty() {
             let delta = if back { self.tabs.len() - 1 } else { 1 };
             self.active = (self.active + delta) % self.tabs.len();
@@ -2615,6 +2654,7 @@ impl NotesApp {
     }
 
     fn close_tab(&mut self, index: usize) {
+        self.initial_open_fallback = None;
         if let Some(closed) = self.tabs.remove(index).into_closed() {
             self.closed_tabs.push(closed);
         }
@@ -3881,6 +3921,7 @@ impl NotesApp {
         };
         match load() {
             Ok((layout, restored)) => {
+                self.initial_open_fallback = None;
                 self.tabs = restored.tabs;
                 self.active = restored.active;
                 self.show_left = layout.left;
