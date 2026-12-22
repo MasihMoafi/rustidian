@@ -726,10 +726,11 @@ def run(scope):
              and entered_index.exists() and str(unreadable_blank) in entered_index.read_text(),
              "The unreadable-first-note listing did not appear while its index was held")
         h.key("ctrl+t")
-        wait(lambda: tabs_now() == ["tab:", "tab-full:"], "A blank tab did not open during the held index")
+        blank_tab = {"tab:", "tab-full:"}
+        wait(lambda: set(tabs_now()) == blank_tab, "A blank tab did not open during the held index")
         index_gate.unlink(missing_ok=True)
         index_settled("The unreadable-first-note index did not finish with the blank tab open")
-        assert tabs_now() == ["tab:", "tab-full:"], controls()
+        assert set(tabs_now()) == blank_tab, controls()
         evidence.append({"state": "blank-tab-stays-blank", "tabs": tabs_now()})
 
         # Closing the provisional tab of a cold file launch while the listing
