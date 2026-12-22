@@ -61,6 +61,13 @@ static int index_thread(void) {
     if (prctl(PR_GET_NAME, name) != 0) return 0;
     return strncmp(name, "rustidian-index", 15) == 0;
 }
+char *realpath(const char *path, char *resolved) {
+    char *(*real)(const char *, char *) = dlsym(RTLD_NEXT, "realpath");
+    // Only the index worker waits on its own root resolve, so the UI thread's
+    // folder validation still returns and the worker can be held mid-switch.
+    if (index_thread()) gate_path("resolve", path);
+    return real(path, resolved);
+}
 ssize_t read(int fd, void *buffer, size_t count) {
     ssize_t (*real)(int, void *, size_t) = dlsym(RTLD_NEXT, "read");
     gate("copy", fd);

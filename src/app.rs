@@ -68,7 +68,7 @@ enum Dialog {
     InsertTemplate,
     Settings,
 }
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct OpenDocument {
     path: PathBuf,
     fragment: Option<String>,
@@ -82,6 +82,63 @@ struct VaultRequest {
     root: PathBuf,
     document: Option<OpenDocument>,
     explicit: bool,
+}
+
+/// The open mode a vault load runs with: a single-file folder, a startup
+/// document to show once the listing is installed, and whether the vault was
+/// chosen explicitly.
+#[derive(Clone, Default, Debug, PartialEq)]
+struct VaultOpenMode {
+    /// The vault opens only to show one loose file: list and index just its own
+    /// folder, not the default vault and projects beside it.
+    for_file: bool,
+    startup_document: Option<OpenDocument>,
+    /// The load is a vault the user opened explicitly (Open folder, chooser,
+    /// vault URL, CLI folder) rather than a file or an automatic startup open.
+    explicit: bool,
+}
+
+impl VaultOpenMode {
+    fn from_request(request: &VaultRequest) -> Self {
+        Self {
+            for_file: request.document.is_some(),
+            startup_document: request.document.clone(),
+            explicit: request.explicit,
+        }
+    }
+
+    /// The mode a resumed content index runs with: the listed vault's own file
+    /// scope is kept, while the pending switch's startup document and explicit
+    /// flag are gone (the listing already opened its document).
+    fn resumed(&self) -> Self {
+        Self {
+            for_file: self.for_file,
+            startup_document: None,
+            explicit: false,
+        }
+    }
+}
+
+/// A vault installed from its path-only listing whose content index has not
+/// completed yet: its root and the open mode the listing was loaded with, so a
+/// cancelled or failed switch resumes the index with the same scope.
+#[derive(Clone, Debug, PartialEq)]
+struct ListedVault {
+    root: PathBuf,
+    mode: VaultOpenMode,
+}
+
+impl ListedVault {
+    fn capture(root: PathBuf, mode: &VaultOpenMode) -> Self {
+        Self {
+            root,
+            mode: mode.resumed(),
+        }
+    }
+
+    fn resume_mode(&self) -> VaultOpenMode {
+        self.mode.clone()
+    }
 }
 
 #[derive(Clone)]
@@ -281,16 +338,13 @@ pub struct NotesApp {
     /// The path-only listing for the pending open is installed: the vault is
     /// usable while the content index still builds.
     vault_listed: bool,
-    /// Root of a listed vault whose content index is not complete yet; a
-    /// cancelled or failed switch restarts its index.
-    listed_root: Option<PathBuf>,
-    startup_document: Option<OpenDocument>,
-    /// The pending load is a vault the user opened explicitly (Open folder, chooser, vault URL, CLI folder).
-    explicit_vault: bool,
+    /// A listed vault whose content index is not complete yet; a cancelled or
+    /// failed switch restarts its index with this mode.
+    listed: Option<ListedVault>,
+    /// The pending or current vault load's open mode.
+    open: VaultOpenMode,
     /// A cold link or file launch shows its target before the vault index is ready.
     provisional: Option<ProvisionalState>,
-    /// The vault was opened to show one file, not chosen as a vault.
-    vault_for_file: bool,
     find: crate::editor_ui::Find,
     editor: crate::editor_ui::Editor,
     title: crate::title_ui::Title,
@@ -562,11 +616,13 @@ impl NotesApp {
             refresh_required: false,
             loading_root: None,
             vault_listed: false,
-            listed_root: None,
+            listed: None,
             provisional: None,
-            vault_for_file: startup_for_file,
-            startup_document: startup_document.clone(),
-            explicit_vault: explicit,
+            open: VaultOpenMode {
+                for_file: startup_for_file,
+                startup_document: startup_document.clone(),
+                explicit,
+            },
             find: Default::default(),
             editor: Default::default(),
             title: Default::default(),
@@ -765,7 +821,7 @@ impl NotesApp {
     /// Show a cold launch's target note from its own file before the vault
     /// index is ready; `reconcile_provisional` merges it once the index arrives.
     fn open_provisional(&mut self, root: &Path) {
-        let Some(OpenDocument { path, fragment }) = self.startup_document.clone() else {
+        let Some(OpenDocument { path, fragment }) = self.open.startup_document.clone() else {
             return;
         };
         if !rustidian::vault::is_text_document(&path) {
@@ -867,9 +923,8 @@ impl NotesApp {
         }) {
             return;
         }
+        self.open = VaultOpenMode::from_request(&request);
         let root = request.root;
-        self.startup_document = request.document;
-        self.explicit_vault = request.explicit;
         self.settle_saves();
         self.storage.generation += 1;
         if let Some(copying) = &self.storage.copying
@@ -883,7 +938,6 @@ impl NotesApp {
         self.persist_session();
         self.loading_root = Some(root.clone());
         self.vault_listed = false;
-        self.vault_for_file = self.startup_document.is_some();
         self.queue_index(root);
         self.status = "Opening vault…".into();
     }
@@ -898,16 +952,24 @@ impl NotesApp {
     /// pending switch replaced the index worker: restart its index so the
     /// vault reconciles normally instead of staying path-only.
     fn resume_listed_index(&mut self) {
-        let Some(root) = self.listed_root.clone() else {
+        let Some(listed) = self.listed.clone() else {
             return;
         };
-        if self.vault.as_ref().is_none_or(|vault| vault.root != root) {
-            self.listed_root = None;
+        if self
+            .vault
+            .as_ref()
+            .is_none_or(|vault| vault.root != listed.root)
+        {
+            self.listed = None;
             return;
         }
-        self.loading_root = Some(root.clone());
+        self.loading_root = Some(listed.root.clone());
         self.vault_listed = true;
-        self.queue_index(root);
+        // Restore the listed vault's own open mode: the cancelled or failed
+        // switch may have replaced the file scope, startup document and
+        // explicit flag before its listing arrived.
+        self.open = listed.resume_mode();
+        self.queue_index(listed.root);
     }
 
     /// Install the path-only listing sent before the content index: the tree,
@@ -1018,8 +1080,8 @@ impl NotesApp {
         // read it; that folder is not a vault Masih chose. An explicit vault
         // open (Open folder, chooser, vault URL, CLI folder) restores a removed
         // pin; a file or automatic startup open leaves it removed.
-        let explicit_vault = std::mem::take(&mut self.explicit_vault);
-        if self.startup_document.is_none() {
+        let explicit_vault = std::mem::take(&mut self.open.explicit);
+        if self.open.startup_document.is_none() {
             let result = if explicit_vault {
                 self.vault_manager.reopen(&vault.root)
             } else {
@@ -1032,8 +1094,10 @@ impl NotesApp {
         self.storage.generation += 1;
         self.vault = Some(vault);
         self.vault_listed = listed;
-        self.listed_root = if listed {
-            self.vault.as_ref().map(|vault| vault.root.clone())
+        self.listed = if listed {
+            self.vault
+                .as_ref()
+                .map(|vault| ListedVault::capture(vault.root.clone(), &self.open))
         } else {
             None
         };
@@ -1055,7 +1119,7 @@ impl NotesApp {
         crate::phase_log::mark("session_restore_end");
         self.missing_fonts = theme::set_fonts(ctx, &self.fonts);
         if had_provisional {
-            self.startup_document = None;
+            self.open.startup_document = None;
             if let Some(provisional) = provisional {
                 self.reconcile_provisional(provisional);
             }
@@ -1063,7 +1127,7 @@ impl NotesApp {
             if !restored && let Some(path) = first {
                 self.open_note(&path);
             }
-            if let Some(document) = self.startup_document.take() {
+            if let Some(document) = self.open.startup_document.take() {
                 self.open_requested_document(document);
             }
         }
@@ -1085,12 +1149,17 @@ impl NotesApp {
             cancelled: cancelled.clone(),
         });
         let ctx = self.ctx.clone();
-        let for_file = self.vault_for_file;
+        let for_file = self.open.for_file;
         let listing = self.loading_root.is_some() && !self.vault_listed;
         let document = self
             .loading_root
             .is_some()
-            .then(|| self.startup_document.as_ref().map(|doc| doc.path.clone()))
+            .then(|| {
+                self.open
+                    .startup_document
+                    .as_ref()
+                    .map(|doc| doc.path.clone())
+            })
             .flatten();
         let refreshing = self
             .vault
@@ -1515,7 +1584,7 @@ impl NotesApp {
                             self.storage.generation += 1;
                             self.vault = Some(vault);
                             if opening {
-                                self.listed_root = None;
+                                self.listed = None;
                             }
                             let changed = !moved.is_empty() || !gone.is_empty();
                             for (from, to) in moved {
@@ -1592,10 +1661,10 @@ impl NotesApp {
                             .extend(self.recovery_index_paths.drain());
                         let failed_root = self.loading_root.take();
                         let rescan = failed_root.is_none();
-                        let listed_root = self.listed_root.clone();
+                        let listed = self.listed.clone();
                         self.vault_listed = false;
-                        self.startup_document = None;
-                        self.explicit_vault = false;
+                        self.open.startup_document = None;
+                        self.open.explicit = false;
                         self.provisional = None;
                         if self.vault_manager.open && !rescan {
                             self.vault_manager.show_error(error.clone());
@@ -1605,14 +1674,18 @@ impl NotesApp {
                         } else {
                             self.error = Some(error);
                         }
-                        match listed_root {
+                        match listed {
                             // A pending switch failed; the previously listed vault
                             // still needs its content index.
-                            Some(root) if failed_root.as_deref() != Some(root.as_path()) => {
+                            Some(listed)
+                                if failed_root.as_deref() != Some(listed.root.as_path()) =>
+                            {
                                 self.resume_listed_index();
                             }
-                            Some(root) if failed_root.as_deref() == Some(root.as_path()) => {
-                                self.listed_root = None;
+                            Some(listed)
+                                if failed_root.as_deref() == Some(listed.root.as_path()) =>
+                            {
+                                self.listed = None;
                             }
                             _ => {}
                         }
@@ -8396,6 +8469,11 @@ impl eframe::App for NotesApp {
         }
         #[cfg(target_os = "macos")]
         {
+            for kind in crate::macos_menu::take_pending() {
+                if self.file_actions_enabled() {
+                    self.start_open_picker(kind);
+                }
+            }
             self.pending_uris.extend(crate::macos_url::take_pending());
             if !self.pending_uris.is_empty() {
                 if self.vault.is_some() && !self.opening_unlisted() {
@@ -8510,14 +8588,22 @@ impl eframe::App for NotesApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.window_title = title;
         }
-        let file_actions_enabled = self.dialog.is_none()
-            && self.pending.is_none()
-            && !self.opening_unlisted()
-            && !self.open_picker.active()
-            && !self.vault_manager.open
-            && !self.workspace_manager.open
-            && !self.recovery_manager.active()
-            && !self.file_move.active();
+        let file_actions_enabled = self.file_actions_enabled();
+        #[cfg(target_os = "macos")]
+        {
+            crate::macos_menu::set_enabled(file_actions_enabled);
+            // A remapped shortcut is handled by the app's own key handler, so
+            // the menu item must not keep the default chord.
+            crate::macos_menu::set_default_shortcut(
+                rustidian::native_picker::Kind::File,
+                !hotkeys::overridden(&ctx, rustidian::commands::OPEN_FILE_SHORTCUT),
+            );
+            crate::macos_menu::set_default_shortcut(
+                rustidian::native_picker::Kind::Folder,
+                !hotkeys::overridden(&ctx, rustidian::commands::OPEN_FOLDER_SHORTCUT),
+            );
+        }
+        #[cfg(not(target_os = "macos"))]
         if let Some(kind) = crate::window::title_bar(ui, &self.window_title, file_actions_enabled) {
             self.start_open_picker(kind);
         }
@@ -8749,7 +8835,49 @@ impl eframe::App for NotesApp {
     }
 }
 
+/// What is open in the window; any open surface disables the File actions.
+#[derive(Default)]
+struct FileActionState {
+    dialog: bool,
+    pending: bool,
+    loading: bool,
+    picker: bool,
+    vault_manager: bool,
+    workspace_manager: bool,
+    recovery: bool,
+    file_move: bool,
+}
+
+impl FileActionState {
+    fn enabled(&self) -> bool {
+        !self.dialog
+            && !self.pending
+            && !self.loading
+            && !self.picker
+            && !self.vault_manager
+            && !self.workspace_manager
+            && !self.recovery
+            && !self.file_move
+    }
+}
+
 impl NotesApp {
+    /// Whether the File actions (Open file, Open folder) are available now:
+    /// disabled while any dialog, picker, pending change or manager is open.
+    fn file_actions_enabled(&self) -> bool {
+        FileActionState {
+            dialog: self.dialog.is_some(),
+            pending: self.pending.is_some(),
+            loading: self.opening_unlisted(),
+            picker: self.open_picker.active(),
+            vault_manager: self.vault_manager.open,
+            workspace_manager: self.workspace_manager.open,
+            recovery: self.recovery_manager.active(),
+            file_move: self.file_move.active(),
+        }
+        .enabled()
+    }
+
     fn toggle_floating_button(&mut self, ctx: &egui::Context) {
         let before = self.voice.clone();
         self.voice.floating_button_hidden = !self.voice.floating_button_hidden;
@@ -9130,5 +9258,130 @@ mod tests {
             active_id,
             "the active tab stays active"
         );
+    }
+}
+
+#[cfg(test)]
+mod file_action_tests {
+    use super::*;
+
+    #[test]
+    fn file_actions_are_disabled_while_a_dialog_is_open() {
+        assert!(FileActionState::default().enabled());
+        assert!(
+            !FileActionState {
+                dialog: true,
+                ..Default::default()
+            }
+            .enabled()
+        );
+        assert!(
+            !FileActionState {
+                pending: true,
+                ..Default::default()
+            }
+            .enabled()
+        );
+        assert!(
+            !FileActionState {
+                loading: true,
+                ..Default::default()
+            }
+            .enabled()
+        );
+        assert!(
+            !FileActionState {
+                picker: true,
+                ..Default::default()
+            }
+            .enabled()
+        );
+        assert!(
+            !FileActionState {
+                vault_manager: true,
+                ..Default::default()
+            }
+            .enabled()
+        );
+        assert!(
+            !FileActionState {
+                workspace_manager: true,
+                ..Default::default()
+            }
+            .enabled()
+        );
+        assert!(
+            !FileActionState {
+                recovery: true,
+                ..Default::default()
+            }
+            .enabled()
+        );
+        assert!(
+            !FileActionState {
+                file_move: true,
+                ..Default::default()
+            }
+            .enabled()
+        );
+    }
+
+    #[test]
+    fn cancelling_a_switch_resumes_the_listed_vaults_open_mode() {
+        let listed_root = PathBuf::from("/home");
+        // A loose file beside the default vault opens its folder for one file.
+        let mut open = VaultOpenMode {
+            for_file: true,
+            startup_document: Some(OpenDocument {
+                path: PathBuf::from("info.md"),
+                fragment: None,
+            }),
+            explicit: false,
+        };
+        let listed = ListedVault::capture(listed_root.clone(), &open);
+        // Installing the listing consumed the startup document.
+        open.startup_document = None;
+        // A folder switch overwrites the pending mode before its listing lands.
+        open = VaultOpenMode::from_request(&VaultRequest {
+            root: PathBuf::from("/other"),
+            document: None,
+            explicit: true,
+        });
+        // Closing the chooser cancels the uncommitted switch: the listed vault's
+        // own mode is restored, so the resumed index keeps for_file = true and
+        // the default vault and sibling projects stay out of its results.
+        let restored = listed.resume_mode();
+        assert!(restored.for_file);
+        assert!(restored.startup_document.is_none());
+        assert!(!restored.explicit);
+        assert_eq!(listed.root, listed_root);
+        assert_ne!(restored, open);
+    }
+
+    #[test]
+    fn a_failed_switch_resumes_the_listed_vaults_open_mode() {
+        let listed = ListedVault::capture(
+            PathBuf::from("/home"),
+            &VaultOpenMode {
+                for_file: true,
+                startup_document: None,
+                explicit: false,
+            },
+        );
+        // A pending switch overwrote the open mode before its listing failed.
+        let mut open = VaultOpenMode::from_request(&VaultRequest {
+            root: PathBuf::from("/other"),
+            document: None,
+            explicit: true,
+        });
+        // The failure path clears the pending document and explicit flag, then
+        // resumes the listed vault with its own mode.
+        open.startup_document = None;
+        open.explicit = false;
+        let restored = listed.resume_mode();
+        assert!(restored.for_file);
+        assert!(restored.startup_document.is_none());
+        assert!(!restored.explicit);
+        assert_ne!(restored, open);
     }
 }
