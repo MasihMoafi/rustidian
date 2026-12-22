@@ -3278,6 +3278,7 @@ impl NotesApp {
                 // its index in place, keeping the open tabs and their history.
                 self.open = self.vault_mode.clone();
                 self.vault_listed = true;
+                self.listed = Some(ListedVault::capture(root.clone(), &self.vault_mode));
                 self.queue_index(root.clone());
             }
             if let Some(document) = document {
