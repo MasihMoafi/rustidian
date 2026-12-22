@@ -145,13 +145,18 @@ fn run_picker(
         .map_err(|error| format!("Cannot locate the file browser: {error}"))?
         .with_file_name("rustidian-picker");
     let mut command = Command::new(helper);
-    command.args([
-        match kind {
-            Kind::File => "file",
-            Kind::Folder => "folder",
-        },
-        title,
-    ]);
+    command
+        .env(
+            "RUSTIDIAN_PICKER_LAUNCHER_PID",
+            std::process::id().to_string(),
+        )
+        .args([
+            match kind {
+                Kind::File => "file",
+                Kind::Folder => "folder",
+            },
+            title,
+        ]);
     if let Some(directory) = initial.filter(|path| path.is_dir()) {
         command.arg(directory);
     }
