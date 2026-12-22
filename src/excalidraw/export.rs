@@ -53,6 +53,17 @@ fn fill_value(element: &Value, pattern_id: Option<&str>) -> String {
 
 fn transform(element: &Value, cx: f32, cy: f32) -> String {
     let angle = number(element, "angle");
+    if element["type"] == "image" {
+        let [sx, sy] = super::elements::image_scale(element).map(|v| if v < 0.0 { -1 } else { 1 });
+        if sx < 0 || sy < 0 {
+            return format!(
+                r#" transform="translate({cx} {cy}) rotate({}) scale({sx} {sy}) translate({} {})""#,
+                angle.to_degrees(),
+                -cx,
+                -cy
+            );
+        }
+    }
     if angle.abs() <= f32::EPSILON {
         String::new()
     } else {
@@ -698,6 +709,36 @@ mod tests {
         );
         assert!((126..=129).contains(&center[3]), "{center:?}");
         assert_eq!(image.get_pixel(0, 0).0[3], 0);
+    }
+
+    #[test]
+    fn exported_image_mirrors_its_colored_corner_about_its_center() {
+        use base64::Engine;
+        let mut source = image::RgbaImage::new(40, 40);
+        for (x, y, pixel) in source.enumerate_pixels_mut() {
+            if x < 20 && y < 20 {
+                *pixel = image::Rgba([255, 0, 0, 255]);
+            }
+        }
+        let mut data = std::io::Cursor::new(Vec::new());
+        source.write_to(&mut data, image::ImageFormat::Png).unwrap();
+        let encoded = base64::engine::general_purpose::STANDARD.encode(data.into_inner());
+        let files = json!({"file":{"dataURL":format!("data:image/png;base64,{encoded}")}});
+        for (scale, dx, dy) in [([-1, 1], 10, -10), ([1, -1], -10, 10), ([-1, -1], 10, 10)] {
+            let elements = [
+                json!({"id":"a","type":"image","fileId":"file","scale":scale,
+                "x":100,"y":60,"width":40,"height":40,"opacity":100}),
+            ];
+            let bytes = png(&elements, &files, "transparent", 1.0).unwrap();
+            let image = image::load_from_memory(&bytes).unwrap().to_rgba8();
+            let (x, y) = (image.width() / 2, image.height() / 2);
+            let pixel = image.get_pixel(
+                x.checked_add_signed(dx).unwrap(),
+                y.checked_add_signed(dy).unwrap(),
+            );
+            assert_eq!(pixel.0, [255, 0, 0, 255]);
+            assert_eq!(image.get_pixel(x - 10, y - 10).0[3], 0);
+        }
     }
 
     #[test]

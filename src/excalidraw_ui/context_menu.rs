@@ -266,6 +266,11 @@ pub(super) fn show(
             {
                 changed |= ungroup_selection(elements, drawing, state);
             }
+            for flip in FLIPS {
+                if item(ui, flip.label, flip.shortcut, flip.name) {
+                    changed |= flip_selection(ui.ctx(), elements, drawing, state, flip.horizontal);
+                }
+            }
             ui.menu_button((icon_slot(None), "Arrange"), |ui| {
                 for (label, shortcut, action) in [
                     ("Bring to front", "Ctrl+Shift+]", "front"),
