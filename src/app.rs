@@ -1395,6 +1395,7 @@ impl NotesApp {
             }
             self.index_spawn_retried = false;
             self.vault_listed = false;
+            self.flush_refresh_pending();
         } else {
             self.index_spawn_retried = false;
         }
@@ -3276,10 +3277,8 @@ impl NotesApp {
             {
                 // A failed content index left a usable path-only vault: retry
                 // its index in place, keeping the open tabs and their history.
-                self.open = self.vault_mode.clone();
-                self.vault_listed = true;
                 self.listed = Some(ListedVault::capture(root.clone(), &self.vault_mode));
-                self.queue_index(root.clone());
+                self.resume_listed_index();
             }
             if let Some(document) = document {
                 // Keep the current editor, Undo and pin intact, including unsaved buffers.
