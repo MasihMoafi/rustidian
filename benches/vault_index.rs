@@ -263,10 +263,15 @@ fn vault_index(criterion: &mut Criterion) {
     let standard = fixture(4_000);
     vault_listing(criterion, "standard", &standard);
     vault_index_build(criterion, "standard", &standard);
-    // The large class covers the 39,000-note private-agent vault scale.
-    let large = fixture(39_000);
-    vault_listing(criterion, "large", &large);
-    vault_index_build(criterion, "large", &large);
+    // The large class covers the 39,000-note private-agent vault scale. Build
+    // it only for an actual bench run, not for `cargo test --all-targets` or
+    // `cargo bench -- --test`.
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|arg| arg == "--bench") && !args.iter().any(|arg| arg == "--test") {
+        let large = fixture(39_000);
+        vault_listing(criterion, "large", &large);
+        vault_index_build(criterion, "large", &large);
+    }
 }
 
 criterion_group! {
