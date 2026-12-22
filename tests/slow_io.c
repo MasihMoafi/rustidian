@@ -67,6 +67,9 @@ char *realpath(const char *path, char *resolved) {
     // Only the index worker waits on its own root resolve, so the UI thread's
     // folder validation still returns and the worker can be held mid-switch.
     if (index_thread()) gate_path("resolve", path);
+    // Older glibc can resolve RTLD_NEXT to the legacy realpath that rejects
+    // a NULL buffer. Rust canonicalize requests an allocated path.
+    if (!resolved) return canonicalize_file_name(path);
     return real(path, resolved);
 }
 ssize_t read(int fd, void *buffer, size_t count) {
