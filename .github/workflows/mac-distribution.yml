@@ -1,9 +1,9 @@
 name: Verify Mac distribution
 on:
   push:
-    branches: [work/rustidian-release-mac-015]
+    branches: [main, 'work/rustidian-release-*']
   pull_request:
-    branches: [work/rustidian-release-mac-015]
+    branches: [main, work/rustidian-release-mac-015]
 permissions:
   contents: read
 jobs:
