@@ -13,7 +13,7 @@ body:
     id: system
     attributes:
       label: System
-      description: Linux distribution and version, X11 or Wayland, and GPU if rendering is affected.
+      description: On Linux, include the distribution, version and display server (X11 or Wayland). On macOS, include the version and chip (Apple silicon or Intel). For rendering issues, include your GPU.
     validations:
       required: true
   - type: textarea

@@ -1,16 +1,26 @@
 <div align="center">
 
+<img src="docs/brand/themes/signature.png" width="96" height="96" alt="Rustidian logo">
+
 # Rustidian
 
-**Open your Obsidian vault on Linux. Write, draw and work with an agent in the same folder.**
+**Open your Obsidian vault on Linux or macOS. Edit your Markdown notes in place.**
 
-[**Download for Linux**](https://github.com/MasihMoafi/rustidian/releases/latest) · [Explore a sample vault](https://masihmoafi.com/rustidian/draw/index.html) · [Install](#quick-start) · [Compare with Obsidian](#speed-and-memory)
+[**Download for Linux**](https://github.com/MasihMoafi/rustidian/releases/latest) · [**Download for macOS (preview)**](https://github.com/MasihMoafi/rustidian/releases/tag/v0.1.15-macos.1)
+
+[Explore a sample vault](https://masihmoafi.com/rustidian/draw/index.html) · [Install](#quick-start) · [Compare with Obsidian](#speed-and-memory)
+
+![In Your Hands. Two figures touch noses beneath a golden moon, framed by flowers and stars.](docs/images/in-your-hands.png)
+
+*In Your Hands* · Watch the drawing take shape in Rustidian’s [Drawboard](#drawboard) on Linux.
+
+[![Rustidian’s tabs and drawing tools stay visible as the two figures and a whale appear layer by layer.](docs/images/rustidian-drawing.gif)][replay]
+
+[Download the in-app replay (MP4)][replay]
+
+[replay]: https://github.com/MasihMoafi/rustidian/raw/refs/heads/main/docs/images/rustidian-drawing.mp4
 
 </div>
-
-https://github.com/user-attachments/assets/bf271277-16c5-4bb0-be79-0167b56c1b7f
-
-<p align="center"><em>In Your Hands</em> · An agent’s drawing replayed layer by layer in <a href="#drawboard">Drawboard</a>.</p>
 
 Rustidian is a native Rust notebook. Open a folder of Markdown files and start typing. Your links, drawings and notes stay on disk, where you can edit them with other tools.
 
@@ -117,7 +127,7 @@ https://github.com/user-attachments/assets/f63fccee-77ce-4d7c-96f2-584041b21f45
 
 ## Native plugins
 
-Install **Agent**, **Drawboard**, **Read aloud** or **Speech to text** in **Settings → Plugins**. Each runs with your account’s permissions. [Update or roll back one plugin](docs/NATIVE_PLUGINS.md) while keeping your notes and settings.
+On Linux, install **Agent**, **Drawboard**, **Read aloud** or **Speech to text** in **Settings → Plugins**. Each runs with your account’s permissions. [Update or roll back one plugin](docs/NATIVE_PLUGINS.md) while keeping your notes and settings.
 
 ## Compatibility
 
@@ -128,6 +138,14 @@ Install **Agent**, **Drawboard**, **Read aloud** or **Speech to text** in **Sett
 **Can I sync computers?** You don't need a Rustidian account. [Sync the folder with Syncthing](docs/SYNCING.md) to keep copies on your own devices.
 
 ## Quick start
+
+### macOS preview
+
+Choose **Apple silicon** or **Intel** in the [macOS release](https://github.com/MasihMoafi/rustidian/releases/tag/v0.1.15-macos.1). Check **Apple menu → About This Mac** if you're unsure.
+
+This preview includes the notebook and sample vault, but not the Linux plugins. Apple hasn't notarized the app, so macOS may block it. Follow the release instructions to verify the archive before opening it.
+
+### Linux
 
 You'll need 64-bit Linux on Intel or AMD, with X11 or Wayland and glibc 2.35 or newer. Run `ldd --version` to check.
 
@@ -226,7 +244,7 @@ In **Settings → Hotkeys**, click a shortcut and press the new keys. **Escape**
 
 ## Contribute
 
-If something breaks, [report a bug](https://github.com/MasihMoafi/rustidian/issues/new?template=bug_report.yml) with your Linux setup, the output of `rustidian --version` and the steps you took. If a vault behaves differently in Obsidian, [tell us what changed](https://github.com/MasihMoafi/rustidian/issues/new?template=parity_gap.yml).
+If something breaks, [report a bug](https://github.com/MasihMoafi/rustidian/issues/new?template=bug_report.yml) with your operating system, Rustidian version and the steps you took. If a vault behaves differently in Obsidian, [tell us what changed](https://github.com/MasihMoafi/rustidian/issues/new?template=parity_gap.yml).
 
 Rustidian is written in Rust with egui. [Start contributing](CONTRIBUTING.md) with a keyboard fix, a Markdown example or a test on Wayland.
 
