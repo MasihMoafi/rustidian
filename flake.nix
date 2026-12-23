@@ -9,7 +9,7 @@
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
 
-      # Libraries egui loads at runtime
+      # Graphics, keyboard input and speech tempo
       runtimeLibs = with pkgs; [
         libGL
         libxkbcommon
@@ -18,6 +18,8 @@
         libxcursor
         libxi
         libxrandr
+        libxinerama
+        sonic
       ];
     in
     {
@@ -31,16 +33,32 @@
         nativeBuildInputs = with pkgs; [
           pkg-config
           makeWrapper
+          python3
         ];
         buildInputs = runtimeLibs;
 
         # Some tests may need a display
         doCheck = false;
 
+        postInstall = ''
+          mkdir -p "$out/share/rustidian" "$out/share/doc/rustidian"
+          cp -r demo-vault "$out/share/rustidian/"
+          cp -r LICENSE THIRD_PARTY_NOTICES.txt assets/fonts/LICENSE-*.txt assets/fonts/drawing/LICENSE-*.txt docs/licenses "$out/share/doc/rustidian/"
+          install -Dm644 packaging/flatpak/io.github.masihmoafi.rustidian.desktop \
+            "$out/share/applications/io.github.masihmoafi.rustidian.desktop"
+          install -Dm644 docs/brand/store-icon.png \
+            "$out/share/icons/hicolor/256x256/apps/io.github.masihmoafi.rustidian.png"
+        '';
+
         postFixup = ''
-          wrapProgram $out/bin/rustidian \
+          # Hash the final plugin binaries and keep them beside the real executable.
+          mv "$out/bin" "$out/libexec"
+          bash scripts/stage-plugins.sh "$out/libexec" THIRD_PARTY_NOTICES.txt
+          rm "$out/libexec"/rustidian-*-plugin
+          mkdir -p "$out/bin"
+          makeWrapper "$out/libexec/rustidian" "$out/bin/rustidian" \
             --prefix LD_LIBRARY_PATH : ${pkgs.lib.makeLibraryPath runtimeLibs} \
-            --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.zenity ]}
+            --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.zenity pkgs.dbus pkgs.glib pkgs.xdg-utils ]}
         '';
 
         meta = {
