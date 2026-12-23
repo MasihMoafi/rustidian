@@ -177,6 +177,15 @@ After the check passes, run `sudo apt install ./rustidian-linux-amd64.deb` in th
 
 </details>
 
+<details>
+<summary><b>Nix and NixOS (flake, x86_64 Linux)</b></summary>
+
+- **Run directly:** `nix run github:MasihMoafi/rustidian`
+- **Dev shell:** `nix develop github:MasihMoafi/rustidian` (Rust toolchain and graphics libraries)
+- **Flake input:** add `rustidian.url = "github:MasihMoafi/rustidian";` and install `inputs.rustidian.packages.${system}.default`
+
+</details>
+
 ## Your first note
 
 Rustidian opens a demo notebook on first launch. Try this before you bring in your own notes.
