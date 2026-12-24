@@ -5028,10 +5028,10 @@ pub fn show(
                                     ui.label(egui::RichText::new("Layers").strong());
                                     ui.horizontal_wrapped(|ui| {
                                         for (label, action, artwork, description) in [
-                                            ("⇓", "back", "send-to-back", "Send to back"),
+                                            ("↓↓", "back", "send-to-back", "Send to back"),
                                             ("↓", "backward", "send-backward", "Send backward"),
                                             ("↑", "forward", "bring-forward", "Bring forward"),
-                                            ("⇑", "front", "bring-to-front", "Bring to front"),
+                                            ("↑↑", "front", "bring-to-front", "Bring to front"),
                                         ] {
                                             if icons::button(ui, artwork, label, description)
                                                 .clicked()

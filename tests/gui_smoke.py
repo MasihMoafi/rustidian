@@ -14933,6 +14933,13 @@ int rename(const char *source, const char *destination) {
                 control_bounds("drawing-canvas")
                 control_bounds("drawing-tool:rectangle")
                 if args.section == "drawing-menu":
+                    def label_bounds(row):
+                        # Sample the row padding so dark backgrounds cannot pass as text.
+                        background = row.getpixel((3, row.height // 2))
+                        ink = row.point(lambda shade: 255 if abs(shade - background) > 60 else 0).getbbox()
+                        assert ink and 0 < ink[0] < ink[2] < row.width, ink
+                        return ink
+
                     def check_menu(name, point, action):
                         xdo("mousemove", "--sync", *map(str, point), "click", "3")
                         control_bounds("drawing-context:" + action)
@@ -14948,8 +14955,8 @@ int rename(const char *source, const char *destination) {
                         x, y, r, b = map(round, controls["drawing-context:paste"])
                         with Image.open(reports / f"native-drawing-{name}.png") as picture:
                             row = picture.crop((x, y, r, b)).convert("L")
-                            ink = row.point(lambda shade: 255 if shade < 160 else 0).getbbox()
-                            assert ink and ink[0] < row.width / 2 < ink[2], (name, ink)
+                            ink = label_bounds(row)
+                            assert ink[0] < row.width / 2 < ink[2], (name, ink)
                             insets = ink[0], row.width - ink[2]
                             if name == "shape" or name.startswith("flip-"):
                                 # Copy has artwork. Text-only rows and submenu labels
@@ -14960,8 +14967,8 @@ int rename(const char *source, const char *destination) {
                                 for label in labels:
                                     bounds = map(round, controls["drawing-context:" + label])
                                     sub = picture.crop(tuple(bounds)).convert("L")
-                                    text = sub.point(lambda shade: 255 if shade < 160 else 0).getbbox()
-                                    assert text and abs(text[0] - ink[0]) <= 2, (label, text, ink)
+                                    text = label_bounds(sub)
+                                    assert abs(text[0] - ink[0]) <= 2, (label, text, ink)
                             else:
                                 assert abs(insets[0] - insets[1]) <= 3, (name, insets)
                         for x, y, r, b in rows:
@@ -14974,12 +14981,17 @@ int rename(const char *source, const char *destination) {
                         left, top, right, bottom = control_bounds("drawing-canvas")
                         x, y, r, b = control_bounds("drawing-" + name)
                         assert left <= x < r <= right and top <= y < b <= bottom, (name, x, y, r, b)
+                    set_theme(True)
                     check_menu("empty", canvas_point(450, 300), "grid")
                     click_control("drawing-tool:rectangle")
                     drag(canvas_point(400, 250), canvas_point(600, 400))
                     wait_elements(path, 1)
                     check_menu("shape", canvas_point(400, 300), "duplicate")
                     wait_elements(path, 2)
+                    set_theme(False)
+                    xdo("windowsize", window, "1220", "790")
+                    wait_for(lambda: control_bounds("drawing-canvas")[2] <= 1220, "Drawing did not resize")
+                    _, _, right, bottom = control_bounds("drawing-canvas")
                     check_menu("corner", (round(right - 55), round(bottom - 80)), "select-all")
                     assert drawing_metric("selection-count") == 2
                     results.append("Drawboard menus fit the canvas for an empty scene, a shape and a corner click")
@@ -15014,6 +15026,8 @@ int rename(const char *source, const char *destination) {
                             wait_for(lambda: payload(path)["elements"] == original,
                                      f"{direction} {route} flip did not undo exactly")
                     results.append("Both flips mirrored two shapes identically from the menu, palette and keyboard, and undid exactly")
+                    xdo("windowsize", window, "1440", "960")
+                    wait_for(lambda: control_bounds("drawing-canvas")[2] > 1220, "Drawing did not expand")
                     import base64
                     import io
                     import xml.etree.ElementTree as ET
