@@ -4575,6 +4575,17 @@ int rename(const char *source, const char *destination) {
                         assert note.read_text() == source
                     results.append(("Dark" if dark else "Light") + " palettes apply the requested native colors, save the actual selection and preserve Markdown")
                 confirm_quit(); app.wait(timeout=10)
+                # A direct launch has no preceding window to supply the saved style.
+                fresh = base / "Fresh palette vault"
+                fresh.mkdir()
+                (fresh / "Fresh.md").write_text("# Fresh\n")
+                app = launch_app([str(ROOT / args.binary), str(fresh)])
+                window = ready_window()
+                title_contains(fresh.name)
+                expect_background((244,247,251))
+                capture("native-palette-first-launch.png")
+                results.append("Launching directly into a new vault paints the saved palette before opening Settings")
+                confirm_quit(); app.wait(timeout=10)
                 app = launch_app(launch_command); window = ready_window()
                 expect_background((244,247,251))
                 command("Open settings"); click_control("settings-page:Appearance")

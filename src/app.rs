@@ -300,7 +300,11 @@ impl NotesApp {
         started: Instant,
         startup_document: Option<PathBuf>,
     ) -> Self {
-        theme::apply_appearance(&cc.egui_ctx, theme::palette::app_wide_appearance());
+        // A new vault has no session to reapply its style after startup.
+        let palette = theme::palette::app_wide();
+        let appearance = theme::palette::app_wide_appearance();
+        theme::palette::select(&cc.egui_ctx, palette);
+        theme::apply_appearance(&cc.egui_ctx, appearance);
         crate::window::disable_builtin_quit(&cc.egui_ctx);
         theme::install_fonts(&cc.egui_ctx);
         theme::install_icons(&cc.egui_ctx);
@@ -335,9 +339,9 @@ impl NotesApp {
             removed_plugins,
             page_pan: Default::default(),
             selection_scroll: None,
-            appearance: theme::palette::app_wide_appearance(),
+            appearance,
             system_theme: Default::default(),
-            palette: theme::palette::app_wide(),
+            palette,
             cache: CommonMarkCache::default(),
             dialog: None,
             dialog_input: String::new(),
@@ -440,7 +444,6 @@ impl NotesApp {
             always_update_links: false,
         };
         crate::read_aloud_service::sync_floating_config(&app.voice);
-        theme::palette::select(&cc.egui_ctx, app.palette);
         app.load_vault(root);
         app
     }
