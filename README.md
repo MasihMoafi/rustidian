@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/brand/themes/signature.png" width="96" height="96" alt="Rustidian logo">
+<img src="docs/brand/themes/rustidian-christmas-knit-faceless.png" width="96" height="96" alt="Rustidian logo">
 
 # Rustidian
 
