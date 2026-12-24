@@ -877,6 +877,13 @@ def main():
                 controls = json.loads((base / "ui-probe.json").read_text())
                 assert not any(name.startswith("tab-full:") for name in controls)
 
+            def wait_note(path, text):
+                deadline = time.monotonic() + 4
+                while time.monotonic() < deadline:
+                    if path.exists() and path.read_text() == text: return
+                    time.sleep(.05)
+                raise AssertionError((path.name, text, path.read_text() if path.exists() else "MISSING"))
+
             def editor_end():
                 bounds = control_bounds("editor", required=False)
                 if bounds:
@@ -1680,7 +1687,8 @@ int rename(const char *source, const char *destination) {
                 type_text("status")
                 key("Return")
                 key("ctrl+s")
-                assert "status:" in property_file.read_text()
+                control_bounds("property:status:value")
+                assert "status:" in property_file.read_text(), property_file.read_text()
                 assert property_file.read_text().endswith("\n# Properties GUI\nBody must stay exact.\n")
                 capture("native-properties-added.png")
                 click_control("property:done:value")
@@ -3281,12 +3289,6 @@ int rename(const char *source, const char *destination) {
                     modified_shortcut(xdo, "a"); key("BackSpace")
                     if any(ord(char) > 127 for char in value): paste_text(value)
                     else: type_text(value)
-                def wait_note(path, text):
-                    deadline = time.monotonic() + 4
-                    while time.monotonic() < deadline:
-                        if path.exists() and path.read_text() == text: return
-                        time.sleep(.05)
-                    raise AssertionError((path.name, text, path.read_text() if path.exists() else "MISSING"))
                 def created(name):
                     path = fixture / name
                     wait_note(path, ""); control_bounds("tab-full:" + name); control_bounds("editor-focused")
@@ -3554,8 +3556,8 @@ int rename(const char *source, const char *destination) {
                 target.write_text(changed);time.sleep(1.1);control_bounds("page-preview-card")
                 capture("native-page-preview-external-update.png")
                 click_control("page-preview/task:0")
-                assert target.read_text()==changed.replace("- [ ]","- [x]")
-                click_control("page-preview/task:0");assert target.read_text()==changed
+                wait_note(target, changed.replace("- [ ]","- [x]"))
+                click_control("page-preview/task:0");wait_note(target, changed)
                 target.write_text(target_original);time.sleep(1.1);away(True)
                 results.append("An external target update refreshed the open card before task editing and was preserved byte-for-byte")
                 hover_target();click_control("page-preview-open");title_contains("Preview target")
@@ -4458,9 +4460,9 @@ int rename(const char *source, const char *destination) {
                     key("ctrl+End")
                     type_text(" Continues after cancelling.")
                     key("ctrl+s")
-                    assert renamed.read_text() == "Write immediately after naming. Continues after cancelling."
+                    wait_note(renamed, "Write immediately after naming. Continues after cancelling.")
                     key("ctrl+z"); key("ctrl+s")
-                    assert renamed.read_text() == "Write immediately after naming."
+                    wait_note(renamed, "Write immediately after naming.")
                 selection_note = fixture / "Rename selection.md"
                 selection_note.write_text("Rename selection body.\n")
                 command("Refresh vault")
@@ -5611,9 +5613,13 @@ int rename(const char *source, const char *destination) {
 
                 key("Escape")
                 xdo("mousemove", "--sync", *map(str, start)); xdo("mousedown", "1")
-                for destination in (end, start):
-                    xdo("mousemove", "--sync", *map(str, destination)); time.sleep(.15)
-                xdo("mouseup", "1"); pause(); time.sleep(.35)
+                try:
+                    xdo("mousemove", "--sync", *map(str, end))
+                    control_bounds("edit-table-selection:0")
+                    xdo("mousemove", "--sync", *map(str, start)); time.sleep(.15)
+                finally:
+                    xdo("mouseup", "1")
+                pause(); time.sleep(.35)
                 title_contains("planning-dashboard")
                 assert control_bounds("edit-table-selection:0"), "Dragging out and back must remain a selection"
                 assert dash.read_text() == dash_source
@@ -5882,13 +5888,13 @@ int rename(const char *source, const char *destination) {
                 command("Live preview")
                 click_control("edit-table-cell:0:1:1")
                 key("End"); key("BackSpace"); key("ctrl+s")
-                assert unbordered.read_text() == original[:-1] + "|", repr(unbordered.read_text())
+                wait_note(unbordered, original[:-1] + "|")
                 control_bounds("edit-table-cell:0:1:1")
                 type_text("next"); key("ctrl+s")
-                assert unbordered.read_text() == original[:-1] + "next|", repr(unbordered.read_text())
+                wait_note(unbordered, original[:-1] + "next|")
                 click_control("edit-table-cell:0:1:0")
                 key("End"); key("BackSpace"); key("ctrl+s")
-                assert unbordered.read_text() == "A | B\n--- | ---\n| | next|", repr(unbordered.read_text())
+                wait_note(unbordered, "A | B\n--- | ---\n| | next|")
                 control_bounds("edit-table-cell:0:1:1")
                 results.append("Clearing either edge of an unbordered table kept both columns and the next typed value")
 
@@ -11049,7 +11055,7 @@ int rename(const char *source, const char *destination) {
                     key("ctrl+a"); type_text("Conflict recovered.md"); key("Return")
                     recovered = fixture / "Conflict recovered.md"
                     wait_for(recovered.exists, "Save a copy did not complete")
-                    assert recovered.read_bytes() == expected + b"_CONFLICT"
+                    assert recovered.read_bytes() == expected + b"_CONFLICT", (recovered.read_bytes(), expected)
                     results.append("A conflict stayed visible and dirty, Cancel kept the app open, and Save a copy recovered exact draft bytes")
 
                     click_control("tab-full:Slow save.md")

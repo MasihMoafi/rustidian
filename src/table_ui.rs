@@ -557,13 +557,17 @@ impl Tables {
                 }) {
                     // A caret entering the table edits its cell in place, as in Obsidian;
                     // only a selection that reaches into the table shows the Markdown source.
-                    match caret.filter(|byte| view.model.range.contains(byte)) {
-                        Some(byte) if byte > view.model.range.start => {
+                    let range = &view.model.range;
+                    match caret {
+                        // A file without a final newline opens with the caret
+                        // just beyond the last byte. Keep the table visible
+                        // there without pulling Escape back into its last cell.
+                        Some(byte) if byte == range.start || byte == range.end => {}
+                        Some(byte) if range.contains(&byte) => {
                             let (row, column) = view.model.cell_at(byte);
                             focus.get_or_insert((ordinal, row, column));
                         }
-                        Some(_) => {}
-                        None => show_source = true,
+                        _ => show_source = true,
                     }
                 }
                 if dragging {
