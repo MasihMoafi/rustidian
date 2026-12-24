@@ -1995,6 +1995,7 @@ mod tests {
                 Palette::Kanagawa.side(dark),
                 Palette::MidnightIce.side(dark),
                 Palette::Forest.side(dark),
+                Palette::Christmas.side(dark),
             ];
             for panel in panels {
                 for (index, color) in colors.ansi.iter().enumerate() {

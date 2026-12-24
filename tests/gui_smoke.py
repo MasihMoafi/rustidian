@@ -4498,7 +4498,8 @@ int rename(const char *source, const char *destination) {
                 nonlocal app, window
                 def expect_icons(value):
                     assert system_launcher.read_text() == original_launcher, "System launchers must remain unchanged"
-                    asset = ROOT / ("assets/brand/rustidian.png" if value == "teal" else f"assets/brand/{value}.png")
+                    icon_name = {"teal": "rustidian", "kanagawa": "elpis-gold"}.get(value, value)
+                    asset = ROOT / f"assets/brand/{icon_name}.png"
                     assert not launcher.exists(), "Launcher files stay untouched; GNOME loses a running window when its entry changes"
                     icon_path = base / "data/icons/hicolor/256x256/apps/rustidian.png"
                     assert icon_path.read_bytes() == asset.read_bytes(), ("The themed rustidian icon must be the selected palette logo", value)
@@ -4531,7 +4532,7 @@ int rename(const char *source, const char *destination) {
                         if time.monotonic() >= deadline:
                             raise AssertionError(("Native background did not present the selected palette", actual, expected))
                         time.sleep(.05)
-                palettes = [("Original teal", "teal"), ("Love Space", "love-space"), ("Elpis Gold", "elpis-gold"), ("Signature", "signature"), ("Forest", "forest"), ("Midnight Ice", "midnight-ice")]
+                palettes = [("Original teal", "teal"), ("Love Space", "love-space"), ("Elpis Gold", "elpis-gold"), ("Signature", "signature"), ("Kanagawa", "kanagawa"), ("Forest", "forest"), ("Christmas", "christmas"), ("Midnight Ice", "midnight-ice")]
                 # Start away from the default so the first Teal click is a real change.
                 command("Open settings"); click_control("settings-page:Appearance"); palette_ready()
                 click_control("settings-palette:Love Space"); key("Escape")
@@ -4568,7 +4569,7 @@ int rename(const char *source, const char *destination) {
                             assert app.poll() is None, "App exited before persisting its palette"
                             time.sleep(.1)
                         assert state and state["palette"] == value and state["dark"] == dark, state
-                        expected = {("forest", True):(22,29,25), ("forest", False):(244,248,245), ("teal", True):(23,27,29), ("teal", False):(247,246,242), ("love-space", True):(29,23,27), ("elpis-gold", True):(28,27,23), ("signature", True):(31,31,40), ("love-space", False):(251,245,245), ("elpis-gold", False):(251,248,239), ("signature", False):(252,245,242), ("midnight-ice", True):(17,19,24), ("midnight-ice", False):(244,247,251)}[(value, dark)]
+                        expected = {("kanagawa", True):(31,31,40), ("kanagawa", False):(253,249,243), ("christmas", True):(14,38,33), ("christmas", False):(255,249,235), ("forest", True):(22,29,25), ("forest", False):(244,248,245), ("teal", True):(23,27,29), ("teal", False):(247,246,242), ("love-space", True):(29,23,27), ("elpis-gold", True):(28,27,23), ("signature", True):(31,31,40), ("love-space", False):(251,245,245), ("elpis-gold", False):(251,248,239), ("signature", False):(252,245,242), ("midnight-ice", True):(17,19,24), ("midnight-ice", False):(244,247,251)}[(value, dark)]
                         expect_background(expected)
                         capture("native-palette-document-" + ("dark" if dark else "light") + "-" + value + ".png")
                         assert note.read_text() == source
@@ -4594,7 +4595,7 @@ int rename(const char *source, const char *destination) {
                 click_control("settings-palette:Original teal"); key("Escape"); set_theme(True)
                 expect_icons("teal")
                 assert note.read_text() == source
-                results.append("All six covered palettes update the real native window and the themed rustidian icon without editing any launcher; a real restart restores the selection without changing note bytes")
+                results.append("All eight palettes update the real native window and the themed rustidian icon without editing any launcher; a real restart restores the selection without changing note bytes")
 
             def table_resize_checks():
                 nonlocal app, window

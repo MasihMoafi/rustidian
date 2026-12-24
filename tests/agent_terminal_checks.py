@@ -627,7 +627,7 @@ def run(scope):
     old_palette = json.loads(palette_file.read_text()) if palette_file.exists() else "teal"
     old_appearance = json.loads(appearance_file.read_text()) if appearance_file.exists() else "system"
     palette_names = {"teal": "Original teal", "love-space": "Love Space", "elpis-gold": "Elpis Gold",
-                     "signature": "Signature", "kanagawa": "Kanagawa", "midnight-ice": "Midnight Ice", "forest": "Forest"}
+                     "signature": "Signature", "kanagawa": "Kanagawa", "midnight-ice": "Midnight Ice", "forest": "Forest", "christmas": "Christmas"}
     home_before = (fixture / "Home.md").read_bytes()
 
     def choose_appearance(palette, scheme):
