@@ -1,7 +1,7 @@
 //! Keep the current vault visible while a worker prepares its replacement.
 use super::{Dialog, Document, NotesApp, Tree, Vault};
 use eframe::egui;
-use rustidian::operations::RenameOutcome;
+use rustidian::operations::{LinkUpdates, RenameOutcome};
 use std::{path::PathBuf, sync::mpsc};
 
 #[derive(Clone, Copy)]
@@ -29,6 +29,7 @@ struct Renamed {
     files: rustidian::search::FileMatcher,
     documents: Vec<(u64, Document)>,
     outcome: RenameOutcome,
+    pending_links: Option<LinkUpdates>,
 }
 
 impl NotesApp {
@@ -88,6 +89,7 @@ impl NotesApp {
         let (sender, result) = mpsc::channel();
         let wake = self.ctx.clone();
         let from = source.clone();
+        let automatic = self.always_update_links;
         let start = std::thread::Builder::new()
             .name("rustidian-rename".into())
             .spawn(move || {
@@ -100,7 +102,19 @@ impl NotesApp {
                         target.set_extension(from.extension().unwrap_or_else(|| "md".as_ref()));
                     }
                     let plan = vault.plan_rename(&from, &target)?;
-                    let outcome = vault.rename_note(plan)?;
+                    let updates = vault.begin_rename(plan)?;
+                    let (outcome, pending_links) = if automatic || updates.counts().0 == 0 {
+                        (vault.finish_link_updates(updates), None)
+                    } else {
+                        (
+                            RenameOutcome {
+                                path: target.clone(),
+                                updated_notes: 0,
+                                warnings: Vec::new(),
+                            },
+                            Some(updates),
+                        )
+                    };
                     let documents = tabs
                         .into_iter()
                         .filter_map(|(id, path)| {
@@ -114,6 +128,7 @@ impl NotesApp {
                         vault,
                         documents,
                         outcome,
+                        pending_links,
                     })
                 };
                 let _ = sender.send(run());
@@ -215,6 +230,9 @@ impl NotesApp {
                         .as_ref()
                         .is_some_and(|vault| vault.folders.contains(&outcome.path))
                         .then_some(outcome.path);
+                }
+                if let Some(updates) = done.pending_links {
+                    self.file_move.moved(Some(updates));
                 }
                 if !outcome.warnings.is_empty() {
                     self.error = Some(format!(

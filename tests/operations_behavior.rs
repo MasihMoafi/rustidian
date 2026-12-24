@@ -251,6 +251,35 @@ fn moving_a_note_preserves_relative_image_embeds() {
 }
 
 #[test]
+fn renaming_can_leave_links_alone_or_update_them_after_confirmation() {
+    for confirmed in [false, true] {
+        let root = fixture();
+        let mut vault = Vault::open(root.path()).unwrap();
+        let referrer = root.path().join("Projects/Ref.md");
+        let before = fs::read(&referrer).unwrap();
+        let plan = vault
+            .plan_rename(Path::new("Notes/Old.md"), Path::new("Notes/New.md"))
+            .unwrap();
+        let updates = vault.begin_rename(plan).unwrap();
+        assert!(root.path().join("Notes/New.md").is_file());
+        assert!(updates.counts().0 > 0);
+        assert_eq!(fs::read(&referrer).unwrap(), before);
+        if confirmed {
+            let outcome = vault.finish_link_updates(updates);
+            assert!(outcome.warnings.is_empty());
+            assert!(
+                fs::read_to_string(&referrer)
+                    .unwrap()
+                    .contains("[[Notes/New#Heading|Alias]]")
+            );
+        } else {
+            drop(updates);
+            assert_eq!(fs::read(&referrer).unwrap(), before);
+        }
+    }
+}
+
+#[test]
 fn rename_moves_without_clobbering_and_updates_real_links_only() {
     let root = fixture();
     let mut vault = Vault::open(root.path()).unwrap();

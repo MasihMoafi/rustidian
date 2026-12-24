@@ -2035,6 +2035,7 @@ int rename(const char *source, const char *destination) {
                 renamed = fixture / "Assets/Renamed viewer[1].png"
                 title_contains("Renamed viewer[1].png")
                 assert renamed.read_bytes() == external and not image_path.exists()
+                click_control("move-links-once", hold=.15)
                 assert "[[Assets/Renamed viewer[1].png]]" in links_path.read_text()
                 assert "../Assets/Renamed%20viewer%5B1%5D.png" in links_path.read_text(), links_path.read_text()
                 capture("native-image-tab-renamed.png")
@@ -2327,6 +2328,7 @@ int rename(const char *source, const char *destination) {
                 key("ctrl+a")
                 type_text("Menu renamed.md")
                 key("Return")
+                click_control("move-links-once", hold=.15)
                 title_contains("Menu renamed")
                 assert not (fixture / copied).exists()
                 assert (fixture / "Menu renamed.md").read_bytes() == originals["Home.md"]
@@ -2531,6 +2533,9 @@ int rename(const char *source, const char *destination) {
                 key("ctrl+a")
                 type_text("Title renamed")
                 key("Return")
+                control_bounds("move-links-dialog")
+                assert linked.read_text() == "[[Title edit]]\n\n[read](Title%20edit.md)\n"
+                click_control("move-links-always", hold=.15)
                 renamed = fixture / "Notes/Title renamed.md"
                 assert renamed.exists() and renamed.read_text() == source and not path.exists(), "Clicking the visible title did not rename the file"
                 title_contains("Title renamed")
@@ -4466,6 +4471,17 @@ int rename(const char *source, const char *destination) {
                 key("Return")
                 assert (fixture / "Renamed stem.md").read_text() == "Rename selection body.\n"
                 assert not selection_note.exists()
+                referrer = fixture / "Rename reference.md"
+                referrer.write_text("[[Renamed stem]]\n")
+                command("Refresh vault")
+                open_note("Rename reference")
+                open_note("Renamed stem")
+                key("F2"); control_bounds("dialog-input-focused")
+                type_text("Unlinked stem"); key("Return")
+                click_control("move-links-no", hold=.15)
+                assert (fixture / "Unlinked stem.md").read_text() == "Rename selection body.\n"
+                assert referrer.read_text() == "[[Renamed stem]]\n"
+                results.append("Declining link updates after a rename kept the referring note byte-for-byte")
                 results.append("Rename preselects only the filename stem, so immediate typing replaces the name and preserves its Markdown extension")
 
                 open_note("Quick thought")
@@ -8462,6 +8478,7 @@ int rename(const char *source, const char *destination) {
                 key("ctrl+a")
                 type_text("Move target/Renamed")
                 key("Return")
+                click_control("move-links-once", hold=.15)
                 moved = fixture / "Move target/Renamed"
                 assert not moving.exists()
                 assert (moved / "Empty").is_dir()
@@ -11864,6 +11881,16 @@ int rename(const char *source, const char *destination) {
                         assert completed()[-1]["code"] == 0, completed()
                         xdo("windowfocus", "--sync", window); pause()
                     results.append("HTML, Markdown and wiki MP4 embeds show Play cards; Play in each mode starts a real silent player on the private display and the clip completes")
+                    before = player_log.read_text().splitlines()
+                    key("ctrl+o"); type_text("wiki clip.mp4")
+                    click_control("quick-open:" + wiki_clip)
+                    wait_for(lambda: len(player_log.read_text().splitlines()) > len(before), "Quick Open did not start the video player")
+                    event = json.loads(player_log.read_text().splitlines()[len(before)])
+                    assert event["event"] == "started" and event["uri"].endswith("wiki%20clip.mp4"), event
+                    wait_for(completed, "The directly opened clip did not finish", timeout=35)
+                    assert completed()[-1]["code"] == 0
+                    xdo("windowfocus", "--sync", window); title_contains(video.stem)
+                    results.append("Quick Open sent a video with a space in its name to the player and kept the note active")
                     for path, original in originals.items(): assert path.read_bytes() == original, path.name
                 finally:
                     release.set(); media.shutdown(); media.server_close(); thread.join(timeout=5)
@@ -13695,6 +13722,7 @@ int rename(const char *source, const char *destination) {
                 xdo("key", "Return")
                 moved = fixture / "Unsupported moved.md"
                 title_contains("Unsupported moved")
+                click_control("move-links-once", hold=.15)
                 assert moved.read_bytes() == original and not source.exists()
                 assert "[[Unsupported moved]]" in links.read_text(), links.read_text()
                 assert control_bounds("error-notice", required=False) is None
@@ -18866,6 +18894,7 @@ int rename(const char *source, const char *destination) {
                 type_text("Tools")
                 key("Return")
                 control_bounds(prefix + "node:Workshop/Tools.md")
+                click_control("move-links-once", hold=.15)
                 settled(original_count)
                 assert (fixture / "Workshop/Tools.md").read_text() == sources["Workshop/Checklist.md"]
                 assert not (fixture / "Workshop/Checklist.md").exists()
@@ -20187,6 +20216,7 @@ int rename(const char *source, const char *destination) {
             key("ctrl+a")
             type_text("Moved/Renamed note.md")
             key("Return")
+            click_control("move-links-once", hold=.15)
             title_contains("Renamed note")
             assert not (fixture / "Notes/Created by link.md").exists()
             assert (fixture / "Moved/Renamed note.md").exists()

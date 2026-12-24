@@ -109,8 +109,22 @@ struct DictationTarget {
     selection: egui::text::CCursorRange,
 }
 
+struct TabRefresh {
+    id: u64,
+    path: PathBuf,
+    revision: u64,
+    contents: Refreshed,
+}
+
+enum Refreshed {
+    Indexed,
+    Missing,
+    File(Result<Document, String>),
+}
+
 struct PreparedVault {
     vault: Vault,
+    refreshed: Vec<TabRefresh>,
     tree: Tree,
     files: rustidian::search::FileMatcher,
     /// A new watcher, or `None` when the current one was updated in place.
@@ -873,6 +887,14 @@ impl NotesApp {
     }
 
     fn queue_index(&mut self, root: PathBuf) {
+        self.queue_index_for(root, None);
+    }
+
+    fn queue_index_for(
+        &mut self,
+        root: PathBuf,
+        changes: Option<&std::collections::HashSet<PathBuf>>,
+    ) {
         // A refresh requested by a finishing Trash or copy operation cannot
         // replace a different vault's pending open.
         if self
@@ -905,16 +927,72 @@ impl NotesApp {
             .map(|vault| vault.notes.clone())
             .unwrap_or_default();
         let current_watch = refreshing.and_then(|_| self.watcher.clone());
+        // File events identify the non-indexed documents worth reopening.
+        // An explicit refresh (or watcher overflow) checks every clean tab.
+        let mut targets = Vec::new();
+        if let Some(vault) = refreshing {
+            for tab in &self.tabs {
+                let doc = &tab.document;
+                if doc.is_blank() || doc.dirty() || doc.loading().is_some() {
+                    continue;
+                }
+                let guest = vault.is_guest(&doc.path);
+                if !rustidian::vault::is_markdown(&doc.path) || guest {
+                    let absolute = root.join(&doc.path);
+                    if changes
+                        .is_some_and(|paths| !paths.iter().any(|path| absolute.starts_with(path)))
+                    {
+                        continue;
+                    }
+                }
+                targets.push((tab.id(), doc.path.clone(), doc.saved_revision(), guest));
+            }
+        }
         let spawned = std::thread::Builder::new()
             .name("rustidian-index".into())
             .spawn(move || {
                 crate::phase_log::mark("index_worker_start");
                 let prepare = || -> Result<_, String> {
-                    let vault = Vault::open_with_snapshot(&root, for_file, &previous, || {
+                    let mut vault = Vault::open_with_snapshot(&root, for_file, &previous, || {
                         cancelled.load(Ordering::Relaxed)
                     })?;
                     crate::phase_log::mark("index_vault_opened");
                     drop(previous);
+                    let mut refreshed = Vec::with_capacity(targets.len());
+                    for (id, path, revision, guest) in targets {
+                        if cancelled.load(Ordering::Relaxed) {
+                            return Err("Opening cancelled.".into());
+                        }
+                        let contents = if let Some(text) = vault.indexed_text(&path) {
+                            if text.contains('\0') {
+                                Refreshed::File(Err(
+                                    "This file contains binary data and cannot be edited as text."
+                                        .into(),
+                                ))
+                            } else {
+                                Refreshed::Indexed
+                            }
+                        } else {
+                            let absolute = vault.root.join(&path);
+                            match std::fs::symlink_metadata(&absolute) {
+                                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                                    Refreshed::Missing
+                                }
+                                Err(e) => Refreshed::File(Err(e.to_string())),
+                                Ok(meta) if !meta.is_file() => Refreshed::File(Err(
+                                    "The note is no longer a regular file.".into(),
+                                )),
+                                Ok(_) if guest => Refreshed::File(vault.open_guest(&path)),
+                                Ok(_) => Refreshed::File(vault.open_tab(&path)),
+                            }
+                        };
+                        refreshed.push(TabRefresh {
+                            id,
+                            path,
+                            revision,
+                            contents,
+                        });
+                    }
                     if let Some(path) = &document {
                         vault.open_tab(path)?;
                     }
@@ -940,6 +1018,7 @@ impl NotesApp {
                             if update.is_ok() { "ok" } else { "error" }
                         ));
                         return Ok(PreparedVault {
+                            refreshed,
                             watched: matches!(update, Ok(true)),
                             watch_warning: update
                                 .err()
@@ -991,6 +1070,7 @@ impl NotesApp {
                         if update.is_ok() { "ok" } else { "error" }
                     ));
                     Ok(PreparedVault {
+                        refreshed,
                         watched: matches!(update, Ok(true)),
                         watch_warning: update
                             .err()
@@ -1166,7 +1246,7 @@ impl NotesApp {
             if let Some(root) = self.vault.as_ref().map(|vault| vault.root.clone())
                 && (required || !paths.iter().all(|path| self.holds_known_text(path)))
             {
-                self.queue_index(root);
+                self.queue_index_for(root, (!required).then_some(&paths));
             }
         }
         let result = self
@@ -1186,6 +1266,7 @@ impl NotesApp {
                 Ok(prepared) => {
                     let PreparedVault {
                         mut vault,
+                        refreshed,
                         tree,
                         files,
                         monitoring,
@@ -1361,22 +1442,42 @@ impl NotesApp {
                         // moved, and closes quietly if it was deleted.
                         let mut moved = Vec::new();
                         let mut gone = Vec::new();
-                        for tab in &mut self.tabs {
-                            if !tab.document.dirty() && !tab.document.is_blank() {
-                                let path = tab.document.path.clone();
-                                if !vault.root.join(&path).exists() {
+                        for update in refreshed {
+                            let path = update.path;
+                            // An edit, a save or navigation during the scan wins.
+                            let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id() == update.id)
+                            else {
+                                continue;
+                            };
+                            if tab.document.path != path
+                                || tab.document.saved_revision() != update.revision
+                                || tab.document.dirty()
+                            {
+                                continue;
+                            }
+                            match update.contents {
+                                Refreshed::Indexed => {
+                                    if let Some(text) = vault.indexed_text(&path)
+                                        && text != tab.document.text
+                                    {
+                                        tab.replace(Document::provisional(path, text.to_owned()));
+                                    }
+                                }
+                                Refreshed::Missing => {
                                     match vault.find_moved(&path, &tab.document.text) {
                                         Some(to) => moved.push((path, to)),
                                         None => gone.push(tab.id()),
                                     }
-                                    continue;
                                 }
-                                match vault.open_document(&path) {
-                                    Ok(document) if document.text != tab.document.text => {
-                                        tab.replace(document)
+                                Refreshed::File(Ok(document)) => {
+                                    if document.loading().is_some()
+                                        || document.text != tab.document.text
+                                    {
+                                        tab.replace(document);
                                     }
-                                    Err(error) => crate::notices::once(ctx, FOLDER_ACCESS, error),
-                                    _ => {}
+                                }
+                                Refreshed::File(Err(error)) => {
+                                    crate::notices::once(ctx, FOLDER_ACCESS, error)
                                 }
                             }
                         }
@@ -6265,7 +6366,7 @@ impl NotesApp {
                     theme::dialog_style(ui);
                     ui.horizontal(|ui| {
                         ui.spinner();
-                        ui.label("Renaming and updating links…");
+                        ui.label("Renaming…");
                     });
                     crate::ui_probe::record(ctx, "rename-pending", ui.max_rect());
                 });
@@ -6903,7 +7004,11 @@ impl NotesApp {
                         crate::ui_probe::record(ui.ctx(), "trash-dont-ask", response.rect);
                     }
                     if dialog == Dialog::RenameNote {
-                        ui.label("Links will be updated. Enter a new path inside this vault.");
+                        ui.label(if self.always_update_links {
+                            "Links will be updated. Enter a new path inside this vault."
+                        } else {
+                            "Enter a new path inside this vault. You can choose whether to update affected links."
+                        });
                     }
                     if dialog == Dialog::OpenVault {
                         ui.label(

@@ -834,7 +834,9 @@ impl Vault {
         Ok(self.finish_link_updates(updates))
     }
 
-    fn begin_rename(&mut self, plan: RenamePlan) -> Result<LinkUpdates> {
+    /// Commit the move without writing to other notes. The caller can ask
+    /// for confirmation before applying the returned link updates.
+    pub fn begin_rename(&mut self, plan: RenamePlan) -> Result<LinkUpdates> {
         let folder = plan.kind == MoveKind::Folder;
         let image = plan.kind == MoveKind::Image;
         let original = if folder {
