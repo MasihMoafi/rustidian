@@ -747,6 +747,148 @@ fn a_path_only_listing_makes_the_vault_usable_before_any_note_is_read() {
 }
 
 #[test]
+fn parallel_index_reuses_unchanged_notes_and_keeps_the_sorted_order() {
+    let dir = tempdir().unwrap();
+    for group in ["Beta", "alpha", "Gamma"] {
+        fs::create_dir(dir.path().join(group)).unwrap();
+        for number in 0..24 {
+            fs::write(
+                dir.path().join(group).join(format!("Note{number:02}.md")),
+                format!("# {group} {number}\n\nbody [[Home]]\n"),
+            )
+            .unwrap();
+        }
+    }
+    fs::write(dir.path().join("Home.md"), "# Home\n").unwrap();
+    let first = Vault::open(dir.path()).unwrap();
+    assert_eq!(first.notes.len(), 73);
+
+    let changed = dir.path().join("alpha/Note07.md");
+    fs::write(&changed, "# alpha 7 changed\n").unwrap();
+    let progress = rustidian::vault::IndexProgress::new();
+    let second = Vault::open_with_snapshot_progress(
+        dir.path(),
+        false,
+        &first.notes,
+        || false,
+        Some(&progress),
+    )
+    .unwrap();
+
+    let first_paths: Vec<PathBuf> = first.notes.iter().map(|note| note.path.clone()).collect();
+    let second_paths: Vec<PathBuf> = second.notes.iter().map(|note| note.path.clone()).collect();
+    assert_eq!(
+        first_paths, second_paths,
+        "the parallel merge keeps the sorted order"
+    );
+    let mut expected = first_paths.clone();
+    expected.sort_by_cached_key(|path| (path.to_string_lossy().to_lowercase(), path.clone()));
+    assert_eq!(second_paths, expected);
+    assert_eq!(progress.total(), 73);
+    assert_eq!(progress.processed(), 73);
+
+    for (before, after) in first.notes.iter().zip(second.notes.iter()) {
+        if after.path == Path::new("alpha/Note07.md") {
+            assert_eq!(after.text, "# alpha 7 changed\n");
+            assert!(!after.shares_data(before));
+        } else {
+            assert!(
+                after.shares_data(before),
+                "{} was unchanged and must be reused",
+                after.path.display()
+            );
+        }
+    }
+}
+
+#[test]
+fn cancelled_index_reports_cancellation_before_publishing_notes() {
+    let dir = tempdir().unwrap();
+    for number in 0..40 {
+        fs::write(
+            dir.path().join(format!("Note{number:02}.md")),
+            format!("# Note {number}\n"),
+        )
+        .unwrap();
+    }
+    let cancelled = std::sync::atomic::AtomicBool::new(true);
+    let result = Vault::open_with_snapshot(dir.path(), false, &[], || {
+        cancelled.load(std::sync::atomic::Ordering::Relaxed)
+    });
+    match result {
+        Err(error) => assert_eq!(error, "Opening cancelled."),
+        Ok(_) => panic!("a cancelled index must not publish a vault"),
+    }
+}
+
+#[test]
+fn parallel_index_with_four_workers_keeps_the_sorted_order() {
+    let dir = tempdir().unwrap();
+    for number in 0..120 {
+        fs::write(
+            dir.path().join(format!("Note{number:03}.md")),
+            format!("# Note {number}\n\n[[Note000]]\n"),
+        )
+        .unwrap();
+    }
+    let single = Vault::open_with_workers(dir.path(), false, &[], || false, 1).unwrap();
+    let four = Vault::open_with_workers(dir.path(), false, &[], || false, 4).unwrap();
+    let single_paths: Vec<PathBuf> = single.notes.iter().map(|note| note.path.clone()).collect();
+    let four_paths: Vec<PathBuf> = four.notes.iter().map(|note| note.path.clone()).collect();
+    assert_eq!(single_paths, four_paths);
+    assert_eq!(four.notes.len(), 120);
+}
+
+#[test]
+fn cancelling_inside_the_worker_pool_does_not_publish_a_partial_index() {
+    let dir = tempdir().unwrap();
+    for number in 0..60 {
+        fs::write(
+            dir.path().join(format!("Note{number:02}.md")),
+            format!("# Note {number}\n"),
+        )
+        .unwrap();
+    }
+    let calls = std::sync::atomic::AtomicUsize::new(0);
+    let cancelled = || calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) > 65;
+    let result = Vault::open_with_workers(dir.path(), false, &[], cancelled, 4);
+    match result {
+        Err(error) => assert_eq!(error, "Opening cancelled."),
+        Ok(_) => panic!("a cancellation observed inside the pool must not publish a partial index"),
+    }
+    assert!(
+        calls.load(std::sync::atomic::Ordering::Relaxed) > 65,
+        "the cancellation flipped after the walk, inside the pool"
+    );
+}
+
+#[test]
+fn a_worker_seeing_cancellation_blocks_publish_even_when_the_predicate_clears() {
+    let dir = tempdir().unwrap();
+    for number in 0..60 {
+        fs::write(
+            dir.path().join(format!("Note{number:02}.md")),
+            format!("# Note {number}\n"),
+        )
+        .unwrap();
+    }
+    let calls = std::sync::atomic::AtomicUsize::new(0);
+    // Calls 0..=60 are the walk entries and 61 is the post-walk check; the
+    // first pool check gets call 62. Every later call, including the final
+    // publish checks, returns false, so only the worker latch rejects it.
+    let cancelled = || calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 62;
+    let result = Vault::open_with_workers(dir.path(), false, &[], cancelled, 4);
+    match result {
+        Err(error) => assert_eq!(error, "Opening cancelled."),
+        Ok(_) => panic!("a cancellation observed by a worker must not publish a partial index"),
+    }
+    assert!(
+        calls.load(std::sync::atomic::Ordering::Relaxed) > 62,
+        "the one-shot cancellation fired inside the worker pool"
+    );
+}
+
+#[test]
 fn listing_and_index_keep_the_same_order_for_case_colliding_names() {
     let dir = tempdir().unwrap();
     fs::write(dir.path().join("a.md"), "# a\n").unwrap();

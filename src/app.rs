@@ -245,6 +245,8 @@ struct Monitoring {
 struct Loading {
     receiver: Receiver<Result<IndexEvent, String>>,
     cancelled: Arc<AtomicBool>,
+    /// Progress of the background content index, read by the status bar.
+    progress: Arc<rustidian::vault::IndexProgress>,
 }
 
 impl Drop for Loading {
@@ -974,6 +976,20 @@ impl NotesApp {
         self.loading_root.is_some() && !self.vault_listed
     }
 
+    /// Status-bar text for the background content index: "Listing files…"
+    /// until the walk reports its total, then processed/total notes.
+    fn index_progress_text(&self) -> String {
+        let Some(loading) = &self.loading else {
+            return String::new();
+        };
+        let total = loading.progress.total();
+        if total == 0 {
+            "Listing files…".into()
+        } else {
+            format!("Indexing {}/{} notes…", loading.progress.processed(), total)
+        }
+    }
+
     /// A path-only vault is installed without its content index because a
     /// pending switch replaced the index worker: restart its index so the
     /// vault reconciles normally instead of staying path-only.
@@ -1189,8 +1205,10 @@ impl NotesApp {
             None
         };
         if listed {
+            // The status-bar progress label next to the spinner shows the index;
+            // the left status keeps the note count like the finished index does.
             self.status = format!(
-                "Indexing {} notes…",
+                "{} notes",
                 self.vault.as_ref().map_or(0, |vault| vault.notes.len())
             );
         }
@@ -1207,9 +1225,11 @@ impl NotesApp {
             .extend(self.recovery_changed_paths.drain());
         let (sender, receiver) = mpsc::channel();
         let cancelled = Arc::new(AtomicBool::new(false));
+        let progress = Arc::new(rustidian::vault::IndexProgress::new());
         self.loading = Some(Loading {
             receiver,
             cancelled: cancelled.clone(),
+            progress: progress.clone(),
         });
         let ctx = self.ctx.clone();
         let opening_root = self.loading_root.as_deref() == Some(root.as_path());
@@ -1279,9 +1299,13 @@ impl NotesApp {
                     }
                 }
                 let prepare = || -> Result<_, String> {
-                    let vault = Vault::open_with_snapshot(&root, for_file, &previous, || {
-                        cancelled.load(Ordering::Relaxed)
-                    })?;
+                    let vault = Vault::open_with_snapshot_progress(
+                        &root,
+                        for_file,
+                        &previous,
+                        || cancelled.load(Ordering::Relaxed),
+                        Some(&progress),
+                    )?;
                     crate::phase_log::mark("index_vault_opened");
                     drop(previous);
                     if let Some(path) = &document
@@ -8783,6 +8807,10 @@ impl eframe::App for NotesApp {
                         // Non-blocking: the vault is usable while its content index builds.
                         let spinner = ui.add(egui::Spinner::new().size(12.0));
                         crate::ui_probe::record(ui.ctx(), "vault-indexing-indicator", spinner.rect);
+                        let progress = self.index_progress_text();
+                        let label = ui.label(RichText::new(progress).size(11.0).weak());
+                        crate::ui_probe::record(ui.ctx(), "vault-indexing-progress", label.rect);
+                        status_text_right = label.rect.right();
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.add_space(theme::space::M);

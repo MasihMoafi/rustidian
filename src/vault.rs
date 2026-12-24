@@ -3,6 +3,7 @@ use std::{
     fs,
     io::Write,
     path::{Component, Path, PathBuf},
+    sync::atomic::Ordering,
     time::{Duration, Instant},
 };
 use tempfile::NamedTempFile;
@@ -103,6 +104,12 @@ impl Note {
             tags: metadata.tags,
             folded: std::sync::OnceLock::new(),
         }))
+    }
+
+    /// Whether two notes share the same parsed snapshot (an unchanged note
+    /// reused from the previous index instead of parsed again).
+    pub fn shares_data(&self, other: &Note) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
     }
 
     /// A note known only by its path, before the content index reads its file.
@@ -303,6 +310,88 @@ fn next_vault_revision() -> u64 {
     REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Shared progress of a background content index: Markdown files processed out
+/// of the files found by the walk. The listing phase leaves `total` at zero.
+#[derive(Default)]
+pub struct IndexProgress {
+    processed: std::sync::atomic::AtomicUsize,
+    total: std::sync::atomic::AtomicUsize,
+}
+
+impl IndexProgress {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn set_total(&self, total: usize) {
+        self.total
+            .store(total, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn add_processed(&self, count: usize) {
+        self.processed
+            .fetch_add(count, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn processed(&self) -> usize {
+        self.processed.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub fn total(&self) -> usize {
+        self.total.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+/// Worker threads reading and parsing the content index: one fewer than the
+/// available CPUs, leaving a core for the window, and at least one.
+pub fn index_workers() -> usize {
+    std::thread::available_parallelism()
+        .map_or(1, |count| count.get())
+        .saturating_sub(1)
+        .max(1)
+}
+
+/// Read a note under the vault root without following symlinks at any path
+/// component, so a file swapped for a link after the walk cannot be read.
+fn read_vault_file(root: &Path, relative: &Path) -> std::io::Result<String> {
+    #[cfg(unix)]
+    {
+        use rustix::fs::{CWD, Mode, OFlags, openat};
+        let directory = || OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let mut current = openat(CWD, root, directory(), Mode::empty())?;
+        let mut components = relative.components().peekable();
+        while let Some(component) = components.next() {
+            let std::path::Component::Normal(name) = component else {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "note path must stay inside the vault",
+                ));
+            };
+            let last = components.peek().is_none();
+            let flags = if last {
+                // A path swapped for a FIFO after the walk must not block the
+                // worker in open; the regular-file check below rejects it.
+                OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK
+            } else {
+                directory()
+            };
+            current = openat(&current, name, flags, Mode::empty())?;
+        }
+        let file = std::fs::File::from(current);
+        if !file.metadata()?.is_file() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "note is not a regular file",
+            ));
+        }
+        std::io::read_to_string(file)
+    }
+    #[cfg(not(unix))]
+    {
+        fs::read_to_string(root.join(relative))
+    }
+}
+
 impl Vault {
     pub fn revision(&self) -> u64 {
         self.revision
@@ -323,9 +412,9 @@ impl Vault {
     pub fn open_cancellable(
         root: &Path,
         for_file: bool,
-        cancelled: impl Fn() -> bool,
+        cancelled: impl Fn() -> bool + Sync,
     ) -> Result<Self> {
-        Self::open_with_snapshot(root, for_file, &[], cancelled)
+        Self::open_with_snapshot_progress(root, for_file, &[], cancelled, None)
     }
 
     /// Reuse parsed Markdown on refresh only after comparing the actual saved bytes.
@@ -333,29 +422,72 @@ impl Vault {
         root: &Path,
         for_file: bool,
         previous: &[Note],
-        cancelled: impl Fn() -> bool,
+        cancelled: impl Fn() -> bool + Sync,
+    ) -> Result<Self> {
+        Self::open_with_snapshot_progress(root, for_file, previous, cancelled, None)
+    }
+
+    /// Open with a shared progress counter for the background content index.
+    pub fn open_with_snapshot_progress(
+        root: &Path,
+        for_file: bool,
+        previous: &[Note],
+        cancelled: impl Fn() -> bool + Sync,
+        progress: Option<&IndexProgress>,
     ) -> Result<Self> {
         let default = for_file
             .then(crate::vaults::default_vault)
             .flatten()
             .and_then(|vault| vault.canonicalize().ok());
-        Self::scan(root, default.as_deref(), previous, cancelled)
+        Self::scan(
+            root,
+            default.as_deref(),
+            previous,
+            cancelled,
+            progress,
+            None,
+        )
+    }
+
+    /// Open with an explicit content-index worker count (benchmarks compare
+    /// one worker with the production count on the same fixture).
+    pub fn open_with_workers(
+        root: &Path,
+        for_file: bool,
+        previous: &[Note],
+        cancelled: impl Fn() -> bool + Sync,
+        workers: usize,
+    ) -> Result<Self> {
+        let default = for_file
+            .then(crate::vaults::default_vault)
+            .flatten()
+            .and_then(|vault| vault.canonicalize().ok());
+        Self::scan(
+            root,
+            default.as_deref(),
+            previous,
+            cancelled,
+            None,
+            Some(workers.max(1)),
+        )
     }
 
     /// Open `root` where `default` is the default vault.
     pub fn open_beside(
         root: &Path,
         default: Option<&Path>,
-        cancelled: impl Fn() -> bool,
+        cancelled: impl Fn() -> bool + Sync,
     ) -> Result<Self> {
-        Self::scan(root, default, &[], cancelled)
+        Self::scan(root, default, &[], cancelled, None, None)
     }
 
     fn scan(
         root: &Path,
         default: Option<&Path>,
         previous: &[Note],
-        cancelled: impl Fn() -> bool,
+        cancelled: impl Fn() -> bool + Sync,
+        progress: Option<&IndexProgress>,
+        workers: Option<usize>,
     ) -> Result<Self> {
         let root = root
             .canonicalize()
@@ -378,7 +510,7 @@ impl Vault {
             revision: next_vault_revision(),
             content_indexed: false,
         };
-        vault.refresh_cancellable(previous, cancelled)?;
+        vault.refresh_cancellable(previous, cancelled, progress, workers)?;
         Ok(vault)
     }
 
@@ -511,26 +643,23 @@ impl Vault {
     fn refresh_cancellable(
         &mut self,
         previous: &[Note],
-        cancelled: impl Fn() -> bool,
+        cancelled: impl Fn() -> bool + Sync,
+        progress: Option<&IndexProgress>,
+        workers: Option<usize>,
     ) -> Result<()> {
         if !self.root.is_dir() {
             return Err("The vault folder is no longer available.".into());
         }
         let start = Instant::now();
-        let mut saved = HashMap::with_capacity(previous.len());
+        let mut saved: HashMap<&std::ffi::OsStr, &Note> = HashMap::with_capacity(previous.len());
         for note in previous {
-            if cancelled() {
-                return Err("Opening cancelled.".into());
-            }
             saved.insert(note.path.as_os_str(), note);
         }
-        let mut notes = Vec::with_capacity(previous.len());
+        let mut markdown: Vec<PathBuf> = Vec::new();
         let mut attachments = Vec::new();
         let mut folders = Vec::new();
         let mut warnings = Vec::new();
         let mut walk_time = Duration::ZERO;
-        let mut read_time = Duration::ZERO;
-        let mut parse_time = Duration::ZERO;
         let mut entries = WalkDir::new(&self.root)
             .max_depth(if self.loose { 1 } else { usize::MAX })
             .follow_links(false)
@@ -567,62 +696,173 @@ impl Vault {
                 }
                 continue;
             }
-            let read_started = Instant::now();
-            let read = fs::read_to_string(entry.path());
-            read_time += read_started.elapsed();
-            match read {
-                Ok(text) => {
-                    let parse_started = Instant::now();
-                    let path = entry.path().strip_prefix(&self.root).unwrap();
-                    if let Some(&note) = saved.get(path.as_os_str())
-                        && note.text == text
-                    {
-                        notes.push(note.clone());
-                    } else {
-                        notes.push(Note::new(path.into(), text));
-                    }
-                    parse_time += parse_started.elapsed();
-                }
-                Err(error) => warnings.push(format!("{}: {error}", entry.path().display())),
-            }
+            markdown.push(entry.path().strip_prefix(&self.root).unwrap().into());
         }
         if cancelled() {
             return Err("Opening cancelled.".into());
         }
+        // Sort once by (lowercased lossy path, original path) so the parallel
+        // workers' ordinal-tagged results merge into the same order every run.
+        let sort_started = Instant::now();
+        markdown.sort_by_cached_key(|path| (path.to_string_lossy().to_lowercase(), path.clone()));
+        folders.sort();
+        let sort_time = sort_started.elapsed();
+        let total = markdown.len();
+        if let Some(progress) = progress {
+            progress.set_total(total);
+        }
+        // Read and parse on a bounded worker pool; results are tagged with the
+        // sorted ordinal and merged in that order below.
+        let batch = 16usize;
+        let workers = workers
+            .unwrap_or_else(index_workers)
+            .max(1)
+            .min(total.div_ceil(batch).max(1));
+        let cursor = std::sync::atomic::AtomicUsize::new(0);
+        let collected: std::sync::Mutex<Vec<(usize, std::result::Result<Note, String>)>> =
+            std::sync::Mutex::new(Vec::with_capacity(total));
+        let read_nanos = std::sync::atomic::AtomicU64::new(0);
+        let parse_nanos = std::sync::atomic::AtomicU64::new(0);
+        // Any worker seeing cancellation latches it, so the caller cannot
+        // publish a partial index when the predicate flips while workers run.
+        let cancelled_seen = std::sync::atomic::AtomicBool::new(false);
+        let cancelled_ref = &cancelled;
+        let cancelled_seen_ref = &cancelled_seen;
+        let root = &self.root;
+        let saved = &saved;
+        let pool_started = Instant::now();
+        if total > 0 {
+            let work = || {
+                let mut local = Vec::new();
+                loop {
+                    if cancelled_ref() {
+                        cancelled_seen_ref.store(true, Ordering::Relaxed);
+                        break;
+                    }
+                    let first = cursor.fetch_add(batch, Ordering::Relaxed);
+                    if first >= total {
+                        break;
+                    }
+                    let last = (first + batch).min(total);
+                    for (ordinal, path) in markdown.iter().enumerate().take(last).skip(first) {
+                        if cancelled_ref() {
+                            cancelled_seen_ref.store(true, Ordering::Relaxed);
+                            break;
+                        }
+                        let absolute = root.join(path);
+                        let read_started = Instant::now();
+                        let read = read_vault_file(root, path);
+                        read_nanos
+                            .fetch_add(read_started.elapsed().as_nanos() as u64, Ordering::Relaxed);
+                        if cancelled_ref() {
+                            cancelled_seen_ref.store(true, Ordering::Relaxed);
+                            break;
+                        }
+                        let outcome = match read {
+                            Ok(text) => {
+                                let parse_started = Instant::now();
+                                let note = match saved.get(path.as_os_str()) {
+                                    Some(&note) if note.text == text => note.clone(),
+                                    _ => Note::new(path.clone(), text),
+                                };
+                                parse_nanos.fetch_add(
+                                    parse_started.elapsed().as_nanos() as u64,
+                                    Ordering::Relaxed,
+                                );
+                                Ok(note)
+                            }
+                            Err(error) => Err(format!("{}: {error}", absolute.display())),
+                        };
+                        if cancelled_ref() {
+                            cancelled_seen_ref.store(true, Ordering::Relaxed);
+                            break;
+                        }
+                        local.push((ordinal, outcome));
+                        if let Some(progress) = progress {
+                            progress.add_processed(1);
+                        }
+                    }
+                }
+                if !local.is_empty() {
+                    collected
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .extend(local);
+                }
+            };
+            std::thread::scope(|scope| {
+                let mut started = 0usize;
+                for _ in 0..workers {
+                    let spawned = std::thread::Builder::new()
+                        .name("rustidian-index-read".into())
+                        .spawn_scoped(scope, work);
+                    if spawned.is_ok() {
+                        started += 1;
+                    }
+                }
+                if started == 0 {
+                    // The OS refused every thread: index on the calling thread.
+                    work();
+                }
+            });
+        }
+        let pool_time = pool_started.elapsed();
+        if cancelled() || cancelled_seen.load(Ordering::Relaxed) {
+            return Err("Opening cancelled.".into());
+        }
+        let merge_started = Instant::now();
+        let mut merged = collected
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        merged.sort_by_key(|(ordinal, _)| *ordinal);
+        let mut notes = Vec::with_capacity(merged.len());
+        for (_, outcome) in merged {
+            match outcome {
+                Ok(note) => notes.push(note),
+                Err(warning) => warnings.push(warning),
+            }
+        }
+        let merge_time = merge_started.elapsed();
         let lookup_started = Instant::now();
-        notes.sort_by_cached_key(|note| {
-            (
-                note.path.to_string_lossy().to_lowercase(),
-                note.path.clone(),
-            )
-        });
         self.notes = notes;
         self.attachments = attachments;
-        folders.sort();
         self.folders = folders;
         self.content_indexed = true;
         if cancelled() {
             return Err("Opening cancelled.".into());
         }
         self.rebuild_lookup();
+        if cancelled() || cancelled_seen.load(Ordering::Relaxed) {
+            return Err("Opening cancelled.".into());
+        }
         let lookup_time = lookup_started.elapsed();
         self.warnings = warnings;
-        let total = start.elapsed();
-        let total_us = total.as_micros();
-        let named_us = walk_time.as_micros()
-            + read_time.as_micros()
-            + parse_time.as_micros()
+        let total_elapsed = start.elapsed();
+        let total_us = total_elapsed.as_micros();
+        // Worker totals are sums across threads and can exceed wall time; they
+        // are reported separately from the non-overlapping single-threaded
+        // phases (walk, sort, merge, lookup) whose remainder is `other_us`.
+        let read_worker_us = u128::from(read_nanos.load(Ordering::Relaxed) / 1000);
+        let parse_worker_us = u128::from(parse_nanos.load(Ordering::Relaxed) / 1000);
+        let serial_us = walk_time.as_micros()
+            + sort_time.as_micros()
+            + pool_time.as_micros()
+            + merge_time.as_micros()
             + lookup_time.as_micros();
         crate::phase_log::mark(&format!(
-            "scan_phases walk_us={} read_us={} parse_us={} lookup_us={} other_us={} total_us={total_us} folders={}",
+            "scan_phases walk_us={} sort_us={} read_worker_us={} parse_worker_us={} pool_us={} merge_us={} lookup_us={} other_us={} total_us={total_us} folders={} workers={}",
             walk_time.as_micros(),
-            read_time.as_micros(),
-            parse_time.as_micros(),
+            sort_time.as_micros(),
+            read_worker_us,
+            parse_worker_us,
+            pool_time.as_micros(),
+            merge_time.as_micros(),
             lookup_time.as_micros(),
-            total_us.saturating_sub(named_us),
+            total_us.saturating_sub(serial_us),
             self.folders.len(),
+            workers,
         ));
-        self.index_time = total;
+        self.index_time = total_elapsed;
         Ok(())
     }
 
