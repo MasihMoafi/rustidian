@@ -5875,6 +5875,23 @@ int rename(const char *source, const char *destination) {
                 capture("native-edit-table-wide.png")
                 results.append("A 20-column Live table scrolled to and edited its final cell while retaining every other column")
 
+                unbordered = fixture / "Notes/Unbordered table.md"
+                original = "A | B\n--- | ---\nx | y"
+                unbordered.write_text(original)
+                command("Refresh vault"); open_note(unbordered.stem)
+                command("Live preview")
+                click_control("edit-table-cell:0:1:1")
+                key("End"); key("BackSpace"); key("ctrl+s")
+                assert unbordered.read_text() == original[:-1] + "|", repr(unbordered.read_text())
+                control_bounds("edit-table-cell:0:1:1")
+                type_text("next"); key("ctrl+s")
+                assert unbordered.read_text() == original[:-1] + "next|", repr(unbordered.read_text())
+                click_control("edit-table-cell:0:1:0")
+                key("End"); key("BackSpace"); key("ctrl+s")
+                assert unbordered.read_text() == "A | B\n--- | ---\n| | next|", repr(unbordered.read_text())
+                control_bounds("edit-table-cell:0:1:1")
+                results.append("Clearing either edge of an unbordered table kept both columns and the next typed value")
+
             def inline_styles_checks():
                 control = fixture / "Inline positive control.md"
                 control.write_text("# Plain table\n\n| A | B |\n|---|---|\n| plain | ==yellow== |\n")
@@ -10879,6 +10896,8 @@ int rename(const char *source, const char *destination) {
             def background_io_checks():
                 # Real disk syscalls are held by the fixture library; no application test flag.
                 nonlocal app, window
+                with (ROOT / args.binary).open("rb") as binary:
+                    results.append("Executable SHA-256 " + hashlib.file_digest(binary, "sha256").hexdigest())
                 gate = base / "io-gate"
                 note = fixture / "Slow save.md"
                 original = b"# Slow save\n\nExact original.\n"
@@ -14776,6 +14795,26 @@ int rename(const char *source, const char *destination) {
                         if owner.poll() is None: owner.terminate()
                         owner.wait(timeout=5)
 
+                def crop_last_image(data):
+                    crop_target = next(e for e in reversed(data["elements"]) if e.get("type") == "image")
+                    crop_cx = crop_target["x"] + crop_target["width"] / 2
+                    crop_cy = crop_target["y"] + crop_target["height"] / 2
+                    double_click_point(*document_point(crop_cx, crop_cy))
+                    pause()
+                    capture("native-drawing-crop-editor.png")
+                    crop_hx = crop_target["x"] + crop_target["width"]
+                    crop_hy = crop_target["y"] + crop_target["height"]
+                    drag(document_point(crop_hx - 1, crop_hy - 1), document_point(crop_hx - 13, crop_hy - 9))
+                    data = wait_for(
+                        lambda: (lambda d: d if any(isinstance(e.get("crop"), dict) and e["crop"].get("width", 1e9) < e["crop"].get("naturalWidth", 0) for e in d["elements"] if e.get("type") == "image") else None)(payload(path)),
+                        "dragging the crop handle did not write Excalidraw crop metadata narrower than the natural image",
+                    )
+                    cropped = next(e for e in data["elements"] if e.get("type") == "image" and isinstance(e.get("crop"), dict))
+                    assert cropped["width"] < crop_target["width"] - 4, (cropped, crop_target)
+                    capture("native-drawing-cropped.png")
+                    key("Escape")
+                    return cropped
+
                 sample = fixture / "Projects/Agent family map.excalidraw.md"
                 sample_bytes = sample.read_bytes()
                 before = {p.relative_to(fixture).as_posix() for p in fixture.rglob("*.excalidraw.md")}
@@ -14820,6 +14859,28 @@ int rename(const char *source, const char *destination) {
                     check_menu("corner", (round(right - 55), round(bottom - 80)), "select-all")
                     assert drawing_metric("selection-count") == 2
                     results.append("Drawboard menus fit the canvas for an empty scene, a shape and a corner click")
+                    import base64
+                    import io
+                    import xml.etree.ElementTree as ET
+                    key("Escape")
+                    click_point(*canvas_point(240, 430))
+                    paste_test_image()
+                    data = wait_elements(path, 3)
+                    cropped = crop_last_image(data)
+                    center = document_point(cropped["x"] + cropped["width"] / 2,
+                                            cropped["y"] + cropped["height"] / 2)
+                    xdo("mousemove", "--sync", *map(str, center), "click", "3")
+                    click_control("drawing-context:copy-svg")
+                    copied = subprocess.check_output(["xclip", "-selection", "clipboard", "-out", "-target", "UTF8_STRING"],
+                                                     env=environment, timeout=5).decode()
+                    source = data["files"][cropped["fileId"]]["dataURL"]
+                    assert source not in copied, "The clipboard disclosed the uncropped source"
+                    images = [item for item in ET.fromstring(copied).iter() if item.tag.endswith("image")]
+                    assert len(images) == 1
+                    bitmap = Image.open(io.BytesIO(base64.b64decode(images[0].attrib["href"].split(",", 1)[1])))
+                    assert 0 < bitmap.width < 32 and 0 < bitmap.height <= 32, bitmap.size
+                    assert payload(path)["files"][cropped["fileId"]]["dataURL"] == source
+                    results.append("Copy as SVG contained only cropped pixels and preserved the original image in the editable drawing")
                     return
 
                 def choose_drawing_file(title, filename):
@@ -16308,23 +16369,7 @@ int rename(const char *source, const char *destination) {
                 data = wait_elements(path, 4)
                 assert sum(e.get("type") == "image" for e in data["elements"]) == 2, data["elements"]
 
-                crop_target = next(e for e in reversed(data["elements"]) if e.get("type") == "image")
-                crop_cx = crop_target["x"] + crop_target["width"] / 2
-                crop_cy = crop_target["y"] + crop_target["height"] / 2
-                double_click_point(*document_point(crop_cx, crop_cy))
-                pause()
-                capture("native-drawing-crop-editor.png")
-                crop_hx = crop_target["x"] + crop_target["width"]
-                crop_hy = crop_target["y"] + crop_target["height"]
-                drag(document_point(crop_hx - 1, crop_hy - 1), document_point(crop_hx - 13, crop_hy - 9))
-                data = wait_for(
-                    lambda: (lambda d: d if any(isinstance(e.get("crop"), dict) and e["crop"].get("width", 1e9) < e["crop"].get("naturalWidth", 0) for e in d["elements"] if e.get("type") == "image") else None)(payload(path)),
-                    "dragging the crop handle did not write Excalidraw crop metadata narrower than the natural image",
-                )
-                cropped = next(e for e in data["elements"] if e.get("type") == "image" and isinstance(e.get("crop"), dict))
-                assert cropped["width"] < crop_target["width"] - 4, (cropped, crop_target)
-                capture("native-drawing-cropped.png")
-                key("Escape")
+                crop_last_image(data)
                 click_control("drawing-undo")
                 data = wait_for(
                     lambda: (lambda d: d if all(not isinstance(e.get("crop"), dict) for e in d["elements"]) else None)(payload(path)),
