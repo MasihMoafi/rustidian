@@ -54,13 +54,7 @@ fn fill_value(element: &Value, pattern_id: Option<&str>) -> String {
 fn transform(element: &Value, cx: f32, cy: f32) -> String {
     let angle = number(element, "angle");
     if element["type"] == "image" {
-        let [sx, sy] = [0, 1].map(|i: usize| {
-            if element["scale"][i].as_f64().unwrap_or(1.0) < 0.0 {
-                -1
-            } else {
-                1
-            }
-        });
+        let [sx, sy] = super::elements::image_scale(element).map(|v| if v < 0.0 { -1 } else { 1 });
         if sx < 0 || sy < 0 {
             return format!(
                 r#" transform="translate({cx} {cy}) rotate({}) scale({sx} {sy}) translate({} {})""#,

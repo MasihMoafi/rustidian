@@ -397,16 +397,8 @@ pub fn should_lock(elements: &[Value], ids: &[String]) -> bool {
         .all(|element| !element["locked"].as_bool().unwrap_or(false))
 }
 
-fn swap_arrow_ends(element: &mut Value) {
-    if element["type"].as_str() != Some("arrow") {
-        return;
-    }
-    let start = element["startArrowhead"].clone();
-    element["startArrowhead"] = element["endArrowhead"].clone();
-    element["endArrowhead"] = start;
-    let start_binding = element["startBinding"].clone();
-    element["startBinding"] = element["endBinding"].clone();
-    element["endBinding"] = start_binding;
+pub fn image_scale(element: &Value) -> [f64; 2] {
+    [0, 1].map(|i: usize| element["scale"][i].as_f64().unwrap_or(1.0))
 }
 
 pub fn flip_elements(elements: &mut [Value], ids: &[String], horizontal: bool) -> bool {
@@ -447,13 +439,13 @@ pub fn flip_elements(elements: &mut [Value], ids: &[String], horizontal: bool) -
         }
         if element["type"].as_str() == Some("image") {
             let index = if horizontal { 0 } else { 1 };
-            let scale = element["scale"][index].as_f64().unwrap_or(1.0);
-            element["scale"][index] = json!(-scale);
+            let mut scale = image_scale(element);
+            scale[index] = -scale[index];
+            element["scale"] = json!(scale);
         }
         if number(element, "angle").abs() > f32::EPSILON {
             element["angle"] = json!(-number(element, "angle"));
         }
-        swap_arrow_ends(element);
         changed = true;
     }
     changed
@@ -652,19 +644,23 @@ mod tests {
     }
 
     #[test]
-    fn flipping_mirrors_linear_points_swaps_arrow_ends_and_flips_images() {
+    fn flipping_mirrors_points_and_images_without_reversing_arrow_direction() {
         let mut elements = vec![
             json!({"id":"arrow","type":"arrow","x":0,"y":0,"width":100,"height":50,"points":[[0,0],[100,50]],"startArrowhead":"dot","endArrowhead":"arrow","startBinding":{"elementId":"a"},"endBinding":{"elementId":"b"}}),
-            json!({"id":"image","type":"image","x":120,"y":0,"width":20,"height":20,"scale":[1,1]}),
+            json!({"id":"image","type":"image","x":120,"y":0,"width":20,"height":20}),
         ];
         let ids = vec!["arrow".into(), "image".into()];
         assert!(flip_elements(&mut elements, &ids, true));
         assert_eq!(number(&elements[0], "x"), 40.0);
         assert_eq!(elements[0]["points"][1][0], 0.0);
-        assert_eq!(elements[0]["startArrowhead"], "arrow");
-        assert_eq!(elements[0]["endArrowhead"], "dot");
-        assert_eq!(elements[0]["startBinding"]["elementId"], "b");
-        assert_eq!(elements[1]["scale"][0], -1.0);
+        assert_eq!(elements[0]["startArrowhead"], "dot");
+        assert_eq!(elements[0]["endArrowhead"], "arrow");
+        assert_eq!(elements[0]["startBinding"]["elementId"], "a");
+        assert_eq!(elements[1]["scale"], json!([-1.0, 1.0]));
+        assert!(flip_elements(&mut elements, &ids, false));
+        assert_eq!(elements[0]["points"][1][1], 0.0);
+        assert_eq!(number(&elements[1], "y"), 30.0);
+        assert_eq!(elements[1]["scale"], json!([-1.0, -1.0]));
     }
 
     #[test]

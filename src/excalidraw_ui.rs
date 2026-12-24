@@ -1157,8 +1157,48 @@ fn element_lock_action_available(state: &ExcalidrawViewState) -> bool {
     editing_action_available(state) && !state.selected.is_empty()
 }
 
-fn element_flip_action_available(state: &ExcalidrawViewState) -> bool {
+#[derive(Clone, Copy)]
+struct FlipAction {
+    label: &'static str,
+    shortcut: &'static str,
+    name: &'static str,
+    key: Key,
+    horizontal: bool,
+}
+
+const FLIPS: [FlipAction; 2] = [
+    FlipAction {
+        label: "Flip horizontally",
+        shortcut: "Shift+H",
+        name: "flip-horizontal",
+        key: Key::H,
+        horizontal: true,
+    },
+    FlipAction {
+        label: "Flip vertically",
+        shortcut: "Shift+V",
+        name: "flip-vertical",
+        key: Key::V,
+        horizontal: false,
+    },
+];
+
+fn element_flip_action_available(state: &ExcalidrawViewState, elements: &[Value]) -> bool {
     editing_action_available(state)
+        && !state.selected.is_empty()
+        && xelements::should_lock(elements, &state.selected)
+}
+
+fn flip_selection(
+    ctx: &egui::Context,
+    elements: &mut [Value],
+    drawing: &Drawing,
+    state: &mut ExcalidrawViewState,
+    horizontal: bool,
+) -> bool {
+    mutate_selection(ctx, elements, drawing, state, |items, ids| {
+        xelements::flip_elements(items, ids, horizontal)
+    })
 }
 
 fn hyperlink_action_available(state: &ExcalidrawViewState) -> bool {
@@ -3252,10 +3292,11 @@ fn paint_element(
                         ),
                     );
                 }
-                if element["scale"][0].as_f64().unwrap_or(1.0) < 0.0 {
+                let [sx, sy] = xelements::image_scale(element);
+                if sx < 0.0 {
                     std::mem::swap(&mut uv.min.x, &mut uv.max.x);
                 }
-                if element["scale"][1].as_f64().unwrap_or(1.0) < 0.0 {
+                if sy < 0.0 {
                     std::mem::swap(&mut uv.min.y, &mut uv.max.y);
                 }
                 egui::Image::new(data_url)
@@ -5488,15 +5529,12 @@ pub fn show(
                 changed = true;
             }
         }
-        let flip_horizontal = element_flip_action_available(state)
-            && ui.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, Key::H));
-        let flip_vertical = element_flip_action_available(state)
-            && ui.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, Key::V));
-        if (flip_horizontal || flip_vertical) && !state.selected.is_empty() {
-            changed |=
-                mutate_selection(ui.ctx(), &mut elements, &drawing, state, |elements, ids| {
-                    xelements::flip_elements(elements, ids, flip_horizontal)
-                });
+        if let Some(flip) = FLIPS
+            .iter()
+            .find(|flip| ui.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, flip.key)))
+            && element_flip_action_available(state, &elements)
+        {
+            changed |= flip_selection(ui.ctx(), &mut elements, &drawing, state, flip.horizontal);
         }
         if element_lock_action_available(state)
             && ui.input_mut(|i| {
@@ -7881,6 +7919,7 @@ pub fn show(
                                 "A arrow · L line · P/X draw · T text · 9 image · E/0 eraser",
                                 "F frame · K laser · Ctrl+Z/Ctrl+Y undo/redo",
                                 "Ctrl+A select all · Ctrl+D duplicate · Ctrl+G/Ctrl+Shift+G group",
+                                "Shift+H flip horizontally · Shift+V flip vertically",
                                 "Ctrl+Delete clear canvas · Delete remove selection",
                                 "Drag line or arrow midpoints and elbow segments to reshape them",
                                 "Double-click a line to edit points; Ctrl+double-click an arrow",
@@ -8460,9 +8499,15 @@ mod tests {
     #[test]
     fn element_flip_action_is_unavailable_in_view_mode() {
         let mut state = ExcalidrawViewState::default();
-        assert!(element_flip_action_available(&state));
+        let mut elements = [json!({"id":"a"})];
+        assert!(!element_flip_action_available(&state, &elements));
+        state.selected.push("a".into());
+        assert!(element_flip_action_available(&state, &elements));
+        elements[0]["locked"] = json!(true);
+        assert!(!element_flip_action_available(&state, &elements));
+        elements[0]["locked"] = json!(false);
         state.view_mode = true;
-        assert!(!element_flip_action_available(&state));
+        assert!(!element_flip_action_available(&state, &elements));
     }
 
     #[test]

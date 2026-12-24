@@ -14880,6 +14880,37 @@ int rename(const char *source, const char *destination) {
                     check_menu("corner", (round(right - 55), round(bottom - 80)), "select-all")
                     assert drawing_metric("selection-count") == 2
                     results.append("Drawboard menus fit the canvas for an empty scene, a shape and a corner click")
+                    original = payload(path)["elements"]
+                    first, second = original
+                    for axis, direction in [("x", "horizontal"), ("y", "vertical")]:
+                        key("ctrl+a")
+                        check_menu("flip-" + direction, document_point(first["x"], first["y"] + 50),
+                                   "flip-" + direction)
+                        wait_for(lambda: payload(path)["elements"][0][axis] == second[axis],
+                                 f"The {direction} flip did not mirror the selection")
+                        flipped = payload(path)["elements"]
+                        other = "y" if axis == "x" else "x"
+                        assert flipped[1][axis] == first[axis]
+                        assert [e[other] for e in flipped] == [e[other] for e in original]
+                        capture("native-drawing-flipped-" + direction + ".png")
+                        key("ctrl+z")
+                        wait_for(lambda: payload(path)["elements"] == original, "Flip did not undo exactly")
+                        for route in ("palette", "shortcut"):
+                            key("ctrl+a")
+                            if route == "palette":
+                                key("ctrl+slash")
+                                control_bounds("drawing-query")
+                                type_text("flip " + direction)
+                                capture(f"native-drawing-palette-{direction}.png")
+                                key("Return")
+                            else:
+                                key("shift+" + direction[0])
+                            wait_for(lambda: payload(path)["elements"] == flipped,
+                                     f"{direction} {route} flip differed from the menu")
+                            key("ctrl+z")
+                            wait_for(lambda: payload(path)["elements"] == original,
+                                     f"{direction} {route} flip did not undo exactly")
+                    results.append("Both flips mirrored two shapes identically from the menu, palette and keyboard, and undid exactly")
                     import base64
                     import io
                     import xml.etree.ElementTree as ET
