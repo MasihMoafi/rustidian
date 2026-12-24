@@ -5100,8 +5100,20 @@ int rename(const char *source, const char *destination) {
                     capture("native-table-document-drag-stable.png")
                 finally:
                     xdo("mouseup", "1")
-                pause()
-                assert control_bounds("edit-table:0", required=False) is None, "After release the selection reaching the table shows its Markdown source"
+                # The editor holds its layout briefly after release for
+                # multi-click gestures. Wait for the selected source to appear.
+                deadline = time.monotonic() + 3
+                while control_bounds("edit-table:0", required=False) is not None:
+                    assert time.monotonic() < deadline, "After release the selection reaching the table shows its Markdown source"
+                    time.sleep(.05)
+                key("ctrl+c")
+                deadline = time.monotonic() + 3
+                while True:
+                    selected = clipboard() or ""
+                    if "|\n\nAfter line 1" in selected and selected in drag_source:
+                        break
+                    assert time.monotonic() < deadline, ("Expected table Markdown and the following prose", selected)
+                    time.sleep(.05)
                 assert drag_note.read_text() == drag_source
                 results.append("Dragging prose upward into a Live table kept its rendered layout stable during the gesture, then revealed the selected Markdown source on release")
 
