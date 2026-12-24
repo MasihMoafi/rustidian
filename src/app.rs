@@ -87,8 +87,10 @@ struct VaultRequest {
 #[derive(Clone)]
 enum Pending {
     CloseTab(u64),
-    CloseOtherTabs(u64),
-    CloseTabsToRight(u64),
+    CloseGroup {
+        keep: u64,
+        ids: Vec<u64>,
+    },
     Quit,
     /// Ctrl+Q's "Quit Rustidian?" question, asked when nothing is unsaved.
     ConfirmQuit,
@@ -213,6 +215,7 @@ pub struct NotesApp {
     dialog_input: String,
     dialog_path: Option<PathBuf>,
     dialog_focus: bool,
+    dialog_instance: u64,
     dialog_stem_selected: bool,
     dialog_selected: usize,
     settings_page: settings_ui::Page,
@@ -500,6 +503,7 @@ impl NotesApp {
             dialog_skip_trash: false,
             dialog_path: None,
             dialog_focus: false,
+            dialog_instance: 0,
             dialog_stem_selected: false,
             dialog_selected: 0,
             settings_page: Default::default(),
@@ -2008,7 +2012,13 @@ impl NotesApp {
         let Some(tab) = self.tabs.get(index) else {
             return;
         };
-        if self.storage.conflict_writing(tab.id()) {
+        if self.storage.conflict_writing(tab.id())
+            || self.tabs.iter().any(|other| {
+                other.id() != tab.id()
+                    && other.document.path == tab.document.path
+                    && self.autosave.busy(other.id())
+            })
+        {
             return;
         }
         if tab.document.is_blank() {
@@ -2054,7 +2064,37 @@ impl NotesApp {
             };
             match (done.result, &mut self.vault) {
                 (Ok(()), Some(vault)) => {
-                    vault.commit_save(&mut self.tabs[index].document, done.save.text);
+                    // A preview can change multiple views of a note together.
+                    // Update only views that still agree on the prior bytes and
+                    // either followed this draft or have no edits of their own.
+                    let (left, rest) = self.tabs.split_at_mut(index);
+                    let (writer, right) = rest.split_first_mut().unwrap();
+                    let previous = writer.document.saved_text();
+                    let peers: Vec<_> = left
+                        .iter_mut()
+                        .chain(right)
+                        .filter(|tab| {
+                            tab.document.path == writer.document.path
+                                && tab.document.saved_text() == previous
+                                && (!tab.document.dirty()
+                                    || tab.document.text == writer.document.text
+                                    || tab.document.text == done.save.text)
+                        })
+                        .collect();
+                    vault.commit_save(&mut writer.document, done.save.text);
+                    for tab in peers {
+                        let mut document = writer.document.clone();
+                        if tab.document.text != writer.document.text {
+                            document.text = document.saved_text().unwrap().to_owned();
+                        }
+                        if document.dirty() {
+                            tab.document = document;
+                        } else {
+                            tab.replace(document);
+                        }
+                        self.storage.errors.remove(&tab.id());
+                        self.storage.conflicts.remove(&tab.id());
+                    }
                     self.saved(index);
                 }
                 (Ok(()), None) => {}
@@ -2188,6 +2228,7 @@ impl NotesApp {
             _ => String::new(),
         };
         self.dialog_selected = 0;
+        self.dialog_instance = self.dialog_instance.wrapping_add(1);
         self.dialog = Some(dialog);
         self.dialog_focus = true;
         self.dialog_stem_selected = false;
@@ -2264,46 +2305,37 @@ impl NotesApp {
 
     fn request_close_other_tabs_for(&mut self, keep: u64) {
         let indices = rustidian::tab::other_tab_indices(&self.tabs, keep);
-        let ids = indices.iter().map(|&index| self.tabs[index].id()).collect();
-        if self.defer_saves(
-            ids,
-            true,
-            Some(Pending::CloseOtherTabs(keep)),
-            false,
-            move |app| app.close_other_tabs(keep),
-        ) {
-            return;
-        }
-        self.close_other_tabs(keep);
-    }
-
-    fn close_other_tabs(&mut self, keep: u64) {
-        // Reference closes in visual order, so Undo restores the rightmost first.
-        let indices = rustidian::tab::other_tab_indices(&self.tabs, keep);
-        self.close_tab_group(indices, keep);
+        self.request_close_group(indices, keep);
     }
 
     fn request_close_tabs_to_right(&mut self, keep: u64) {
         let indices = rustidian::tab::right_tab_indices(&self.tabs, keep);
-        let ids = indices.iter().map(|&index| self.tabs[index].id()).collect();
-        if self.defer_saves(
-            ids,
-            true,
-            Some(Pending::CloseTabsToRight(keep)),
-            false,
-            move |app| app.close_tabs_to_right(keep),
-        ) {
-            return;
+        self.request_close_group(indices, keep);
+    }
+
+    fn request_close_group(&mut self, indices: Vec<usize>, keep: u64) {
+        // A tab opened during the write was never part of this request, even
+        // if a failed save later needs a retry or an explicit discard.
+        let ids: Vec<_> = indices.iter().map(|&index| self.tabs[index].id()).collect();
+        let pending = Pending::CloseGroup {
+            keep,
+            ids: ids.clone(),
+        };
+        if !self.defer_saves(ids.clone(), true, Some(pending), false, move |app| {
+            app.close_tab_group(&ids, keep);
+        }) {
+            self.close_group_indices(indices, keep);
         }
-        self.close_tabs_to_right(keep);
     }
 
-    fn close_tabs_to_right(&mut self, keep: u64) {
-        let indices = rustidian::tab::right_tab_indices(&self.tabs, keep);
-        self.close_tab_group(indices, keep);
+    fn close_tab_group(&mut self, ids: &[u64], keep: u64) {
+        let mut indices = rustidian::tab::other_tab_indices(&self.tabs, keep);
+        indices.retain(|&index| ids.contains(&self.tabs[index].id()));
+        self.close_group_indices(indices, keep);
     }
 
-    fn close_tab_group(&mut self, indices: Vec<usize>, keep: u64) {
+    fn close_group_indices(&mut self, indices: Vec<usize>, keep: u64) {
+        // Close in visual order so Undo restores the rightmost first.
         for (removed, index) in indices.into_iter().enumerate() {
             self.close_tab(index - removed);
         }
@@ -2408,8 +2440,7 @@ impl NotesApp {
                     self.close_tab(index);
                 }
             }
-            Pending::CloseOtherTabs(keep) => self.close_other_tabs(keep),
-            Pending::CloseTabsToRight(keep) => self.close_tabs_to_right(keep),
+            Pending::CloseGroup { keep, ids } => self.close_tab_group(&ids, keep),
             Pending::Quit | Pending::ConfirmQuit => self.quit(ctx, "unsaved-changes dialog"),
             Pending::ChangeVault => self.ask(Dialog::OpenVault),
             Pending::OpenVault(request) => self.load_vault(request),
@@ -6165,8 +6196,12 @@ impl NotesApp {
                 .position(|tab| tab.id() == *id)
                 .into_iter()
                 .collect(),
-            Pending::CloseOtherTabs(keep) => rustidian::tab::other_tab_indices(&self.tabs, *keep),
-            Pending::CloseTabsToRight(keep) => rustidian::tab::right_tab_indices(&self.tabs, *keep),
+            Pending::CloseGroup { keep, ids } => {
+                rustidian::tab::other_tab_indices(&self.tabs, *keep)
+                    .into_iter()
+                    .filter(|&index| ids.contains(&self.tabs[index].id()))
+                    .collect()
+            }
             _ => (0..self.tabs.len()).collect(),
         };
         indices
@@ -7029,25 +7064,11 @@ impl NotesApp {
                     self.tabs[index].edited();
                 }
                 if let Some(&index) = indices.first() {
-                    if self.autosave_enabled && self.save(index) {
-                        let saved = self.tabs[index].document.clone();
-                        for &other in &indices[1..] {
-                            self.tabs[other].replace(saved.clone());
-                        }
+                    if self.autosave_enabled {
+                        self.save(index);
                     }
                 } else {
-                    let unsaved = after.clone();
-                    self.write_document(after, move |app, result| match result {
-                        Ok(_) => app.refresh_file_views(),
-                        Err(error) => {
-                            let mut tab = Tab::new(unsaved);
-                            tab.edited();
-                            tab.autosave_failed = true;
-                            app.tabs.push(tab);
-                            app.error = Some(error);
-                            app.page_preview.close();
-                        }
-                    });
+                    self.write_preview(&before, after);
                 }
             }
             None => {}
@@ -7347,12 +7368,14 @@ impl NotesApp {
                 self.rename(source, PathBuf::from(input), rename::Origin::Dialog);
                 return false;
             }
-            let next_input = self.dialog_input.clone();
-            let next_path = self.dialog_path.clone();
+            let instance = self.dialog_instance;
             if self.defer_saves(self.tab_ids(), true, None, false, move |app| {
-                app.dialog_input = next_input;
-                app.dialog_path = next_path;
-                if app.submit_dialog(dialog) {
+                // A dismissed confirmation must stay canceled even if the
+                // user has reopened the same file's dialog in the meantime.
+                if app.dialog == Some(dialog)
+                    && app.dialog_instance == instance
+                    && app.submit_dialog(dialog)
+                {
                     app.dialog = None;
                     app.focus_editor();
                 }

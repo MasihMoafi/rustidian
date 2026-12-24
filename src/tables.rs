@@ -183,13 +183,32 @@ impl Table {
                     field.start <= draft.range.start && field.end >= draft.range.end
                 })
         });
-        let start = if let Some(range) = tracked
+        let (replacement, offset) = if let Some(range) = tracked
             .map(|draft| &draft.range)
             .or_else(|| target.cells.get(column))
         {
-            let start = range.start;
-            source.replace_range(range.clone(), &encoded);
-            start
+            let mut line = source[target.line.clone()].to_owned();
+            let mut start = range.start - target.line.start;
+            let end = range.end - target.line.start;
+            line.replace_range(start..end, &encoded);
+            // Without an outer pipe, an empty edge cell turns its separator
+            // into a border. Make that edge explicit before reparsing.
+            let field = &target.fields[column];
+            let content = target.line.start + target.prefix.len();
+            if field.end == target.line.end - target.ending.len()
+                && encoded.trim_matches([' ', '\t']).is_empty()
+            {
+                line.insert(line.len() - target.ending.len(), '|');
+            }
+            // Leading draft padding would otherwise be parsed as indentation.
+            if column == 0
+                && !source[content..field.start].ends_with('|')
+                && (encoded.is_empty() || encoded.starts_with([' ', '\t']))
+            {
+                line.insert(target.prefix.len(), '|');
+                start += 1;
+            }
+            (line, start)
         } else {
             // GFM permits short rows. Materialize only this row's missing cells.
             let mut replacement = format!("{}|", target.prefix);
@@ -197,7 +216,7 @@ impl Table {
             for index in 0..self.alignments.len() {
                 replacement.push(' ');
                 if index == column {
-                    start = target.line.start + replacement.len();
+                    start = replacement.len();
                     replacement.push_str(&encoded);
                 } else {
                     replacement.push_str(self.cell(source, row, index));
@@ -205,13 +224,19 @@ impl Table {
                 replacement.push_str(" |");
             }
             replacement.push_str(&target.ending);
-            source.replace_range(target.line.clone(), &replacement);
-            start
+            (replacement, start)
         };
-        let edited_row = Row::parse(source, target.line.start + target.prefix.len())
+        let edited_row = Row::parse(&replacement, target.prefix.len())
             .ok_or("The edited table row could not be read.")?;
-        let field = edited_row.fields[column].clone();
-        let field_text = source[field.clone()].to_owned();
+        let local = edited_row
+            .fields
+            .get(column)
+            .filter(|field| field.start <= offset && offset + encoded.len() <= field.end)
+            .ok_or("The edited cell no longer fits its column.")?;
+        let field_text = replacement[local.clone()].to_owned();
+        let field = target.line.start + local.start..target.line.start + local.end;
+        let start = target.line.start + offset;
+        source.replace_range(target.line.clone(), &replacement);
         Ok(CellDraft {
             row,
             column,

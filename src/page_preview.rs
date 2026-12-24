@@ -72,6 +72,14 @@ pub enum Action {
 }
 
 impl Manager {
+    pub fn sync_saved(&mut self, document: &Document) {
+        if let Some(tab) = self.card.as_mut().and_then(|card| card.tab.as_mut())
+            && tab.document.path == document.path
+        {
+            tab.replace(document.clone());
+        }
+    }
+
     pub fn close(&mut self) {
         self.pending = None;
         self.card = None;

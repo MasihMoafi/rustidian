@@ -201,6 +201,58 @@ fn focused_drafts_preserve_typed_padding_and_do_not_reuse_another_cells_range() 
 }
 
 #[test]
+fn clearing_an_unbordered_last_cell_keeps_the_draft_in_its_column() {
+    let mut source = "A | B\n--- | ---\nx | y".to_owned();
+    let mut draft = None;
+    for text in ["", " ", " π ", " π more"] {
+        draft = Some(
+            table(&source)
+                .edit_cell(&mut source, 1, 1, text.into(), draft.as_ref())
+                .unwrap(),
+        );
+        assert_eq!(source, format!("A | B\n--- | ---\nx | {text}|"));
+        let model = table(&source);
+        assert_eq!(model.rows[1].cells.len(), 2);
+        assert_eq!(model.cell(&source, 1, 0), "x");
+        assert_eq!(model.cell(&source, 1, 1), text.trim());
+    }
+}
+
+#[test]
+fn clearing_the_first_cell_keeps_its_neighbor_and_existing_borders() {
+    for (before, after, retyped) in [
+        ("x | β", "| | β", "|α | β"),
+        ("| x | β |", "|  | β |", "| α | β |"),
+    ] {
+        let original = format!("Before\r\n\r\nA | B\r\n--- | ---\r\n{before}\r\n\r\nAfter");
+        let mut source = original.clone();
+        let draft = table(&source)
+            .edit_cell(&mut source, 1, 0, String::new(), None)
+            .unwrap();
+        assert_eq!(source, original.replace(before, after));
+        let model = table(&source);
+        assert_eq!(model.cell(&source, 1, 0), "");
+        assert_eq!(model.cell(&source, 1, 1), "β");
+        model
+            .edit_cell(&mut source, 1, 0, "α".into(), Some(&draft))
+            .unwrap();
+        assert_eq!(source, original.replace(before, retyped));
+    }
+}
+
+#[test]
+fn leading_draft_padding_in_an_unbordered_header_stays_editable() {
+    let mut source = "A | B\n--- | ---\nx | y".to_owned();
+    let draft = table(&source)
+        .edit_cell(&mut source, 0, 0, " A".into(), None)
+        .unwrap();
+    table(&source)
+        .edit_cell(&mut source, 0, 0, "New".into(), Some(&draft))
+        .unwrap();
+    assert_eq!(source, "|New | B\n--- | ---\nx | y");
+}
+
+#[test]
 fn multiline_cells_round_trip_without_splitting_markdown_rows() {
     for tag in ["<br>", "<br/>", "<br />", "<BR>", "<Br />"] {
         let mut source = format!("| Head | Other |\n| --- | --- |\n| α{tag}β | intact |\n");

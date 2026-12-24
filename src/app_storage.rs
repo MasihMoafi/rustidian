@@ -1,5 +1,5 @@
 //! Save continuations stay on the UI; only completed writes can release them.
-use super::{NotesApp, Pending};
+use super::{Document, NotesApp, Pending, Tab};
 use eframe::egui;
 use std::{
     collections::{HashSet, VecDeque},
@@ -9,10 +9,15 @@ use std::{
 
 type Action = Box<dyn FnOnce(&mut NotesApp)>;
 type SavedAction = Box<dyn FnOnce(&mut NotesApp, Result<rustidian::vault::Document, String>)>;
+enum SaveTarget {
+    Preview,
+    Once(SavedAction),
+}
+
 struct DetachedSave {
     root: PathBuf,
     document: rustidian::vault::Document,
-    action: SavedAction,
+    target: SaveTarget,
 }
 struct AfterSave {
     root: Option<PathBuf>,
@@ -189,8 +194,33 @@ impl NotesApp {
         document: rustidian::vault::Document,
         action: impl FnOnce(&mut Self, Result<rustidian::vault::Document, String>) + 'static,
     ) {
+        self.start_detached(document, SaveTarget::Once(Box::new(action)));
+    }
+
+    pub(super) fn write_preview(&mut self, before: &Document, after: Document) {
+        if let Some(job) = self.storage.detached.values_mut().find(|job| {
+            self.vault
+                .as_ref()
+                .is_some_and(|vault| vault.root == job.root)
+                && job.document.path == after.path
+        }) {
+            // Only combine successive edits to this exact draft. A block
+            // insertion or a preview reopened on different bytes is unrelated.
+            if matches!(job.target, SaveTarget::Preview) && job.document.text == before.text {
+                job.document.text = after.text;
+            } else {
+                self.error =
+                    Some("The target is being saved. Reopen its preview before editing it.".into());
+                self.page_preview.close();
+            }
+            return;
+        }
+        self.start_detached(after, SaveTarget::Preview);
+    }
+
+    fn start_detached(&mut self, document: Document, target: SaveTarget) {
         let Some(vault) = &self.vault else {
-            action(self, Err("Open a vault first.".into()));
+            self.detached_failed(document, target, "Open a vault first.".into());
             return;
         };
         if self
@@ -199,27 +229,46 @@ impl NotesApp {
             .values()
             .any(|job| job.root == vault.root && job.document.path == document.path)
         {
+            self.detached_failed(
+                document,
+                target,
+                "Another save is still in progress for this file.".into(),
+            );
             return;
         }
         let save = match vault.prepare_save(&document) {
             Ok(save) => save,
             Err(error) => {
-                action(self, Err(error));
+                self.detached_failed(document, target, error);
                 return;
             }
         };
-        let id = rustidian::tab::Tab::new(document.clone()).id();
+        let id = Tab::new(document.clone()).id();
         self.storage.detached.insert(
             id,
             DetachedSave {
                 root: vault.root.clone(),
                 document,
-                action: Box::new(action),
+                target,
             },
         );
         let wake = self.ctx.clone();
         self.autosave
             .submit(id, save, move || wake.request_repaint());
+    }
+
+    fn detached_failed(&mut self, document: Document, target: SaveTarget, error: String) {
+        match target {
+            SaveTarget::Once(action) => action(self, Err(error)),
+            SaveTarget::Preview => {
+                let mut tab = Tab::new(document);
+                tab.edited();
+                tab.autosave_failed = true;
+                self.tabs.push(tab);
+                self.error = Some(error);
+                self.page_preview.close();
+            }
+        }
     }
 
     pub(super) fn finish_detached_save(
@@ -233,13 +282,27 @@ impl NotesApp {
         if vault.root != job.root {
             return None;
         }
-        let result = done.result.map(|()| {
-            vault.commit_save(&mut job.document, done.save.text);
-            job.document
-        });
-        (job.action)(self, result);
+        if let Err(error) = done.result {
+            self.detached_failed(job.document, job.target, error);
+            return None;
+        }
+        // The document may already contain later clicks. Advance only its
+        // saved baseline, so a follow-up write still checks for external edits.
+        vault.commit_save(&mut job.document, done.save.text);
+        match job.target {
+            SaveTarget::Once(action) => action(self, Ok(job.document)),
+            SaveTarget::Preview => {
+                self.page_preview.sync_saved(&job.document);
+                if job.document.dirty() {
+                    self.start_detached(job.document, SaveTarget::Preview);
+                } else {
+                    self.refresh_file_views();
+                }
+            }
+        }
         None
     }
+
     pub(super) fn copy_folder(
         &mut self,
         path: &std::path::Path,
@@ -408,12 +471,21 @@ impl NotesApp {
             .tabs
             .iter()
             .filter(|tab| ids.contains(&tab.id()))
-            .filter(|tab| self.autosave.busy(tab.id()) || (save_dirty && tab.document.dirty()))
-            .map(|tab| (tab.id(), tab.document.path.clone()))
+            .filter(|tab| save_dirty || self.autosave.busy(tab.id()))
             .collect();
-        if tabs.is_empty() && self.storage.detached.is_empty() {
+        if self.storage.detached.is_empty()
+            && !tabs
+                .iter()
+                .any(|tab| self.autosave.busy(tab.id()) || tab.document.dirty())
+        {
             return false;
         }
+        // Keep clean targets in the watch list. They can be edited while
+        // another tab's write is still in flight.
+        let tabs: Vec<_> = tabs
+            .into_iter()
+            .map(|tab| (tab.id(), tab.document.path.clone()))
+            .collect();
         if self.storage.after.len() >= 32 {
             self.error = Some(
                 "Another action is waiting for a save. Wait or press Escape to cancel it.".into(),
