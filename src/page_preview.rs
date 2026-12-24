@@ -72,6 +72,14 @@ pub enum Action {
 }
 
 impl Manager {
+    pub fn sync_saved(&mut self, document: &Document) {
+        if let Some(tab) = self.card.as_mut().and_then(|card| card.tab.as_mut())
+            && tab.document.path == document.path
+        {
+            tab.replace(document.clone());
+        }
+    }
+
     pub fn close(&mut self) {
         self.pending = None;
         self.card = None;
@@ -208,8 +216,9 @@ impl Manager {
                 {
                     tab.replace(current.document.clone());
                 }
-            } else if let Some(current) = vault.notes.iter().find(|current| current.path == *path)
-                && tab.document.saved_text() != Some(current.text.as_str())
+            } else if !tab.document.dirty()
+                && let Some(current) = vault.indexed_text(path)
+                && tab.document.saved_text() != Some(current)
             {
                 match vault.open_document(path) {
                     Ok(document) => tab.replace(document),

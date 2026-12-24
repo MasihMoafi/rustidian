@@ -391,7 +391,11 @@ impl Config {
         root.join(".obsidian/daily-notes.json").is_file()
     }
 
-    /// Today's note of the vault at `root`, created there from that vault's daily template
+    pub fn uses_daily_setup(&self, root: &Path) -> bool {
+        self.daily != Daily::default() || Self::has_daily_setup(root)
+    }
+
+    /// Today's note of the vault at root, created there from that vault's daily template
     /// when missing; an existing note is never rewritten. For a window whose own vault has
     /// no daily notes (7 Nov: the swarm-hackathon window opened an empty note instead of
     /// the default vault's day page).
@@ -401,8 +405,9 @@ impl Config {
         let path = crate::paths::markdown_name(
             &relative(&config.daily.folder, true)?.join(relative(&name, false)?),
         );
-        let file = root.join(&path);
-        if file.exists() {
+        let root = root.canonicalize().map_err(|error| error.to_string())?;
+        let file = crate::vault::safe_file_path(&root, &path, false)?;
+        if file.is_file() {
             return Ok(file);
         }
         let title = path
@@ -412,27 +417,23 @@ impl Config {
         let text = if config.daily.template.trim().is_empty() {
             String::new()
         } else {
-            let template = root.join(crate::paths::markdown_name(&relative(
-                &config.daily.template,
-                false,
-            )?));
+            let template = crate::paths::markdown_name(&relative(&config.daily.template, false)?);
+            let template = crate::vault::safe_file_path(&root, &template, false)?;
             let source = std::fs::read_to_string(&template)
                 .map_err(|error| format!("Cannot read the daily template: {error}"))?;
             config.expand(&source, &title, now)
         };
-        if let Some(parent) = file.parent() {
-            std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-        }
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&file)
-        {
-            Ok(mut created) => std::io::Write::write_all(&mut created, text.as_bytes())
-                .map_err(|error| error.to_string())?,
-            // Another window made it first; keep its bytes.
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(error.to_string()),
+        let file = crate::vault::safe_file_path(&root, &path, true)?;
+        let temporary = crate::vault::prepare_file(&file, text.as_bytes(), None)?;
+        match temporary.persist_noclobber(&file) {
+            Ok(_) => {}
+            Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
+                // A concurrent creator may have won the race. Accept only a real note.
+                if !crate::vault::safe_file_path(&root, &path, false)?.is_file() {
+                    return Err("The daily note destination is not a file.".into());
+                }
+            }
+            Err(error) => return Err(error.error.to_string()),
         }
         Ok(file)
     }

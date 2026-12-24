@@ -108,8 +108,12 @@ pub fn app_directory(base: &Path) -> PathBuf {
 pub fn wiki_destination(path: &Path) -> String {
     if crate::vault::is_markdown(path) {
         let stem = path.with_extension("");
-        // A final ']' would become the first character of the closing ']]'.
-        if crate::assets::is_image(&stem) || stem.as_os_str().as_encoded_bytes().ends_with(b"]") {
+        // A recognized file name resolves as itself, and a final ']' would
+        // become the first character of the closing ']]'.
+        if crate::vault::is_text_document(&stem)
+            || crate::assets::is_media(&stem)
+            || stem.as_os_str().as_encoded_bytes().ends_with(b"]")
+        {
             path.display().to_string()
         } else {
             stem.display().to_string()

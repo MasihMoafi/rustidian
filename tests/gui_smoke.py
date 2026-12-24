@@ -65,7 +65,7 @@ def main():
     parser.add_argument("--scroll-document", type=Path, help="Read-only source copied into the private scrolling fixture")
     parser.add_argument("--section", choices=["all", "html-media", "view-modes", "narrow-html", "html-import", "system-open", "system-theme", "graph", "graph-relationships", "graph-state", "graph-animation", "sidebar-boundary", "toolbar-fill", "middle-pan", "agent-terminal", "chat-clipboard", "lifecycle", "quit", "idle-cpu", "emoji", "properties", "images", "tasks", "large-search", "folders", "folder-create", "watch-limit", "instance", "speed", "explorer", "explorer-multi", "reveal", "vault-switch", "vaults", "desktop-vault", "tab-state", "file-toolbar", "folding", "typography", "font-controls", "font-families", "visual-controls", "home-note", "settings", "code", "tab-overflow", "tab-drag", "list-indent", "list-enter", "external-rename", "customize", "rename-unsupported", "delimiter-pairs", "image-import", "note-dialogs", "syntax", "sidebar-keys", "large-folders", "tree-scroll", "context-menu", "keyboard-focus", "reading-code", "tables", "inline-styles", "table-edit", "table-links", "table-input", "table-resize", "table-edges", "table-select", "chrome-spacing", "find-navigation", "trash-options", "palettes", "callouts", "persian", "attachments", "bookmarks", "essential", "colors", "native-highlights", "page-preview", "quick-ranking", "quick-create", "navigation", "hover", "title", "scrolling", "diagrams", "math", "chrome", "note-aids", "note-creators", "tab-actions", "tab-restore", "tab-close-menu", "link-fragments", "block-completion", "note-embeds", "backlink-context", "file-copy", "folder-copy", "file-move", "drag-move", "explorer-order", "read-aloud", "dictation", "voice-account", "workspaces", "recovery", "palette-queued", "unicode-queued", "undo", "drawing", "drawing-gestures", "drawing-library", "drawing-tools"], default="all")
     parser.add_argument("--report-dir", type=Path, help="Retain this run in a separate evidence directory")
-    parser._option_string_actions["--section"].choices += ["drawing-menu", "large-files", "everyday", "background-io", "quiet-warning", "html-standalone", "deletion-undo", "deletion-storage", "quiet-errors"]
+    parser._option_string_actions["--section"].choices += ["reading-links", "drawing-menu", "large-files", "everyday", "background-io", "quiet-warning", "html-standalone", "deletion-undo", "deletion-storage", "quiet-errors"]
     args = parser.parse_args()
     reports = (args.report_dir or ROOT / "reports").resolve()
     reports.mkdir(parents=True, exist_ok=True)
@@ -103,6 +103,8 @@ def main():
             icons = base / "data/rustidian/plugins/drawing/icons"
             icons.mkdir(parents=True, exist_ok=True)
             (icons / "rectangle.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><path fill="none" stroke="white" stroke-width="4" d="M2 2H18V18H2Z"/></svg>')
+            if args.section == "drawing-menu":
+                shutil.copyfile(icons / "rectangle.svg", icons / "duplicate.svg")
         transcription_server = None
         transcription_requests = []
         if args.section in ("dictation", "all"):
@@ -184,7 +186,7 @@ def main():
             original_launcher = "[Desktop Entry]\nType=Application\nName=Rustidian\nExec=/usr/bin/true %f\nIcon=old-teal\nStartupWMClass=rustidian\nActions=Example;\n\n[Desktop Action Example]\nName=Keep this action\nExec=/usr/bin/true\nIcon=keep-action-icon\n"
             system_launcher.write_text(original_launcher)
         # Keep native GTK pickers on this test display instead of the user's portal.
-        if args.section in ("background-io", "all"):
+        if args.section in ("background-io", "desktop-vault", "all"):
             slow_io = base / "slow-io.so"
             subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-Wall", "-Wextra", "-Werror",
                             "-o", str(slow_io), str(ROOT / "tests/slow_io.c"), "-ldl"], check=True)
@@ -876,6 +878,13 @@ def main():
                     key("ctrl+w")
                 controls = json.loads((base / "ui-probe.json").read_text())
                 assert not any(name.startswith("tab-full:") for name in controls)
+
+            def wait_note(path, text):
+                deadline = time.monotonic() + 4
+                while time.monotonic() < deadline:
+                    if path.exists() and path.read_text() == text: return
+                    time.sleep(.05)
+                raise AssertionError((path.name, text, path.read_text() if path.exists() else "MISSING"))
 
             def editor_end():
                 bounds = control_bounds("editor", required=False)
@@ -1680,7 +1689,8 @@ int rename(const char *source, const char *destination) {
                 type_text("status")
                 key("Return")
                 key("ctrl+s")
-                assert "status:" in property_file.read_text()
+                control_bounds("property:status:value")
+                assert "status:" in property_file.read_text(), property_file.read_text()
                 assert property_file.read_text().endswith("\n# Properties GUI\nBody must stay exact.\n")
                 capture("native-properties-added.png")
                 click_control("property:done:value")
@@ -2035,6 +2045,7 @@ int rename(const char *source, const char *destination) {
                 renamed = fixture / "Assets/Renamed viewer[1].png"
                 title_contains("Renamed viewer[1].png")
                 assert renamed.read_bytes() == external and not image_path.exists()
+                click_control("move-links-once", hold=.15)
                 assert "[[Assets/Renamed viewer[1].png]]" in links_path.read_text()
                 assert "../Assets/Renamed%20viewer%5B1%5D.png" in links_path.read_text(), links_path.read_text()
                 capture("native-image-tab-renamed.png")
@@ -2327,6 +2338,7 @@ int rename(const char *source, const char *destination) {
                 key("ctrl+a")
                 type_text("Menu renamed.md")
                 key("Return")
+                click_control("move-links-once", hold=.15)
                 title_contains("Menu renamed")
                 assert not (fixture / copied).exists()
                 assert (fixture / "Menu renamed.md").read_bytes() == originals["Home.md"]
@@ -2531,6 +2543,9 @@ int rename(const char *source, const char *destination) {
                 key("ctrl+a")
                 type_text("Title renamed")
                 key("Return")
+                control_bounds("move-links-dialog")
+                assert linked.read_text() == "[[Title edit]]\n\n[read](Title%20edit.md)\n"
+                click_control("move-links-always", hold=.15)
                 renamed = fixture / "Notes/Title renamed.md"
                 assert renamed.exists() and renamed.read_text() == source and not path.exists(), "Clicking the visible title did not rename the file"
                 title_contains("Title renamed")
@@ -3276,12 +3291,6 @@ int rename(const char *source, const char *destination) {
                     modified_shortcut(xdo, "a"); key("BackSpace")
                     if any(ord(char) > 127 for char in value): paste_text(value)
                     else: type_text(value)
-                def wait_note(path, text):
-                    deadline = time.monotonic() + 4
-                    while time.monotonic() < deadline:
-                        if path.exists() and path.read_text() == text: return
-                        time.sleep(.05)
-                    raise AssertionError((path.name, text, path.read_text() if path.exists() else "MISSING"))
                 def created(name):
                     path = fixture / name
                     wait_note(path, ""); control_bounds("tab-full:" + name); control_bounds("editor-focused")
@@ -3549,8 +3558,8 @@ int rename(const char *source, const char *destination) {
                 target.write_text(changed);time.sleep(1.1);control_bounds("page-preview-card")
                 capture("native-page-preview-external-update.png")
                 click_control("page-preview/task:0")
-                assert target.read_text()==changed.replace("- [ ]","- [x]")
-                click_control("page-preview/task:0");assert target.read_text()==changed
+                wait_note(target, changed.replace("- [ ]","- [x]"))
+                click_control("page-preview/task:0");wait_note(target, changed)
                 target.write_text(target_original);time.sleep(1.1);away(True)
                 results.append("An external target update refreshed the open card before task editing and was preserved byte-for-byte")
                 hover_target();click_control("page-preview-open");title_contains("Preview target")
@@ -4453,9 +4462,9 @@ int rename(const char *source, const char *destination) {
                     key("ctrl+End")
                     type_text(" Continues after cancelling.")
                     key("ctrl+s")
-                    assert renamed.read_text() == "Write immediately after naming. Continues after cancelling."
+                    wait_note(renamed, "Write immediately after naming. Continues after cancelling.")
                     key("ctrl+z"); key("ctrl+s")
-                    assert renamed.read_text() == "Write immediately after naming."
+                    wait_note(renamed, "Write immediately after naming.")
                 selection_note = fixture / "Rename selection.md"
                 selection_note.write_text("Rename selection body.\n")
                 command("Refresh vault")
@@ -4466,6 +4475,17 @@ int rename(const char *source, const char *destination) {
                 key("Return")
                 assert (fixture / "Renamed stem.md").read_text() == "Rename selection body.\n"
                 assert not selection_note.exists()
+                referrer = fixture / "Rename reference.md"
+                referrer.write_text("[[Renamed stem]]\n")
+                command("Refresh vault")
+                open_note("Rename reference")
+                open_note("Renamed stem")
+                key("F2"); control_bounds("dialog-input-focused")
+                type_text("Unlinked stem"); key("Return")
+                click_control("move-links-no", hold=.15)
+                assert (fixture / "Unlinked stem.md").read_text() == "Rename selection body.\n"
+                assert referrer.read_text() == "[[Renamed stem]]\n"
+                results.append("Declining link updates after a rename kept the referring note byte-for-byte")
                 results.append("Rename preselects only the filename stem, so immediate typing replaces the name and preserves its Markdown extension")
 
                 open_note("Quick thought")
@@ -4498,7 +4518,8 @@ int rename(const char *source, const char *destination) {
                 nonlocal app, window
                 def expect_icons(value):
                     assert system_launcher.read_text() == original_launcher, "System launchers must remain unchanged"
-                    asset = ROOT / ("assets/brand/rustidian.png" if value == "teal" else f"assets/brand/{value}.png")
+                    icon_name = {"teal": "rustidian", "kanagawa": "elpis-gold"}.get(value, value)
+                    asset = ROOT / f"assets/brand/{icon_name}.png"
                     assert not launcher.exists(), "Launcher files stay untouched; GNOME loses a running window when its entry changes"
                     icon_path = base / "data/icons/hicolor/256x256/apps/rustidian.png"
                     assert icon_path.read_bytes() == asset.read_bytes(), ("The themed rustidian icon must be the selected palette logo", value)
@@ -4531,7 +4552,7 @@ int rename(const char *source, const char *destination) {
                         if time.monotonic() >= deadline:
                             raise AssertionError(("Native background did not present the selected palette", actual, expected))
                         time.sleep(.05)
-                palettes = [("Original teal", "teal"), ("Love Space", "love-space"), ("Elpis Gold", "elpis-gold"), ("Signature", "signature"), ("Forest", "forest"), ("Midnight Ice", "midnight-ice")]
+                palettes = [("Original teal", "teal"), ("Love Space", "love-space"), ("Elpis Gold", "elpis-gold"), ("Signature", "signature"), ("Kanagawa", "kanagawa"), ("Forest", "forest"), ("Christmas", "christmas"), ("Midnight Ice", "midnight-ice")]
                 # Start away from the default so the first Teal click is a real change.
                 command("Open settings"); click_control("settings-page:Appearance"); palette_ready()
                 click_control("settings-palette:Love Space"); key("Escape")
@@ -4568,11 +4589,22 @@ int rename(const char *source, const char *destination) {
                             assert app.poll() is None, "App exited before persisting its palette"
                             time.sleep(.1)
                         assert state and state["palette"] == value and state["dark"] == dark, state
-                        expected = {("forest", True):(22,29,25), ("forest", False):(244,248,245), ("teal", True):(23,27,29), ("teal", False):(247,246,242), ("love-space", True):(29,23,27), ("elpis-gold", True):(28,27,23), ("signature", True):(31,31,40), ("love-space", False):(251,245,245), ("elpis-gold", False):(251,248,239), ("signature", False):(252,245,242), ("midnight-ice", True):(17,19,24), ("midnight-ice", False):(244,247,251)}[(value, dark)]
+                        expected = {("kanagawa", True):(31,31,40), ("kanagawa", False):(253,249,243), ("christmas", True):(14,38,33), ("christmas", False):(255,249,235), ("forest", True):(22,29,25), ("forest", False):(244,248,245), ("teal", True):(23,27,29), ("teal", False):(247,246,242), ("love-space", True):(29,23,27), ("elpis-gold", True):(28,27,23), ("signature", True):(31,31,40), ("love-space", False):(251,245,245), ("elpis-gold", False):(251,248,239), ("signature", False):(252,245,242), ("midnight-ice", True):(17,19,24), ("midnight-ice", False):(244,247,251)}[(value, dark)]
                         expect_background(expected)
                         capture("native-palette-document-" + ("dark" if dark else "light") + "-" + value + ".png")
                         assert note.read_text() == source
                     results.append(("Dark" if dark else "Light") + " palettes apply the requested native colors, save the actual selection and preserve Markdown")
+                confirm_quit(); app.wait(timeout=10)
+                # A direct launch has no preceding window to supply the saved style.
+                fresh = base / "Fresh palette vault"
+                fresh.mkdir()
+                (fresh / "Fresh.md").write_text("# Fresh\n")
+                app = launch_app([str(ROOT / args.binary), str(fresh)])
+                window = ready_window()
+                title_contains(fresh.name)
+                expect_background((244,247,251))
+                capture("native-palette-first-launch.png")
+                results.append("Launching directly into a new vault paints the saved palette before opening Settings")
                 confirm_quit(); app.wait(timeout=10)
                 app = launch_app(launch_command); window = ready_window()
                 expect_background((244,247,251))
@@ -4594,7 +4626,7 @@ int rename(const char *source, const char *destination) {
                 click_control("settings-palette:Original teal"); key("Escape"); set_theme(True)
                 expect_icons("teal")
                 assert note.read_text() == source
-                results.append("All six covered palettes update the real native window and the themed rustidian icon without editing any launcher; a real restart restores the selection without changing note bytes")
+                results.append("All eight palettes update the real native window and the themed rustidian icon without editing any launcher; a real restart restores the selection without changing note bytes")
 
             def table_resize_checks():
                 nonlocal app, window
@@ -5082,8 +5114,20 @@ int rename(const char *source, const char *destination) {
                     capture("native-table-document-drag-stable.png")
                 finally:
                     xdo("mouseup", "1")
-                pause()
-                assert control_bounds("edit-table:0", required=False) is None, "After release the selection reaching the table shows its Markdown source"
+                # The editor holds its layout briefly after release for
+                # multi-click gestures. Wait for the selected source to appear.
+                deadline = time.monotonic() + 3
+                while control_bounds("edit-table:0", required=False) is not None:
+                    assert time.monotonic() < deadline, "After release the selection reaching the table shows its Markdown source"
+                    time.sleep(.05)
+                key("ctrl+c")
+                deadline = time.monotonic() + 3
+                while True:
+                    selected = clipboard() or ""
+                    if "|\n\nAfter line 1" in selected and selected in drag_source:
+                        break
+                    assert time.monotonic() < deadline, ("Expected table Markdown and the following prose", selected)
+                    time.sleep(.05)
                 assert drag_note.read_text() == drag_source
                 results.append("Dragging prose upward into a Live table kept its rendered layout stable during the gesture, then revealed the selected Markdown source on release")
 
@@ -5362,7 +5406,7 @@ int rename(const char *source, const char *destination) {
                 key("ctrl+a")
                 queued_steps(("text", "First | queued"), ("key", "Tab"), ("text", "8"), ("key", "Return"), ("text", "9"), ("key", "ctrl+s"))
                 time.sleep(.5)
-                expected = source.replace("old | 1", "First \\| queued | 8").replace("other | 2", "other | 9")
+                expected = source.replace("old | 1", "First \\| queued | 8<br>9")
                 assert note.read_text() == expected, repr(note.read_text())
                 key("Escape")
                 key("ctrl+End")
@@ -5372,7 +5416,7 @@ int rename(const char *source, const char *destination) {
                 while note.read_text() == expected and time.monotonic() < deadline:
                     time.sleep(.02)
                 assert note.read_text() == expected + "PROSE", repr(note.read_text())
-                results.append("One-frame text/Tab/text/Enter/text/save reached three intended cells and Escape restored immediate prose input")
+                results.append("One-frame Tab moved cells and Enter split the destination text in place and Escape restored immediate prose input")
 
                 arrows = fixture / "Notes/Table arrows.md"
                 arrow_source = "# Table arrows\n\n| A | B |\n| --- | --- |\n| one | two |\n| three | four |\n\nAfter\n"
@@ -5594,10 +5638,17 @@ int rename(const char *source, const char *destination) {
                 results.append("Dragging from a sole-link cell selected cells without opening the link")
 
                 key("Escape")
-                xdo("mousemove", "--sync", *map(str, start)); xdo("mousedown", "1")
-                for destination in (end, start):
-                    xdo("mousemove", "--sync", *map(str, destination)); time.sleep(.15)
-                xdo("mouseup", "1"); pause(); time.sleep(.35)
+                # Queue the press and motion together. A slow frame must
+                # still anchor the range at the link, not at the destination.
+                xdo("mousemove", "--sync", *map(str, start))
+                try:
+                    xdo("mousedown", "1", "mousemove", "--sync", *map(str, end))
+                    span = control_bounds("edit-table-selection:0")
+                    assert span[0] <= start[0] < end[0] <= span[2], span
+                    xdo("mousemove", "--sync", *map(str, start)); time.sleep(.15)
+                finally:
+                    xdo("mouseup", "1")
+                pause(); time.sleep(.35)
                 title_contains("planning-dashboard")
                 assert control_bounds("edit-table-selection:0"), "Dragging out and back must remain a selection"
                 assert dash.read_text() == dash_source
@@ -5684,7 +5735,7 @@ int rename(const char *source, const char *destination) {
                 key("ctrl+s")
                 assert note.read_text() == expected
                 click_control("edit-table-cell:0:1:1")
-                key("Return")
+                key("ctrl+j")
                 type_text("7")
                 key("shift+Tab")
                 queued_text("Queued | cell", "Tab", "ctrl+s")
@@ -5693,7 +5744,7 @@ int rename(const char *source, const char *destination) {
                 while note.read_text() != expected and time.monotonic() < deadline:
                     time.sleep(.05)
                 assert note.read_text() == expected, repr(note.read_text())
-                results.append("Enter and Shift+Tab navigated cells; shared document undo/redo and same-frame typing/Tab/save kept exact text")
+                results.append("Ctrl+J and Shift+Tab navigated cells; shared document undo/redo and same-frame typing/Tab/save kept exact text")
 
                 def table_action(row, column, label):
                     click_control(f"edit-table-cell:0:{row}:{column}", button="3")
@@ -5824,8 +5875,10 @@ int rename(const char *source, const char *destination) {
                 type_text("3")
                 key("Return")
                 type_text("4")
+                key("shift+Return")
+                type_text("5")
                 key("ctrl+s")
-                nested_source = nested_source.replace("  | list edit | 2 |\r\n", "  | list edit | 3 |\r\n  |  | 4 |\r\n")
+                nested_source = nested_source.replace("  | list edit | 2 |\r\n", "  | list edit | 3<br>4<br>5 |\r\n")
                 assert nested.read_bytes() == nested_source.encode(), repr(nested.read_bytes())
                 key("Escape")
                 key("ctrl+End")
@@ -5833,7 +5886,7 @@ int rename(const char *source, const char *destination) {
                 key("ctrl+s")
                 assert nested.read_bytes() == (nested_source + "\nNormal prose").encode(), repr(nested.read_bytes())
                 capture("native-edit-table-nested.png")
-                results.append("Quoted/list tables preserved CRLF and fenced literal tables; Enter added a row and Escape returned to normal prose editing")
+                results.append("Quoted/list tables preserved CRLF and fenced literal tables; Enter and Shift+Enter added lines inside the last cell and Escape returned to normal prose editing")
                 wide_source = "| " + " | ".join(f"Column {index:02}" for index in range(20)) + " |\n"
                 wide_source += "| " + " | ".join("---" for _ in range(20)) + " |\n"
                 wide_source += "| " + " | ".join(f"Value {index:02}" for index in range(20)) + " |\n"
@@ -5858,6 +5911,23 @@ int rename(const char *source, const char *destination) {
                 assert wide.read_text() == wide_source.replace("Value 19", "WIDE_EDIT"), repr(wide.read_text())
                 capture("native-edit-table-wide.png")
                 results.append("A 20-column Live table scrolled to and edited its final cell while retaining every other column")
+
+                unbordered = fixture / "Notes/Unbordered table.md"
+                original = "A | B\n--- | ---\nx | y"
+                unbordered.write_text(original)
+                command("Refresh vault"); open_note(unbordered.stem)
+                command("Live preview")
+                click_control("edit-table-cell:0:1:1")
+                key("End"); key("BackSpace"); key("ctrl+s")
+                wait_note(unbordered, original[:-1] + "|")
+                control_bounds("edit-table-cell:0:1:1")
+                type_text("next"); key("ctrl+s")
+                wait_note(unbordered, original[:-1] + "next|")
+                click_control("edit-table-cell:0:1:0")
+                key("End"); key("BackSpace"); key("ctrl+s")
+                wait_note(unbordered, "A | B\n--- | ---\n| | next|")
+                control_bounds("edit-table-cell:0:1:1")
+                results.append("Clearing either edge of an unbordered table kept both columns and the next typed value")
 
             def inline_styles_checks():
                 control = fixture / "Inline positive control.md"
@@ -8462,6 +8532,7 @@ int rename(const char *source, const char *destination) {
                 key("ctrl+a")
                 type_text("Move target/Renamed")
                 key("Return")
+                click_control("move-links-once", hold=.15)
                 moved = fixture / "Move target/Renamed"
                 assert not moving.exists()
                 assert (moved / "Empty").is_dir()
@@ -10862,10 +10933,21 @@ int rename(const char *source, const char *destination) {
             def background_io_checks():
                 # Real disk syscalls are held by the fixture library; no application test flag.
                 nonlocal app, window
+                with (ROOT / args.binary).open("rb") as binary:
+                    results.append("Executable SHA-256 " + hashlib.file_digest(binary, "sha256").hexdigest())
                 gate = base / "io-gate"
                 note = fixture / "Slow save.md"
                 original = b"# Slow save\n\nExact original.\n"
                 note.write_bytes(original)
+                host = fixture / "Waiting host.md"
+                target = fixture / "Waiting tasks.md"
+                late = fixture / "Waiting draft.md"
+                host_bytes = b"# Waiting host\n\n[[Waiting tasks]]\n"
+                tasks = b"- [ ] First task\n- [ ] Second task\n"
+                draft = b"# Waiting draft\n"
+                host.write_bytes(host_bytes)
+                target.write_bytes(tasks)
+                late.write_bytes(draft)
                 (fixture / "Move destination").mkdir(exist_ok=True)
                 source = fixture / "Slow folder"
                 source.mkdir(exist_ok=True)
@@ -10907,6 +10989,22 @@ int rename(const char *source, const char *destination) {
                     capture(f"native-{kind}-pending-quick-open.png")
                     key("Escape")
 
+                def edit_preview(host, target):
+                    key("ctrl+t"); open_note(host.stem); command("Reading view")
+                    left, top, _, bottom = control_bounds("reading-block:1")
+                    xdo("mousemove", "--sync", str(round(left + 25)), str(round((top + bottom) / 2)))
+                    control_bounds("page-preview/task:1")
+                    assert not control_bounds(f"tab-full:{target.name}", required=False)
+                    block("save")
+                    click_control("page-preview/task:0"); entered("save")
+                    click_control("page-preview/task:1")
+                    assert target.read_bytes() == tasks
+                    release("save")
+                    wait_for(lambda: target.read_bytes() == tasks.replace(b"[ ]", b"[x]"),
+                             "Both preview edits must reach disk in order")
+                    title_contains(host.stem)
+                    xdo("mousemove", "1100", "800", "click", "1")
+
                 try:
                     editor_end(); type_text("FIRST_EDIT")
                     expected = original + b"FIRST_EDIT"
@@ -10936,6 +11034,48 @@ int rename(const char *source, const char *destination) {
                     command("Undo close tab"); title_contains("Slow save")
                     results.append("Escape cancelled a pending close; exact bytes survived and Undo close restored the saved tab")
 
+                    edit_preview(host, target)
+                    command("Source editing")
+                    key("ctrl+t"); open_note(late.stem); command("Source editing")
+                    click_control("tab-full:Waiting host.md"); title_contains(host.stem)
+                    editor_end(); type_text("FIRST_DRAFT")
+                    block("save")
+                    click_control("tab-full:Slow save.md", "3")
+                    click_control("tab-menu-close-others"); entered("save")
+                    click_control("tab-full:Waiting draft.md"); title_contains(late.stem)
+                    editor_end(); type_text("LATE_EDIT")
+                    assert host.read_bytes() == host_bytes and late.read_bytes() == draft
+                    release("save")
+                    for path in (host, late):
+                        wait_for(lambda: not control_bounds(f"tab-full:{path.name}", required=False),
+                                 f"Close other tabs left {path.name} open")
+                    title_contains("Slow save")
+                    assert host.read_bytes() == host_bytes + b"FIRST_DRAFT"
+
+                    key("ctrl+t"); open_note(host.stem); command("Source editing")
+                    editor_end(); type_text("_KEEP")
+                    block("save")
+                    command("Move file to system Trash")
+                    control_bounds("trash-target"); click_control("dialog-submit"); entered("save")
+                    click_control("dialog-cancel")
+                    assert not control_bounds("trash-target", required=False)
+                    assert host.read_bytes() == host_bytes + b"FIRST_DRAFT"
+                    # Request close while the host is still active, even on a broken build
+                    # that would otherwise remove this tab as soon as the save finishes.
+                    key("ctrl+w")
+                    release("save")
+                    title_contains("Slow save")
+                    expected_files = {
+                        target: tasks.replace(b"[ ]", b"[x]"),
+                        late: draft + b"LATE_EDIT",
+                        host: host_bytes + b"FIRST_DRAFT_KEEP",
+                    }
+                    actual_files = {path: path.read_bytes() if path.exists() else None for path in expected_files}
+                    assert actual_files == expected_files, (actual_files, expected_files)
+                    results.append("Two preview clicks during a delayed save persisted both tasks without opening the target")
+                    results.append("Close other tabs saved an initially clean tab edited while another tab was saving")
+                    results.append("Cancel after submitting Trash preserved the edited file through save completion and close")
+
                     editor_end(); type_text("_CONFLICT")
                     block("save"); key("ctrl+s"); entered("save")
                     note.write_bytes(b"EXTERNAL_DISK_VERSION\n")
@@ -10950,7 +11090,7 @@ int rename(const char *source, const char *destination) {
                     key("ctrl+a"); type_text("Conflict recovered.md"); key("Return")
                     recovered = fixture / "Conflict recovered.md"
                     wait_for(recovered.exists, "Save a copy did not complete")
-                    assert recovered.read_bytes() == expected + b"_CONFLICT"
+                    assert recovered.read_bytes() == expected + b"_CONFLICT", (recovered.read_bytes(), expected)
                     results.append("A conflict stayed visible and dirty, Cancel kept the app open, and Save a copy recovered exact draft bytes")
 
                     click_control("tab-full:Slow save.md")
@@ -11008,8 +11148,23 @@ int rename(const char *source, const char *destination) {
                     control_bounds("search:Home.md")
                     assert control_bounds("search:Conflict recovered.md", required=False) is None
                     results.append("Latest-query and later-vault results excluded obsolete matches")
+                    # A path-only listing cannot be mistaken for an empty note.
+                    early_host = fixture / "Early host.md"
+                    early_tasks = fixture / "Early tasks.md"
+                    early_host.write_bytes(b"# Early host\n\n[[Early tasks]]\n")
+                    early_tasks.write_bytes(tasks)
+                    block("index")
                     command("Open vault"); key("ctrl+a"); paste_text(str(fixture), held=True); key("Return")
                     title_contains(fixture.name)
+                    entered("index")
+                    edit_preview(early_host, early_tasks)
+                    assert control_bounds("vault-indexing")[0] == 1
+                    release("index")
+                    wait_for(lambda: control_bounds("vault-indexing")[0] == 0,
+                             "The vault did not finish indexing", 15)
+                    expected_files[early_tasks] = tasks.replace(b"[ ]", b"[x]")
+                    results.append("Both preview changes survived a delayed save before the content index was available")
+                    key("ctrl+w")
                     open_note("Conflict recovered"); command("Source editing"); editor_end(); type_text("_QUIT_EDIT")
                     block("save"); key("ctrl+q"); click_control("pending-save"); entered("save")
                     click_control("pending-cancel")
@@ -11020,9 +11175,11 @@ int rename(const char *source, const char *destination) {
                     confirm_quit(); app.wait(timeout=3)
                     app = launch_app(launch_command); window = ready_window()
                     assert recovered.read_bytes() == moved_bytes + b"_QUIT_EDIT"
+                    for path, content in expected_files.items():
+                        assert path.read_bytes() == content, path
                     results.append("Save & continue kept Quit cancellable during a held fsync; a later clean exit/restart retained exact bytes")
                 finally:
-                    release("save"); release("copy")
+                    release("save"); release("copy"); release("index")
                 command("Open settings")
                 states = [json.loads(path.read_text()) for path in (base/"state/rustidian").glob("*.json")]
                 # Restore the setting in the current vault without assuming another vault's state.
@@ -11799,6 +11956,16 @@ int rename(const char *source, const char *destination) {
                         assert completed()[-1]["code"] == 0, completed()
                         xdo("windowfocus", "--sync", window); pause()
                     results.append("HTML, Markdown and wiki MP4 embeds show Play cards; Play in each mode starts a real silent player on the private display and the clip completes")
+                    before = player_log.read_text().splitlines()
+                    key("ctrl+o"); type_text("wiki clip.mp4")
+                    click_control("quick-open:" + wiki_clip)
+                    wait_for(lambda: len(player_log.read_text().splitlines()) > len(before), "Quick Open did not start the video player")
+                    event = json.loads(player_log.read_text().splitlines()[len(before)])
+                    assert event["event"] == "started" and event["uri"].endswith("wiki%20clip.mp4"), event
+                    wait_for(completed, "The directly opened clip did not finish", timeout=35)
+                    assert completed()[-1]["code"] == 0
+                    xdo("windowfocus", "--sync", window); title_contains(video.stem)
+                    results.append("Quick Open sent a video with a space in its name to the player and kept the note active")
                     for path, original in originals.items(): assert path.read_bytes() == original, path.name
                 finally:
                     release.set(); media.shutdown(); media.server_close(); thread.join(timeout=5)
@@ -13630,6 +13797,7 @@ int rename(const char *source, const char *destination) {
                 xdo("key", "Return")
                 moved = fixture / "Unsupported moved.md"
                 title_contains("Unsupported moved")
+                click_control("move-links-once", hold=.15)
                 assert moved.read_bytes() == original and not source.exists()
                 assert "[[Unsupported moved]]" in links.read_text(), links.read_text()
                 assert control_bounds("error-notice", required=False) is None
@@ -14279,6 +14447,53 @@ int rename(const char *source, const char *destination) {
                 command('Open settings'); type_text('autosave'); click_control('settings-autosave'); wait_autosave(base/'state',True); key('Escape')
                 results.append('Suggestions used an open unsaved foreign draft; committing the ID preserved and saved all draft bytes, Undo restored that draft without the ID, and Redo restored the same reference ID')
 
+            def reading_link_checks():
+                close_tabs()
+                source = fixture / "Notes/Link origin.md"
+                target = fixture / "build/Project map.md"
+                target.parent.mkdir(exist_ok=True)
+                duplicate = source.with_name(target.name)
+                relative = fixture / "Relative guide.md"
+                wiki = fixture / "Wiki guide.md"
+                files = {
+                    target: "# Correct project map\n", duplicate: "# Wrong sibling\n",
+                    relative: "# Relative guide\n", wiki: "# Wiki guide\n",
+                    source: ("# Link origin\n\n"
+                             f"[Project map]({target.as_uri().removeprefix('file://')})\n\n"
+                             f"[Local URI]({target.as_uri()})\n\n"
+                             "[Relative](../Relative%20guide.md)\n\n[[Wiki guide]]\n"),
+                }
+                for path, content in files.items():
+                    path.write_text(content)
+                command("Refresh vault")
+                open_note(source.name, title=source.stem)
+                command("Reading view")
+                capture("native-reading-links.png")
+                count = control_bounds("tab-count")[0]
+                for block, button, ctrl, expected in (
+                    (1, "1", True, target), (1, "2", False, target),
+                    (2, "2", False, target), (3, "1", True, relative),
+                    (4, "2", False, wiki), (1, "1", False, target),
+                ):
+                    if ctrl:
+                        xdo("keydown", "ctrl")
+                    try:
+                        click_control(f"reading-block:{block}", button=button, hold=.1)
+                    finally:
+                        if ctrl:
+                            xdo("keyup", "ctrl")
+                    title_contains(expected.stem)
+                    control_bounds(f"tab-full:{expected.relative_to(fixture)}")
+                    new_tab = ctrl or button == "2"
+                    assert control_bounds("tab-count")[0] == count + int(new_tab)
+                    capture(f"native-reading-link-{block}-{button}-{ctrl}.png")
+                    if new_tab:
+                        key("ctrl+w")
+                        title_contains(source.stem)
+                    results.append(f"Reading block {block}, button {button}, Ctrl {ctrl} opened {expected.name} with the expected tab count")
+                for path, content in files.items():
+                    assert path.read_bytes() == content.encode(), path
+
             def link_fragment_checks():
                 close_tabs()
                 target = fixture / "Fragment Target.md"
@@ -14683,6 +14898,26 @@ int rename(const char *source, const char *destination) {
                         if owner.poll() is None: owner.terminate()
                         owner.wait(timeout=5)
 
+                def crop_last_image(data):
+                    crop_target = next(e for e in reversed(data["elements"]) if e.get("type") == "image")
+                    crop_cx = crop_target["x"] + crop_target["width"] / 2
+                    crop_cy = crop_target["y"] + crop_target["height"] / 2
+                    double_click_point(*document_point(crop_cx, crop_cy))
+                    pause()
+                    capture("native-drawing-crop-editor.png")
+                    crop_hx = crop_target["x"] + crop_target["width"]
+                    crop_hy = crop_target["y"] + crop_target["height"]
+                    drag(document_point(crop_hx - 1, crop_hy - 1), document_point(crop_hx - 13, crop_hy - 9))
+                    data = wait_for(
+                        lambda: (lambda d: d if any(isinstance(e.get("crop"), dict) and e["crop"].get("width", 1e9) < e["crop"].get("naturalWidth", 0) for e in d["elements"] if e.get("type") == "image") else None)(payload(path)),
+                        "dragging the crop handle did not write Excalidraw crop metadata narrower than the natural image",
+                    )
+                    cropped = next(e for e in data["elements"] if e.get("type") == "image" and isinstance(e.get("crop"), dict))
+                    assert cropped["width"] < crop_target["width"] - 4, (cropped, crop_target)
+                    capture("native-drawing-cropped.png")
+                    key("Escape")
+                    return cropped
+
                 sample = fixture / "Projects/Agent family map.excalidraw.md"
                 sample_bytes = sample.read_bytes()
                 before = {p.relative_to(fixture).as_posix() for p in fixture.rglob("*.excalidraw.md")}
@@ -14698,6 +14933,13 @@ int rename(const char *source, const char *destination) {
                 control_bounds("drawing-canvas")
                 control_bounds("drawing-tool:rectangle")
                 if args.section == "drawing-menu":
+                    def label_bounds(row):
+                        # Sample the row padding so dark backgrounds cannot pass as text.
+                        background = row.getpixel((3, row.height // 2))
+                        ink = row.point(lambda shade: 255 if abs(shade - background) > 60 else 0).getbbox()
+                        assert ink and 0 < ink[0] < ink[2] < row.width, ink
+                        return ink
+
                     def check_menu(name, point, action):
                         xdo("mousemove", "--sync", *map(str, point), "click", "3")
                         control_bounds("drawing-context:" + action)
@@ -14708,6 +14950,31 @@ int rename(const char *source, const char *destination) {
                         rows = sorted((rect for key, rect in controls.items()
                                        if key.startswith("drawing-context:")), key=lambda r: r[1])
                         assert len(rows) >= 5
+                        # Button rectangles alone miss empty leading icon columns.
+                        # Compare the actual Paste label and shortcut against their edges.
+                        x, y, r, b = map(round, controls["drawing-context:paste"])
+                        with Image.open(reports / f"native-drawing-{name}.png") as picture:
+                            row = picture.crop((x, y, r, b)).convert("L")
+                            ink = label_bounds(row)
+                            assert ink[0] < row.width / 2 < ink[2], (name, ink)
+                            insets = ink[0], row.width - ink[2]
+                            if name == "shape" or name.startswith("flip-"):
+                                layers = [controls["drawing-action:" + action] for action in
+                                          ("send-to-back", "send-backward", "bring-forward", "bring-to-front")]
+                                assert all(y == layers[0][1] and r - x == b - y == 32
+                                           for x, y, r, b in layers), layers
+                                # Copy has artwork. Text-only rows and submenu labels
+                                # must start in the same column next to that artwork.
+                                labels = ["Arrange", "flip-horizontal", "flip-vertical"]
+                                if name == "shape":
+                                    labels.append("Change shape")
+                                for label in labels:
+                                    bounds = map(round, controls["drawing-context:" + label])
+                                    sub = picture.crop(tuple(bounds)).convert("L")
+                                    text = label_bounds(sub)
+                                    assert abs(text[0] - ink[0]) <= 2, (label, text, ink)
+                            else:
+                                assert abs(insets[0] - insets[1]) <= 3, (name, insets)
                         for x, y, r, b in rows:
                             assert left <= x < r <= right and top <= y < b <= bottom, (name, rows)
                             assert abs(x - rows[0][0]) <= 1 and abs(r - rows[0][2]) <= 1, rows
@@ -14718,15 +14985,84 @@ int rename(const char *source, const char *destination) {
                         left, top, right, bottom = control_bounds("drawing-canvas")
                         x, y, r, b = control_bounds("drawing-" + name)
                         assert left <= x < r <= right and top <= y < b <= bottom, (name, x, y, r, b)
+                    set_theme(True)
                     check_menu("empty", canvas_point(450, 300), "grid")
                     click_control("drawing-tool:rectangle")
                     drag(canvas_point(400, 250), canvas_point(600, 400))
                     wait_elements(path, 1)
                     check_menu("shape", canvas_point(400, 300), "duplicate")
-                    wait_elements(path, 2)
+                    stacked = wait_elements(path, 2)["elements"]
+                    for action in ("send-to-back", "bring-to-front", "send-backward", "bring-forward"):
+                        click_control("drawing-action:" + action)
+                        stacked = stacked[::-1]
+                        wait_for(lambda: payload(path)["elements"] == stacked, f"{action} did not reorder the shapes")
+                    key("ctrl+z")
+                    wait_for(lambda: payload(path)["elements"] == stacked[::-1], "Layer change did not undo")
+                    key("ctrl+shift+z")
+                    wait_for(lambda: payload(path)["elements"] == stacked, "Layer change did not redo")
+                    results.append("Four equal layer buttons stayed on one row and reordered the saved shapes with Undo and Redo")
+                    set_theme(False)
+                    xdo("windowsize", window, "1220", "790")
+                    wait_for(lambda: control_bounds("drawing-canvas")[2] <= 1220, "Drawing did not resize")
+                    _, _, right, bottom = control_bounds("drawing-canvas")
                     check_menu("corner", (round(right - 55), round(bottom - 80)), "select-all")
                     assert drawing_metric("selection-count") == 2
                     results.append("Drawboard menus fit the canvas for an empty scene, a shape and a corner click")
+                    original = payload(path)["elements"]
+                    first, second = original
+                    for axis, direction in [("x", "horizontal"), ("y", "vertical")]:
+                        key("ctrl+a")
+                        check_menu("flip-" + direction, document_point(first["x"], first["y"] + 50),
+                                   "flip-" + direction)
+                        wait_for(lambda: payload(path)["elements"][0][axis] == second[axis],
+                                 f"The {direction} flip did not mirror the selection")
+                        flipped = payload(path)["elements"]
+                        other = "y" if axis == "x" else "x"
+                        assert flipped[1][axis] == first[axis]
+                        assert [e[other] for e in flipped] == [e[other] for e in original]
+                        capture("native-drawing-flipped-" + direction + ".png")
+                        key("ctrl+z")
+                        wait_for(lambda: payload(path)["elements"] == original, "Flip did not undo exactly")
+                        for route in ("palette", "shortcut"):
+                            key("ctrl+a")
+                            if route == "palette":
+                                key("ctrl+slash")
+                                control_bounds("drawing-query")
+                                type_text("flip " + direction)
+                                capture(f"native-drawing-palette-{direction}.png")
+                                key("Return")
+                            else:
+                                key("shift+" + direction[0])
+                            wait_for(lambda: payload(path)["elements"] == flipped,
+                                     f"{direction} {route} flip differed from the menu")
+                            key("ctrl+z")
+                            wait_for(lambda: payload(path)["elements"] == original,
+                                     f"{direction} {route} flip did not undo exactly")
+                    results.append("Both flips mirrored two shapes identically from the menu, palette and keyboard, and undid exactly")
+                    xdo("windowsize", window, "1440", "960")
+                    wait_for(lambda: control_bounds("drawing-canvas")[2] > 1220, "Drawing did not expand")
+                    import base64
+                    import io
+                    import xml.etree.ElementTree as ET
+                    key("Escape")
+                    click_point(*canvas_point(240, 430))
+                    paste_test_image()
+                    data = wait_elements(path, 3)
+                    cropped = crop_last_image(data)
+                    center = document_point(cropped["x"] + cropped["width"] / 2,
+                                            cropped["y"] + cropped["height"] / 2)
+                    xdo("mousemove", "--sync", *map(str, center), "click", "3")
+                    click_control("drawing-context:copy-svg")
+                    copied = subprocess.check_output(["xclip", "-selection", "clipboard", "-out", "-target", "UTF8_STRING"],
+                                                     env=environment, timeout=5).decode()
+                    source = data["files"][cropped["fileId"]]["dataURL"]
+                    assert source not in copied, "The clipboard disclosed the uncropped source"
+                    images = [item for item in ET.fromstring(copied).iter() if item.tag.endswith("image")]
+                    assert len(images) == 1
+                    bitmap = Image.open(io.BytesIO(base64.b64decode(images[0].attrib["href"].split(",", 1)[1])))
+                    assert 0 < bitmap.width < 32 and 0 < bitmap.height <= 32, bitmap.size
+                    assert payload(path)["files"][cropped["fileId"]]["dataURL"] == source
+                    results.append("Copy as SVG contained only cropped pixels and preserved the original image in the editable drawing")
                     return
 
                 def choose_drawing_file(title, filename):
@@ -16215,23 +16551,7 @@ int rename(const char *source, const char *destination) {
                 data = wait_elements(path, 4)
                 assert sum(e.get("type") == "image" for e in data["elements"]) == 2, data["elements"]
 
-                crop_target = next(e for e in reversed(data["elements"]) if e.get("type") == "image")
-                crop_cx = crop_target["x"] + crop_target["width"] / 2
-                crop_cy = crop_target["y"] + crop_target["height"] / 2
-                double_click_point(*document_point(crop_cx, crop_cy))
-                pause()
-                capture("native-drawing-crop-editor.png")
-                crop_hx = crop_target["x"] + crop_target["width"]
-                crop_hy = crop_target["y"] + crop_target["height"]
-                drag(document_point(crop_hx - 1, crop_hy - 1), document_point(crop_hx - 13, crop_hy - 9))
-                data = wait_for(
-                    lambda: (lambda d: d if any(isinstance(e.get("crop"), dict) and e["crop"].get("width", 1e9) < e["crop"].get("naturalWidth", 0) for e in d["elements"] if e.get("type") == "image") else None)(payload(path)),
-                    "dragging the crop handle did not write Excalidraw crop metadata narrower than the natural image",
-                )
-                cropped = next(e for e in data["elements"] if e.get("type") == "image" and isinstance(e.get("crop"), dict))
-                assert cropped["width"] < crop_target["width"] - 4, (cropped, crop_target)
-                capture("native-drawing-cropped.png")
-                key("Escape")
+                crop_last_image(data)
                 click_control("drawing-undo")
                 data = wait_for(
                     lambda: (lambda d: d if all(not isinstance(e.get("crop"), dict) for e in d["elements"]) else None)(payload(path)),
@@ -18801,6 +19121,7 @@ int rename(const char *source, const char *destination) {
                 type_text("Tools")
                 key("Return")
                 control_bounds(prefix + "node:Workshop/Tools.md")
+                click_control("move-links-once", hold=.15)
                 settled(original_count)
                 assert (fixture / "Workshop/Tools.md").read_text() == sources["Workshop/Checklist.md"]
                 assert not (fixture / "Workshop/Checklist.md").exists()
@@ -19991,10 +20312,13 @@ int rename(const char *source, const char *destination) {
                 block_completion_checks()
                 (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
                 print(json.dumps({"section": "block-completion", "checks": len(results), "status": "passed"})); return
-            if args.section == "link-fragments":
-                link_fragment_checks()
+            if args.section in ("link-fragments", "reading-links"):
+                if args.section == "reading-links":
+                    reading_link_checks()
+                else:
+                    link_fragment_checks()
                 (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
-                print(json.dumps({"section": "link-fragments", "checks": len(results), "status": "passed"})); return
+                print(json.dumps({"section": args.section, "checks": len(results), "status": "passed"})); return
             if args.section == "tab-close-menu":
                 tab_close_menu_checks()
                 (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2))
@@ -20122,6 +20446,7 @@ int rename(const char *source, const char *destination) {
             key("ctrl+a")
             type_text("Moved/Renamed note.md")
             key("Return")
+            click_control("move-links-once", hold=.15)
             title_contains("Renamed note")
             assert not (fixture / "Notes/Created by link.md").exists()
             assert (fixture / "Moved/Renamed note.md").exists()
@@ -20383,7 +20708,7 @@ int rename(const char *source, const char *destination) {
                 note_creator_checks,
                 drawing_checks,
                 tab_action_checks,
-                tab_close_menu_checks, tab_restore_checks, link_fragment_checks, block_completion_checks, note_embed_checks, backlink_context_checks,
+                tab_close_menu_checks, tab_restore_checks, reading_link_checks, link_fragment_checks, block_completion_checks, note_embed_checks, backlink_context_checks,
                 tab_drag_checks,
                 list_indent_checks,
                 external_rename_checks,

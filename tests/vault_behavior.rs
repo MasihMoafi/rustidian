@@ -389,6 +389,57 @@ fn resolves_links_and_backlinks_without_guessing_ambiguous_names() {
 }
 
 #[test]
+fn rename_updates_prose_but_preserves_code_in_markdown_containers() {
+    let dir = tempdir().unwrap();
+    let source = concat!(
+        "    [[Old]]\n\n",
+        "> ~~~md\n> [[Old]]\n> ~~~\n> [[Old|quoted]]\n\n",
+        "Inline ``literal `\n[[Old]]`` and [[Old#Heading]].\n\n",
+        "- item\n    [[Old|continued]]\n",
+    );
+    fs::write(dir.path().join("Old.md"), "# Heading\n").unwrap();
+    fs::write(dir.path().join("Links.md"), source).unwrap();
+    let mut vault = Vault::open(dir.path()).unwrap();
+    assert_eq!(
+        wiki_links(source),
+        ["Old|quoted", "Old#Heading", "Old|continued"]
+    );
+    let plan = vault
+        .plan_rename(Path::new("Old.md"), Path::new("New.md"))
+        .unwrap();
+    vault.rename_note(plan).unwrap();
+    assert_eq!(
+        fs::read_to_string(dir.path().join("Links.md")).unwrap(),
+        source
+            .replace("[[Old|", "[[New|")
+            .replace("[[Old#", "[[New#")
+    );
+}
+
+#[test]
+fn generated_wiki_links_open_the_markdown_note_even_when_its_stem_is_a_file() {
+    let dir = tempdir().unwrap();
+    let cases = [
+        ("Board.excalidraw.md", "Board.excalidraw.md"),
+        ("example.rs.md", "example.rs.md"),
+        ("Makefile.md", "Makefile.md"),
+        ("chapter.two.md", "chapter.two"),
+    ];
+    for (name, _) in cases {
+        fs::write(dir.path().join(name), name).unwrap();
+    }
+    fs::write(dir.path().join("example.rs"), "different file").unwrap();
+    let mut vault = Vault::open(dir.path()).unwrap();
+    for (name, expected) in cases {
+        let target = rustidian::paths::wiki_destination(Path::new(name));
+        assert_eq!(target, expected);
+        let document = vault.open_link(Path::new("From.md"), &target).unwrap();
+        assert_eq!(document.path, Path::new(name));
+        assert_eq!(document.text, name);
+    }
+}
+
+#[test]
 fn wiki_links_ignore_fenced_code() {
     let source = "# Title\n[[Real|label]]\n```rust\n# Not a heading\n[[Fake]]\n```\n## Second\n";
     assert_eq!(wiki_links(source), vec!["Real|label"]);
@@ -693,4 +744,219 @@ fn invalid_tail_never_becomes_an_editable_prefix() {
     assert!(tab.text.is_empty());
     assert!(vault.prepare_save(&tab).is_err());
     assert_eq!(fs::read(dir.path().join(name)).unwrap(), bytes);
+}
+
+#[test]
+fn a_path_only_listing_makes_the_vault_usable_before_any_note_is_read() {
+    let dir = tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("Notes")).unwrap();
+    fs::create_dir_all(dir.path().join("Assets")).unwrap();
+    fs::create_dir_all(dir.path().join("node_modules")).unwrap();
+    fs::write(dir.path().join("Notes/Home.md"), "# Home\n\n[[Other]]\n").unwrap();
+    fs::write(dir.path().join("Notes/Other.md"), "# Other\n\nbody\n").unwrap();
+    fs::write(dir.path().join("Assets/diagram.png"), [0u8; 8]).unwrap();
+    fs::write(dir.path().join("node_modules/ignored.md"), "ignored\n").unwrap();
+
+    let listing = Vault::list_cancellable(dir.path(), false, || false).unwrap();
+    assert_eq!(
+        listing.notes,
+        vec![
+            PathBuf::from("Notes/Home.md"),
+            PathBuf::from("Notes/Other.md")
+        ]
+    );
+    assert_eq!(
+        listing.attachments,
+        vec![PathBuf::from("Assets/diagram.png")]
+    );
+    assert_eq!(
+        listing.folders,
+        vec![PathBuf::from("Assets"), PathBuf::from("Notes")]
+    );
+    assert_eq!(listing.first_note(), Some(PathBuf::from("Notes/Home.md")));
+
+    // The listing vault carries paths and lookups only; no note text was read.
+    let vault = Vault::from_listing(&listing);
+    assert_eq!(vault.notes.len(), 2);
+    assert!(vault.notes.iter().all(|note| note.text.is_empty()));
+    assert_eq!(vault.indexed_text(Path::new("Notes/Other.md")), None);
+
+    // Filename search and opening the active note work from the listing alone.
+    let mut matcher =
+        rustidian::search::FileMatcher::from_paths(&listing.notes, &listing.attachments);
+    assert_eq!(
+        matcher.rank("Other", 1),
+        vec![PathBuf::from("Notes/Other.md")]
+    );
+    let tab = vault.open_tab(Path::new("Notes/Other.md")).unwrap();
+    assert_eq!(tab.text, "# Other\n\nbody\n");
+
+    // The full index keeps the listing's note order.
+    let mut opened = Vault::open(dir.path()).unwrap();
+    assert_eq!(opened.indexed_text(&tab.path), Some(tab.text.as_str()));
+    let mut emptied = tab;
+    emptied.text.clear();
+    opened.save(&mut emptied).unwrap();
+    assert_eq!(opened.indexed_text(&emptied.path), Some(""));
+    let paths: Vec<PathBuf> = opened.notes.iter().map(|note| note.path.clone()).collect();
+    assert_eq!(listing.notes, paths);
+    assert!(listing.warnings.is_empty());
+}
+
+#[test]
+fn parallel_index_reuses_unchanged_notes_and_keeps_the_sorted_order() {
+    let dir = tempdir().unwrap();
+    for group in ["Beta", "alpha", "Gamma"] {
+        fs::create_dir(dir.path().join(group)).unwrap();
+        for number in 0..24 {
+            fs::write(
+                dir.path().join(group).join(format!("Note{number:02}.md")),
+                format!("# {group} {number}\n\nbody [[Home]]\n"),
+            )
+            .unwrap();
+        }
+    }
+    fs::write(dir.path().join("Home.md"), "# Home\n").unwrap();
+    let first = Vault::open(dir.path()).unwrap();
+    assert_eq!(first.notes.len(), 73);
+
+    let changed = dir.path().join("alpha/Note07.md");
+    fs::write(&changed, "# alpha 7 changed\n").unwrap();
+    let progress = rustidian::vault::IndexProgress::new();
+    let second = Vault::open_with_snapshot_progress(
+        dir.path(),
+        false,
+        &first.notes,
+        || false,
+        Some(&progress),
+    )
+    .unwrap();
+
+    let first_paths: Vec<PathBuf> = first.notes.iter().map(|note| note.path.clone()).collect();
+    let second_paths: Vec<PathBuf> = second.notes.iter().map(|note| note.path.clone()).collect();
+    assert_eq!(
+        first_paths, second_paths,
+        "the parallel merge keeps the sorted order"
+    );
+    let mut expected = first_paths.clone();
+    expected.sort_by_cached_key(|path| (path.to_string_lossy().to_lowercase(), path.clone()));
+    assert_eq!(second_paths, expected);
+    assert_eq!(progress.total(), 73);
+    assert_eq!(progress.processed(), 73);
+
+    for (before, after) in first.notes.iter().zip(second.notes.iter()) {
+        if after.path == Path::new("alpha/Note07.md") {
+            assert_eq!(after.text, "# alpha 7 changed\n");
+            assert!(!after.shares_data(before));
+        } else {
+            assert!(
+                after.shares_data(before),
+                "{} was unchanged and must be reused",
+                after.path.display()
+            );
+        }
+    }
+}
+
+#[test]
+fn cancelled_index_reports_cancellation_before_publishing_notes() {
+    let dir = tempdir().unwrap();
+    for number in 0..40 {
+        fs::write(
+            dir.path().join(format!("Note{number:02}.md")),
+            format!("# Note {number}\n"),
+        )
+        .unwrap();
+    }
+    let cancelled = std::sync::atomic::AtomicBool::new(true);
+    let result = Vault::open_with_snapshot(dir.path(), false, &[], || {
+        cancelled.load(std::sync::atomic::Ordering::Relaxed)
+    });
+    match result {
+        Err(error) => assert_eq!(error, "Opening cancelled."),
+        Ok(_) => panic!("a cancelled index must not publish a vault"),
+    }
+}
+
+#[test]
+fn parallel_index_with_four_workers_keeps_the_sorted_order() {
+    let dir = tempdir().unwrap();
+    for number in 0..120 {
+        fs::write(
+            dir.path().join(format!("Note{number:03}.md")),
+            format!("# Note {number}\n\n[[Note000]]\n"),
+        )
+        .unwrap();
+    }
+    let single = Vault::open_with_workers(dir.path(), false, &[], || false, 1).unwrap();
+    let four = Vault::open_with_workers(dir.path(), false, &[], || false, 4).unwrap();
+    let single_paths: Vec<PathBuf> = single.notes.iter().map(|note| note.path.clone()).collect();
+    let four_paths: Vec<PathBuf> = four.notes.iter().map(|note| note.path.clone()).collect();
+    assert_eq!(single_paths, four_paths);
+    assert_eq!(four.notes.len(), 120);
+}
+
+#[test]
+fn cancelling_inside_the_worker_pool_does_not_publish_a_partial_index() {
+    let dir = tempdir().unwrap();
+    for number in 0..60 {
+        fs::write(
+            dir.path().join(format!("Note{number:02}.md")),
+            format!("# Note {number}\n"),
+        )
+        .unwrap();
+    }
+    let calls = std::sync::atomic::AtomicUsize::new(0);
+    let cancelled = || calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) > 65;
+    let result = Vault::open_with_workers(dir.path(), false, &[], cancelled, 4);
+    match result {
+        Err(error) => assert_eq!(error, "Opening cancelled."),
+        Ok(_) => panic!("a cancellation observed inside the pool must not publish a partial index"),
+    }
+    assert!(
+        calls.load(std::sync::atomic::Ordering::Relaxed) > 65,
+        "the cancellation flipped after the walk, inside the pool"
+    );
+}
+
+#[test]
+fn a_worker_seeing_cancellation_blocks_publish_even_when_the_predicate_clears() {
+    let dir = tempdir().unwrap();
+    for number in 0..60 {
+        fs::write(
+            dir.path().join(format!("Note{number:02}.md")),
+            format!("# Note {number}\n"),
+        )
+        .unwrap();
+    }
+    let calls = std::sync::atomic::AtomicUsize::new(0);
+    // Calls 0..=60 are the walk entries and 61 is the post-walk check; the
+    // first pool check gets call 62. Every later call, including the final
+    // publish checks, returns false, so only the worker latch rejects it.
+    let cancelled = || calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 62;
+    let result = Vault::open_with_workers(dir.path(), false, &[], cancelled, 4);
+    match result {
+        Err(error) => assert_eq!(error, "Opening cancelled."),
+        Ok(_) => panic!("a cancellation observed by a worker must not publish a partial index"),
+    }
+    assert!(
+        calls.load(std::sync::atomic::Ordering::Relaxed) > 62,
+        "the one-shot cancellation fired inside the worker pool"
+    );
+}
+
+#[test]
+fn listing_and_index_keep_the_same_order_for_case_colliding_names() {
+    let dir = tempdir().unwrap();
+    fs::write(dir.path().join("a.md"), "# a\n").unwrap();
+    fs::write(dir.path().join("A.md"), "# A\n").unwrap();
+    if fs::read_dir(dir.path()).unwrap().count() < 2 {
+        // Case-insensitive filesystem: both names are one file; nothing to order.
+        return;
+    }
+    let listing = Vault::list_cancellable(dir.path(), false, || false).unwrap();
+    let opened = Vault::open(dir.path()).unwrap();
+    let paths: Vec<PathBuf> = opened.notes.iter().map(|note| note.path.clone()).collect();
+    assert_eq!(listing.notes, paths);
+    assert_eq!(listing.notes.len(), 2);
 }

@@ -39,6 +39,48 @@ fn frame(ctx: &egui::Context, id: egui::Id, text: &mut String, time: f64, events
 }
 
 #[test]
+fn dragging_from_prose_keeps_the_press_when_motion_shares_a_frame() {
+    for coalesced in [false, true] {
+        let ctx = egui::Context::default();
+        let id = egui::Id::unique("prose-drag");
+        let mut text = "aaaa\nbbbb\ncccc".to_owned();
+        let mut points = [egui::Pos2::ZERO; 3];
+        ctx.run_ui(Default::default(), |ui| {
+            let edit = egui::TextEdit::multiline(&mut text)
+                .id(id)
+                .desired_width(400.0)
+                .show(ui);
+            points = [2, 7, 12].map(|index| {
+                let rect = edit.galley.pos_from_cursor(CCursor::new(index));
+                edit.galley_pos + rect.center().to_vec2()
+            });
+        })
+        .drop_without_applying_deltas();
+        let [end, middle, start] = points;
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let mut press = vec![Event::PointerMoved(start), button(start, true)];
+        if coalesced {
+            press.push(Event::PointerMoved(middle));
+        }
+        frame(&ctx, id, &mut text, 0.1, press);
+        if !coalesced {
+            frame(&ctx, id, &mut text, 0.2, vec![Event::PointerMoved(middle)]);
+        }
+        frame(&ctx, id, &mut text, 0.3, vec![Event::PointerMoved(end)]);
+        frame(&ctx, id, &mut text, 0.4, vec![button(end, false)]);
+        let state = TextEditState::load(&ctx, id).unwrap();
+        let selection = state.cursor.char_range().unwrap();
+        let range = selection.as_sorted_char_range();
+        assert_eq!(range.start.0..range.end.0, 2..12, "coalesced={coalesced}");
+    }
+}
+
+#[test]
 fn one_keyboard_undo_and_redo_skip_cursor_only_snapshots() {
     let ctx = egui::Context::default();
     let id = egui::Id::unique("cursor-snapshot-history");

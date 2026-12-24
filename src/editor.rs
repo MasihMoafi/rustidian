@@ -1040,18 +1040,22 @@ pub fn unlink_ordinal(text: &mut String, ordinal: usize) -> Option<Range<usize>>
 /// or None when the lines already sit at the document boundary. Selections use
 /// Unicode scalar indices, as egui does.
 pub fn move_lines(text: &mut String, selection: Range<usize>, up: bool) -> Option<Range<usize>> {
-    // Split into lines without their endings; the trailing newline is a
-    // document property, so moving lines never gains or loses it.
-    let trailing = text.ends_with('\n');
-    let body_end = text.len() - usize::from(trailing);
-    let body = &text[..body_end];
-    let mut lines: Vec<&str> = body.split('\n').collect();
-    // Byte offset of every line start, for translating the selection.
-    let mut starts = Vec::with_capacity(lines.len());
+    // Keep each separator outside the content ranges, including both bytes of CRLF.
     let mut offset = 0;
-    for line in &lines {
-        starts.push(offset);
-        offset += line.len() + 1;
+    let lines: Vec<_> = text
+        .split_inclusive('\n')
+        .map(|line| {
+            let start = offset;
+            offset += line.len();
+            let content = line
+                .strip_suffix("\r\n")
+                .or_else(|| line.strip_suffix('\n'))
+                .unwrap_or(line);
+            start..start + content.len()
+        })
+        .collect();
+    if lines.is_empty() || selection.start > selection.end {
+        return None;
     }
     let offsets: Vec<_> = text
         .char_indices()
@@ -1061,35 +1065,29 @@ pub fn move_lines(text: &mut String, selection: Range<usize>, up: bool) -> Optio
     let (&sel_start, &sel_end) = offsets
         .get(selection.start)
         .zip(offsets.get(selection.end))?;
-    let first = starts.partition_point(|&start| start <= sel_start) - 1;
-    let last = starts.partition_point(|&start| start <= sel_end) - 1;
-    if up && first == 0 || !up && last + 1 >= lines.len() {
-        return None;
-    }
-    let count = last + 1 - first;
-    let block: Vec<&str> = lines.drain(first..first + count).collect();
-    let insert = if up { first - 1 } else { first + 1 };
-    for (index, line) in block.into_iter().enumerate() {
-        lines.insert(insert + index, line);
-    }
-    let mut rebuilt = lines.join("\n");
-    if trailing {
-        rebuilt.push('\n');
-    }
-    // The selection keeps its offsets inside the moved block, clamped to the
-    // block itself: a caret in the document's phantom tail would otherwise
-    // spill into the following line after the move.
-    let block_len: usize = lines[insert..insert + count]
-        .iter()
-        .map(|line| line.len() + 1)
-        .sum::<usize>()
-        - 1;
-    let sel_in_block = (sel_start - starts[first]).min(block_len);
-    let sel_end_in_block = (sel_end - starts[first]).min(block_len);
-    let new_line_start: usize = lines[..insert].iter().map(|line| line.len() + 1).sum();
-    let new_start = new_line_start + sel_in_block;
-    let new_end = new_line_start + sel_end_in_block;
-    *text = rebuilt;
+    let first = lines.partition_point(|line| line.start <= sel_start) - 1;
+    let last = lines.partition_point(|line| line.start <= sel_end) - 1;
+    let block = lines[first].start..lines[last].end;
+    let (left, right) = if up {
+        (lines.get(first.checked_sub(1)?)?, &block)
+    } else {
+        (&block, lines.get(last + 1)?)
+    };
+    // Swap only the two contents. The separator between them and the ending
+    // after them stay intact, even when the last line has no newline.
+    let separator = &text[left.end..right.start];
+    let mut swapped = String::with_capacity(right.end - left.start);
+    swapped.push_str(&text[right.clone()]);
+    swapped.push_str(separator);
+    let new_line_start = if up {
+        left.start
+    } else {
+        left.start + swapped.len()
+    };
+    swapped.push_str(&text[left.clone()]);
+    let new_start = new_line_start + (sel_start - block.start).min(block.len());
+    let new_end = new_line_start + (sel_end - block.start).min(block.len());
+    text.replace_range(left.start..right.end, &swapped);
     Some(chars_in(text, new_start)..chars_in(text, new_end))
 }
 
@@ -1366,6 +1364,31 @@ pub fn find_matches(text: &str, needle: &str) -> Vec<Range<usize>> {
         }
     }
     matches
+}
+
+/// Replace the ordered, non-overlapping character ranges from `find_matches`.
+/// Consume the original once, so replacement text is never searched again.
+pub fn replace_matches(text: &mut String, matches: &[Range<usize>], replacement: &str) -> bool {
+    if matches.is_empty() {
+        return false;
+    }
+    let mut output = String::with_capacity(text.len());
+    let mut remaining = text.chars();
+    let mut consumed = 0;
+    for range in matches {
+        if range.start < consumed || range.is_empty() {
+            return false;
+        }
+        output.extend(remaining.by_ref().take(range.start - consumed));
+        if remaining.nth(range.len() - 1).is_none() {
+            return false;
+        }
+        output.push_str(replacement);
+        consumed = range.end;
+    }
+    output.push_str(remaining.as_str());
+    *text = output;
+    true
 }
 
 /// Pixels a document should scroll this frame while a selection drag rests at a

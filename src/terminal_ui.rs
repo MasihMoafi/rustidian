@@ -1,6 +1,4 @@
 //! The Agent tab: a coding agent's own terminal interface, live, in the vault.
-#[path = "chat_draft.rs"]
-mod draft;
 use crate::{theme, ui_probe};
 use eframe::egui::{
     self, Align2, Color32, Event, FontId, Key, Modifiers, MouseWheelUnit, Pos2, Rect, RichText,
@@ -89,8 +87,6 @@ struct Chat {
     wheel: f32,
     mouse_pressed: bool,
     selection: Option<Selection>,
-    draft: String,
-    draft_selection: Option<egui::text::CCursorRange>,
 }
 
 impl Chat {
@@ -111,8 +107,6 @@ impl Chat {
             wheel: 0.0,
             mouse_pressed: false,
             selection: None,
-            draft: String::new(),
-            draft_selection: None,
         }
     }
 
@@ -350,11 +344,7 @@ impl Panel {
     /// has focus; Ctrl+Shift+A and the chat keys stay with the app. This runs
     /// before egui reads the input, so Tab, arrows and Escape do not move focus.
     pub fn raw_input(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
-        let editing = self
-            .chats
-            .get(self.active)
-            .is_some_and(|chat| ctx.memory(|m| m.has_focus(draft::id(chat.number))));
-        if !editing && !ctx.memory(|memory| memory.has_focus(focus_id())) {
+        if !ctx.memory(|memory| memory.has_focus(focus_id())) {
             return;
         }
         let Self {
@@ -376,9 +366,6 @@ impl Panel {
         });
         if pending.len() > before {
             ctx.request_repaint();
-        }
-        if editing {
-            return;
         }
         let Some(Chat {
             session: Some(session),
@@ -684,15 +671,9 @@ impl Panel {
             ui.fonts_mut(|fonts| egui::vec2(fonts.glyph_width(font, 'M'), fonts.row_height(font)));
         // Column 0 lines up with the header's text (the backend picker and the tabs above
         // are buttons padded by `M`), and the right edge keeps the same inset.
-        let mut area = ui
+        let area = ui
             .available_rect_before_wrap()
             .shrink2(egui::vec2(crate::theme::space::M, 0.0));
-        let compose = area.height() > 90.0 && matches!(status.as_str(), "Running" | "Starting");
-        let send_size = compose.then(|| draft::send_size(ui));
-        if let Some(send) = send_size {
-            let row = send.y.max(theme::space::CONTROL);
-            area.max.y -= ui.spacing().item_spacing.y + row + theme::space::S;
-        }
         let size = (
             (area.height() / cell.y).floor().clamp(1.0, 500.0) as u16,
             (area.width() / cell.x).floor().clamp(2.0, 1000.0) as u16,
@@ -818,19 +799,18 @@ impl Panel {
                 response.context_menu(|ui| {
                     theme::menu_style(ui);
                     ui.weak("Chat output");
-                    if draft::item(ui, "Copy", "Ctrl+C", selection.is_some())
+                    if menu_item(ui, "Copy", "Ctrl+C", selection.is_some())
                         && let Some(chosen) = selection.take()
                     {
                         ui.ctx().copy_text(chosen.text(screen));
                         response.request_focus();
                     }
-                    draft::item(ui, "Cut", "Draft only", false);
-                    if draft::item(ui, "Paste", "Ctrl+V", true) {
+                    if menu_item(ui, "Paste", "Ctrl+V", true) {
                         response.request_focus();
                         ui.ctx()
                             .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
                     }
-                    if draft::item(ui, "Select visible text", "", true) {
+                    if menu_item(ui, "Select visible text", "", true) {
                         *selection = Some(Selection {
                             anchor: (0, 0),
                             end: (
@@ -915,13 +895,6 @@ impl Panel {
                 painter.galley(area.left_top(), galley, color);
             }
         }
-        if let Some(send) = send_size {
-            let mut bounds = ui.available_rect_before_wrap();
-            bounds.min.x = area.left();
-            bounds.max.x = area.right();
-            let mut row = ui.new_child(egui::UiBuilder::new().max_rect(bounds));
-            draft::show(&mut row, &mut self.chats[active], send.x);
-        }
         ui_probe::metric(ui.ctx(), "terminal-rows", f32::from(size.0));
         ui_probe::metric(ui.ctx(), "terminal-cols", f32::from(size.1));
         ui_probe::metric(
@@ -929,6 +902,17 @@ impl Panel {
             "terminal-focused",
             f32::from(u8::from(response.has_focus())),
         );
+    }
+}
+
+fn menu_item(ui: &mut egui::Ui, name: &str, key: &str, enabled: bool) -> bool {
+    let button = ui.add_enabled(enabled, egui::Button::new(name).shortcut_text(key));
+    ui_probe::record(ui.ctx(), format!("chat-menu:{name}"), button.rect);
+    if button.clicked() {
+        ui.close();
+        true
+    } else {
+        false
     }
 }
 
@@ -2011,6 +1995,7 @@ mod tests {
                 Palette::Kanagawa.side(dark),
                 Palette::MidnightIce.side(dark),
                 Palette::Forest.side(dark),
+                Palette::Christmas.side(dark),
             ];
             for panel in panels {
                 for (index, color) in colors.ansi.iter().enumerate() {

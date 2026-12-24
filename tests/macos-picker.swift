@@ -147,8 +147,14 @@ guard let picked = secondApp(excluding: launcher.processIdentifier) else {
 }
 let other = picked.0
 let launchedByTest = picked.1
-launcher.activate(options: [.activateAllWindows])
-guard waitUntilFrontmost(launcher, seconds: 5) else {
+// The previous panel can still be relinquishing focus. Establish the
+// launcher before starting the picker, then never intervene in the switch.
+let setupDeadline = Date().addingTimeInterval(10)
+repeat {
+    launcher.activate(options: [.activateAllWindows])
+    if waitUntilFrontmost(launcher, seconds: 0.5) { break }
+} while !launcher.isTerminated && Date() < setupDeadline
+guard NSWorkspace.shared.frontmostApplication?.processIdentifier == launcher.processIdentifier else {
     if launchedByTest { other.terminate() }
     print("Could not bring", launcher.localizedName ?? "the launcher", "to the front")
     exit(1)

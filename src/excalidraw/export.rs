@@ -53,6 +53,17 @@ fn fill_value(element: &Value, pattern_id: Option<&str>) -> String {
 
 fn transform(element: &Value, cx: f32, cy: f32) -> String {
     let angle = number(element, "angle");
+    if element["type"] == "image" {
+        let [sx, sy] = super::elements::image_scale(element).map(|v| if v < 0.0 { -1 } else { 1 });
+        if sx < 0 || sy < 0 {
+            return format!(
+                r#" transform="translate({cx} {cy}) rotate({}) scale({sx} {sy}) translate({} {})""#,
+                angle.to_degrees(),
+                -cx,
+                -cy
+            );
+        }
+    }
     if angle.abs() <= f32::EPSILON {
         String::new()
     } else {
@@ -234,6 +245,40 @@ fn text_svg(element: &Value) -> String {
     )
 }
 
+// A clip path would leave the original pixels recoverable in a static SVG.
+// Only explicit editable scene metadata may retain the source of a crop.
+fn exported_image<'a>(url: &'a str, crop: &Value) -> Option<std::borrow::Cow<'a, str>> {
+    use base64::Engine;
+    if crop.is_null() {
+        return url.starts_with("data:image/").then(|| url.into());
+    }
+    let uri = crate::assets::data_image_uri(url)?;
+    let (bytes, _) = crate::assets::data_image(&uri)?;
+    let source = image::load_from_memory(&bytes).ok()?;
+    // The editor stores coordinates relative to the original natural size.
+    // Round both edges to pixel boundaries, even for scaled replacements.
+    let axis = |origin: &str, extent: &str, natural: &str, pixels: u32| {
+        let start = crop[origin].as_f64()?;
+        let size = crop[extent].as_f64()?;
+        let length = crop[natural].as_f64()?;
+        if length <= 0.0 || size <= 0.0 {
+            return None;
+        }
+        let edge = |v: f64| ((v / length).clamp(0.0, 1.0) * f64::from(pixels)).round() as u32;
+        let (first, last) = (edge(start), edge(start + size));
+        (last > first).then(|| (first, last - first))
+    };
+    let (x, width) = axis("x", "width", "naturalWidth", source.width())?;
+    let (y, height) = axis("y", "height", "naturalHeight", source.height())?;
+    let mut out = std::io::Cursor::new(Vec::new());
+    source
+        .crop_imm(x, y, width, height)
+        .write_to(&mut out, image::ImageFormat::Png)
+        .ok()?;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(out.into_inner());
+    Some(format!("data:image/png;base64,{encoded}").into())
+}
+
 fn element_svg(element: &Value, files: &Value, index: usize) -> String {
     if !visible(element) {
         return String::new();
@@ -380,6 +425,7 @@ fn element_svg(element: &Value, files: &Value, index: usize) -> String {
                 .as_str()
                 .and_then(|file_id| files.get(file_id))
                 .and_then(|file| file["dataURL"].as_str())
+                .and_then(|url| exported_image(url, &element["crop"]))
             else {
                 return format!(
                     "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"none\" {} opacity=\"{}\"{}/>",
@@ -392,7 +438,7 @@ fn element_svg(element: &Value, files: &Value, index: usize) -> String {
                 y,
                 width,
                 height,
-                escape(data_url),
+                escape(&data_url),
                 opacity,
                 transform
             )
@@ -609,6 +655,8 @@ pub fn png(
     use image::ImageEncoder;
     let svg = svg(elements, files, background);
     let mut options = resvg::usvg::Options::default();
+    // Drawings embed their images. Never resolve a drawing's href against the filesystem.
+    options.image_href_resolver.resolve_string = Box::new(|_, _| None);
     for face in super::fonts::FACES {
         options.fontdb_mut().load_font_data(face.bytes.to_vec());
     }
@@ -698,6 +746,90 @@ mod tests {
         );
         assert!((126..=129).contains(&center[3]), "{center:?}");
         assert_eq!(image.get_pixel(0, 0).0[3], 0);
+    }
+
+    fn red_corner_files() -> Value {
+        use base64::Engine;
+        let mut source = image::RgbaImage::new(40, 40);
+        for (x, y, pixel) in source.enumerate_pixels_mut() {
+            if x < 20 && y < 20 {
+                *pixel = image::Rgba([255, 0, 0, 255]);
+            }
+        }
+        let mut data = std::io::Cursor::new(Vec::new());
+        source.write_to(&mut data, image::ImageFormat::Png).unwrap();
+        let encoded = base64::engine::general_purpose::STANDARD.encode(data.into_inner());
+        json!({"file":{"dataURL":format!("data:image/png;base64,{encoded}")}})
+    }
+
+    #[test]
+    fn cropped_export_embeds_only_visible_pixels_and_renders_them() {
+        let files = red_corner_files();
+        let elements = [
+            json!({"type":"image","fileId":"file","width":40,"height":40,
+            "crop":{"naturalWidth":80,"naturalHeight":80,"x":10,"y":20,"width":30,"height":20}}),
+        ];
+        let output = svg(&elements, &files, "transparent");
+        assert!(!output.contains(files["file"]["dataURL"].as_str().unwrap()));
+        let (_, image) = output.split_once("href=\"").unwrap();
+        let (href, _) = image.split_once('"').unwrap();
+        let uri = crate::assets::data_image_uri(href).unwrap();
+        let (bytes, _) = crate::assets::data_image(&uri).unwrap();
+        let bitmap = image::load_from_memory(&bytes).unwrap().to_rgba8();
+        assert_eq!(bitmap.dimensions(), (15, 10));
+        assert!(bitmap.pixels().all(|pixel| pixel.0 == [255, 0, 0, 255]));
+
+        let png_bytes = png(&elements, &files, "transparent", 1.0).unwrap();
+        let rendered = image::load_from_memory(&png_bytes).unwrap().to_rgba8();
+        let center = (rendered.width() / 2, rendered.height() / 2);
+        assert_eq!(
+            rendered.get_pixel(center.0 + 10, center.1 + 10).0,
+            [255, 0, 0, 255]
+        );
+
+        use crate::excalidraw::embedded;
+        assert!(embedded::read(output.as_bytes()).is_err());
+        let scene = json!({"elements":elements,"files":files});
+        let editable = embedded::svg(output, &scene).unwrap();
+        assert_eq!(embedded::read(editable.as_bytes()).unwrap(), scene);
+    }
+
+    #[test]
+    fn invalid_crop_or_unreadable_bitmap_never_exports_the_source() {
+        let mut elements = [
+            json!({"type":"image","fileId":"file","width":40,"height":40,
+            "crop":{"naturalWidth":40,"naturalHeight":40,"x":0,"y":0,"width":20,"height":20}}),
+        ];
+        let broken = json!({"file":{"dataURL":"data:image/png;base64,AAAA"}});
+        assert!(!svg(&elements, &broken, "transparent").contains("data:image"));
+        let files = red_corner_files();
+        elements[0]["crop"]["x"] = json!(40);
+        assert!(!svg(&elements, &files, "transparent").contains("data:image"));
+        elements[0]["crop"] = Value::Null;
+        let original = files["file"]["dataURL"].as_str().unwrap();
+        assert!(svg(&elements, &files, "transparent").contains(original));
+        let path = json!({"file":{"dataURL":"local.png"}});
+        assert!(!svg(&elements, &path, "transparent").contains("local.png"));
+    }
+
+    #[test]
+    fn exported_image_mirrors_its_colored_corner_about_its_center() {
+        let files = red_corner_files();
+        for (scale, dx, dy) in [([-1, 1], 10, -10), ([1, -1], -10, 10), ([-1, -1], 10, 10)] {
+            let elements = [
+                json!({"id":"a","type":"image","fileId":"file","scale":scale,
+                "x":100,"y":60,"width":40,"height":40,"opacity":100}),
+            ];
+            let bytes = png(&elements, &files, "transparent", 1.0).unwrap();
+            let image = image::load_from_memory(&bytes).unwrap().to_rgba8();
+            let (x, y) = (image.width() / 2, image.height() / 2);
+            let pixel = image.get_pixel(
+                x.checked_add_signed(dx).unwrap(),
+                y.checked_add_signed(dy).unwrap(),
+            );
+            assert_eq!(pixel.0, [255, 0, 0, 255]);
+            assert_eq!(image.get_pixel(x - 10, y - 10).0[3], 0);
+        }
     }
 
     #[test]

@@ -80,6 +80,36 @@ pub(super) fn paint(ui: &egui::Ui, name: &'static str, rect: Rect, color: Color3
     true
 }
 
+pub(super) fn available(ui: &egui::Ui, names: &[&str]) -> bool {
+    ui.ctx().data_mut(|data| {
+        let key = egui::Id::unique("drawing-plugin-icons");
+        let icons = data.get_temp_mut_or_insert_with(key, Icons::load);
+        names.iter().any(|name| icons.0.contains_key(name))
+    })
+}
+
+/// Keep the four layer controls the same size with or without local artwork.
+pub(super) fn layer_button(
+    ui: &mut egui::Ui,
+    name: &'static str,
+    label: &str,
+    tooltip: &str,
+) -> egui::Response {
+    let response = crate::theme::toolbar_button(ui, tooltip, false, |ui, rect, color| {
+        if !paint(ui, name, rect, color) {
+            ui.painter().text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                label,
+                egui::TextStyle::Button.resolve(ui.style()),
+                color,
+            );
+        }
+    });
+    crate::ui_probe::record(ui.ctx(), format!("drawing-action:{name}"), response.rect);
+    response
+}
+
 /// Keep the existing fallback until locally approved artwork is installed.
 pub(super) fn button(
     ui: &mut egui::Ui,
@@ -87,12 +117,7 @@ pub(super) fn button(
     label: &str,
     tooltip: &str,
 ) -> egui::Response {
-    let available = ui.ctx().data_mut(|data| {
-        data.get_temp_mut_or_insert_with(egui::Id::unique("drawing-plugin-icons"), Icons::load)
-            .0
-            .contains_key(name)
-    });
-    let response = if available {
+    let response = if available(ui, &[name]) {
         crate::theme::toolbar_button(ui, tooltip, false, |ui, rect, color| {
             paint(ui, name, rect, color);
         })

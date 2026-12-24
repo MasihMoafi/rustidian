@@ -142,7 +142,6 @@ pub struct Tables {
 enum TableAction {
     Previous,
     Next,
-    EnterDown,
     ArrowUp,
     ArrowDown,
     ArrowLeft,
@@ -202,7 +201,6 @@ fn take_action(
     let action = if modifiers.matches_exact(egui::Modifiers::NONE) {
         match key {
             Key::Tab => TableAction::Next,
-            Key::Enter => TableAction::EnterDown,
             Key::ArrowUp => TableAction::ArrowUp,
             Key::ArrowDown => TableAction::ArrowDown,
             Key::ArrowLeft => TableAction::ArrowLeft,
@@ -557,13 +555,17 @@ impl Tables {
                 }) {
                     // A caret entering the table edits its cell in place, as in Obsidian;
                     // only a selection that reaches into the table shows the Markdown source.
-                    match caret.filter(|byte| view.model.range.contains(byte)) {
-                        Some(byte) if byte > view.model.range.start => {
+                    let range = &view.model.range;
+                    match caret {
+                        // A file without a final newline opens with the caret
+                        // just beyond the last byte. Keep the table visible
+                        // there without pulling Escape back into its last cell.
+                        Some(byte) if byte == range.start || byte == range.end => {}
+                        Some(byte) if range.contains(&byte) => {
                             let (row, column) = view.model.cell_at(byte);
                             focus.get_or_insert((ordinal, row, column));
                         }
-                        Some(_) => {}
-                        None => show_source = true,
+                        _ => show_source = true,
                     }
                 }
                 if dragging {
@@ -814,17 +816,25 @@ impl Tables {
     ) -> Option<String> {
         let mut follow = None;
         let events = ui.input(|input| input.raw.events.clone());
-        let link_positions: Vec<_> = events
-            .iter()
-            .filter_map(|event| match event {
-                egui::Event::PointerButton {
-                    pos,
-                    button: egui::PointerButton::Primary,
-                    ..
-                } => Some(*pos),
-                _ => None,
-            })
-            .collect();
+        // The press and the first motion can arrive in the same frame.
+        // Anchor a range where the button went down, even if the pointer
+        // is already over a different cell by the time we paint.
+        let mut primary_press = None;
+        let mut link_positions = Vec::new();
+        for event in &events {
+            if let egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers,
+            } = event
+            {
+                link_positions.push(*pos);
+                if *pressed {
+                    primary_press = Some((*pos, modifiers.shift));
+                }
+            }
+        }
         let mut link_cells = Vec::new();
         let mut edit = None;
         let mut insertion = None;
@@ -960,7 +970,7 @@ impl Tables {
                                                 pressed: true,
                                                 modifiers,
                                                 ..
-                                            } if modifiers.matches_exact(egui::Modifiers::SHIFT))
+                                            } if modifiers.matches_logically(egui::Modifiers::NONE))
                                         })
                                     });
                                 let replacing = focused
@@ -1016,10 +1026,6 @@ impl Tables {
                                     TextEdit::multiline(&mut cell.text)
                                         .id(field_id)
                                         .desired_rows(1)
-                                        .return_key(Some(egui::KeyboardShortcut::new(
-                                            egui::Modifiers::SHIFT,
-                                            Key::Enter,
-                                        )))
                                         .auto_pair(true)
                                         .font(egui::FontId::new(
                                             crate::theme::document_size(ui, 18.0),
@@ -1082,19 +1088,21 @@ impl Tables {
                                         .map_or(0, |range| range.primary.index.0);
                                     follow = rustidian::editor::link_at(&cell.text, caret);
                                 }
-                                if !link_positions.is_empty()
+                                let hits_cell = |pos: egui::Pos2| {
+                                    let local = ui
+                                        .ctx()
+                                        .layer_transform_from_global(response.layer_id)
+                                        .map_or(pos, |transform| transform * pos);
+                                    response.interact_rect.contains(local)
+                                        && ui.ctx().layer_id_at(pos) == Some(response.layer_id)
+                                };
+                                let interactive = !link_positions.is_empty()
                                     && response.enabled()
                                     && ui.memory(|memory| {
                                         memory.allows_interaction(response.layer_id)
-                                    })
-                                    && link_positions.iter().any(|pos| {
-                                        let local = ui
-                                            .ctx()
-                                            .layer_transform_from_global(response.layer_id)
-                                            .map_or(*pos, |transform| transform * *pos);
-                                        response.interact_rect.contains(local)
-                                            && ui.ctx().layer_id_at(*pos) == Some(response.layer_id)
-                                    })
+                                    });
+                                if interactive
+                                    && link_positions.iter().copied().any(hits_cell)
                                     && let Some(target) = rustidian::editor::sole_link(&cell.text)
                                 {
                                     link_cells.push(LinkCell {
@@ -1107,10 +1115,10 @@ impl Tables {
                                 if let Some(direction) = nav {
                                     navigation = Some((key, direction));
                                 }
-                                let (shift, pressed) = ui.input(|input| {
-                                    (input.modifiers.shift, input.pointer.primary_pressed())
-                                });
-                                if pressed && response.contains_pointer() {
+                                if interactive
+                                    && let Some((pos, shift)) = primary_press
+                                    && hits_cell(pos)
+                                {
                                     let anchor = self
                                         .selection
                                         .filter(|selection| selection.table == table)
@@ -1843,23 +1851,14 @@ impl Tables {
                 TableAction::Previous if row > 0 => Some((table, row - 1, columns - 1)),
                 TableAction::Next if column + 1 < columns => Some((table, row, column + 1)),
                 TableAction::Next if row + 1 < rows => Some((table, row + 1, 0)),
-                TableAction::EnterDown if row + 1 < rows => Some((table, row + 1, column)),
-                TableAction::Next | TableAction::EnterDown => {
+                TableAction::Next => {
                     // A changed cell invalidates the original offsets; parse once before the insertion.
                     let models = rustidian::editor::Markdown::parse(&tab.document.text).tables;
                     if let Some(model) = models.get(table) {
                         self.views[table].model = model.clone();
                     }
                     self.apply(ui, tab, id, table, Action::InsertRow(rows));
-                    Some((
-                        table,
-                        rows,
-                        if direction == TableAction::EnterDown {
-                            column
-                        } else {
-                            0
-                        },
-                    ))
+                    Some((table, rows, 0))
                 }
                 TableAction::ArrowUp if row > 0 => Some((table, row - 1, column)),
                 TableAction::ArrowDown if row + 1 < rows => Some((table, row + 1, column)),
@@ -2179,7 +2178,7 @@ mod tests {
             egui::Event::Text("first".into()),
             key(Key::Tab, egui::Modifiers::NONE),
             egui::Event::Text("second".into()),
-            key(Key::Enter, egui::Modifiers::NONE),
+            key(Key::J, egui::Modifiers::COMMAND),
             egui::Event::Text("third".into()),
             key(Key::S, egui::Modifiers::COMMAND),
         ];
@@ -2193,7 +2192,7 @@ mod tests {
         events = std::mem::take(&mut deferred);
         assert_eq!(
             take_action(&mut events, &mut deferred, (false, false), (false, false)),
-            Some(TableAction::EnterDown)
+            Some(TableAction::Down)
         );
         assert_eq!(events, vec![egui::Event::Text("second".into())]);
         assert_eq!(
@@ -2325,8 +2324,11 @@ mod tests {
     }
 
     #[test]
-    fn shift_enter_stays_in_the_cell_input() {
-        let mut events = vec![key(Key::Enter, egui::Modifiers::SHIFT)];
+    fn both_enter_keys_stay_in_the_cell_input() {
+        let mut events = vec![
+            key(Key::Enter, egui::Modifiers::NONE),
+            key(Key::Enter, egui::Modifiers::SHIFT),
+        ];
         let original = events.clone();
         let mut deferred = Vec::new();
         assert_eq!(
@@ -2351,6 +2353,7 @@ mod tests {
                 Some(TableAction::Follow),
             ),
             (Key::Tab, egui::Modifiers::ALT, None),
+            (Key::Enter, egui::Modifiers::NONE, None),
             (Key::Enter, egui::Modifiers::SHIFT, None),
             (
                 Key::Enter,

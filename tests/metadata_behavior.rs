@@ -75,3 +75,51 @@ fn common_yaml_scalars_keep_text_booleans_numbers_and_dates_distinct() {
         Some("2026-10-20")
     );
 }
+
+#[test]
+fn editing_and_removing_a_property_preserves_neighboring_bytes() {
+    let before = "---\r\n# Header\r\naliases: [One, 'Two']  # keep\r\n\r\n";
+    let after = "# Other field\r\ncount: 0123\r\n...\r\nBody\r\n";
+    let mut text = format!("{before}done: false  # verify\r\n{after}");
+    set_property(&mut text, "done", Value::Bool(true)).unwrap();
+    assert_eq!(text, format!("{before}done: true  # verify\r\n{after}"));
+    remove_property(&mut text, "done").unwrap();
+    assert_eq!(text, format!("{before}# verify\r\n{after}"));
+    set_property(&mut text, "score", Value::from(42)).unwrap();
+    assert_eq!(
+        text,
+        format!(
+            "{before}# verify\r\n{}",
+            after.replace("...", "score: 42\r\n...")
+        )
+    );
+}
+
+#[test]
+fn multiline_edits_keep_nested_names_quoted_hashes_and_adjacent_comments_distinct() {
+    let before = "---\nother:\n  status: nested\n";
+    let after = "\n# Next\nsummary: |-\n  status: inside text\n  # also text\n---\nBody";
+    let mut text = format!("{before}'status': \"old # value\"  # note\n{after}");
+    set_property(&mut text, "status", Value::String("new".into())).unwrap();
+    assert_eq!(text, format!("{before}status: new  # note\n{after}"));
+    let mut text = format!("{before}tags:\n- old\n- item\n{after}");
+    set_property(&mut text, "tags", Value::Sequence(vec![Value::from("new")])).unwrap();
+    assert_eq!(analyze(&text).tags, ["new"]);
+    remove_property(&mut text, "tags").unwrap();
+    assert_eq!(text, format!("{before}{after}"));
+    remove_property(&mut text, "summary").unwrap();
+    assert_eq!(text, format!("{before}\n# Next\n---\nBody"));
+}
+
+#[test]
+fn ambiguous_edits_leave_the_original_header_intact() {
+    let mut text = "---\n{status: draft, count: 01} # flow\n---\nBody".to_owned();
+    let original = text.clone();
+    remove_property(&mut text, "missing").unwrap();
+    assert_eq!(text, original);
+    assert!(remove_property(&mut text, "status").is_err());
+    assert_eq!(text, original);
+    let mut plain = "# Heading\r\nBody\r\n".to_owned();
+    set_property(&mut plain, "done", Value::Bool(true)).unwrap();
+    assert_eq!(plain, "---\r\ndone: true\r\n---\r\n# Heading\r\nBody\r\n");
+}

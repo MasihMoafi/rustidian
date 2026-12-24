@@ -260,8 +260,14 @@ fn main() -> eframe::Result {
     // A CLI folder or vault URL is an explicit vault choice; a file, note URL or
     // argument-less startup keeps a removed pin removed.
     let startup_explicit = launched_with_input && startup_document.is_none();
-    // eframe otherwise sets the Dock icon to its own default logo on macOS; the
-    // bundled brand icon matches the app bundle's Rustidian.icns.
+    // macOS renders the bundle's Rustidian.icns inside the system tile and
+    // derives the Dock icon from it; overriding it at runtime with the raw
+    // transparent PNG drops the tile and enlarges the icon. An empty icon
+    // suppresses eframe's default egui logo so the bundle icon stays. Linux
+    // and Windows keep the bundled brand icon as the window icon.
+    #[cfg(target_os = "macos")]
+    let icon = eframe::egui::IconData::default();
+    #[cfg(not(target_os = "macos"))]
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/brand/rustidian.png"))
         .expect("the bundled Rustidian brand icon is a valid PNG");
     let options = eframe::NativeOptions {

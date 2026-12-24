@@ -570,6 +570,9 @@ impl Vault {
     }
 
     fn plan_entry_move(&self, from: &Path, to: &Path, links: bool) -> Result<RenamePlan> {
+        if !self.content_indexed() {
+            return Err("Notes are still being indexed. Try again in a moment.".into());
+        }
         if from == to {
             return Err("Choose a different name.".into());
         }
@@ -834,7 +837,9 @@ impl Vault {
         Ok(self.finish_link_updates(updates))
     }
 
-    fn begin_rename(&mut self, plan: RenamePlan) -> Result<LinkUpdates> {
+    /// Commit the move without writing to other notes. The caller can ask
+    /// for confirmation before applying the returned link updates.
+    pub fn begin_rename(&mut self, plan: RenamePlan) -> Result<LinkUpdates> {
         let folder = plan.kind == MoveKind::Folder;
         let image = plan.kind == MoveKind::Image;
         let original = if folder {

@@ -188,6 +188,7 @@ enum Action {
     Frame,
     AddLibrary,
     Polygon,
+    Flip(bool),
     Align(xelements::Align),
     Distribute(xelements::Distribute),
 }
@@ -300,6 +301,9 @@ fn actions(state: &ExcalidrawViewState, elements: &[Value]) -> Vec<(&'static str
             ("Keep selected tool active", LockTool),
             ("Snap to objects", Snap),
         ]);
+        if element_flip_action_available(state, elements) {
+            list.extend(FLIPS.map(|flip| (flip.label, Flip(flip.horizontal))));
+        }
         list.extend(layout_actions(state, elements).map(|(title, action, _)| (title, action)));
         if let Some(action) = ink::polygon_action(elements, &state.selected) {
             list.push((action, Polygon));
@@ -377,6 +381,7 @@ fn execute(
                 },
             );
         }
+        Flip(horizontal) => return flip_selection(ui.ctx(), elements, drawing, state, horizontal),
         Align(direction) => {
             return mutate_selection(ui.ctx(), elements, drawing, state, |items, ids| {
                 xelements::align_elements(items, ids, direction)

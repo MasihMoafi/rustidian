@@ -481,6 +481,28 @@ fn today_in_another_vault_uses_that_vaults_folder_and_template() {
 }
 
 #[test]
+fn native_daily_preferences_take_precedence_without_an_obsidian_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = Config::default();
+    assert!(!config.uses_daily_setup(dir.path()));
+    config.daily.folder = "Journal".into();
+    assert!(config.uses_daily_setup(dir.path()));
+    config.daily.folder.clear();
+    config.daily.template = "Agenda".into();
+    assert!(config.uses_daily_setup(dir.path()));
+}
+
+#[test]
+fn cross_vault_daily_creation_keeps_an_occupied_directory_intact() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("2026-10-21.md");
+    fs::create_dir(&path).unwrap();
+    assert!(Config::daily_in(dir.path(), clock()).is_err());
+    assert!(path.is_dir());
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[test]
 fn periodic_notes_read_plugin_settings_and_resolve_plugin_default_formats() {
     let base = tempfile::tempdir().unwrap();
     fs::create_dir_all(base.path().join(".obsidian/plugins/periodic-notes")).unwrap();

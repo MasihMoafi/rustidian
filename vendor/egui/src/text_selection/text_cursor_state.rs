@@ -202,26 +202,27 @@ impl TextCursorState {
                 }
                 true
             } else if is_being_dragged {
-                // Drag to select text:
-                if let Some(granular) = self.granular_drag {
-                    // Extend the selection by whole words or lines:
-                    let new_range = extend_granular_select(
-                        granular.granularity,
-                        granular.anchor,
-                        text,
-                        cursor_at_pointer,
-                    );
-                    self.ccursor_range = Some(new_range);
-                } else if let Some(mut cursor_range) = self.range(galley) {
-                    cursor_range.primary = cursor_at_pointer;
-                    self.set_char_range(Some(cursor_range));
-                }
+                self.drag_to(galley, cursor_at_pointer);
                 true
             } else {
                 false
             }
         } else {
             false
+        }
+    }
+
+    pub(crate) fn drag_to(&mut self, galley: &Galley, cursor: CCursor) {
+        if let Some(granular) = self.granular_drag {
+            self.ccursor_range = Some(extend_granular_select(
+                granular.granularity,
+                granular.anchor,
+                galley.text(),
+                cursor,
+            ));
+        } else if let Some(mut range) = self.range(galley) {
+            range.primary = cursor;
+            self.set_char_range(Some(range));
         }
     }
 
