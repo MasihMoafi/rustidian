@@ -65,7 +65,7 @@ def main():
     parser.add_argument("--scroll-document", type=Path, help="Read-only source copied into the private scrolling fixture")
     parser.add_argument("--section", choices=["all", "html-media", "view-modes", "narrow-html", "html-import", "system-open", "system-theme", "graph", "graph-relationships", "graph-state", "graph-animation", "sidebar-boundary", "toolbar-fill", "middle-pan", "agent-terminal", "chat-clipboard", "lifecycle", "quit", "idle-cpu", "emoji", "properties", "images", "tasks", "large-search", "folders", "folder-create", "watch-limit", "instance", "speed", "explorer", "explorer-multi", "reveal", "vault-switch", "vaults", "desktop-vault", "tab-state", "file-toolbar", "folding", "typography", "font-controls", "font-families", "visual-controls", "home-note", "settings", "code", "tab-overflow", "tab-drag", "list-indent", "list-enter", "external-rename", "customize", "rename-unsupported", "delimiter-pairs", "image-import", "note-dialogs", "syntax", "sidebar-keys", "large-folders", "tree-scroll", "context-menu", "keyboard-focus", "reading-code", "tables", "inline-styles", "table-edit", "table-links", "table-input", "table-resize", "table-edges", "table-select", "chrome-spacing", "find-navigation", "trash-options", "palettes", "callouts", "persian", "attachments", "bookmarks", "essential", "colors", "native-highlights", "page-preview", "quick-ranking", "quick-create", "navigation", "hover", "title", "scrolling", "diagrams", "math", "chrome", "note-aids", "note-creators", "tab-actions", "tab-restore", "tab-close-menu", "link-fragments", "block-completion", "note-embeds", "backlink-context", "file-copy", "folder-copy", "file-move", "drag-move", "explorer-order", "read-aloud", "dictation", "voice-account", "workspaces", "recovery", "palette-queued", "unicode-queued", "undo", "drawing", "drawing-gestures", "drawing-library", "drawing-tools"], default="all")
     parser.add_argument("--report-dir", type=Path, help="Retain this run in a separate evidence directory")
-    parser._option_string_actions["--section"].choices += ["drawing-menu", "large-files", "everyday", "background-io", "quiet-warning", "html-standalone", "deletion-undo", "deletion-storage", "quiet-errors"]
+    parser._option_string_actions["--section"].choices += ["reading-links", "drawing-menu", "large-files", "everyday", "background-io", "quiet-warning", "html-standalone", "deletion-undo", "deletion-storage", "quiet-errors"]
     args = parser.parse_args()
     reports = (args.report_dir or ROOT / "reports").resolve()
     reports.mkdir(parents=True, exist_ok=True)
@@ -4518,7 +4518,8 @@ int rename(const char *source, const char *destination) {
                 nonlocal app, window
                 def expect_icons(value):
                     assert system_launcher.read_text() == original_launcher, "System launchers must remain unchanged"
-                    asset = ROOT / ("assets/brand/rustidian.png" if value == "teal" else f"assets/brand/{value}.png")
+                    icon_name = {"teal": "rustidian", "kanagawa": "elpis-gold"}.get(value, value)
+                    asset = ROOT / f"assets/brand/{icon_name}.png"
                     assert not launcher.exists(), "Launcher files stay untouched; GNOME loses a running window when its entry changes"
                     icon_path = base / "data/icons/hicolor/256x256/apps/rustidian.png"
                     assert icon_path.read_bytes() == asset.read_bytes(), ("The themed rustidian icon must be the selected palette logo", value)
@@ -4551,7 +4552,7 @@ int rename(const char *source, const char *destination) {
                         if time.monotonic() >= deadline:
                             raise AssertionError(("Native background did not present the selected palette", actual, expected))
                         time.sleep(.05)
-                palettes = [("Original teal", "teal"), ("Love Space", "love-space"), ("Elpis Gold", "elpis-gold"), ("Signature", "signature"), ("Forest", "forest"), ("Midnight Ice", "midnight-ice")]
+                palettes = [("Original teal", "teal"), ("Love Space", "love-space"), ("Elpis Gold", "elpis-gold"), ("Signature", "signature"), ("Kanagawa", "kanagawa"), ("Forest", "forest"), ("Christmas", "christmas"), ("Midnight Ice", "midnight-ice")]
                 # Start away from the default so the first Teal click is a real change.
                 command("Open settings"); click_control("settings-page:Appearance"); palette_ready()
                 click_control("settings-palette:Love Space"); key("Escape")
@@ -4588,11 +4589,22 @@ int rename(const char *source, const char *destination) {
                             assert app.poll() is None, "App exited before persisting its palette"
                             time.sleep(.1)
                         assert state and state["palette"] == value and state["dark"] == dark, state
-                        expected = {("forest", True):(22,29,25), ("forest", False):(244,248,245), ("teal", True):(23,27,29), ("teal", False):(247,246,242), ("love-space", True):(29,23,27), ("elpis-gold", True):(28,27,23), ("signature", True):(31,31,40), ("love-space", False):(251,245,245), ("elpis-gold", False):(251,248,239), ("signature", False):(252,245,242), ("midnight-ice", True):(17,19,24), ("midnight-ice", False):(244,247,251)}[(value, dark)]
+                        expected = {("kanagawa", True):(31,31,40), ("kanagawa", False):(253,249,243), ("christmas", True):(14,38,33), ("christmas", False):(255,249,235), ("forest", True):(22,29,25), ("forest", False):(244,248,245), ("teal", True):(23,27,29), ("teal", False):(247,246,242), ("love-space", True):(29,23,27), ("elpis-gold", True):(28,27,23), ("signature", True):(31,31,40), ("love-space", False):(251,245,245), ("elpis-gold", False):(251,248,239), ("signature", False):(252,245,242), ("midnight-ice", True):(17,19,24), ("midnight-ice", False):(244,247,251)}[(value, dark)]
                         expect_background(expected)
                         capture("native-palette-document-" + ("dark" if dark else "light") + "-" + value + ".png")
                         assert note.read_text() == source
                     results.append(("Dark" if dark else "Light") + " palettes apply the requested native colors, save the actual selection and preserve Markdown")
+                confirm_quit(); app.wait(timeout=10)
+                # A direct launch has no preceding window to supply the saved style.
+                fresh = base / "Fresh palette vault"
+                fresh.mkdir()
+                (fresh / "Fresh.md").write_text("# Fresh\n")
+                app = launch_app([str(ROOT / args.binary), str(fresh)])
+                window = ready_window()
+                title_contains(fresh.name)
+                expect_background((244,247,251))
+                capture("native-palette-first-launch.png")
+                results.append("Launching directly into a new vault paints the saved palette before opening Settings")
                 confirm_quit(); app.wait(timeout=10)
                 app = launch_app(launch_command); window = ready_window()
                 expect_background((244,247,251))
@@ -4614,7 +4626,7 @@ int rename(const char *source, const char *destination) {
                 click_control("settings-palette:Original teal"); key("Escape"); set_theme(True)
                 expect_icons("teal")
                 assert note.read_text() == source
-                results.append("All six covered palettes update the real native window and the themed rustidian icon without editing any launcher; a real restart restores the selection without changing note bytes")
+                results.append("All eight palettes update the real native window and the themed rustidian icon without editing any launcher; a real restart restores the selection without changing note bytes")
 
             def table_resize_checks():
                 nonlocal app, window
@@ -5394,7 +5406,7 @@ int rename(const char *source, const char *destination) {
                 key("ctrl+a")
                 queued_steps(("text", "First | queued"), ("key", "Tab"), ("text", "8"), ("key", "Return"), ("text", "9"), ("key", "ctrl+s"))
                 time.sleep(.5)
-                expected = source.replace("old | 1", "First \\| queued | 8").replace("other | 2", "other | 9")
+                expected = source.replace("old | 1", "First \\| queued | 8<br>9")
                 assert note.read_text() == expected, repr(note.read_text())
                 key("Escape")
                 key("ctrl+End")
@@ -5404,7 +5416,7 @@ int rename(const char *source, const char *destination) {
                 while note.read_text() == expected and time.monotonic() < deadline:
                     time.sleep(.02)
                 assert note.read_text() == expected + "PROSE", repr(note.read_text())
-                results.append("One-frame text/Tab/text/Enter/text/save reached three intended cells and Escape restored immediate prose input")
+                results.append("One-frame Tab moved cells and Enter split the destination text in place and Escape restored immediate prose input")
 
                 arrows = fixture / "Notes/Table arrows.md"
                 arrow_source = "# Table arrows\n\n| A | B |\n| --- | --- |\n| one | two |\n| three | four |\n\nAfter\n"
@@ -5723,7 +5735,7 @@ int rename(const char *source, const char *destination) {
                 key("ctrl+s")
                 assert note.read_text() == expected
                 click_control("edit-table-cell:0:1:1")
-                key("Return")
+                key("ctrl+j")
                 type_text("7")
                 key("shift+Tab")
                 queued_text("Queued | cell", "Tab", "ctrl+s")
@@ -5732,7 +5744,7 @@ int rename(const char *source, const char *destination) {
                 while note.read_text() != expected and time.monotonic() < deadline:
                     time.sleep(.05)
                 assert note.read_text() == expected, repr(note.read_text())
-                results.append("Enter and Shift+Tab navigated cells; shared document undo/redo and same-frame typing/Tab/save kept exact text")
+                results.append("Ctrl+J and Shift+Tab navigated cells; shared document undo/redo and same-frame typing/Tab/save kept exact text")
 
                 def table_action(row, column, label):
                     click_control(f"edit-table-cell:0:{row}:{column}", button="3")
@@ -5863,8 +5875,10 @@ int rename(const char *source, const char *destination) {
                 type_text("3")
                 key("Return")
                 type_text("4")
+                key("shift+Return")
+                type_text("5")
                 key("ctrl+s")
-                nested_source = nested_source.replace("  | list edit | 2 |\r\n", "  | list edit | 3 |\r\n  |  | 4 |\r\n")
+                nested_source = nested_source.replace("  | list edit | 2 |\r\n", "  | list edit | 3<br>4<br>5 |\r\n")
                 assert nested.read_bytes() == nested_source.encode(), repr(nested.read_bytes())
                 key("Escape")
                 key("ctrl+End")
@@ -5872,7 +5886,7 @@ int rename(const char *source, const char *destination) {
                 key("ctrl+s")
                 assert nested.read_bytes() == (nested_source + "\nNormal prose").encode(), repr(nested.read_bytes())
                 capture("native-edit-table-nested.png")
-                results.append("Quoted/list tables preserved CRLF and fenced literal tables; Enter added a row and Escape returned to normal prose editing")
+                results.append("Quoted/list tables preserved CRLF and fenced literal tables; Enter and Shift+Enter added lines inside the last cell and Escape returned to normal prose editing")
                 wide_source = "| " + " | ".join(f"Column {index:02}" for index in range(20)) + " |\n"
                 wide_source += "| " + " | ".join("---" for _ in range(20)) + " |\n"
                 wide_source += "| " + " | ".join(f"Value {index:02}" for index in range(20)) + " |\n"
@@ -14414,6 +14428,53 @@ int rename(const char *source, const char *destination) {
                 command('Open settings'); type_text('autosave'); click_control('settings-autosave'); wait_autosave(base/'state',True); key('Escape')
                 results.append('Suggestions used an open unsaved foreign draft; committing the ID preserved and saved all draft bytes, Undo restored that draft without the ID, and Redo restored the same reference ID')
 
+            def reading_link_checks():
+                close_tabs()
+                source = fixture / "Notes/Link origin.md"
+                target = fixture / "build/Project map.md"
+                target.parent.mkdir(exist_ok=True)
+                duplicate = source.with_name(target.name)
+                relative = fixture / "Relative guide.md"
+                wiki = fixture / "Wiki guide.md"
+                files = {
+                    target: "# Correct project map\n", duplicate: "# Wrong sibling\n",
+                    relative: "# Relative guide\n", wiki: "# Wiki guide\n",
+                    source: ("# Link origin\n\n"
+                             f"[Project map]({target.as_uri().removeprefix('file://')})\n\n"
+                             f"[Local URI]({target.as_uri()})\n\n"
+                             "[Relative](../Relative%20guide.md)\n\n[[Wiki guide]]\n"),
+                }
+                for path, content in files.items():
+                    path.write_text(content)
+                command("Refresh vault")
+                open_note(source.name, title=source.stem)
+                command("Reading view")
+                capture("native-reading-links.png")
+                count = control_bounds("tab-count")[0]
+                for block, button, ctrl, expected in (
+                    (1, "1", True, target), (1, "2", False, target),
+                    (2, "2", False, target), (3, "1", True, relative),
+                    (4, "2", False, wiki), (1, "1", False, target),
+                ):
+                    if ctrl:
+                        xdo("keydown", "ctrl")
+                    try:
+                        click_control(f"reading-block:{block}", button=button, hold=.1)
+                    finally:
+                        if ctrl:
+                            xdo("keyup", "ctrl")
+                    title_contains(expected.stem)
+                    control_bounds(f"tab-full:{expected.relative_to(fixture)}")
+                    new_tab = ctrl or button == "2"
+                    assert control_bounds("tab-count")[0] == count + int(new_tab)
+                    capture(f"native-reading-link-{block}-{button}-{ctrl}.png")
+                    if new_tab:
+                        key("ctrl+w")
+                        title_contains(source.stem)
+                    results.append(f"Reading block {block}, button {button}, Ctrl {ctrl} opened {expected.name} with the expected tab count")
+                for path, content in files.items():
+                    assert path.read_bytes() == content.encode(), path
+
             def link_fragment_checks():
                 close_tabs()
                 target = fixture / "Fragment Target.md"
@@ -20205,10 +20266,13 @@ int rename(const char *source, const char *destination) {
                 block_completion_checks()
                 (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
                 print(json.dumps({"section": "block-completion", "checks": len(results), "status": "passed"})); return
-            if args.section == "link-fragments":
-                link_fragment_checks()
+            if args.section in ("link-fragments", "reading-links"):
+                if args.section == "reading-links":
+                    reading_link_checks()
+                else:
+                    link_fragment_checks()
                 (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
-                print(json.dumps({"section": "link-fragments", "checks": len(results), "status": "passed"})); return
+                print(json.dumps({"section": args.section, "checks": len(results), "status": "passed"})); return
             if args.section == "tab-close-menu":
                 tab_close_menu_checks()
                 (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2))
@@ -20598,7 +20662,7 @@ int rename(const char *source, const char *destination) {
                 note_creator_checks,
                 drawing_checks,
                 tab_action_checks,
-                tab_close_menu_checks, tab_restore_checks, link_fragment_checks, block_completion_checks, note_embed_checks, backlink_context_checks,
+                tab_close_menu_checks, tab_restore_checks, reading_link_checks, link_fragment_checks, block_completion_checks, note_embed_checks, backlink_context_checks,
                 tab_drag_checks,
                 list_indent_checks,
                 external_rename_checks,

@@ -2,6 +2,8 @@
 
 Open **Settings → Appearance** and choose a palette. The same choice applies to every vault. **System** follows your desktop when it changes between light and dark.
 
+The picker also includes Christmas, a red and green palette added after these screenshots.
+
 ## Light
 
 ![Original teal, Love Space, Elpis Gold, Signature, Kanagawa, Midnight Ice and Forest in light mode](../../images/rustidian-palettes-light.png)

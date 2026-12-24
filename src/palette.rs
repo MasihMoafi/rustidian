@@ -10,6 +10,7 @@ pub enum Palette {
     Kanagawa,
     MidnightIce,
     Forest,
+    Christmas,
     #[default]
     #[serde(other)]
     Teal,
@@ -25,6 +26,7 @@ impl Palette {
             Self::Kanagawa => "Kanagawa",
             Self::MidnightIce => "Midnight Ice",
             Self::Forest => "Forest",
+            Self::Christmas => "Christmas",
         }
     }
 
@@ -42,6 +44,8 @@ impl Palette {
             (Self::Kanagawa, false) => [144, 93, 20],
             (Self::MidnightIce, true) => [111, 140, 255],
             (Self::MidnightIce, false) => [52, 87, 213],
+            (Self::Christmas, true) => [255, 121, 118],
+            (Self::Christmas, false) => [172, 28, 47],
             (Self::Forest, true) => [116, 184, 141],
             (Self::Forest, false) => [35, 107, 67],
         };
@@ -64,6 +68,8 @@ impl Palette {
             (Self::Kanagawa, false) => [253, 249, 243],
             (Self::MidnightIce, true) => [17, 19, 24],
             (Self::MidnightIce, false) => [244, 247, 251],
+            (Self::Christmas, true) => [14, 38, 33],
+            (Self::Christmas, false) => [255, 249, 235],
             (Self::Forest, true) => [22, 29, 25],
             (Self::Forest, false) => [244, 248, 245],
         };
@@ -71,6 +77,13 @@ impl Palette {
     }
 
     pub fn side(self, dark: bool) -> Color32 {
+        if self == Self::Christmas {
+            return if dark {
+                Color32::from_rgb(8, 25, 22)
+            } else {
+                Color32::from_rgb(225, 236, 224)
+            };
+        }
         // Midnight Ice mirrors the Elpis Ice theme it is named for, whose
         // sidebar sits closer to the page than a uniform dimming would put it.
         if self == Self::MidnightIce {
@@ -102,6 +115,10 @@ impl Palette {
             Self::Forest => (
                 "bytes://rustidian/forest.png",
                 include_bytes!("../assets/brand/forest.png"),
+            ),
+            Self::Christmas => (
+                "bytes://rustidian/christmas.png",
+                include_bytes!("../assets/brand/christmas.png"),
             ),
             Self::Teal => (
                 "bytes://rustidian/original.png",
@@ -305,6 +322,7 @@ pub fn picker(ui: &mut egui::Ui, selected: &mut Palette, dark: bool) -> bool {
                     Palette::Kanagawa,
                     Palette::MidnightIce,
                     Palette::Forest,
+                    Palette::Christmas,
                 ] {
                     let (rect, response) =
                         ui.allocate_exact_size(egui::vec2(width, 154.0), egui::Sense::click());

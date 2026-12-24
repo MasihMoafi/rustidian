@@ -319,6 +319,23 @@ pub fn data_image(uri: &str) -> Option<(std::sync::Arc<[u8]>, &'static str)> {
 
 impl Vault {
     pub fn resolve_destination(&self, from: &Path, target: &str) -> Option<PathBuf> {
+        // An absolute link names one exact file, even before indexing finishes.
+        // Never feed its basename back into sibling or alias lookup.
+        let name = target.split(['|', '#']).next()?.trim();
+        let name = name.strip_prefix("file://").unwrap_or(name);
+        if Path::new(name).is_absolute() {
+            let decoded = paths::decode(name)?;
+            let relative = paths::normalise(Path::new(&decoded).strip_prefix(&self.root).ok()?)?;
+            if !(crate::vault::is_text_document(&relative)
+                || is_image(&relative) && self.attachments.contains(&relative))
+            {
+                return None;
+            }
+            return self
+                .safe_file_path(&relative, false)
+                .is_ok_and(|file| file.is_file())
+                .then_some(relative);
+        }
         self.resolve_attachment(from, target)
             .and_then(|path| path.strip_prefix(&self.root).ok().map(Path::to_owned))
             .or_else(|| self.resolve(from, target))

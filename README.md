@@ -50,7 +50,7 @@ The launch figures are medians from ten warm starts with matching 100-note folde
 | [Draw and diagram](#drawboard) | Editable Excalidraw files, region fills, alignment tools, charts from tables, Mermaid and equations |
 | [Work with an agent](#native-plugins) | Open Codex, Claude Code or Elpis beside your notes with **Ctrl+Shift+A** |
 | [Listen and dictate](#listen-and-dictate) | Read a selection aloud or dictate at the cursor with local or hosted speech tools |
-| [Customize the workspace](#make-it-yours) | Saved layouts, draggable tabs, configurable shortcuts, seven palettes and system appearance |
+| [Customize the workspace](#make-it-yours) | Saved layouts, draggable tabs, configurable shortcuts, eight palettes and system appearance |
 | [Protect edits](#compatibility) | Autosave, recovery, conflict detection and the option to save a separate copy |
 | [Extend the app](#how-rustidian-works) | Four native plugins run in separate processes and can be updated or rolled back independently |
 
