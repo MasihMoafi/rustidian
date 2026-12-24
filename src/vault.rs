@@ -1284,7 +1284,11 @@ impl PendingSave {
     }
 }
 
-fn safe_file_path(root: &Path, relative: &Path, create_parents: bool) -> Result<PathBuf> {
+pub(crate) fn safe_file_path(
+    root: &Path,
+    relative: &Path,
+    create_parents: bool,
+) -> Result<PathBuf> {
     if relative.as_os_str().is_empty()
         || relative
             .components()
@@ -1331,7 +1335,7 @@ fn safe_file_path(root: &Path, relative: &Path, create_parents: bool) -> Result<
     Ok(absolute)
 }
 
-fn prepare_file(
+pub(crate) fn prepare_file(
     absolute: &Path,
     bytes: &[u8],
     permissions: Option<fs::Permissions>,
@@ -1484,27 +1488,13 @@ pub fn file_title(path: &Path) -> String {
     .into_owned()
 }
 
-fn prose_lines(text: &str) -> impl Iterator<Item = &str> {
-    let mut fence: Option<(char, usize)> = None;
-    text.lines().filter(move |line| {
-        let trimmed = line.trim_start();
-        let marker = trimmed.chars().next().unwrap_or(' ');
-        let count = trimmed.chars().take_while(|c| *c == marker).count();
-        if matches!(marker, '`' | '~') && count >= 3 {
-            match fence {
-                None => fence = Some((marker, count)),
-                Some((open, width)) if marker == open && count >= width => fence = None,
-                _ => {}
-            }
-            return false;
-        }
-        fence.is_none()
-    })
-}
-
 fn reference_spans(text: &str) -> Vec<(std::ops::Range<usize>, String)> {
     use pulldown_cmark::{Event, Options, Parser, Tag};
-    let maths = crate::math::spans(text);
+    let maths = if text.contains('$') {
+        crate::math::spans(text)
+    } else {
+        Vec::new()
+    };
     let mut links = wiki_spans_outside(text, &maths);
     let wiki_ranges: Vec<_> = links.iter().map(|(range, _)| range.clone()).collect();
     let body = crate::metadata::frontmatter(text)
@@ -1536,7 +1526,7 @@ fn reference_spans(text: &str) -> Vec<(std::ops::Range<usize>, String)> {
 }
 
 pub fn wiki_spans(text: &str) -> Vec<(std::ops::Range<usize>, String)> {
-    wiki_spans_outside(text, &crate::math::spans(text))
+    wiki_spans_in_prose(text, None)
 }
 
 /// `wiki_spans` for a caller that already parsed `text`'s math.
@@ -1544,35 +1534,70 @@ pub fn wiki_spans_outside(
     text: &str,
     maths: &[crate::math::Span],
 ) -> Vec<(std::ops::Range<usize>, String)> {
+    wiki_spans_in_prose(text, Some(maths))
+}
+
+fn wiki_spans_in_prose(
+    text: &str,
+    maths: Option<&[crate::math::Span]>,
+) -> Vec<(std::ops::Range<usize>, String)> {
+    use pulldown_cmark::{Event, Parser, Tag};
+    if !text.contains("[[") {
+        return Vec::new();
+    }
+    // Parse code and math together on vault scans. Only Markdown can tell
+    // indented code from list continuations, or match code across lines.
+    let mut literals = Vec::new();
+    if text.contains(['`', '\t'])
+        || text.contains("~~~")
+        || text.contains("    ")
+        || (maths.is_none() && text.contains('$'))
+    {
+        for (event, range) in
+            Parser::new_ext(text, crate::editor::markdown_options()).into_offset_iter()
+        {
+            if matches!(event, Event::Code(_) | Event::Start(Tag::CodeBlock(_)))
+                || (maths.is_none() && crate::math::span(text, &event, range.clone()).is_some())
+            {
+                literals.push(range);
+            }
+        }
+    }
+    let mut literals = literals.as_slice();
+    let maths = maths.unwrap_or_default();
     let mut links = Vec::new();
-    for line in prose_lines(text) {
+    for line in text.lines() {
         let offset = line.as_ptr() as usize - text.as_ptr() as usize;
         let bytes = line.as_bytes();
         let mut cursor = 0;
-        let mut code_width = 0;
         while cursor < bytes.len() {
-            if bytes[cursor] == b'\\' && code_width == 0 {
+            if bytes[cursor] == b'\\' {
                 cursor += 2;
                 continue;
             }
-            if bytes[cursor] == b'`' {
-                let width = bytes[cursor..].iter().take_while(|b| **b == b'`').count();
-                if code_width == width {
-                    code_width = 0;
-                } else if code_width == 0 && line[cursor + width..].contains(&"`".repeat(width)) {
-                    code_width = width;
+            if bytes[cursor] == b'[' && line[cursor..].starts_with("[[") {
+                while let Some((range, rest)) = literals.split_first() {
+                    if range.end > offset + cursor {
+                        break;
+                    }
+                    literals = rest;
                 }
-                cursor += width;
-                continue;
-            }
-            if code_width == 0
-                && bytes[cursor] == b'['
-                && line[cursor..].starts_with("[[")
-                && let Some(end) = line[cursor + 2..].find("]]")
-            {
+                if let Some(range) = literals
+                    .first()
+                    .filter(|range| range.start <= offset + cursor)
+                {
+                    cursor = range.end - offset;
+                    continue;
+                }
+                let Some(end) = line[cursor + 2..].find("]]") else {
+                    break;
+                };
                 let end = cursor + 2 + end;
                 let target = line[cursor + 2..end].trim();
                 if !target.is_empty()
+                    && literals
+                        .first()
+                        .is_none_or(|range| range.start >= offset + end + 2)
                     && !maths.iter().any(|math| {
                         math.range.start < offset + end + 2 && math.range.end > offset + cursor
                     })

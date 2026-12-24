@@ -389,6 +389,57 @@ fn resolves_links_and_backlinks_without_guessing_ambiguous_names() {
 }
 
 #[test]
+fn rename_updates_prose_but_preserves_code_in_markdown_containers() {
+    let dir = tempdir().unwrap();
+    let source = concat!(
+        "    [[Old]]\n\n",
+        "> ~~~md\n> [[Old]]\n> ~~~\n> [[Old|quoted]]\n\n",
+        "Inline ``literal `\n[[Old]]`` and [[Old#Heading]].\n\n",
+        "- item\n    [[Old|continued]]\n",
+    );
+    fs::write(dir.path().join("Old.md"), "# Heading\n").unwrap();
+    fs::write(dir.path().join("Links.md"), source).unwrap();
+    let mut vault = Vault::open(dir.path()).unwrap();
+    assert_eq!(
+        wiki_links(source),
+        ["Old|quoted", "Old#Heading", "Old|continued"]
+    );
+    let plan = vault
+        .plan_rename(Path::new("Old.md"), Path::new("New.md"))
+        .unwrap();
+    vault.rename_note(plan).unwrap();
+    assert_eq!(
+        fs::read_to_string(dir.path().join("Links.md")).unwrap(),
+        source
+            .replace("[[Old|", "[[New|")
+            .replace("[[Old#", "[[New#")
+    );
+}
+
+#[test]
+fn generated_wiki_links_open_the_markdown_note_even_when_its_stem_is_a_file() {
+    let dir = tempdir().unwrap();
+    let cases = [
+        ("Board.excalidraw.md", "Board.excalidraw.md"),
+        ("example.rs.md", "example.rs.md"),
+        ("Makefile.md", "Makefile.md"),
+        ("chapter.two.md", "chapter.two"),
+    ];
+    for (name, _) in cases {
+        fs::write(dir.path().join(name), name).unwrap();
+    }
+    fs::write(dir.path().join("example.rs"), "different file").unwrap();
+    let mut vault = Vault::open(dir.path()).unwrap();
+    for (name, expected) in cases {
+        let target = rustidian::paths::wiki_destination(Path::new(name));
+        assert_eq!(target, expected);
+        let document = vault.open_link(Path::new("From.md"), &target).unwrap();
+        assert_eq!(document.path, Path::new(name));
+        assert_eq!(document.text, name);
+    }
+}
+
+#[test]
 fn wiki_links_ignore_fenced_code() {
     let source = "# Title\n[[Real|label]]\n```rust\n# Not a heading\n[[Fake]]\n```\n## Second\n";
     assert_eq!(wiki_links(source), vec!["Real|label"]);
