@@ -104,6 +104,17 @@ impl Note {
             folded: std::sync::OnceLock::new(),
         }))
     }
+
+    /// A note known only by its path, before the content index reads its file.
+    pub(crate) fn path_only(path: PathBuf) -> Self {
+        Self(std::sync::Arc::new(NoteData {
+            path,
+            text: String::new(),
+            aliases: Vec::new(),
+            tags: Vec::new(),
+            folded: std::sync::OnceLock::new(),
+        }))
+    }
     pub fn folded_text(&self) -> &str {
         self.folded.get_or_init(|| self.text.to_lowercase())
     }
@@ -237,6 +248,32 @@ impl Document {
     }
 }
 
+/// A path-only view of a vault: the notes, attachments and folders found by
+/// walking the folder, before any note is read. Opening a vault installs this
+/// first so the tree, filename search and the active note are usable while the
+/// content index builds in the background.
+#[derive(Clone, Debug)]
+pub struct VaultListing {
+    pub root: PathBuf,
+    pub loose: bool,
+    pub notes: Vec<PathBuf>,
+    pub attachments: Vec<PathBuf>,
+    pub folders: Vec<PathBuf>,
+    pub warnings: Vec<String>,
+}
+
+impl VaultListing {
+    /// The note to show when the vault opens with no restored session: `Home.md`
+    /// when present, else the first discovered note.
+    pub fn first_note(&self) -> Option<PathBuf> {
+        self.notes
+            .iter()
+            .find(|path| path.as_path() == Path::new("Home.md"))
+            .or_else(|| self.notes.first())
+            .cloned()
+    }
+}
+
 #[derive(Clone)]
 pub struct Vault {
     pub root: PathBuf,
@@ -257,6 +294,8 @@ pub struct Vault {
     names: HashMap<String, Vec<usize>>,
     incoming: std::sync::OnceLock<HashMap<PathBuf, Vec<usize>>>,
     revision: u64,
+    /// False for a path-only listing until the content index reads the notes.
+    content_indexed: bool,
 }
 
 fn next_vault_revision() -> u64 {
@@ -267,6 +306,11 @@ fn next_vault_revision() -> u64 {
 impl Vault {
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// Whether every note carries its content (the content index has run).
+    pub fn content_indexed(&self) -> bool {
+        self.content_indexed
     }
 
     pub fn open(root: &Path) -> Result<Self> {
@@ -332,6 +376,7 @@ impl Vault {
             names: HashMap::new(),
             incoming: std::sync::OnceLock::new(),
             revision: next_vault_revision(),
+            content_indexed: false,
         };
         vault.refresh_cancellable(previous, cancelled)?;
         Ok(vault)
@@ -343,6 +388,124 @@ impl Vault {
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned()
+    }
+
+    /// Walk the vault and collect only paths: notes, attachments and folders.
+    /// No note is read, so the vault is usable while the content index builds.
+    pub fn list_cancellable(
+        root: &Path,
+        for_file: bool,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<VaultListing> {
+        let start = Instant::now();
+        let root = root
+            .canonicalize()
+            .map_err(|e| format!("Cannot open vault: {e}"))?;
+        if !root.is_dir() {
+            return Err("Choose a folder for your vault.".into());
+        }
+        let default = for_file
+            .then(crate::vaults::default_vault)
+            .flatten()
+            .and_then(|vault| vault.canonicalize().ok());
+        let loose = crate::vaults::encloses(&root, default.as_deref());
+        let mut notes = Vec::new();
+        let mut attachments = Vec::new();
+        let mut folders = Vec::new();
+        let mut warnings = Vec::new();
+        let mut walk_time = Duration::ZERO;
+        let mut entries = WalkDir::new(&root)
+            .max_depth(if loose { 1 } else { usize::MAX })
+            .follow_links(false)
+            .into_iter()
+            .filter_entry(|entry| {
+                entry.depth() == 0 || !is_ignored_path(Path::new(entry.file_name()))
+            });
+        loop {
+            let tick = Instant::now();
+            let next = entries.next();
+            walk_time += tick.elapsed();
+            let Some(entry) = next else {
+                break;
+            };
+            if cancelled() {
+                return Err("Opening cancelled.".into());
+            }
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    warnings.push(error.to_string());
+                    continue;
+                }
+            };
+            if entry.file_type().is_dir() && entry.depth() > 0 && !loose {
+                folders.push(entry.path().strip_prefix(&root).unwrap().into());
+            }
+            if !entry.file_type().is_file() {
+                continue;
+            }
+            if !is_markdown(entry.path()) {
+                if is_text_document(entry.path()) || crate::assets::is_media(entry.path()) {
+                    attachments.push(entry.path().strip_prefix(&root).unwrap().into());
+                }
+                continue;
+            }
+            notes.push(entry.path().strip_prefix(&root).unwrap().into());
+        }
+        if cancelled() {
+            return Err("Opening cancelled.".into());
+        }
+        let sort_started = Instant::now();
+        // Same comparator as the content index so a case collision keeps its
+        // order when the index replaces the listing.
+        notes.sort_by_cached_key(|path: &PathBuf| {
+            (path.to_string_lossy().to_lowercase(), path.clone())
+        });
+        folders.sort();
+        let sort_time = sort_started.elapsed();
+        crate::phase_log::mark(&format!(
+            "listing_phases walk_us={} sort_us={} total_us={} notes={} folders={}",
+            walk_time.as_micros(),
+            sort_time.as_micros(),
+            start.elapsed().as_micros(),
+            notes.len(),
+            folders.len(),
+        ));
+        Ok(VaultListing {
+            root,
+            loose,
+            notes,
+            attachments,
+            folders,
+            warnings,
+        })
+    }
+
+    /// Build a usable vault from a path-only listing. Notes carry their paths
+    /// and lookups but no text yet; the content index replaces this vault.
+    pub fn from_listing(listing: &VaultListing) -> Self {
+        let notes = listing
+            .notes
+            .iter()
+            .map(|path| Note::path_only(path.clone()))
+            .collect();
+        let mut vault = Self {
+            loose: listing.loose,
+            root: listing.root.clone(),
+            notes,
+            warnings: listing.warnings.clone(),
+            index_time: Duration::ZERO,
+            attachments: listing.attachments.clone(),
+            folders: listing.folders.clone(),
+            guests: std::collections::BTreeSet::new(),
+            paths: HashMap::new(),
+            names: HashMap::new(),
+            incoming: std::sync::OnceLock::new(),
+            revision: next_vault_revision(),
+            content_indexed: false,
+        };
+        vault.rebuild_lookup();
+        vault
     }
 
     fn refresh_cancellable(
@@ -427,11 +590,17 @@ impl Vault {
             return Err("Opening cancelled.".into());
         }
         let lookup_started = Instant::now();
-        notes.sort_by_cached_key(|note| note.path.to_string_lossy().to_lowercase());
+        notes.sort_by_cached_key(|note| {
+            (
+                note.path.to_string_lossy().to_lowercase(),
+                note.path.clone(),
+            )
+        });
         self.notes = notes;
         self.attachments = attachments;
         folders.sort();
         self.folders = folders;
+        self.content_indexed = true;
         if cancelled() {
             return Err("Opening cancelled.".into());
         }
