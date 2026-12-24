@@ -244,6 +244,54 @@ fn formatting_and_find_keep_unicode_and_reject_empty_search() {
 }
 
 #[test]
+fn moving_an_unterminated_line_keeps_windows_separators_and_caret() {
+    use rustidian::editor::move_lines;
+    let mut text = "a\r\nb".to_owned();
+    let moved = move_lines(&mut text, 3..3, true).unwrap();
+    assert_eq!(text, "b\r\na");
+    assert_eq!(moved, 0..0);
+    assert_eq!(move_lines(&mut text, moved, false), Some(3..3));
+    assert_eq!(text, "a\r\nb");
+}
+
+#[test]
+fn moving_a_unicode_block_preserves_selection_and_trailing_newline() {
+    use rustidian::editor::move_lines;
+    for ending in ["\r\n", "\n"] {
+        let mut text = ["αβ", "你🙂", "end", ""].join(ending);
+        let selected = format!("β{ending}你");
+        let moved = move_lines(&mut text, 1..1 + selected.chars().count(), false).unwrap();
+        assert_eq!(text, ["end", "αβ", "你🙂", ""].join(ending));
+        assert_eq!(
+            text.chars()
+                .skip(moved.start)
+                .take(moved.len())
+                .collect::<String>(),
+            selected
+        );
+        assert_eq!(move_lines(&mut text, moved, false), None);
+    }
+}
+
+#[test]
+fn replace_all_uses_original_unicode_matches_without_rescanning_replacements() {
+    use rustidian::editor::replace_matches;
+    for (source, query, replacement, expected) in [
+        ("π Éé\r\n🙂é", "é", "é!", "π é!é!\r\n🙂é!"),
+        ("aaaaa", "aa", "", "a"),
+        ("unchanged", "missing", "new", "unchanged"),
+    ] {
+        let mut text = source.to_owned();
+        let hits = find_matches(&text, query);
+        assert_eq!(
+            replace_matches(&mut text, &hits, replacement),
+            !hits.is_empty()
+        );
+        assert_eq!(text, expected);
+    }
+}
+
+#[test]
 fn enter_continues_lists_tasks_quotes_and_exits_empty_items() {
     use rustidian::editor::markdown_enter;
     for (source, expected) in [

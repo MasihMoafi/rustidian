@@ -6,7 +6,7 @@ use eframe::egui::{
 use rustidian::{
     editor::{
         Markdown, complete_link, expanding_paragraph_range_at, find_matches, link_at,
-        link_completion, wrap,
+        link_completion, replace_matches, wrap,
     },
     highlight::Color,
     search::FileMatcher,
@@ -1025,10 +1025,8 @@ pub fn find_bar(ui: &mut egui::Ui, find: &mut Find, tab: &mut Tab, id: egui::Id)
             if ui
                 .add_enabled(!matches.is_empty(), egui::Button::new("Replace all"))
                 .clicked()
+                && replace_matches(&mut tab.document.text, &matches, &find.replace)
             {
-                for range in matches.iter().rev() {
-                    replace_chars(&mut tab.document.text, range.clone(), &find.replace);
-                }
                 tab.edited();
             }
         });
