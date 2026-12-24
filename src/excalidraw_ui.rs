@@ -5026,16 +5026,15 @@ pub fn show(
                                 if selection_len > 0 {
                                     ui.separator();
                                     ui.label(egui::RichText::new("Layers").strong());
-                                    ui.horizontal_wrapped(|ui| {
-                                        for (label, action, artwork, description) in [
+                                    ui.horizontal(|ui| {
+                                        for (label, action, icon, tip) in [
                                             ("↓↓", "back", "send-to-back", "Send to back"),
                                             ("↓", "backward", "send-backward", "Send backward"),
                                             ("↑", "forward", "bring-forward", "Bring forward"),
                                             ("↑↑", "front", "bring-to-front", "Bring to front"),
                                         ] {
-                                            if icons::button(ui, artwork, label, description)
-                                                .clicked()
-                                            {
+                                            let layer = icons::layer_button(ui, icon, label, tip);
+                                            if layer.clicked() {
                                                 let before = snapshot(&elements, &drawing);
                                                 if reorder_selected(
                                                     &mut elements,

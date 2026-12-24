@@ -14959,6 +14959,10 @@ int rename(const char *source, const char *destination) {
                             assert ink[0] < row.width / 2 < ink[2], (name, ink)
                             insets = ink[0], row.width - ink[2]
                             if name == "shape" or name.startswith("flip-"):
+                                layers = [controls["drawing-action:" + action] for action in
+                                          ("send-to-back", "send-backward", "bring-forward", "bring-to-front")]
+                                assert all(y == layers[0][1] and r - x == b - y == 32
+                                           for x, y, r, b in layers), layers
                                 # Copy has artwork. Text-only rows and submenu labels
                                 # must start in the same column next to that artwork.
                                 labels = ["Arrange", "flip-horizontal", "flip-vertical"]
@@ -14987,7 +14991,16 @@ int rename(const char *source, const char *destination) {
                     drag(canvas_point(400, 250), canvas_point(600, 400))
                     wait_elements(path, 1)
                     check_menu("shape", canvas_point(400, 300), "duplicate")
-                    wait_elements(path, 2)
+                    stacked = wait_elements(path, 2)["elements"]
+                    for action in ("send-to-back", "bring-to-front", "send-backward", "bring-forward"):
+                        click_control("drawing-action:" + action)
+                        stacked = stacked[::-1]
+                        wait_for(lambda: payload(path)["elements"] == stacked, f"{action} did not reorder the shapes")
+                    key("ctrl+z")
+                    wait_for(lambda: payload(path)["elements"] == stacked[::-1], "Layer change did not undo")
+                    key("ctrl+shift+z")
+                    wait_for(lambda: payload(path)["elements"] == stacked, "Layer change did not redo")
+                    results.append("Four equal layer buttons stayed on one row and reordered the saved shapes with Undo and Redo")
                     set_theme(False)
                     xdo("windowsize", window, "1220", "790")
                     wait_for(lambda: control_bounds("drawing-canvas")[2] <= 1220, "Drawing did not resize")

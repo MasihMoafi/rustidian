@@ -88,6 +88,28 @@ pub(super) fn available(ui: &egui::Ui, names: &[&str]) -> bool {
     })
 }
 
+/// Keep the four layer controls the same size with or without local artwork.
+pub(super) fn layer_button(
+    ui: &mut egui::Ui,
+    name: &'static str,
+    label: &str,
+    tooltip: &str,
+) -> egui::Response {
+    let response = crate::theme::toolbar_button(ui, tooltip, false, |ui, rect, color| {
+        if !paint(ui, name, rect, color) {
+            ui.painter().text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                label,
+                egui::TextStyle::Button.resolve(ui.style()),
+                color,
+            );
+        }
+    });
+    crate::ui_probe::record(ui.ctx(), format!("drawing-action:{name}"), response.rect);
+    response
+}
+
 /// Keep the existing fallback until locally approved artwork is installed.
 pub(super) fn button(
     ui: &mut egui::Ui,
