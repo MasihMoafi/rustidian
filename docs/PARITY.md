@@ -26,6 +26,8 @@ Rustidian implements selected Obsidian-style workflows in native Rust. Full pari
 
 ## Verification
 
+The native `background-io` check toggles two tasks while a save is pending, then repeats the action before indexing finishes. It checks both edits on disk after restart. The `table-select` check drags from prose into a table and checks the copied Markdown. The [input regression](../tests/undo_input_behavior.rs) compares mouse events delivered together and in separate frames.
+
 The [native checks](../tests/gui_smoke.py) cover checking and unchecking tasks after an embedded HTML table (`tasks`) and following links after renames that introduce duplicate filenames or a trailing bracket (`title`).
 
 The [Linux window run](https://github.com/MasihMoafi/rustidian/actions/runs/51617976982/job/159546413461) passed `background-io`, `page-preview`, `deletion-undo`, `drawing-menu`, `table-edit`, `table-edges`, `properties`, `note-dialogs` and `quick-create`. The `table-select` check sampled the view before the layout delay expired. The [rerun](https://github.com/MasihMoafi/rustidian/actions/runs/51623658533/job/159565448567) waited for the source view and verified the copied Markdown. It passed `table-select`, `table-edit` and `background-io` on the same executable (SHA-256 `2f7e483214a74709e9542dfc31c6d4f482305b8315dbb8eb44659de4878f2be7`). The [Rust checks](https://github.com/MasihMoafi/rustidian/actions/runs/51617970361) passed all 617 tests.

@@ -865,9 +865,12 @@ impl<'t> TextEdit<'t> {
 
             // TODO(emilk): drag selected text to either move or clone (ctrl on windows, alt on mac)
 
-            let cursor_at_pointer = galley.cursor_from_pos(
-                pointer_pos - inner_rect.min + state.text_offset + vec2(galley.rect.left(), 0.0),
-            );
+            let cursor_at = |pos: crate::Pos2| {
+                galley.cursor_from_pos(
+                    pos - inner_rect.min + state.text_offset + vec2(galley.rect.left(), 0.0),
+                )
+            };
+            let cursor_at_pointer = cursor_at(pointer_pos);
 
             if ui.visuals().text_cursor.preview
                 && response.hovered()
@@ -881,13 +884,28 @@ impl<'t> TextEdit<'t> {
             }
 
             let is_being_dragged = ui.is_being_dragged(response.id);
+            // The first drag frame can contain both the press and several moves.
+            // Anchor at the press, then extend to the latest position in this frame.
+            let press = ui.input(|i| {
+                i.pointer.press_origin().filter(|_| i.pointer.primary_pressed())
+            });
+            let anchor = press.map(|pos| {
+                let local = ui
+                    .ctx()
+                    .layer_transform_from_global(response.layer_id)
+                    .map_or(pos, |transform| transform * pos);
+                cursor_at(local)
+            });
             let did_interact = state.cursor.pointer_interaction(
                 ui,
                 &response,
-                cursor_at_pointer,
+                anchor.unwrap_or(cursor_at_pointer),
                 &galley,
                 is_being_dragged,
             );
+            if is_being_dragged && anchor.is_some() && did_interact {
+                state.cursor.drag_to(&galley, cursor_at_pointer);
+            }
 
             if did_interact || response.clicked() {
                 ui.memory_mut(|mem| mem.request_focus(response.id));
