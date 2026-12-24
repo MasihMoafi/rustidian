@@ -10866,6 +10866,15 @@ int rename(const char *source, const char *destination) {
                 note = fixture / "Slow save.md"
                 original = b"# Slow save\n\nExact original.\n"
                 note.write_bytes(original)
+                host = fixture / "Waiting host.md"
+                target = fixture / "Waiting tasks.md"
+                late = fixture / "Waiting draft.md"
+                host_bytes = b"# Waiting host\n\n[[Waiting tasks]]\n"
+                tasks = b"- [ ] First task\n- [ ] Second task\n"
+                draft = b"# Waiting draft\n"
+                host.write_bytes(host_bytes)
+                target.write_bytes(tasks)
+                late.write_bytes(draft)
                 (fixture / "Move destination").mkdir(exist_ok=True)
                 source = fixture / "Slow folder"
                 source.mkdir(exist_ok=True)
@@ -10935,6 +10944,60 @@ int rename(const char *source, const char *destination) {
                              "A completed save did not release tab close")
                     command("Undo close tab"); title_contains("Slow save")
                     results.append("Escape cancelled a pending close; exact bytes survived and Undo close restored the saved tab")
+
+                    key("ctrl+t"); open_note(host.stem); command("Reading view")
+                    left, top, _, bottom = control_bounds("reading-block:1")
+                    xdo("mousemove", "--sync", str(round(left + 25)), str(round((top + bottom) / 2)))
+                    control_bounds("page-preview/task:1")
+                    assert not control_bounds("tab-full:Waiting tasks.md", required=False)
+                    block("save")
+                    click_control("page-preview/task:0"); entered("save")
+                    click_control("page-preview/task:1")
+                    assert target.read_bytes() == tasks
+                    release("save")
+                    wait_for(lambda: target.read_bytes() != tasks, "Preview edits never reached disk")
+                    title_contains(host.stem)
+                    xdo("mousemove", "1100", "800", "click", "1")
+                    command("Source editing")
+                    key("ctrl+t"); open_note(late.stem); command("Source editing")
+                    click_control("tab-full:Waiting host.md"); title_contains(host.stem)
+                    editor_end(); type_text("FIRST_DRAFT")
+                    block("save")
+                    click_control("tab-full:Slow save.md", "3")
+                    click_control("tab-menu-close-others"); entered("save")
+                    click_control("tab-full:Waiting draft.md"); title_contains(late.stem)
+                    editor_end(); type_text("LATE_EDIT")
+                    assert host.read_bytes() == host_bytes and late.read_bytes() == draft
+                    release("save")
+                    for path in (host, late):
+                        wait_for(lambda: not control_bounds(f"tab-full:{path.name}", required=False),
+                                 f"Close other tabs left {path.name} open")
+                    title_contains("Slow save")
+                    assert host.read_bytes() == host_bytes + b"FIRST_DRAFT"
+
+                    key("ctrl+t"); open_note(host.stem); command("Source editing")
+                    editor_end(); type_text("_KEEP")
+                    block("save")
+                    command("Move file to system Trash")
+                    control_bounds("trash-target"); click_control("dialog-submit"); entered("save")
+                    click_control("dialog-cancel")
+                    assert not control_bounds("trash-target", required=False)
+                    assert host.read_bytes() == host_bytes + b"FIRST_DRAFT"
+                    # Request close while the host is still active, even on a broken build
+                    # that would otherwise remove this tab as soon as the save finishes.
+                    key("ctrl+w")
+                    release("save")
+                    title_contains("Slow save")
+                    expected_files = {
+                        target: tasks.replace(b"[ ]", b"[x]"),
+                        late: draft + b"LATE_EDIT",
+                        host: host_bytes + b"FIRST_DRAFT_KEEP",
+                    }
+                    actual_files = {path: path.read_bytes() if path.exists() else None for path in expected_files}
+                    assert actual_files == expected_files, (actual_files, expected_files)
+                    results.append("Two preview clicks during a delayed save persisted both tasks without opening the target")
+                    results.append("Close other tabs saved an initially clean tab edited while another tab was saving")
+                    results.append("Cancel after submitting Trash preserved the edited file through save completion and close")
 
                     editor_end(); type_text("_CONFLICT")
                     block("save"); key("ctrl+s"); entered("save")
@@ -11020,6 +11083,8 @@ int rename(const char *source, const char *destination) {
                     confirm_quit(); app.wait(timeout=3)
                     app = launch_app(launch_command); window = ready_window()
                     assert recovered.read_bytes() == moved_bytes + b"_QUIT_EDIT"
+                    for path, content in expected_files.items():
+                        assert path.read_bytes() == content, path
                     results.append("Save & continue kept Quit cancellable during a held fsync; a later clean exit/restart retained exact bytes")
                 finally:
                     release("save"); release("copy")
