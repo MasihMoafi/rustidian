@@ -216,8 +216,9 @@ impl Manager {
                 {
                     tab.replace(current.document.clone());
                 }
-            } else if let Some(current) = vault.notes.iter().find(|current| current.path == *path)
-                && tab.document.saved_text() != Some(current.text.as_str())
+            } else if !tab.document.dirty()
+                && let Some(current) = vault.indexed_text(path)
+                && tab.document.saved_text() != Some(current)
             {
                 match vault.open_document(path) {
                     Ok(document) => tab.replace(document),

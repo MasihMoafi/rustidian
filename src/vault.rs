@@ -1296,7 +1296,11 @@ impl Vault {
         Err("Cannot find an available copy name.".into())
     }
 
+    /// A listing knows the path, but its placeholder is not a saved empty file.
     pub fn indexed_text(&self, path: &Path) -> Option<&str> {
+        if !self.content_indexed {
+            return None;
+        }
         self.paths
             .get(path)
             .map(|&index| self.notes[index].text.as_str())

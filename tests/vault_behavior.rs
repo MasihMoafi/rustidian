@@ -779,6 +779,7 @@ fn a_path_only_listing_makes_the_vault_usable_before_any_note_is_read() {
     let vault = Vault::from_listing(&listing);
     assert_eq!(vault.notes.len(), 2);
     assert!(vault.notes.iter().all(|note| note.text.is_empty()));
+    assert_eq!(vault.indexed_text(Path::new("Notes/Other.md")), None);
 
     // Filename search and opening the active note work from the listing alone.
     let mut matcher =
@@ -791,7 +792,12 @@ fn a_path_only_listing_makes_the_vault_usable_before_any_note_is_read() {
     assert_eq!(tab.text, "# Other\n\nbody\n");
 
     // The full index keeps the listing's note order.
-    let opened = Vault::open(dir.path()).unwrap();
+    let mut opened = Vault::open(dir.path()).unwrap();
+    assert_eq!(opened.indexed_text(&tab.path), Some(tab.text.as_str()));
+    let mut emptied = tab;
+    emptied.text.clear();
+    opened.save(&mut emptied).unwrap();
+    assert_eq!(opened.indexed_text(&emptied.path), Some(""));
     let paths: Vec<PathBuf> = opened.notes.iter().map(|note| note.path.clone()).collect();
     assert_eq!(listing.notes, paths);
     assert!(listing.warnings.is_empty());
