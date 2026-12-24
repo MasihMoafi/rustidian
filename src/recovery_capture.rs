@@ -22,6 +22,7 @@ struct Deferred {
 
 pub struct Recorder {
     sender: SyncSender<Request>,
+    worker: std::thread::JoinHandle<()>,
     pub errors: Receiver<String>,
     pub events: Receiver<PathBuf>,
     config: Config,
@@ -33,7 +34,7 @@ impl Recorder {
         let (errors, error_receiver) = mpsc::channel();
         let (events, event_receiver) = mpsc::channel();
         let initial_config = config.clone();
-        std::thread::spawn(move || {
+        let worker = std::thread::spawn(move || {
             let mut pending = HashMap::<PathBuf, Deferred>::new();
             let mut prune_after = Instant::now();
             let mut current_config = config;
@@ -138,10 +139,18 @@ impl Recorder {
         });
         Self {
             sender,
+            worker,
             errors: error_receiver,
             events: event_receiver,
             config: initial_config,
         }
+    }
+
+    /// Disconnect the queue. Joining the handle waits for every accepted
+    /// capture, including versions still waiting for their interval.
+    pub fn close(self) -> std::thread::JoinHandle<()> {
+        drop(self.sender);
+        self.worker
     }
 
     /// False means the caller retains its revision and retries on a later frame.

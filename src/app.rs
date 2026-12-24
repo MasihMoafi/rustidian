@@ -321,6 +321,7 @@ pub struct NotesApp {
     pub(crate) recovery_config: rustidian::recovery::Config,
     recovery_history: Option<rustidian::recovery::History>,
     recovery_recorder: Option<rustidian::recovery_capture::Recorder>,
+    closing_recorders: Vec<std::thread::JoinHandle<()>>,
     recovery_revisions: std::collections::HashMap<PathBuf, u64>,
     recovery_changed_paths: std::collections::HashSet<PathBuf>,
     recovery_index_paths: std::collections::HashSet<PathBuf>,
@@ -592,6 +593,7 @@ impl NotesApp {
             recovery_config: Default::default(),
             recovery_history: None,
             recovery_recorder: None,
+            closing_recorders: Vec::new(),
             recovery_revisions: Default::default(),
             recovery_changed_paths: Default::default(),
             recovery_index_paths: Default::default(),
@@ -871,6 +873,15 @@ impl NotesApp {
     }
 
     fn queue_index(&mut self, root: PathBuf) {
+        // A refresh requested by a finishing Trash or copy operation cannot
+        // replace a different vault's pending open.
+        if self
+            .loading_root
+            .as_ref()
+            .is_some_and(|opening| *opening != root)
+        {
+            return;
+        }
         self.recovery_index_paths
             .extend(self.recovery_changed_paths.drain());
         let (sender, receiver) = mpsc::channel();
@@ -1219,7 +1230,7 @@ impl NotesApp {
                         .unwrap_or(false);
                         self.workspace_manager.open = false;
                         self.recovery_manager = Default::default();
-                        self.recovery_recorder = None;
+                        self.retire_recorder();
                         self.recovery_history = None;
                         self.recovery_revisions.clear();
                         self.recovery_changed_paths.clear();
@@ -1254,6 +1265,7 @@ impl NotesApp {
                             });
                         self.editor_preferences = Default::default();
                         self.autosave_enabled = true;
+                        self.confirm_trash = true;
                         ctx.set_zoom_factor(1.0);
                         self.show_bookmarks = false;
                         self.sort_descending = false;
@@ -1483,6 +1495,15 @@ impl NotesApp {
         known.is_some_and(|text| std::fs::read(path).is_ok_and(|bytes| bytes == text.as_bytes()))
     }
 
+    // A vault switch must not wait for a disk flush in the editor frame.
+    fn retire_recorder(&mut self) {
+        self.closing_recorders
+            .retain(|worker| !worker.is_finished());
+        if let Some(recorder) = self.recovery_recorder.take() {
+            self.closing_recorders.push(recorder.close());
+        }
+    }
+
     fn capture_recovery(&mut self, ctx: &egui::Context) {
         let Some(vault) = &self.vault else { return };
         if self.recovery_recorder.is_none() {
@@ -1637,7 +1658,16 @@ impl NotesApp {
     fn open_note_at(&mut self, path: &Path, new_tab: bool) {
         crate::phase_log::mark("open_note");
         self.record_open(path);
-        if !self.open_html_in_browser(path) {
+        if rustidian::assets::is_video(path) {
+            let from = Path::new("");
+            let target = rustidian::paths::markdown_destination(from, path).replace('|', "%7C");
+            let result = rustidian::assets::video_uri(self.vault.as_ref(), from, &target)
+                .ok_or_else(|| "This video is no longer available.".to_owned())
+                .and_then(|uri| crate::media_ui::open_video(&uri));
+            if let Err(error) = result {
+                self.error = Some(error);
+            }
+        } else if !self.open_html_in_browser(path) {
             self.open_source_note_at(path, new_tab);
         }
     }
@@ -7962,7 +7992,7 @@ impl NotesApp {
         // A vault without daily notes of its own opens the default vault's day page.
         let elsewhere = rustidian::vaults::default_vault().filter(|default| {
             self.vault.as_ref().is_some_and(|vault| {
-                !Config::has_daily_setup(&vault.root)
+                !self.note_aids.uses_daily_setup(&vault.root)
                     && default.canonicalize().ok() != vault.root.canonicalize().ok()
             }) && Config::has_daily_setup(default)
         });
@@ -8040,6 +8070,17 @@ impl NotesApp {
             Err(error) => {
                 self.error = Some(error);
                 false
+            }
+        }
+    }
+}
+
+impl Drop for NotesApp {
+    fn drop(&mut self) {
+        self.retire_recorder();
+        for worker in self.closing_recorders.drain(..) {
+            if worker.join().is_err() {
+                eprintln!("The local recovery worker stopped before shutdown.");
             }
         }
     }
