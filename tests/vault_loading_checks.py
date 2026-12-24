@@ -102,6 +102,33 @@ def run(scope):
         h.xdo("mousemove", "--sync", str(round((left + right) / 2)),
               str(round((top + bottom) / 2)), "click", "1")
 
+    def close_chooser(*, busy):
+        # The worker can signal before the spinner row appears or disappears.
+        # The centered dialog moves with that row. Aim at the settled header.
+        previous = None
+        frames = []
+
+        def settled():
+            nonlocal previous
+            frame = probe.stat().st_mtime_ns
+            visible = controls()
+            bounds = visible.get("vault-manager-close")
+            loading = "vault-loading-spinner" in visible
+            if not bounds or loading != busy:
+                previous = None
+                return False
+            if previous and frame == previous[0]:
+                return False
+            frames.append(bounds)
+            stable = previous is not None and previous[1] == bounds
+            previous = frame, bounds
+            return stable
+
+        wait(settled, "The chooser close button did not settle")
+        evidence.append({"state": "chooser-close", "busy": busy, "bounds": frames})
+        print("Chooser close target", busy, frames, flush=True)
+        raw_click("vault-manager-close")
+
     def folder_picker():
         found = subprocess.run(["xdotool", "search", "--onlyvisible", "--name",
                                 "^Open folder as vault$"], env=h.environment,
@@ -249,7 +276,7 @@ def run(scope):
                          "fixture_files": 3072, "fixture_bytes": 3072 * len(payload.encode()),
                          "loading": metric("vault-loading"), "indexing": metric("vault-indexing")})
         cancel_started = time.monotonic()
-        raw_click("vault-manager-close")
+        close_chooser(busy=True)
         wait(lambda: "vault-manager" not in controls() and metric("vault-loading") == 0,
              "Closing the busy chooser did not cancel the pending vault switch")
         gate_file.unlink(missing_ok=True)
@@ -576,7 +603,7 @@ def run(scope):
             wait(lambda: entered_list.exists() and str(slow) in entered_list.read_text(),
                  "The pending folder switch never reached its gated listing")
             entered_index.unlink(missing_ok=True)
-            raw_click("vault-manager-close")
+            close_chooser(busy=True)
             wait(lambda: "vault-manager" not in controls() and metric("vault-loading") == 1,
                  "Closing the chooser did not cancel the pending switch")
             wait(lambda: entered_index.exists(),
@@ -615,9 +642,8 @@ def run(scope):
                 moved.rename(slow)
         finally:
             resolve_gate.unlink(missing_ok=True)
-        if "vault-manager" in controls():
-            raw_click("vault-manager-close")
-            wait(lambda: "vault-manager" not in controls(), "The chooser did not close after the failed switch")
+        close_chooser(busy=False)
+        wait(lambda: "vault-manager" not in controls(), "The chooser did not close after the failed switch")
         index_gate.unlink(missing_ok=True)
         wait(lambda: metric("vault-indexing") == 0 and metric("vault-loading") == 0 and not workers(),
              "The resumed loose file index did not finish after the failure", timeout=30)
