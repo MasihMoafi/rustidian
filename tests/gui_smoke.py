@@ -10989,6 +10989,22 @@ int rename(const char *source, const char *destination) {
                     capture(f"native-{kind}-pending-quick-open.png")
                     key("Escape")
 
+                def edit_preview(host, target):
+                    key("ctrl+t"); open_note(host.stem); command("Reading view")
+                    left, top, _, bottom = control_bounds("reading-block:1")
+                    xdo("mousemove", "--sync", str(round(left + 25)), str(round((top + bottom) / 2)))
+                    control_bounds("page-preview/task:1")
+                    assert not control_bounds(f"tab-full:{target.name}", required=False)
+                    block("save")
+                    click_control("page-preview/task:0"); entered("save")
+                    click_control("page-preview/task:1")
+                    assert target.read_bytes() == tasks
+                    release("save")
+                    wait_for(lambda: target.read_bytes() == tasks.replace(b"[ ]", b"[x]"),
+                             "Both preview edits must reach disk in order")
+                    title_contains(host.stem)
+                    xdo("mousemove", "1100", "800", "click", "1")
+
                 try:
                     editor_end(); type_text("FIRST_EDIT")
                     expected = original + b"FIRST_EDIT"
@@ -11018,19 +11034,7 @@ int rename(const char *source, const char *destination) {
                     command("Undo close tab"); title_contains("Slow save")
                     results.append("Escape cancelled a pending close; exact bytes survived and Undo close restored the saved tab")
 
-                    key("ctrl+t"); open_note(host.stem); command("Reading view")
-                    left, top, _, bottom = control_bounds("reading-block:1")
-                    xdo("mousemove", "--sync", str(round(left + 25)), str(round((top + bottom) / 2)))
-                    control_bounds("page-preview/task:1")
-                    assert not control_bounds("tab-full:Waiting tasks.md", required=False)
-                    block("save")
-                    click_control("page-preview/task:0"); entered("save")
-                    click_control("page-preview/task:1")
-                    assert target.read_bytes() == tasks
-                    release("save")
-                    wait_for(lambda: target.read_bytes() != tasks, "Preview edits never reached disk")
-                    title_contains(host.stem)
-                    xdo("mousemove", "1100", "800", "click", "1")
+                    edit_preview(host, target)
                     command("Source editing")
                     key("ctrl+t"); open_note(late.stem); command("Source editing")
                     click_control("tab-full:Waiting host.md"); title_contains(host.stem)
@@ -11144,8 +11148,23 @@ int rename(const char *source, const char *destination) {
                     control_bounds("search:Home.md")
                     assert control_bounds("search:Conflict recovered.md", required=False) is None
                     results.append("Latest-query and later-vault results excluded obsolete matches")
+                    # A path-only listing cannot be mistaken for an empty note.
+                    early_host = fixture / "Early host.md"
+                    early_tasks = fixture / "Early tasks.md"
+                    early_host.write_bytes(b"# Early host\n\n[[Early tasks]]\n")
+                    early_tasks.write_bytes(tasks)
+                    block("index")
                     command("Open vault"); key("ctrl+a"); paste_text(str(fixture), held=True); key("Return")
                     title_contains(fixture.name)
+                    entered("index")
+                    edit_preview(early_host, early_tasks)
+                    assert control_bounds("vault-indexing")[0] == 1
+                    release("index")
+                    wait_for(lambda: control_bounds("vault-indexing")[0] == 0,
+                             "The vault did not finish indexing", 15)
+                    expected_files[early_tasks] = tasks.replace(b"[ ]", b"[x]")
+                    results.append("Both preview changes survived a delayed save before the content index was available")
+                    key("ctrl+w")
                     open_note("Conflict recovered"); command("Source editing"); editor_end(); type_text("_QUIT_EDIT")
                     block("save"); key("ctrl+q"); click_control("pending-save"); entered("save")
                     click_control("pending-cancel")
@@ -11160,7 +11179,7 @@ int rename(const char *source, const char *destination) {
                         assert path.read_bytes() == content, path
                     results.append("Save & continue kept Quit cancellable during a held fsync; a later clean exit/restart retained exact bytes")
                 finally:
-                    release("save"); release("copy")
+                    release("save"); release("copy"); release("index")
                 command("Open settings")
                 states = [json.loads(path.read_text()) for path in (base/"state/rustidian").glob("*.json")]
                 # Restore the setting in the current vault without assuming another vault's state.
