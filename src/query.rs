@@ -39,6 +39,8 @@ pub struct Cache {
     worker: Option<SearchWorker>,
     pub paths: Vec<std::path::PathBuf>,
     pub error: Option<String>,
+    /// The current query's worker result has not been applied yet.
+    pub pending: bool,
 }
 
 struct SearchJob {
@@ -133,6 +135,7 @@ impl Cache {
         self.index = None;
         self.paths.clear();
         self.error = None;
+        self.pending = false;
         if let Some(worker) = &self.worker {
             worker.invalidate();
         }
@@ -178,6 +181,7 @@ impl Cache {
             self.key = Some(query.into());
             self.paths.clear();
             self.error = None;
+            self.pending = true;
             let index = self
                 .index
                 .get_or_insert_with(|| {
@@ -215,6 +219,7 @@ impl Cache {
         if let Some((version, result)) = done
             && version == worker.0.version.load(std::sync::atomic::Ordering::Acquire)
         {
+            self.pending = false;
             match result {
                 Ok(paths) => {
                     self.paths = paths;

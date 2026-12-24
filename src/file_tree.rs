@@ -574,8 +574,15 @@ impl FolderToggle {
 
 impl Tree {
     pub fn from_vault(vault: &Vault) -> Self {
+        let notes: Vec<PathBuf> = vault.notes.iter().map(|note| note.path.clone()).collect();
+        Self::from_paths(&notes, &vault.attachments, &vault.folders)
+    }
+
+    /// Build the tree from note, attachment and folder paths alone, so it is
+    /// available before the content index reads any note.
+    pub fn from_paths(notes: &[PathBuf], attachments: &[PathBuf], folders: &[PathBuf]) -> Self {
         let mut tree = Self::default();
-        for folder in &vault.folders {
+        for folder in folders {
             let mut branch = &mut tree;
             for part in folder.components() {
                 branch = branch
@@ -585,12 +592,7 @@ impl Tree {
             }
         }
         let mut title_counts = BTreeMap::<String, usize>::new();
-        for path in vault
-            .notes
-            .iter()
-            .map(|note| &note.path)
-            .chain(vault.attachments.iter())
-        {
+        for path in notes.iter().chain(attachments.iter()) {
             *title_counts
                 .entry(rustidian::vault::file_title(path))
                 .or_default() += 1;

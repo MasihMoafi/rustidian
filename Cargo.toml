@@ -83,6 +83,13 @@ htmd = "=0.6.1"
 keyring = { version = "3.6", default-features = false, features = ["sync-secret-service", "crypto-rust", "vendored", "apple-native", "windows-native"] }
 ureq = { version = "3.4", default-features = false, features = ["rustls", "gzip"] }
 
+[dev-dependencies]
+criterion = "0.8"
+
+[[bench]]
+name = "vault_index"
+harness = false
+
 # A launch's activation token raises the running window (src/window.rs).
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd = { version = "0.14.3", default-features = false, features = ["async-io", "file_chooser"] }

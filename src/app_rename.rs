@@ -193,17 +193,27 @@ impl NotesApp {
             Ok(done) => {
                 let outcome = done.outcome;
                 // A scan started before the rename must never restore old paths.
-                if self.loading.take().is_some() {
+                // A rename whose vault clone was a path-only listing must not
+                // replace the completed content index with listing notes.
+                let listing_only = !done.vault.content_indexed();
+                let has_index = self
+                    .vault
+                    .as_ref()
+                    .is_some_and(|vault| vault.content_indexed());
+                let stale_listing = listing_only && has_index;
+                if self.loading.take().is_some() || stale_listing {
                     self.refresh_required = true;
                     self.refresh_due = Some(std::time::Instant::now());
                 }
                 self.storage.generation += 1;
-                self.vault = Some(done.vault);
-                self.tree = done.tree;
-                self.files = done.files;
-                self.search_cache.invalidate();
-                self.graph.invalidate();
-                self.cache = Default::default();
+                if !stale_listing {
+                    self.vault = Some(done.vault);
+                    self.tree = done.tree;
+                    self.files = done.files;
+                    self.search_cache.invalidate();
+                    self.graph.invalidate();
+                    self.cache = Default::default();
+                }
                 self.relocate_paths(&job.source, &outcome.path);
                 for (id, document) in done.documents {
                     if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id() == id)
