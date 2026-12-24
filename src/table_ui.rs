@@ -818,17 +818,25 @@ impl Tables {
     ) -> Option<String> {
         let mut follow = None;
         let events = ui.input(|input| input.raw.events.clone());
-        let link_positions: Vec<_> = events
-            .iter()
-            .filter_map(|event| match event {
-                egui::Event::PointerButton {
-                    pos,
-                    button: egui::PointerButton::Primary,
-                    ..
-                } => Some(*pos),
-                _ => None,
-            })
-            .collect();
+        // The press and the first motion can arrive in the same frame.
+        // Anchor a range where the button went down, even if the pointer
+        // is already over a different cell by the time we paint.
+        let mut primary_press = None;
+        let mut link_positions = Vec::new();
+        for event in &events {
+            if let egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers,
+            } = event
+            {
+                link_positions.push(*pos);
+                if *pressed {
+                    primary_press = Some((*pos, modifiers.shift));
+                }
+            }
+        }
         let mut link_cells = Vec::new();
         let mut edit = None;
         let mut insertion = None;
@@ -1086,19 +1094,21 @@ impl Tables {
                                         .map_or(0, |range| range.primary.index.0);
                                     follow = rustidian::editor::link_at(&cell.text, caret);
                                 }
-                                if !link_positions.is_empty()
+                                let hits_cell = |pos: egui::Pos2| {
+                                    let local = ui
+                                        .ctx()
+                                        .layer_transform_from_global(response.layer_id)
+                                        .map_or(pos, |transform| transform * pos);
+                                    response.interact_rect.contains(local)
+                                        && ui.ctx().layer_id_at(pos) == Some(response.layer_id)
+                                };
+                                let interactive = !link_positions.is_empty()
                                     && response.enabled()
                                     && ui.memory(|memory| {
                                         memory.allows_interaction(response.layer_id)
-                                    })
-                                    && link_positions.iter().any(|pos| {
-                                        let local = ui
-                                            .ctx()
-                                            .layer_transform_from_global(response.layer_id)
-                                            .map_or(*pos, |transform| transform * *pos);
-                                        response.interact_rect.contains(local)
-                                            && ui.ctx().layer_id_at(*pos) == Some(response.layer_id)
-                                    })
+                                    });
+                                if interactive
+                                    && link_positions.iter().copied().any(hits_cell)
                                     && let Some(target) = rustidian::editor::sole_link(&cell.text)
                                 {
                                     link_cells.push(LinkCell {
@@ -1111,10 +1121,10 @@ impl Tables {
                                 if let Some(direction) = nav {
                                     navigation = Some((key, direction));
                                 }
-                                let (shift, pressed) = ui.input(|input| {
-                                    (input.modifiers.shift, input.pointer.primary_pressed())
-                                });
-                                if pressed && response.contains_pointer() {
+                                if interactive
+                                    && let Some((pos, shift)) = primary_press
+                                    && hits_cell(pos)
+                                {
                                     let anchor = self
                                         .selection
                                         .filter(|selection| selection.table == table)

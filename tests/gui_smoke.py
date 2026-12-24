@@ -5612,10 +5612,13 @@ int rename(const char *source, const char *destination) {
                 results.append("Dragging from a sole-link cell selected cells without opening the link")
 
                 key("Escape")
-                xdo("mousemove", "--sync", *map(str, start)); xdo("mousedown", "1")
+                # Queue the press and motion together. A slow frame must
+                # still anchor the range at the link, not at the destination.
+                xdo("mousemove", "--sync", *map(str, start))
                 try:
-                    xdo("mousemove", "--sync", *map(str, end))
-                    control_bounds("edit-table-selection:0")
+                    xdo("mousedown", "1", "mousemove", "--sync", *map(str, end))
+                    span = control_bounds("edit-table-selection:0")
+                    assert span[0] <= start[0] < end[0] <= span[2], span
                     xdo("mousemove", "--sync", *map(str, start)); time.sleep(.15)
                 finally:
                     xdo("mouseup", "1")
