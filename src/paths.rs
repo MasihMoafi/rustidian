@@ -228,6 +228,7 @@ pub fn markdown_destination(from: &Path, to: &Path) -> String {
         .add(b'(')
         .add(b')')
         .add(b'#')
+        .add(b'|')
         .add(b'%')
         .add(b'?')
         .add(b'[')
