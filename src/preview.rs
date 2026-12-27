@@ -1551,9 +1551,10 @@ fn matches_anchor(block: &Block, anchor: &str) -> bool {
             .iter()
             .any(|block| matches_anchor(block, anchor));
     }
-    let content: String = block.parts.iter().map(|part| part.text.as_str()).collect();
-    (block.heading > 0 && content.to_lowercase() == anchor.to_lowercase())
-        || (anchor.starts_with('^') && content.split_whitespace().last() == Some(anchor))
+    if anchor.starts_with('^') {
+        return parts_text(&block.parts).split_whitespace().last() == Some(anchor);
+    }
+    block.heading > 0 && rustidian::structure::heading_matches(&parts_text(&block.parts), anchor)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1590,9 +1591,10 @@ fn show_blocks(
         .as_deref()
         .filter(|find| find.scroll_to_selected)
         .map(|find| (find.query, find.target, find.next_match));
+    // Choose once, before skipping folds. A later duplicate must not steal the scroll.
+    let mut anchor_index = None;
     if anchor.is_some() || unfold_for_find.is_some() {
         let mut ancestors: Vec<(u8, usize)> = Vec::new();
-        let mut anchor_done = anchor.is_none();
         let mut find_cursor = unfold_for_find.map_or(0, |(_, _, start)| start);
         let mut find_done = unfold_for_find.is_none();
         for (index, block) in blocks.iter().enumerate() {
@@ -1605,13 +1607,13 @@ fn show_blocks(
                 }
                 ancestors.push((block.heading, index));
             }
-            if !anchor_done && anchor.is_some_and(|anchor| matches_anchor(block, anchor)) {
+            if anchor_index.is_none() && anchor.is_some_and(|a| matches_anchor(block, a)) {
                 ui.ctx().data_mut(|data| {
                     for &(_, index) in &ancestors {
                         data.insert_temp(headings[index].unwrap(), false);
                     }
                 });
-                anchor_done = true;
+                anchor_index = Some(index);
             }
             if let Some((query, target, _)) = unfold_for_find
                 && !find_done
@@ -1627,7 +1629,7 @@ fn show_blocks(
                 }
                 find_cursor += count;
             }
-            if anchor_done && find_done {
+            if (anchor.is_none() || anchor_index.is_some()) && find_done {
                 break;
             }
         }
@@ -1705,7 +1707,7 @@ fn show_blocks(
             let target_in_children = active_find.as_deref().is_some_and(|find| {
                 (find.next_match..find.next_match + children_count).contains(&find.target)
             });
-            if anchor.is_some_and(|anchor| matches_anchor(block, anchor))
+            if anchor_index == Some(index)
                 || (active_find
                     .as_deref()
                     .is_some_and(|find| find.scroll_to_selected)
@@ -1750,7 +1752,7 @@ fn show_blocks(
                                     ui,
                                     &callout.children,
                                     native_links,
-                                    anchor,
+                                    anchor.filter(|_| anchor_index == Some(index)),
                                     task,
                                     from,
                                     document_id,
@@ -2320,7 +2322,7 @@ fn show_blocks(
                 target = Some(response.rect);
             }
         }
-        if anchor.is_some_and(|anchor| matches_anchor(block, anchor)) {
+        if anchor_index == Some(index) {
             ui.scroll_to_rect(response.rect, Some(egui::Align::Min));
         }
         if let Some((range, _)) = block_matches.iter().find(|(_, active)| *active)
@@ -3077,6 +3079,33 @@ mod tests {
         Parsed, TableCell, append_highlighted_text, count_matches_in_blocks, find_match_bg, prepare,
     };
     use eframe::egui;
+
+    #[test]
+    fn reading_links_resolve_to_the_first_matching_heading_in_document_order() {
+        let parsed = Parsed::new(concat!(
+            "**Authors** [Boris Cherny](#boris-cherny) · [Thariq Shihipar](#thariq-shihipar)\n\n",
+            "Boris Cherny\n\n### Boris **Cherny**\n\n### Thariq Shihipar\n\n",
+            "## راهنمای مطالعه\n\n### Boris Cherny\n\nA paragraph. ^block-one\n",
+        ));
+        assert!(!parsed.fallback);
+        let target = |fragment: &str| {
+            parsed
+                .blocks
+                .iter()
+                .position(|block| super::matches_anchor(block, fragment))
+        };
+        let links: Vec<_> = parsed.blocks[0]
+            .parts
+            .iter()
+            .filter_map(|part| part.link.as_deref())
+            .map(|link| target(link.strip_prefix('#').unwrap()))
+            .collect();
+        assert_eq!(links, [Some(2), Some(3)]);
+        assert_eq!(target(" BoRiS ChErNy "), Some(2));
+        assert_eq!(target("راهنمای-مطالعه"), Some(4));
+        assert_eq!(target("^block-one"), Some(6));
+        assert_eq!(target("missing-heading"), None);
+    }
 
     #[test]
     fn reading_soft_breaks_render_as_line_breaks() {

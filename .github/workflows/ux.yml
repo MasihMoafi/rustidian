@@ -190,6 +190,11 @@ jobs:
           cargo test --locked --lib html_layout::tests 2>&1 | tee reports/html-layout-tests.log
           cargo test --locked --lib assets::tests 2>&1 | tee reports/html-asset-tests.log
           cargo test --locked --bin rustidian preview::tests 2>&1 | tee reports/html-preview-tests.log
+      - name: Check literal, encoded and slugged headings before driving the reading view
+        if: ${{ inputs.gui_only && inputs.reuse_run == '' && contains(inputs.sections, 'reading-links') }}
+        run: |
+          cargo test --locked --test guest_file_behavior a_heading_is_found_by_the_slug_a_markdown_link_gives
+          cargo test --locked --bin rustidian reading_links_resolve_to_the_first_matching_heading_in_document_order
       - name: Narrow Markdown renderer checks
         if: ${{ contains(inputs.sections, 'narrow-html') }}
         run: |

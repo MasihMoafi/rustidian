@@ -130,11 +130,18 @@ fn a_link_to_a_note_outside_the_vault_names_that_file_not_a_browser_page() {
 
 #[test]
 fn a_heading_is_found_by_the_slug_a_markdown_link_gives() {
-    let text = "# Guide\n\n## Runtime Architecture\n\ntext\n\n## Q&A: what's new?\n";
-    assert!(rustidian::structure::find_anchor(text, "runtime-architecture").is_some());
-    assert!(rustidian::structure::find_anchor(text, "Runtime Architecture").is_some());
-    assert!(rustidian::structure::find_anchor(text, "qa-whats-new").is_some());
-    assert!(rustidian::structure::find_anchor(text, "missing-heading").is_none());
+    use rustidian::structure::find_anchor;
+
+    let text = concat!(
+        "# راهنما\n\n## Runtime **Architecture**\n\ntext\n\n",
+        "## Q&A: what's new?\n\n## Runtime Architecture\n",
+    );
+    let first = "# راهنما\n\n".chars().count();
+    assert_eq!(find_anchor(text, "runtime-architecture"), Some(first));
+    assert_eq!(find_anchor(text, " Runtime ARCHITECTURE "), Some(first));
+    let qa = text.split_once("## Q&A").unwrap().0.chars().count();
+    assert_eq!(find_anchor(text, "qa-whats-new"), Some(qa));
+    assert_eq!(find_anchor(text, "missing-heading"), None);
 }
 
 #[cfg(unix)]

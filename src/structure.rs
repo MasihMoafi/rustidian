@@ -225,24 +225,24 @@ pub fn find_anchor(text: &str, fragment: &str) -> Option<usize> {
             .find(|(id, _)| id == block)
             .map(|(_, character)| character)
     } else {
-        let target = fragment.trim().to_lowercase();
         outline(text)
             .into_iter()
-            .find(|heading| {
-                heading.title.to_lowercase() == target || heading_slug(&heading.title) == target
-            })
+            .find(|heading| heading_matches(&heading.title, fragment))
             .map(|heading| heading.character)
     }
 }
 
-/// The anchor a Markdown link uses for a heading: `Runtime Architecture` is
-/// `runtime-architecture` (lowercase, punctuation dropped, spaces to hyphens).
-fn heading_slug(title: &str) -> String {
+/// Both literal heading names and Markdown slugs can address the same section.
+pub fn heading_matches(title: &str, fragment: &str) -> bool {
+    let target = fragment.trim().to_lowercase();
+    let title = title.to_lowercase();
+    if title == target {
+        return true;
+    }
     title
         .trim()
-        .to_lowercase()
         .chars()
         .filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_'))
         .map(|c| if c == ' ' { '-' } else { c })
-        .collect()
+        .eq(target.chars())
 }
