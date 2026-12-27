@@ -2323,7 +2323,11 @@ fn show_blocks(
             }
         }
         if anchor_index == Some(index) {
-            ui.scroll_to_rect(response.rect, Some(egui::Align::Min));
+            // Leave room above the destination even when the scroll offset is
+            // rounded to a device pixel and the heading has a fractional top.
+            let mut destination = response.rect;
+            destination.min.y -= 8.0;
+            ui.scroll_to_rect(destination, Some(egui::Align::Min));
         }
         if let Some((range, _)) = block_matches.iter().find(|(_, active)| *active)
             && let Some(find) = active_find.as_deref()
