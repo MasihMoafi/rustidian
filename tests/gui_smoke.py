@@ -65,7 +65,7 @@ def main():
     parser.add_argument("--scroll-document", type=Path, help="Read-only source copied into the private scrolling fixture")
     parser.add_argument("--section", choices=["all", "html-media", "view-modes", "narrow-html", "html-import", "system-open", "system-theme", "graph", "graph-relationships", "graph-state", "graph-animation", "sidebar-boundary", "toolbar-fill", "middle-pan", "agent-terminal", "chat-clipboard", "lifecycle", "quit", "idle-cpu", "emoji", "properties", "images", "tasks", "large-search", "folders", "folder-create", "watch-limit", "instance", "speed", "explorer", "explorer-multi", "reveal", "vault-switch", "vaults", "desktop-vault", "tab-state", "file-toolbar", "folding", "typography", "font-controls", "font-families", "visual-controls", "home-note", "settings", "code", "tab-overflow", "tab-drag", "list-indent", "list-enter", "external-rename", "customize", "rename-unsupported", "delimiter-pairs", "image-import", "note-dialogs", "syntax", "sidebar-keys", "large-folders", "tree-scroll", "context-menu", "keyboard-focus", "reading-code", "tables", "inline-styles", "table-edit", "table-links", "table-input", "table-resize", "table-edges", "table-select", "chrome-spacing", "find-navigation", "trash-options", "palettes", "callouts", "persian", "attachments", "bookmarks", "essential", "colors", "native-highlights", "page-preview", "quick-ranking", "quick-create", "navigation", "hover", "title", "scrolling", "diagrams", "math", "chrome", "note-aids", "note-creators", "tab-actions", "tab-restore", "tab-close-menu", "link-fragments", "block-completion", "note-embeds", "backlink-context", "file-copy", "folder-copy", "file-move", "drag-move", "explorer-order", "read-aloud", "dictation", "voice-account", "workspaces", "recovery", "palette-queued", "unicode-queued", "undo", "drawing", "drawing-gestures", "drawing-library", "drawing-tools"], default="all")
     parser.add_argument("--report-dir", type=Path, help="Retain this run in a separate evidence directory")
-    parser._option_string_actions["--section"].choices += ["reading-links", "drawing-menu", "large-files", "everyday", "background-io", "quiet-warning", "html-standalone", "deletion-undo", "deletion-storage", "quiet-errors"]
+    parser._option_string_actions["--section"].choices += ["reading-links", "rename-pipe", "drawing-menu", "large-files", "everyday", "background-io", "quiet-warning", "html-standalone", "deletion-undo", "deletion-storage", "quiet-errors"]
     args = parser.parse_args()
     reports = (args.report_dir or ROOT / "reports").resolve()
     reports.mkdir(parents=True, exist_ok=True)
@@ -2519,6 +2519,55 @@ int rename(const char *source, const char *destination) {
                 assert notes == expected_notes, "The immediate new note must be the only file added, empty and collision-safe"
                 assert {str(p.relative_to(fixture)) for p in fixture.rglob("*") if p.is_dir()} == original_folders
                 results.append("Files, Search and Bookmarks retained a single selected background away from the pointer; New note creates one empty Untitled file immediately without a stuck marker, while New folder stays marked behind its chooser and Cancel leaves folders unchanged")
+
+            def rename_pipe_checks():
+                nonlocal app, window
+                old = fixture / "Old.md"
+                renamed = fixture / "Plan|Review.md"
+                other = fixture / "Plan.md"
+                links = fixture / "Pipe navigation.md"
+                original = (b"[Open](Old.md#Part)\r\n\r\n[Reference][r]\r\n\r\n"
+                            b"[[Plan|Alias]]\r\n\r\n[r]: <Old.md> \"Keep title\"\r\n")
+                old.write_bytes(b"# Part\n\nMoved note\n")
+                other.write_bytes(b"# Unrelated note\n")
+                links.write_bytes(original)
+                command("Refresh vault")
+                open_note(old.name, title=old.stem)
+                command("Reading view")
+                click_control("note-title")
+                key("ctrl+a")
+                paste_text(renamed.stem)
+                key("Return")
+                click_control("move-links-once", hold=.15)
+                title_contains(renamed.stem)
+                assert not old.exists()
+                expected = original.replace(b"Old.md", b"Plan%7CReview.md")
+                assert links.read_bytes() == expected, links.read_bytes()
+                confirm_quit()
+                app.wait(timeout=5)
+                app = launch_app(launch_command)
+                window = ready_window()
+                open_note(links.name, title=links.stem)
+                command("Reading view")
+                capture("native-pipe-links.png")
+                for block, label, target, heading in (
+                    (0, "inline", renamed, "Part"),
+                    (1, "reference", renamed, "Part"),
+                    (2, "alias", other, "Unrelated note"),
+                ):
+                    xdo("mousemove", "0", "0")
+                    pause()
+                    click_control(f"reading-block:{block}", hold=.1)
+                    title_contains(target.stem)
+                    control_bounds("reading-text:" + heading)
+                    capture(f"native-pipe-{label}.png")
+                    results.append(f"After reopening the vault the {label} link opened {target.name} with heading {heading}")
+                    key("alt+Left")
+                    title_contains(links.stem)
+                assert links.read_bytes() == expected
+                assert renamed.read_bytes() == b"# Part\n\nMoved note\n"
+                assert other.read_bytes() == b"# Unrelated note\n"
+                (reports / "pipe-links.md").write_bytes(links.read_bytes())
 
             def title_checks():
                 path = fixture / "Notes/Title edit.md"
@@ -20312,8 +20361,10 @@ int rename(const char *source, const char *destination) {
                 block_completion_checks()
                 (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
                 print(json.dumps({"section": "block-completion", "checks": len(results), "status": "passed"})); return
-            if args.section in ("link-fragments", "reading-links"):
-                if args.section == "reading-links":
+            if args.section in ("link-fragments", "reading-links", "rename-pipe"):
+                if args.section == "rename-pipe":
+                    rename_pipe_checks()
+                elif args.section == "reading-links":
                     reading_link_checks()
                 else:
                     link_fragment_checks()
@@ -20669,6 +20720,7 @@ int rename(const char *source, const char *destination) {
                 page_preview_checks,
                 quick_create_checks, quick_ranking_checks,
                 hover_checks,
+                rename_pipe_checks,
                 title_checks,
                 scrolling_checks,
                 diagram_checks,
