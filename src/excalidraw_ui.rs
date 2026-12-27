@@ -9163,3 +9163,46 @@ mod tests {
         assert!(arrow[0]["endBinding"].is_null());
     }
 }
+
+#[test]
+fn measure_paint_lookups() {
+    for count in [100, 500, 1000] {
+        let mut elements = Vec::new();
+        for i in 0..count {
+            elements.push(json!({"type":"arrow","id":i.to_string(),"frameId":"f"}));
+        }
+        for i in 0..count {
+            elements.push(json!({"type":"text","containerId":i.to_string(),"x":i}));
+        }
+        elements.push(json!({"type":"frame","id":"f","width":120,"height":120}));
+        let mut samples = Vec::new();
+        for _ in 0..3 {
+            let start = Instant::now();
+            let original: Vec<_> = elements
+                .iter()
+                .map(|element| {
+                    let frame = frame_clip(&elements, element);
+                    let label = if element["type"] == "arrow" && element["id"].is_string() {
+                        elements.iter().find(|e| {
+                            visible(e) && e["type"] == "text" && e["containerId"] == element["id"]
+                        })
+                    } else {
+                        None
+                    };
+                    (frame, label)
+                })
+                .collect();
+            let old = start.elapsed();
+            let start = Instant::now();
+            let clips = PaintClips::new(&elements);
+            let indexed: Vec<_> = elements
+                .iter()
+                .map(|element| (clips.frame(element), clips.arrow_label(element)))
+                .collect();
+            let new = start.elapsed();
+            assert_eq!(original, indexed);
+            samples.push((old, new));
+        }
+        eprintln!("Paint lookups for {count} framed arrows and {count} labels: {samples:?}");
+    }
+}

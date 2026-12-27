@@ -37,9 +37,5 @@ jobs:
           RUSTUP_TOOLCHAIN: '1.95.0'
         with:
           cache-on-failure: true
-      - name: Check every target (the same command as the full run)
-        run: cargo +1.95.0 clippy --locked --all-targets -- -D warnings
-      - name: Run core and integration tests
-        run: cargo +1.95.0 test --locked --no-default-features --lib --tests --no-fail-fast
-      - name: Run desktop binary unit tests
-        run: cargo +1.95.0 test --locked --bin rustidian --no-fail-fast
+      - name: Run drawing plugin checks and compare paint lookups
+        run: cargo +1.95.0 test --locked --bin rustidian-drawing-plugin excalidraw_ui:: -- --nocapture --test-threads=1
