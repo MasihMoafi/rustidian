@@ -204,6 +204,46 @@ fn fixture() -> tempfile::TempDir {
 }
 
 #[test]
+fn rename_keeps_literal_pipes_in_markdown_paths_distinct_from_wiki_aliases() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let from = Path::new("Links.md");
+    let to = Path::new("Plan|Review.md");
+    let source = concat!(
+        "[Open](Old.md#Part) and [Reference][r]\r\n\r\n",
+        "[r]: <Old.md> \"Keep title\"\r\n\r\n",
+        "[[Plan|Alias]] and `[Open](Old.md)`\r\n",
+    );
+    fs::write(root.join("Old.md"), "# Part\nMoved note\n").unwrap();
+    fs::write(root.join("Plan.md"), "Unrelated note\n").unwrap();
+    fs::write(root.join(from), source).unwrap();
+    let mut vault = Vault::open(root).unwrap();
+    let plan = vault.plan_rename(Path::new("Old.md"), to).unwrap();
+    let outcome = vault.rename_note(plan).unwrap();
+    assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
+    assert_eq!(outcome.updated_notes, 1);
+
+    let reopened = Vault::open(root).unwrap();
+    let saved = fs::read_to_string(root.join(from)).unwrap();
+    let links = rustidian::vault::outgoing_links(&saved);
+    assert_eq!(links.len(), 3, "{saved}");
+    for (target, _) in &links[..2] {
+        assert_eq!(
+            reopened.resolve_destination(from, target).as_deref(),
+            Some(to),
+            "{target} in {saved}"
+        );
+    }
+    assert_eq!(
+        reopened.resolve_destination(from, &links[2].0).as_deref(),
+        Some(Path::new("Plan.md"))
+    );
+    assert_eq!(saved, source.replacen("Old.md", "Plan%7CReview.md", 2));
+    assert_eq!(reopened.read(to).unwrap().text, "# Part\nMoved note\n");
+    assert_eq!(fs::read(root.join("Plan.md")).unwrap(), b"Unrelated note\n");
+}
+
+#[test]
 fn rename_preserves_reference_labels_titles_and_angle_destinations() {
     let temp = fixture();
     fs::write(temp.path().join("Projects/Ref.md"), "[Inline](<../Notes/Old.md> \"Inline title\")\n[Reference][old]\n\n[old]: <../Notes/Old.md#Heading> \"Reference title\"\n\n`[old]: ../Notes/Old.md`\n").unwrap();
