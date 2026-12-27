@@ -38,4 +38,4 @@ jobs:
         with:
           cache-on-failure: true
       - name: Run drawing plugin checks and compare paint lookups
-        run: cargo +1.95.0 test --locked --bin rustidian-drawing-plugin excalidraw_ui:: -- --nocapture --test-threads=1
+        run: cargo +1.95.0 test --locked --bin rustidian-drawing-plugin excalidraw_ui -- --nocapture --test-threads=1
