@@ -8182,7 +8182,10 @@ mod tests {
         let clips = PaintClips::new(&elements);
         assert_eq!(clips.frame(&elements[0]), Some(bounds(&elements[5])));
         assert_eq!(clips.arrow_label(&elements[0]), Some(&elements[2]));
-        assert_eq!(clips.arrow_label(&json!({"type":"rectangle","id":"a"})), None);
+        assert_eq!(
+            clips.arrow_label(&json!({"type":"rectangle","id":"a"})),
+            None
+        );
         assert_eq!(clips.arrow_label(&json!({"type":"arrow","id":"b"})), None);
 
         elements[2]["isDeleted"] = json!(true);
