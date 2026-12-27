@@ -14494,6 +14494,60 @@ int rename(const char *source, const char *destination) {
                 for path, content in files.items():
                     assert path.read_bytes() == content.encode(), path
 
+                directory = fixture / "Author links.md"
+                padding = "A paragraph between sections.\n\n" * 36
+                directory_text = (
+                    "# Author Directory\n\n"
+                    "**Authors** [Boris Cherny](#boris-cherny) · [Thariq Shihipar](#thariq-shihipar)\n\n"
+                    "## Profiles\n\n" + padding
+                    + "### Boris **Cherny**\n\nFirst profile.\n\n[Back to authors](#AuThOr%20Directory)\n\n"
+                    + padding + "### Thariq Shihipar\n\nSecond profile.\n\n"
+                    + "[Reading guide](#راهنمای-مطالعه)\n\n"
+                    + "## Archive\n\n" + padding + "### Boris Cherny\n\nArchived profile.\n\n"
+                    + padding + "## راهنمای مطالعه\n\nGuide content.\n\n" + padding
+                )
+                directory.write_text(directory_text)
+                command("Refresh vault")
+                open_note(directory.name, title=directory.stem)
+                command("Reading view")
+                count = control_bounds("tab-count")[0]
+                authors = "Authors Boris Cherny · Thariq Shihipar"
+                control_bounds("reading-text:" + authors)
+                click_control("fold:2")
+                control_bounds("reading-text:Archive")
+                capture("native-heading-links.png")
+
+                def check_destination(heading, body, frame):
+                    xdo("mousemove", "0", "0")
+                    control_bounds("reading-text:" + body)
+                    pause()  # Check the settled destination, even if a duplicate passed on the way.
+                    viewport = control_bounds("document-viewport")
+                    for label in (heading, body):
+                        rect = control_bounds("reading-text:" + label)
+                        assert viewport[1] <= rect[1] < rect[3] <= viewport[3], (label, rect, viewport)
+                    title_contains(directory.stem)
+                    control_bounds("view-mode:Reading")
+                    assert control_bounds("tab-count")[0] == count
+                    capture("native-heading-" + frame + ".png")
+
+                # Both links are on the same line. Click inside each label, away from the separator.
+                for fraction, heading, body, frame in (
+                    (.40, "Boris Cherny", "First profile.", "first"),
+                    (.80, "Thariq Shihipar", "Second profile.", "second"),
+                ):
+                    left, top, right, bottom = control_bounds("reading-text:" + authors)
+                    assert control_bounds("reading-text:" + heading, required=False) is None
+                    xdo("mousemove", str(round(left + fraction * (right - left))), str(round((top + bottom) / 2)), "click", "1")
+                    pause()
+                    check_destination(heading, body, frame)
+                    if frame == "first":
+                        click_control("reading-text:Back to authors")
+                        check_destination("Author Directory", authors, "return")
+                click_control("reading-text:Reading guide")
+                check_destination("راهنمای مطالعه", "Guide content.", "persian")
+                assert directory.read_bytes() == directory_text.encode()
+                results.append("Reading links in one paragraph reached distinct offscreen headings, expanded the first folded duplicate, and followed encoded literal and Persian links without changing the note")
+
             def link_fragment_checks():
                 close_tabs()
                 target = fixture / "Fragment Target.md"
