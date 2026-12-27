@@ -44,6 +44,7 @@ use rustidian::{
 };
 use serde_json::{Value, json};
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -493,6 +494,47 @@ fn frame_clip(elements: &[Value], element: &Value) -> Option<Rect> {
                 && frame["id"].as_str() == Some(frame_id)
         })
         .map(bounds)
+}
+
+// Rebuild from the current drawing each paint so dragging and Undo cannot leave stale clips.
+#[derive(Default)]
+struct PaintClips<'a> {
+    frames: HashMap<&'a str, Rect>,
+    labels: HashMap<&'a str, &'a Value>,
+}
+
+impl<'a> PaintClips<'a> {
+    fn new(elements: &'a [Value]) -> Self {
+        let mut clips = Self::default();
+        for element in elements {
+            // Keep the first visible match in document order, even for duplicate IDs.
+            match element["type"].as_str() {
+                Some("frame" | "magicframe") if visible(element) => {
+                    if let Some(id) = element["id"].as_str() {
+                        clips.frames.entry(id).or_insert_with(|| bounds(element));
+                    }
+                }
+                Some("text") if visible(element) => {
+                    if let Some(id) = element["containerId"].as_str() {
+                        clips.labels.entry(id).or_insert(element);
+                    }
+                }
+                _ => {}
+            }
+        }
+        clips
+    }
+
+    fn frame(&self, element: &Value) -> Option<Rect> {
+        self.frames.get(element["frameId"].as_str()?).copied()
+    }
+
+    fn arrow_label(&self, element: &Value) -> Option<&'a Value> {
+        if element["type"] != "arrow" {
+            return None;
+        }
+        self.labels.get(element["id"].as_str()?).copied()
+    }
 }
 
 fn marquee_select(elements: &[Value], area: Rect) -> Vec<String> {
@@ -7131,6 +7173,7 @@ pub fn show(
         .as_ref()
         .filter(|drag| !drag.eraser_ids.is_empty())
         .map(|drag| deletion_ids(&elements, &drag.eraser_ids));
+    let clips = PaintClips::new(&elements);
     for element in &elements {
         let faded = erasing
             .as_ref()
@@ -7154,14 +7197,8 @@ pub fn show(
                 screen_pos(r.max, rect, state),
             )
         };
-        let frame = frame_clip(&elements, element).map(screen_rect);
-        let label = if element["type"] == "arrow" && element["id"].is_string() {
-            elements
-                .iter()
-                .find(|e| visible(e) && e["type"] == "text" && e["containerId"] == element["id"])
-        } else {
-            None
-        };
+        let frame = clips.frame(element).map(screen_rect);
+        let label = clips.arrow_label(element);
         let canvas_clip = rect.intersect(ui.clip_rect());
         let mut paint_clipped = |clip: Rect| {
             if clip.is_positive() {
@@ -8129,6 +8166,31 @@ mod tests {
         let both = resized_bounds(from, 4, egui::vec2(10.0, 0.0), true, true);
         assert_eq!(both.center(), from.center());
         assert!((both.width() / both.height() - 2.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn paint_clips_follow_visible_frames_and_arrow_labels_in_document_order() {
+        let mut elements = vec![
+            json!({"type":"arrow","id":"a","frameId":"f"}),
+            json!({"type":"text","containerId":"a","isDeleted":true}),
+            json!({"type":"text","containerId":"a","x":20}),
+            json!({"type":"text","containerId":"a","x":40}),
+            json!({"type":"frame","id":"f","isDeleted":true}),
+            json!({"type":"magicframe","id":"f","width":120,"height":60}),
+            json!({"type":"frame","id":"f","width":180,"height":80}),
+        ];
+        let clips = PaintClips::new(&elements);
+        assert_eq!(clips.frame(&elements[0]), Some(bounds(&elements[5])));
+        assert_eq!(clips.arrow_label(&elements[0]), Some(&elements[2]));
+        assert_eq!(clips.arrow_label(&json!({"type":"rectangle","id":"a"})), None);
+        assert_eq!(clips.arrow_label(&json!({"type":"arrow","id":"b"})), None);
+
+        elements[2]["isDeleted"] = json!(true);
+        elements[5]["x"] = json!(30);
+        let clips = PaintClips::new(&elements);
+        assert_eq!(clips.frame(&elements[0]), Some(bounds(&elements[5])));
+        assert_eq!(clips.arrow_label(&elements[0]), Some(&elements[3]));
+        assert_eq!(clips.frame(&json!({"frameId":"missing"})), None);
     }
 
     #[test]
