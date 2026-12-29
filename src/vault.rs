@@ -425,6 +425,10 @@ pub(crate) fn open_vault_file(root: &Path, relative: &Path) -> std::io::Result<f
     }
 }
 
+fn sort_note_paths(paths: &mut [PathBuf]) {
+    paths.sort_by_cached_key(|path| (path.to_string_lossy().to_lowercase(), path.clone()));
+}
+
 impl Vault {
     pub fn revision(&self) -> u64 {
         self.revision
@@ -442,6 +446,16 @@ impl Vault {
 
     pub fn busy_notes(&self) -> &[PathBuf] {
         &self.busy_notes
+    }
+
+    /// Explorer and filename search must not move a row while its file is busy.
+    pub fn note_paths(&self) -> Vec<PathBuf> {
+        let mut paths: Vec<_> = self.notes.iter().map(|note| note.path.clone()).collect();
+        if !self.busy_notes.is_empty() {
+            paths.extend_from_slice(&self.busy_notes);
+            sort_note_paths(&mut paths);
+        }
+        paths
     }
 
     pub fn open(root: &Path) -> Result<Self> {
@@ -633,9 +647,7 @@ impl Vault {
         let sort_started = Instant::now();
         // Same comparator as the content index so a case collision keeps its
         // order when the index replaces the listing.
-        notes.sort_by_cached_key(|path: &PathBuf| {
-            (path.to_string_lossy().to_lowercase(), path.clone())
-        });
+        sort_note_paths(&mut notes);
         folders.sort();
         let sort_time = sort_started.elapsed();
         crate::phase_log::mark(&format!(
@@ -748,7 +760,7 @@ impl Vault {
         // Sort once by (lowercased lossy path, original path) so the parallel
         // workers' ordinal-tagged results merge into the same order every run.
         let sort_started = Instant::now();
-        markdown.sort_by_cached_key(|path| (path.to_string_lossy().to_lowercase(), path.clone()));
+        sort_note_paths(&mut markdown);
         folders.sort();
         let sort_time = sort_started.elapsed();
         let total = markdown.len();

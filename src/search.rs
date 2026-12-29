@@ -55,17 +55,19 @@ impl FileMatcher {
     }
 
     pub fn from_vault(vault: &crate::vault::Vault) -> Self {
-        let mut matcher = Self::from_notes(&vault.notes);
-        matcher.entries.extend(
-            vault
-                .attachments
-                .iter()
-                .chain(vault.busy_notes())
-                .map(|path| Entry {
-                    path: path.clone(),
-                    label: path.to_string_lossy().into_owned(),
-                }),
-        );
+        let mut matcher = if vault.busy_notes().is_empty() {
+            Self::from_notes(&vault.notes)
+        } else {
+            let mut matcher = Self::new(vault.note_paths());
+            matcher.add_aliases(&vault.notes);
+            matcher
+        };
+        matcher
+            .entries
+            .extend(vault.attachments.iter().map(|path| Entry {
+                path: path.clone(),
+                label: path.to_string_lossy().into_owned(),
+            }));
         matcher
     }
 
@@ -109,15 +111,19 @@ impl FileMatcher {
 
     pub fn from_notes(notes: &[crate::vault::Note]) -> Self {
         let mut matcher = Self::new(notes.iter().map(|note| note.path.clone()));
+        matcher.add_aliases(notes);
+        matcher
+    }
+
+    fn add_aliases(&mut self, notes: &[crate::vault::Note]) {
         for note in notes {
             for alias in &note.aliases {
-                matcher.entries.push(Entry {
+                self.entries.push(Entry {
                     path: note.path.clone(),
                     label: alias.clone(),
                 });
             }
         }
-        matcher
     }
 
     pub fn rank(&mut self, query: &str, limit: usize) -> Vec<PathBuf> {
