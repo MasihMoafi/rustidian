@@ -1,7 +1,7 @@
 # Maintainer: Masih Moafi
 pkgname=rustidian-bin
 _name=rustidian
-pkgver=0.1.15
+pkgver=0.1.16
 pkgrel=1
 # Keep the prebuilt executables intact. They have no split debug files.
 options=('!strip' '!debug')
