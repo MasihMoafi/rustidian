@@ -5077,6 +5077,12 @@ int rename(const char *source, const char *destination) {
                 menu("Delete rows")
                 source = head + "| A | B |\n| --- | --- |\n| 7 | 8 |\n" + tail
                 saved(note, source, "Shift+click row handles then Delete rows")
+                grip("row", 0, "edit-table-cell:0:0:0")
+                menu("Insert row above")
+                saved(note, head + "|  |  |\n| --- | --- |\n| A | B |\n| 7 | 8 |\n" + tail,
+                      "Header handle inserts a blank header without dropping the old one")
+                key("ctrl+z")
+                saved(note, source, "Undo restores the original header")
                 # Delete over whole selected body rows removes them; it used to clear their cells.
                 rows_note = fixture / "Notes/Table row delete.md"
                 rows_note.write_text(head + "| A | B |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |\n| 5 | 6 |\n" + tail); time.sleep(.6)
@@ -5142,11 +5148,22 @@ int rename(const char *source, const char *destination) {
                     assert control_bounds(name, required=False) is None, ("Edge buttons must hide away from their table", name)
                     left, top, right, bottom = control_bounds(f"edit-table:{table}")
                     idle = ImageGrab.grab(xdisplay=display).convert("RGB")
-                    x, y = ((left + right) / 2, bottom + 6) if direction == "row" else (right + 6, (top + bottom) / 2)
+                    if direction == "row-above":
+                        a, b, c, d = control_bounds(f"edit-table-cell:{table}:0:0")
+                        xdo("mousemove", "--sync", str(round((a + c) / 2)), str(round((b + d) / 2))); pause()
+                        assert control_bounds(name), "Hovering the header must reveal the top strip"
+                        x, y = (left + right) / 2, top - 6
+                    elif direction == "row":
+                        x, y = (left + right) / 2, bottom + 6
+                    else:
+                        x, y = right + 6, (top + bottom) / 2
                     xdo("mousemove", "--sync", str(round(x)), str(round(y))); pause()
                     bounds = control_bounds(name)
                     a, b, c, d = bounds
-                    if direction == "row":
+                    if direction == "row-above":
+                        assert abs(a - left) <= 2 and abs(c - right) <= 2 and 8 <= d - b <= 20, bounds
+                        assert abs(d - top) <= 1, ("Top strip must meet the header without covering it", bounds, top)
+                    elif direction == "row":
                         assert abs(a - left) <= 2 and abs(c - right) <= 2 and 8 <= d - b <= 20, ("The row control must be a compact full-width bottom strip", bounds, (left, top, right, bottom))
                         assert b >= bottom - 1, ("The row strip must not cover an existing cell", bounds, bottom)
                     else:
@@ -5179,6 +5196,17 @@ int rename(const char *source, const char *destination) {
                     note.write_text(source)
                     time.sleep(.6)
                     open_note(f"Table edges {label}"); command("Live preview"); set_theme(dark)
+                    click_control(reveal(0, "row-above", label))
+                    above = source.replace("| Item | Count | State |\n| :--- | ---: | --- |\n",
+                                           "|  |  |  |\n| :--- | ---: | --- |\n| Item | Count | State |\n")
+                    expect_bytes(note, above)
+                    type_text("New")
+                    expect_bytes(note, above.replace("|  |  |  |", "| New |  |  |"))
+                    key("ctrl+z"); expect_bytes(note, above)
+                    key("ctrl+z"); expect_bytes(note, source)
+                    key("ctrl+y"); expect_bytes(note, above)
+                    key("ctrl+z"); expect_bytes(note, source)
+                    results.append(f"{label.title()} header hover and top plus insert one editable header, preserve alignment and undo cleanly")
                     click_control(reveal(0, "row", label))
                     row_blank = source.replace("| Gamma | 1 | stay |\n", "| Gamma | 1 | stay |\n|  |  |  |\n")
                     expect_bytes(note, row_blank)
@@ -5262,6 +5290,7 @@ int rename(const char *source, const char *destination) {
                     key("ctrl+y"); expect_bytes(nested, nested_column)
                     for mode in ("Reading view", "Source editing"):
                         command(mode)
+                        assert control_bounds("edit-table-add-row-above:1", required=False) is None
                         assert control_bounds("edit-table-add-row:1", required=False) is None
                         assert control_bounds("edit-table-add-column:1", required=False) is None
                         expect_bytes(nested, nested_column)
@@ -5751,6 +5780,12 @@ int rename(const char *source, const char *destination) {
                     click_control(f"table-action:{label}")
                     key("ctrl+s")
 
+                table_action(0, 1, "Insert row above")
+                above = expected.replace("| Item | Value |\n| :--- | ---: |\n", "|  |  |\n| :--- | ---: |\n| Item | Value |\n")
+                assert note.read_text() == above, repr(note.read_text())
+                key("ctrl+z"); key("ctrl+s")
+                assert note.read_text() == expected, repr(note.read_text())
+                results.append("Header cell menu inserts above the first row and Undo restores the original bytes")
                 table_action(1, 0, "Insert row below")
                 inserted = expected.replace("| Queued \\| cell | 7 |", "|  |  |\n| Queued \\| cell | 7 |")
                 assert note.read_text() == inserted, repr(note.read_text())

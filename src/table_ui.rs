@@ -265,7 +265,27 @@ pub struct Placement {
 
 impl Placement {
     pub fn height(&self) -> f32 {
-        self.heights.iter().sum::<f32>() + 1.0 + EDGE_SIZE
+        self.grid_height() + 2.0 * EDGE_SIZE
+    }
+
+    fn grid_height(&self) -> f32 {
+        self.heights.iter().sum::<f32>() + 1.0
+    }
+}
+
+#[derive(Clone, Copy, Hash)]
+enum Edge {
+    Bottom,
+    Right,
+    Top,
+}
+
+impl Edge {
+    // Keep the existing keyboard order from the last resize handle.
+    const ALL: [Self; 3] = [Self::Bottom, Self::Right, Self::Top];
+
+    fn id(self, owner: egui::Id, table: usize) -> egui::Id {
+        owner.with(("table-add", table, self))
     }
 }
 
@@ -274,7 +294,8 @@ fn edge_button(
     id: egui::Id,
     table: usize,
     rect: egui::Rect,
-    column: bool,
+    edge: Edge,
+    header_hovered: bool,
 ) -> bool {
     let rect = rect.intersect(ui.clip_rect());
     if !rect.is_positive() {
@@ -282,17 +303,26 @@ fn edge_button(
     }
     // Leave the existing last-column resize target independent of insertion.
     let mut hit = rect;
-    if column {
+    if matches!(edge, Edge::Right) {
         hit.min.x += 4.0;
     }
     if !hit.is_positive() {
         return false;
     }
+    let (name, label) = match edge {
+        Edge::Bottom => ("row", "Add row"),
+        Edge::Right => ("column", "Add column"),
+        Edge::Top => ("row-above", "Insert row above"),
+    };
     let response = ui
         .interact(hit, id, egui::Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(if column { "Add column" } else { "Add row" });
-    if response.hovered() || response.has_focus() || response.is_pointer_button_down_on() {
+        .on_hover_text(label);
+    if response.hovered()
+        || response.has_focus()
+        || response.is_pointer_button_down_on()
+        || matches!(edge, Edge::Top) && header_hovered
+    {
         ui.painter().rect(
             rect,
             0,
@@ -314,14 +344,7 @@ fn edge_button(
                 egui::StrokeKind::Inside,
             );
         }
-        crate::ui_probe::record(
-            ui.ctx(),
-            format!(
-                "edit-table-add-{}:{table}",
-                if column { "column" } else { "row" }
-            ),
-            rect,
-        );
+        crate::ui_probe::record(ui.ctx(), format!("edit-table-add-{name}:{table}"), rect);
     }
     response.clicked()
         || response.has_focus()
@@ -407,7 +430,7 @@ impl Tables {
         self.raw_deferred.append(&mut raw.events);
         raw.events = std::mem::take(&mut self.raw_deferred);
         let edges: Vec<_> = (0..self.views.len())
-            .flat_map(|table| [false, true].map(|column| owner.with(("table-add", table, column))))
+            .flat_map(|table| Edge::ALL.map(|edge| edge.id(owner, table)))
             .filter_map(|id| ctx.read_response(id))
             .filter(|response| {
                 response.enabled()
@@ -861,7 +884,7 @@ impl Tables {
                 *origin,
                 egui::vec2(
                     placement.widths.iter().sum::<f32>() + 1.0,
-                    placement.height() - EDGE_SIZE,
+                    placement.grid_height(),
                 ),
             );
             let available = egui::Rect::from_min_size(
@@ -875,10 +898,13 @@ impl Tables {
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         let (allocation, _) = ui.allocate_exact_size(
-                            rect.size() + egui::Vec2::splat(EDGE_SIZE),
+                            rect.size() + egui::vec2(EDGE_SIZE, 2.0 * EDGE_SIZE),
                             egui::Sense::hover(),
                         );
-                        let outer = egui::Rect::from_min_size(allocation.min, rect.size());
+                        let outer = egui::Rect::from_min_size(
+                            allocation.min + egui::vec2(0.0, EDGE_SIZE),
+                            rect.size(),
+                        );
                         crate::ui_probe::record(
                             ui.ctx(),
                             format!("edit-table:{table}"),
@@ -1349,7 +1375,7 @@ impl Tables {
                                                 ui.close();
                                             }
                                         };
-                                    action(ui, "Insert row above", row > 0, Action::InsertRow(row));
+                                    action(ui, "Insert row above", true, Action::InsertRow(row));
                                     action(
                                         ui,
                                         "Insert row below",
@@ -1729,7 +1755,7 @@ impl Tables {
                                     pick(
                                         ui,
                                         "Insert row above",
-                                        chosen_rows.start > 0,
+                                        true,
                                         Some(Action::InsertRow(chosen_rows.start)),
                                     );
                                     pick(
@@ -1759,35 +1785,41 @@ impl Tables {
                             &placement.widths,
                             placement.available,
                         );
-                        for column in [false, true] {
-                            let edge = if column {
-                                egui::Rect::from_min_size(
+                        let strip = egui::vec2(outer.width(), EDGE_SIZE);
+                        let header_hovered = hovered.is_some_and(|cell| cell.0 == 0)
+                            && !egui::Popup::is_any_open(ui.ctx());
+                        for edge in Edge::ALL {
+                            let (origin, size, action, focus) = match edge {
+                                Edge::Bottom => (
+                                    outer.left_bottom(),
+                                    strip,
+                                    Action::InsertRow(rows),
+                                    (table, rows, 0),
+                                ),
+                                Edge::Right => (
                                     outer.right_top(),
                                     egui::vec2(EDGE_SIZE, outer.height()),
-                                )
-                            } else {
-                                egui::Rect::from_min_size(
-                                    outer.left_bottom(),
-                                    egui::vec2(outer.width(), EDGE_SIZE),
-                                )
+                                    Action::InsertColumn(columns),
+                                    (table, 0, columns),
+                                ),
+                                Edge::Top => (
+                                    outer.left_top() - egui::vec2(0.0, EDGE_SIZE),
+                                    strip,
+                                    Action::InsertRow(0),
+                                    (table, 0, 0),
+                                ),
                             };
-                            let edge_id = id.with(("table-add", table, column));
-                            if edge_button(ui, edge_id, table, edge, column) {
-                                let rows = view.model.rows.len();
-                                let columns = view.model.alignments.len();
-                                insertion = Some((
-                                    table,
-                                    if column {
-                                        Action::InsertColumn(columns)
-                                    } else {
-                                        Action::InsertRow(rows)
-                                    },
-                                ));
-                                menu_focus = Some(if column {
-                                    (table, 0, columns)
-                                } else {
-                                    (table, rows, 0)
-                                });
+                            if edge_button(
+                                ui,
+                                edge.id(id, table),
+                                table,
+                                egui::Rect::from_min_size(origin, size),
+                                edge,
+                                header_hovered,
+                            ) {
+                                insertion = Some((table, action));
+                                menu_focus = Some(focus);
+                                clear_selection = true;
                             }
                         }
                     });

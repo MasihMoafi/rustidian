@@ -286,7 +286,7 @@ impl Table {
             .collect();
         let mut alignments = self.alignments.clone();
         match action {
-            Action::InsertRow(index) if index > 0 && index <= rows.len() => {
+            Action::InsertRow(index) if index <= rows.len() => {
                 rows.insert(index, vec![String::new(); columns]);
             }
             Action::RemoveRow(index) if index > 0 && index < rows.len() => {
