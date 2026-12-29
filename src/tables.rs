@@ -2,6 +2,91 @@
 use pulldown_cmark::Alignment;
 use std::ops::Range;
 
+pub const TITLE_MARKER: &str = "<!--rustidian:table-title-->";
+const ROW_MARKER_START: &str = "<!--rustidian:cells=";
+const TITLE_ESCAPES: &str = "\\*_`[]|<>&~$=";
+
+/// Strip only Markdown containers, never ordinary text preceding a title.
+fn container(line: &str) -> &str {
+    let mut rest = line;
+    loop {
+        rest = rest.trim_start_matches([' ', '\t']);
+        if let Some(tail) = rest.strip_prefix('>') {
+            rest = tail;
+            continue;
+        }
+        let digits = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+        let tail = if digits.len() == rest.len() {
+            rest.strip_prefix(['-', '+', '*'])
+        } else {
+            digits.strip_prefix(['.', ')'])
+        };
+        if let Some(tail) = tail.filter(|s| s.starts_with([' ', '\t'])) {
+            rest = tail;
+        } else {
+            return &line[..line.len() - rest.len()];
+        }
+    }
+}
+
+pub fn parse_title(line: &str) -> Option<String> {
+    let marked = line
+        .trim_end()
+        .strip_suffix(TITLE_MARKER)?
+        .strip_suffix("** ")?;
+    let text = marked[container(marked).len()..].strip_prefix("**")?;
+    if text.trim().is_empty() || text.contains(['\n', '\r']) {
+        return None;
+    }
+    let mut title = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' && chars.peek().is_some_and(|c| TITLE_ESCAPES.contains(*c)) {
+            title.push(chars.next()?);
+        } else {
+            title.push(ch);
+        }
+    }
+    Some(title)
+}
+
+fn previous_line(source: &str, start: usize) -> Option<(usize, &str)> {
+    let before = source.get(..start)?.strip_suffix('\n')?;
+    let offset = before.rfind('\n').map_or(0, |n| n + 1);
+    Some((offset, before[offset..].trim_end_matches('\r')))
+}
+
+/// Accept a single blank continuation line so other Markdown readers can
+/// start a fresh table block after the bold paragraph.
+pub fn title_before(source: &str, header: usize) -> Option<(usize, String)> {
+    let start = source.get(..header)?.rfind('\n').map_or(0, |n| n + 1);
+    let (mut offset, mut line) = previous_line(source, start)?;
+    let header_prefix = container(&source[start..]);
+    if line.trim_end() == header_prefix.trim_end() {
+        (offset, line) = previous_line(source, offset)?;
+    }
+    let title = parse_title(line)?;
+    let prefix = container(line);
+    let continuation: String = prefix
+        .chars()
+        .map(|c| if c == '>' || c == '\t' { c } else { ' ' })
+        .collect();
+    (prefix == header_prefix || continuation == header_prefix).then_some((offset, title))
+}
+
+pub fn row_marker(columns: usize) -> String {
+    format!("{ROW_MARKER_START}{columns}-->")
+}
+
+pub fn parse_row_columns(line: &str, columns: usize) -> usize {
+    if !line.contains(ROW_MARKER_START) {
+        return columns;
+    }
+    Row::parse(line, container(line).len())
+        .and_then(|row| row.layout(line, columns))
+        .map_or(columns, |(width, _)| width)
+}
+
 #[derive(Clone, Debug)]
 pub struct Row {
     pub cells: Vec<Range<usize>>,
@@ -9,10 +94,12 @@ pub struct Row {
     line: Range<usize>,
     prefix: String,
     ending: String,
+    width: Option<usize>,
 }
 
 #[derive(Clone, Debug)]
 pub struct Table {
+    pub title: Option<String>,
     pub range: Range<usize>,
     pub alignments: Vec<Alignment>,
     pub rows: Vec<Row>,
@@ -45,6 +132,11 @@ impl CellDraft {
 
 #[derive(Clone, Debug)]
 pub enum Action {
+    SetTitle(Option<String>),
+    SetRowColumns {
+        row: usize,
+        columns: usize,
+    },
     Cell {
         row: usize,
         column: usize,
@@ -95,7 +187,7 @@ impl Table {
         if alignments.is_empty() || row_ranges.is_empty() {
             return None;
         }
-        let rows: Vec<_> = row_ranges
+        let mut rows: Vec<_> = row_ranges
             .into_iter()
             .map(|range| Row::parse(source, range.start))
             .collect::<Option<_>>()?;
@@ -111,14 +203,30 @@ impl Table {
         if separator.cells.len() != alignments.len() {
             return None;
         }
-        let range = rows[0].line.start..rows.last()?.line.end.max(separator_end);
+        for row in &mut rows {
+            if let Some((width, text)) = row.layout(source, alignments.len()) {
+                row.width = Some(width);
+                row.cells[0] = text;
+            }
+        }
+        let header = rows[0].line.start;
+        let (start, title) = title_before(source, header)
+            .map_or((header, None), |(start, title)| (start, Some(title)));
+        let range = start..rows.last()?.line.end.max(separator_end);
         Some(Self {
+            title,
             snapshot: source.get(range.clone())?.into(),
             range,
             alignments,
             rows,
             separator,
         })
+    }
+
+    pub fn row_columns(&self, row: usize) -> usize {
+        self.rows
+            .get(row)
+            .map_or(0, |row| row.width.unwrap_or(self.alignments.len()))
     }
 
     /// The cell a source position belongs to; the separator line counts as the header.
@@ -137,7 +245,7 @@ impl Table {
             .iter()
             .rposition(|cell| cell.start <= byte)
             .unwrap_or(0)
-            .min(self.alignments.len() - 1);
+            .min(self.row_columns(row) - 1);
         (row, column)
     }
 
@@ -165,7 +273,7 @@ impl Table {
         if !self.is_current(source) {
             return Err("The table changed. Reopen the cell before editing it.");
         }
-        if column >= self.alignments.len() || row >= self.rows.len() {
+        if column >= self.row_columns(row) {
             return Err("A table cell must be in an existing row and column.");
         }
         let encoded = encode_pipes(
@@ -250,6 +358,13 @@ impl Table {
 
     /// The selected cells as a standalone Markdown table; its first row becomes the header.
     pub fn copy(&self, source: &str, rows: Range<usize>, columns: Range<usize>) -> String {
+        if rows == (0..self.rows.len())
+            && columns == (0..self.alignments.len())
+            && (self.title.is_some() || self.rows.iter().any(|row| row.width.is_some()))
+            && self.is_current(source)
+        {
+            return source[self.range.clone()].to_owned();
+        }
         let mut output = String::new();
         for (index, row) in rows.clone().enumerate() {
             write_row(
@@ -266,6 +381,47 @@ impl Table {
         output
     }
 
+    fn set_title(&self, source: &mut String, title: Option<String>) -> Result<(), &'static str> {
+        let header = &self.rows[0];
+        let region = self.range.start..header.line.start + header.prefix.len();
+        let prefix = if self.title.is_some() {
+            container(&source[region.clone()])
+        } else {
+            &header.prefix
+        };
+        let mut replacement = prefix.to_owned();
+        if let Some(text) = title.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if text.contains(['\r', '\n']) {
+                return Err("A table title must fit on one line.");
+            }
+            replacement.push_str("**");
+            for ch in text.chars() {
+                if TITLE_ESCAPES.contains(ch) {
+                    replacement.push('\\');
+                }
+                replacement.push(ch);
+            }
+            replacement.push_str("** ");
+            replacement.push_str(TITLE_MARKER);
+            replacement.push_str(&header.ending);
+            replacement.push_str(self.separator.prefix.trim_end());
+            replacement.push_str(&header.ending);
+            replacement.push_str(&self.separator.prefix);
+        }
+        source.replace_range(region, &replacement);
+        Ok(())
+    }
+
+    fn row_values(&self, source: &str, index: usize) -> Vec<String> {
+        let row = &self.rows[index];
+        let count = row
+            .width
+            .unwrap_or_else(|| row.cells.len().max(self.alignments.len()));
+        (0..count)
+            .map(|column| self.cell(source, index, column).to_owned())
+            .collect()
+    }
+
     pub fn apply(&self, source: &mut String, action: Action) -> Result<(), &'static str> {
         if let Action::Cell { row, column, text } = action {
             return self.edit_cell(source, row, column, text, None).map(|_| ());
@@ -274,15 +430,31 @@ impl Table {
             return Err("The table changed. Reopen the cell before editing it.");
         }
         let columns = self.alignments.len();
-        let mut rows: Vec<Vec<String>> = self
-            .rows
-            .iter()
-            .enumerate()
-            .map(|(index, row)| {
-                (0..row.cells.len().max(columns))
-                    .map(|column| self.cell(source, index, column).to_owned())
-                    .collect()
-            })
+        if let Action::SetTitle(title) = action {
+            return self.set_title(source, title);
+        }
+        if let Action::SetRowColumns {
+            row,
+            columns: width,
+        } = action
+        {
+            if row >= self.rows.len() || !(1..=columns).contains(&width) {
+                return Err("Choose an existing row and a cell count within the table width.");
+            }
+            if width == self.row_columns(row) {
+                return Ok(());
+            }
+            let target = &self.rows[row];
+            let mut values = self.row_values(source, row);
+            resize_cells(&mut values, width);
+            let mut replacement = String::new();
+            write_layout(&mut replacement, &target.prefix, &values, columns);
+            replacement.push_str(&target.ending);
+            source.replace_range(target.line.clone(), &replacement);
+            return Ok(());
+        }
+        let mut rows: Vec<_> = (0..self.rows.len())
+            .map(|i| self.row_values(source, i))
             .collect();
         let mut alignments = self.alignments.clone();
         match action {
@@ -299,19 +471,19 @@ impl Table {
                 rows.insert(to, row);
             }
             Action::InsertColumn(index) if index <= columns => {
-                for row in &mut rows {
+                for row in rows.iter_mut().filter(|row| row.len() >= columns) {
                     row.insert(index, String::new());
                 }
                 alignments.insert(index, Alignment::None);
             }
             Action::RemoveColumn(index) if columns > 1 && index < columns => {
-                for row in &mut rows {
+                for row in rows.iter_mut().filter(|row| row.len() >= columns) {
                     row.remove(index);
                 }
                 alignments.remove(index);
             }
             Action::MoveColumn { from, to } if from < columns && to < columns => {
-                for row in &mut rows {
+                for row in rows.iter_mut().filter(|row| row.len() >= columns) {
                     let cell = row.remove(from);
                     row.insert(to, cell);
                 }
@@ -327,7 +499,7 @@ impl Table {
                 && chosen.end <= columns =>
             {
                 for row in &mut rows[selected.clone()] {
-                    for cell in &mut row[chosen.clone()] {
+                    for cell in row.iter_mut().take(chosen.end).skip(chosen.start) {
                         cell.clear();
                     }
                 }
@@ -345,7 +517,11 @@ impl Table {
                     && selected.len() < columns =>
             {
                 for row in &mut rows {
-                    row.drain(selected.clone());
+                    if row.len() >= columns {
+                        row.drain(selected.clone());
+                    } else if row.len() > columns - selected.len() {
+                        resize_cells(row, columns - selected.len());
+                    }
                 }
                 alignments.drain(selected.clone());
             }
@@ -364,7 +540,9 @@ impl Table {
                 let mut entries: Vec<_> = rows
                     .drain(1..)
                     .map(|row| {
-                        let key = sort_text(&row[column]);
+                        let key = row
+                            .get(column)
+                            .map_or_else(String::new, |value| sort_text(value));
                         let number = key
                             .trim()
                             .parse::<f64>()
@@ -404,7 +582,7 @@ impl Table {
             } else {
                 continuation
             };
-            write_row(&mut replacement, prefix, row.iter().map(String::as_str));
+            write_layout(&mut replacement, prefix, row, alignments.len());
             replacement.push_str(newline);
             if index == 0 {
                 write_row(
@@ -423,12 +601,33 @@ impl Table {
         if !trailing {
             replacement.truncate(replacement.len() - newline.len());
         }
-        source.replace_range(self.range.clone(), &replacement);
+        source.replace_range(self.rows[0].line.start..self.range.end, &replacement);
         Ok(())
     }
 }
 
 impl Row {
+    /// A hand-edited marker cannot hide populated fields, including extras.
+    fn layout(&self, source: &str, columns: usize) -> Option<(usize, Range<usize>)> {
+        let first = self.cells.first()?;
+        let (digits, value) = source[first.clone()]
+            .strip_prefix(ROW_MARKER_START)?
+            .split_once("-->")?;
+        let width = digits.parse::<usize>().ok()?;
+        if width == 0
+            || width >= columns
+            || digits != width.to_string()
+            || self.cells.len() != columns
+            || self.cells[width..].iter().any(|cell| !cell.is_empty())
+        {
+            return None;
+        }
+        Some((
+            width,
+            trim_range(source, first.end - value.len()..first.end),
+        ))
+    }
+
     fn parse(source: &str, content_start: usize) -> Option<Self> {
         let start = source
             .get(..content_start)?
@@ -472,6 +671,7 @@ impl Row {
             line: start..end,
             prefix: source[start..content_start].into(),
             ending: source[content_end..end].into(),
+            width: None,
         })
     }
 }
@@ -540,6 +740,37 @@ fn decode_breaks(text: &str) -> String {
         }
     }
     result
+}
+
+fn resize_cells(values: &mut Vec<String>, width: usize) {
+    if width < values.len() {
+        values.retain(|cell| !cell.is_empty());
+        if values.len() > width {
+            let mut remaining = values.as_slice();
+            let grouped = (1..=width)
+                .rev()
+                .map(|groups| {
+                    let (cells, rest) = remaining.split_at(remaining.len().div_ceil(groups));
+                    remaining = rest;
+                    cells.join("<br>")
+                })
+                .collect();
+            *values = grouped;
+        }
+    }
+    values.resize(width, String::new());
+}
+
+fn write_layout(output: &mut String, prefix: &str, row: &[String], columns: usize) {
+    if row.len() >= columns {
+        write_row(output, prefix, row.iter().map(String::as_str));
+    } else {
+        let first = row_marker(row.len()) + &row[0];
+        let cells = std::iter::once(first.as_str())
+            .chain(row[1..].iter().map(String::as_str))
+            .chain(std::iter::repeat_n("", columns - row.len()));
+        write_row(output, prefix, cells);
+    }
 }
 
 fn write_row<'a>(output: &mut String, prefix: &str, cells: impl Iterator<Item = &'a str>) {

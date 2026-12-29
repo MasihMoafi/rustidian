@@ -384,6 +384,15 @@ pub fn history(
     }
 }
 
+/// A custom row divides the whole table evenly, independent of the standard column dividers.
+pub fn row_widths(widths: &[f32], count: usize) -> std::borrow::Cow<'_, [f32]> {
+    if count == widths.len() || count == 0 {
+        std::borrow::Cow::Borrowed(widths)
+    } else {
+        std::borrow::Cow::Owned(vec![widths.iter().sum::<f32>() / count as f32; count])
+    }
+}
+
 pub fn handles(
     ui: &mut egui::Ui,
     from: &Path,
@@ -391,6 +400,36 @@ pub fn handles(
     outer: egui::Rect,
     widths: &[f32],
     available: f32,
+    reduced_rows: &[egui::Rangef],
+) {
+    // A divider must never intercept clicks or paint through a spanning cell.
+    let mut top = outer.top();
+    for (index, bottom) in reduced_rows
+        .iter()
+        .map(|row| row.min)
+        .chain(std::iter::once(outer.bottom()))
+        .enumerate()
+    {
+        if bottom > top {
+            let mut section = outer;
+            section.min.y = top;
+            section.max.y = bottom;
+            handle_section(ui, from, table, section, widths, available, index);
+        }
+        if let Some(row) = reduced_rows.get(index) {
+            top = row.max;
+        }
+    }
+}
+
+fn handle_section(
+    ui: &mut egui::Ui,
+    from: &Path,
+    table: usize,
+    outer: egui::Rect,
+    widths: &[f32],
+    available: f32,
+    section: usize,
 ) {
     let mut edge = outer.left();
     for (column, width) in widths.iter().enumerate() {
@@ -403,7 +442,7 @@ pub fn handles(
         if !rect.is_positive() {
             continue;
         }
-        let id = storage().with((from, table, column));
+        let id = storage().with((from, table, column, section));
         let response = ui
             .interact(rect, id, egui::Sense::click_and_drag())
             .on_hover_cursor(egui::CursorIcon::ResizeHorizontal)

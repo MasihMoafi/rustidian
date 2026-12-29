@@ -5479,6 +5479,7 @@ mod tests {
             characters: start..end,
             widths: vec![80.0, 80.0],
             heights: vec![32.4, 32.4],
+            title_height: 0.0,
             available: 920.0,
         };
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {

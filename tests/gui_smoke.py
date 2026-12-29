@@ -63,7 +63,7 @@ def main():
     parser.add_argument("--default-vault", action="store_true", help="Test an extracted executable beside its sample vault, without a vault argument")
     parser.add_argument("--open-file", choices=["md", "txt", "rs", "py", "html", "json", "toml"], help="Check opening and saving an individual document")
     parser.add_argument("--scroll-document", type=Path, help="Read-only source copied into the private scrolling fixture")
-    parser.add_argument("--section", choices=["all", "html-media", "view-modes", "narrow-html", "html-import", "system-open", "system-theme", "graph", "graph-relationships", "graph-state", "graph-animation", "sidebar-boundary", "toolbar-fill", "middle-pan", "agent-terminal", "chat-clipboard", "lifecycle", "quit", "idle-cpu", "emoji", "properties", "images", "tasks", "large-search", "folders", "folder-create", "watch-limit", "instance", "speed", "explorer", "explorer-multi", "reveal", "vault-switch", "vaults", "desktop-vault", "tab-state", "file-toolbar", "folding", "typography", "font-controls", "font-families", "visual-controls", "home-note", "settings", "code", "tab-overflow", "tab-drag", "list-indent", "list-enter", "external-rename", "customize", "rename-unsupported", "delimiter-pairs", "image-import", "note-dialogs", "syntax", "sidebar-keys", "large-folders", "tree-scroll", "context-menu", "keyboard-focus", "reading-code", "tables", "inline-styles", "table-edit", "table-links", "table-input", "table-resize", "table-edges", "table-select", "chrome-spacing", "find-navigation", "trash-options", "palettes", "callouts", "persian", "attachments", "bookmarks", "essential", "colors", "native-highlights", "page-preview", "quick-ranking", "quick-create", "navigation", "hover", "title", "scrolling", "diagrams", "math", "chrome", "note-aids", "note-creators", "tab-actions", "tab-restore", "tab-close-menu", "link-fragments", "block-completion", "note-embeds", "backlink-context", "file-copy", "folder-copy", "file-move", "drag-move", "explorer-order", "read-aloud", "dictation", "voice-account", "workspaces", "recovery", "palette-queued", "unicode-queued", "undo", "drawing", "drawing-gestures", "drawing-library", "drawing-tools"], default="all")
+    parser.add_argument("--section", choices=["all", "html-media", "view-modes", "narrow-html", "html-import", "system-open", "system-theme", "graph", "graph-relationships", "graph-state", "graph-animation", "sidebar-boundary", "toolbar-fill", "middle-pan", "agent-terminal", "chat-clipboard", "lifecycle", "quit", "idle-cpu", "emoji", "properties", "images", "tasks", "large-search", "folders", "folder-create", "watch-limit", "instance", "speed", "explorer", "explorer-multi", "reveal", "vault-switch", "vaults", "desktop-vault", "tab-state", "file-toolbar", "folding", "typography", "font-controls", "font-families", "visual-controls", "home-note", "settings", "code", "tab-overflow", "tab-drag", "list-indent", "list-enter", "external-rename", "customize", "rename-unsupported", "delimiter-pairs", "image-import", "note-dialogs", "syntax", "sidebar-keys", "large-folders", "tree-scroll", "context-menu", "keyboard-focus", "reading-code", "tables", "inline-styles", "table-edit", "table-links", "table-input", "table-resize", "table-edges", "table-layout", "table-select", "chrome-spacing", "find-navigation", "trash-options", "palettes", "callouts", "persian", "attachments", "bookmarks", "essential", "colors", "native-highlights", "page-preview", "quick-ranking", "quick-create", "navigation", "hover", "title", "scrolling", "diagrams", "math", "chrome", "note-aids", "note-creators", "tab-actions", "tab-restore", "tab-close-menu", "link-fragments", "block-completion", "note-embeds", "backlink-context", "file-copy", "folder-copy", "file-move", "drag-move", "explorer-order", "read-aloud", "dictation", "voice-account", "workspaces", "recovery", "palette-queued", "unicode-queued", "undo", "drawing", "drawing-gestures", "drawing-library", "drawing-tools"], default="all")
     parser.add_argument("--report-dir", type=Path, help="Retain this run in a separate evidence directory")
     parser._option_string_actions["--section"].choices += ["reading-links", "drawing-menu", "large-files", "everyday", "background-io", "quiet-warning", "html-standalone", "deletion-undo", "deletion-storage", "quiet-errors"]
     args = parser.parse_args()
@@ -5137,6 +5137,102 @@ int rename(const char *source, const char *destination) {
                 assert drag_note.read_text() == drag_source
                 results.append("Dragging prose upward into a Live table kept its rendered layout stable during the gesture, then revealed the selected Markdown source on release")
 
+            def table_layout_checks():
+                before = "# Weekly schedule\n\nBefore\n\n"
+                title = "**Weekly plan** <!--rustidian:table-title-->\n\n"
+                header = "| Monday | Tuesday | Wednesday | Thursday |\n| --- | --- | --- | --- |\n"
+                rows = ["| A |  |  | D |\n", "| E | F | G | H |\n", "| I | J | K |  |\n"]
+                reduced = ["| <!--rustidian:cells=1-->A<br>D |  |  |  |\n",
+                           "| <!--rustidian:cells=2-->E<br>F | G<br>H |  |  |\n",
+                           "| <!--rustidian:cells=3-->I | J | K |  |\n"]
+                after = "| Keep | this | row | intact |\n\nAfter\n"
+                note = fixture / "Notes/Table layout.md"
+
+                def document(count, caption=title):
+                    return (before + caption + header + "".join(reduced[:count] + rows[count:]) + after).encode()
+
+                def save(expected):
+                    key("ctrl+s")
+                    assert note.read_bytes() == expected, (expected, note.read_bytes())
+
+                def layout(prefix):
+                    # The title and reduced rows must end at the actual header edges,
+                    # even when the original four columns have different widths.
+                    def cell(row, column):
+                        return f"{prefix}table-cell:0:{row}:{column}"
+
+                    columns = [control_bounds(cell(0, col)) for col in range(4)]
+                    left, right = columns[0][0], columns[-1][2]
+                    for row in range(1, 5):
+                        width = (right - left) / row
+                        for col in range(4):
+                            if col >= row:
+                                assert control_bounds(cell(row, col), required=False) is None, cell(row, col)
+                                continue
+                            rect = control_bounds(cell(row, col))
+                            start, end = ((left + col * width, left + (col + 1) * width) if row < 4
+                                          else (columns[col][0], columns[col][2]))
+                            assert abs(rect[0] - start) <= 1 and abs(rect[2] - end) <= 1, (row, col, rect, start, end)
+                    box = control_bounds(f"{prefix}table-title:0")
+                    assert abs(box[0] - left) <= 2 and abs(box[2] - right) <= 2, (box, columns)
+                    assert abs(box[3] - columns[0][1]) <= 2, ("Title must meet the header", box, columns)
+                    l, t, r, b = map(round, box)
+                    picture = ImageGrab.grab(xdisplay=display).convert("RGB")
+                    background = picture.getpixel((l + 5, (t + b) // 2))
+                    ink = [x for x in range(l + 4, r - 4) for y in range(t + 3, b - 3)
+                           if pixel_contrast(picture.getpixel((x, y)), background) >= 2]
+                    assert ink and max(ink) - min(ink) > 55, ("Title text missing", box)
+                    assert abs(min(ink) + max(ink) - l - r) <= 8, ("Title must be centered", box, min(ink), max(ink))
+
+                note.write_bytes(document(0, ""))
+                time.sleep(.6)
+                open_note("Table layout"); command("Live preview")
+                xdo("mousemove", "100", "20"); pause()
+                assert control_bounds("edit-table-add-title:0", required=False) is None
+                a, b, c, d = control_bounds("edit-table-cell:0:0:1")
+                xdo("mousemove", "--sync", str(round((a + c) / 2)), str(round((b + d) / 2))); pause()
+                click_control("edit-table-add-title:0")
+                type_text("Weekly plan")
+                capture("native-table-layout-typing.png")
+                key("Return"); save(document(0))
+                control_bounds("edit-table-title:0")
+                results.append("Header hover adds an inline title and Enter saves a bold caption above the table")
+
+                for row in (1, 2, 3):
+                    click_control(f"edit-table-cell:0:{row}:0", button="3")
+                    options = [control_bounds(f"table-row-cells:{n}") for n in range(1, 5)]
+                    assert all(x[2] <= y[0] and abs(x[1] - y[1]) <= 1 for x, y in zip(options, options[1:])), options
+                    assert all(0 <= l < r <= 1440 and 0 <= t < b <= 960 for l, t, r, b in options), options
+                    if row == 1:
+                        capture("native-table-layout-menu.png")
+                    click_control(f"table-row-cells:{row}")
+                    save(document(row))
+                key("ctrl+z"); save(document(2))
+                control_bounds("edit-table-cell:0:3:3")
+                key("ctrl+y"); save(document(3))
+                xdo("mousemove", "100", "20"); pause()
+                capture("native-table-layout-live.png")
+                layout("edit-")
+                results.append("One, two and three cells span their own rows, keep nonempty content, and undo and redo independently")
+
+                open_note("Home"); open_note("Table layout"); command("Reading view")
+                xdo("mousemove", "100", "20"); pause()
+                capture("native-table-layout-reading.png")
+                layout("")
+                assert note.read_bytes() == document(3)
+                results.append("Reopening in Reading view preserves the centered title, the mixed row widths and the untouched four-cell row")
+
+                command("Live preview")
+                click_control("edit-table-title:0")
+                key("ctrl+a"); key("BackSpace"); key("Return")
+                save(document(3, ""))
+                assert control_bounds("edit-table-title:0", required=False) is None
+                click_control("edit-table-cell:0:2:0", button="3")
+                click_control("table-action:Add table title")
+                type_text("Weekly plan"); key("Return")
+                save(document(3))
+                results.append("Clearing the title and pressing Enter removes it cleanly, and the cell menu can add it again")
+
             def table_edge_checks():
                 observations = []
 
@@ -5149,10 +5245,12 @@ int rename(const char *source, const char *destination) {
                     left, top, right, bottom = control_bounds(f"edit-table:{table}")
                     idle = ImageGrab.grab(xdisplay=display).convert("RGB")
                     if direction == "row-above":
+                        title_name = f"edit-table-add-title:{table}"
+                        assert control_bounds(title_name, required=False) is None
                         a, b, c, d = control_bounds(f"edit-table-cell:{table}:0:0")
                         xdo("mousemove", "--sync", str(round((a + c) / 2)), str(round((b + d) / 2))); pause()
-                        assert control_bounds(name), "Hovering the header must reveal the top strip"
-                        x, y = (left + right) / 2, top - 6
+                        assert control_bounds(name) and control_bounds(title_name), "Header hover must reveal both actions"
+                        x, y = left + (right - left) / 4, top - 11
                     elif direction == "row":
                         x, y = (left + right) / 2, bottom + 6
                     else:
@@ -5161,7 +5259,11 @@ int rename(const char *source, const char *destination) {
                     bounds = control_bounds(name)
                     a, b, c, d = bounds
                     if direction == "row-above":
-                        assert abs(a - left) <= 2 and abs(c - right) <= 2 and 8 <= d - b <= 20, bounds
+                        title_bounds = control_bounds(title_name)
+                        e, f, g, h = title_bounds
+                        assert abs(a - left) <= 2 and abs(g - right) <= 2, (bounds, title_bounds)
+                        assert abs(c - (left + right) / 2) <= 2 and abs(c - e) <= 2, (bounds, title_bounds)
+                        assert abs(d - b - 22) <= 1 and abs(b - f) <= 1 and abs(d - h) <= 1, (bounds, title_bounds)
                         assert abs(d - top) <= 1, ("Top strip must meet the header without covering it", bounds, top)
                     elif direction == "row":
                         assert abs(a - left) <= 2 and abs(c - right) <= 2 and 8 <= d - b <= 20, ("The row control must be a compact full-width bottom strip", bounds, (left, top, right, bottom))
@@ -5171,6 +5273,21 @@ int rename(const char *source, const char *destination) {
                         assert a >= right - 1, ("The column strip must not cover an existing cell", bounds, right)
                     capture(f"native-table-edge-{label}-{direction}-hover.png")
                     picture = ImageGrab.grab(xdisplay=display).convert("RGB")
+                    if direction == "row-above":
+                        for text, rect in (("+ Row", bounds), ("+ Title", title_bounds)):
+                            # Count new foreground across the label, excluding the strip border.
+                            l, t, r, v = map(round, rect)
+                            background = picture.getpixel((l + 4, (t + v) // 2))
+                            ink = [x for x in range(l + 3, r - 3) for y in range(t + 3, v - 3)
+                                   if pixel_contrast(picture.getpixel((x, y)), background) >= 1.5
+                                   and max(abs(u - w) for u, w in zip(idle.getpixel((x, y)), picture.getpixel((x, y)))) >= 12]
+                            span = max(ink) - min(ink) + 1 if ink else 0
+                            observations.append({"label": label, "direction": direction, "text": text, "bounds": rect,
+                                                 "changed_ink_pixels": len(ink), "ink_width": span})
+                            (reports / "native-table-edge-controls.json").write_text(json.dumps(observations, indent=2) + "\n")
+                            assert len(ink) >= 30 and span >= 24, ("Expected the full label, beyond a lone plus", observations[-1])
+                            assert abs(min(ink) + max(ink) - l - r) <= 8, ("Off-center edge label", observations[-1])
+                        return name
                     region = tuple(map(round, bounds))
                     changed = sum(max(pixel) >= 12 for pixel in pixel_data(ImageChops.difference(idle.crop(region), picture.crop(region))))
                     cx, cy = round((a + c) / 2), round((b + d) / 2)
@@ -5291,6 +5408,7 @@ int rename(const char *source, const char *destination) {
                     for mode in ("Reading view", "Source editing"):
                         command(mode)
                         assert control_bounds("edit-table-add-row-above:1", required=False) is None
+                        assert control_bounds("edit-table-add-title:1", required=False) is None
                         assert control_bounds("edit-table-add-row:1", required=False) is None
                         assert control_bounds("edit-table-add-column:1", required=False) is None
                         expect_bytes(nested, nested_column)
@@ -20155,6 +20273,11 @@ int rename(const char *source, const char *destination) {
                 (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
                 print(json.dumps({"status": "passed", "checks": len(results), "section": "table-input"}))
                 return
+            if args.section == "table-layout":
+                table_layout_checks()
+                (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
+                print(json.dumps({"status": "passed", "checks": len(results), "section": "table-layout"}))
+                return
             if args.section == "table-edges":
                 table_edge_checks()
                 (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
@@ -20788,6 +20911,7 @@ int rename(const char *source, const char *destination) {
                 table_input_checks,
                 table_resize_checks,
                 table_edge_checks,
+                table_layout_checks,
                 trash_options_checks,
                 palette_checks,
                 callout_checks,

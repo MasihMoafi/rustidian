@@ -9,6 +9,10 @@ use rustidian::{
 };
 use std::{collections::HashMap, ops::Range};
 
+#[path = "table_controls.rs"]
+mod controls;
+use controls::{TOP_HEIGHT, TitleEdit};
+
 type CellKey = (usize, usize, usize);
 const EDGE_SIZE: f32 = 14.0;
 
@@ -71,6 +75,7 @@ fn cell_under(
     outer: egui::Rect,
     widths: &[f32],
     heights: &[f32],
+    model: &Table,
     pos: egui::Pos2,
 ) -> (usize, usize) {
     let locate = |sizes: &[f32], offset: f32| {
@@ -83,10 +88,9 @@ fn cell_under(
             })
             .unwrap_or(sizes.len().saturating_sub(1))
     };
-    (
-        locate(heights, pos.y - outer.top()),
-        locate(widths, pos.x - outer.left()),
-    )
+    let row = locate(heights, pos.y - outer.top());
+    let widths = crate::table_layout::row_widths(widths, model.row_columns(row));
+    (row, locate(&widths, pos.x - outer.left()))
 }
 
 /// A small handle on a row's left edge or a column's top edge; clicking it selects the line.
@@ -122,6 +126,7 @@ pub struct Tables {
     owner: Option<egui::Id>,
     tab: Option<u64>,
     views: Vec<TableView>,
+    title: Option<TitleEdit>,
     focus: Option<CellKey>,
     /// Focus restored after an in-menu edit keeps the cell's stored cursor
     /// range instead of selecting the whole cell the way navigation does.
@@ -260,12 +265,13 @@ pub struct Placement {
     pub characters: Range<usize>,
     pub widths: Vec<f32>,
     pub heights: Vec<f32>,
+    pub title_height: f32,
     pub available: f32,
 }
 
 impl Placement {
     pub fn height(&self) -> f32 {
-        self.grid_height() + 2.0 * EDGE_SIZE
+        self.grid_height() + TOP_HEIGHT + self.title_height + EDGE_SIZE
     }
 
     fn grid_height(&self) -> f32 {
@@ -278,11 +284,12 @@ enum Edge {
     Bottom,
     Right,
     Top,
+    Title,
 }
 
 impl Edge {
     // Keep the existing keyboard order from the last resize handle.
-    const ALL: [Self; 3] = [Self::Bottom, Self::Right, Self::Top];
+    const ALL: [Self; 4] = [Self::Bottom, Self::Right, Self::Top, Self::Title];
 
     fn id(self, owner: egui::Id, table: usize) -> egui::Id {
         owner.with(("table-add", table, self))
@@ -313,15 +320,18 @@ fn edge_button(
         Edge::Bottom => ("row", "Add row"),
         Edge::Right => ("column", "Add column"),
         Edge::Top => ("row-above", "Insert row above"),
+        Edge::Title => ("title", "Add table title"),
     };
     let response = ui
         .interact(hit, id, egui::Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(label);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
+    let top = matches!(edge, Edge::Top | Edge::Title);
     if response.hovered()
         || response.has_focus()
         || response.is_pointer_button_down_on()
-        || matches!(edge, Edge::Top) && header_hovered
+        || top && header_hovered
     {
         ui.painter().rect(
             rect,
@@ -330,12 +340,33 @@ fn edge_button(
             ui.visuals().widgets.noninteractive.bg_stroke,
             egui::StrokeKind::Inside,
         );
-        crate::theme::icon_image(crate::theme::Icon::NewTab, ui.visuals().weak_text_color())
-            .fit_to_exact_size(egui::Vec2::splat(10.0))
-            .paint_at(
-                ui,
-                egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(10.0)),
+        if top {
+            let text = match edge {
+                Edge::Title if rect.width() < 42.0 => "Title",
+                Edge::Title => "+ Title",
+                _ if rect.width() < 42.0 => "+",
+                _ => "+ Row",
+            };
+            let color = if response.hovered() || response.has_focus() {
+                crate::theme::accent(ui)
+            } else {
+                ui.visuals().text_color()
+            };
+            ui.painter().with_clip_rect(rect).text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                text,
+                egui::FontId::proportional(13.0),
+                color,
             );
+        } else {
+            crate::theme::icon_image(crate::theme::Icon::NewTab, ui.visuals().weak_text_color())
+                .fit_to_exact_size(egui::Vec2::splat(10.0))
+                .paint_at(
+                    ui,
+                    egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(10.0)),
+                );
+        }
         if response.has_focus() {
             ui.painter().rect_stroke(
                 rect,
@@ -524,7 +555,7 @@ impl Tables {
                         .iter()
                         .enumerate()
                         .map(|(row, _)| {
-                            (0..model.alignments.len())
+                            (0..model.row_columns(row))
                                 .map(|column| Cell {
                                     text: self
                                         .draft
@@ -604,6 +635,9 @@ impl Tables {
                 let mut widths = vec![80.0_f32; view.model.alignments.len()];
                 let mut minimums = vec![56.0_f32; widths.len()];
                 for (row, cells) in view.cells.iter().enumerate() {
+                    if cells.len() != widths.len() {
+                        continue;
+                    }
                     for (column, cell) in cells.iter().enumerate() {
                         let galley = cell.presentation.layout(ui, row == 0, f32::INFINITY);
                         widths[column] = widths[column].max((galley.size().x + 17.0).min(320.0));
@@ -624,6 +658,7 @@ impl Tables {
                     .iter()
                     .enumerate()
                     .map(|(row, cells)| {
+                        let widths = crate::table_layout::row_widths(&widths, cells.len());
                         cells
                             .iter()
                             .enumerate()
@@ -664,6 +699,11 @@ impl Tables {
                     ordinal,
                     bytes: view.model.range.clone(),
                     characters: start..start + source[view.model.range.clone()].chars().count(),
+                    title_height: controls::title_height(
+                        ui,
+                        TitleEdit::text(&self.title, ordinal, &view.model),
+                        widths.iter().sum(),
+                    ),
                     widths,
                     heights,
                     available: (ui.available_width() - EDGE_SIZE).max(1.0),
@@ -679,7 +719,8 @@ impl Tables {
                 ..Default::default()
             };
         }
-        if self.tab != Some(tab.id()) {
+        if self.tab != Some(tab.id()) || !live {
+            self.title = None;
             self.link_press = None;
             self.pending_link = None;
         }
@@ -693,7 +734,9 @@ impl Tables {
             self.pending_link = None;
             return;
         }
-        if let Some(key) = self.focus {
+        if let Some(title) = self.title.as_ref().filter(|title| title.starting) {
+            ui.memory_mut(|m| m.request_focus(TitleEdit::id(id, title.table)));
+        } else if let Some(key) = self.focus {
             ui.memory_mut(|memory| memory.request_focus(cell_id(id, key)));
         }
         if !self.deferred.is_empty() {
@@ -703,7 +746,7 @@ impl Tables {
             });
         }
         let focused_cell = self.focus.or_else(|| self.focused_cell(ui.ctx(), id));
-        let focused = focused_cell.is_some();
+        let focused = focused_cell.is_some() || self.title_focused(ui.ctx(), id);
         if !focused
             || !ui.is_enabled()
             || !ui.memory(|memory| memory.allows_interaction(ui.layer_id()))
@@ -785,14 +828,18 @@ impl Tables {
             self.draft = None;
             tab.document.text = text;
             state.cursor.set_char_range(Some(cursor));
-            if let Some((table, row, column)) = focused_cell {
+            if let Some(title) = self.title.take() {
+                ui.memory_mut(|memory| memory.request_focus(cell_id(id, (title.table, 0, 0))));
+                self.focus = Some((title.table, 0, 0));
+            } else if let Some((table, row, column)) = focused_cell {
                 let models = rustidian::editor::Markdown::parse(&tab.document.text).tables;
                 if let Some(model) = models.get(table) {
-                    if row >= model.rows.len() || column >= model.alignments.len() {
+                    let target_row = row.min(model.rows.len() - 1);
+                    if row != target_row || column >= model.row_columns(target_row) {
                         let destination = (
                             table,
-                            row.min(model.rows.len() - 1),
-                            column.min(model.alignments.len() - 1),
+                            target_row,
+                            column.min(model.row_columns(target_row) - 1),
                         );
                         self.focus = Some(destination);
                         ui.memory_mut(|memory| memory.request_focus(cell_id(id, destination)));
@@ -810,7 +857,13 @@ impl Tables {
     }
 
     pub fn has_focus(&self, ctx: &egui::Context, id: egui::Id) -> bool {
-        self.focused_cell(ctx, id).is_some()
+        self.focused_cell(ctx, id).is_some() || self.title_focused(ctx, id)
+    }
+
+    fn title_focused(&self, ctx: &egui::Context, id: egui::Id) -> bool {
+        self.title
+            .as_ref()
+            .is_some_and(|d| ctx.memory(|m| m.has_focus(TitleEdit::id(id, d.table))))
     }
 
     fn focused_cell(&self, ctx: &egui::Context, id: egui::Id) -> Option<CellKey> {
@@ -861,6 +914,7 @@ impl Tables {
         let mut link_cells = Vec::new();
         let mut edit = None;
         let mut insertion = None;
+        let mut title_request = None;
         let mut separate_edit = false;
         let mut navigation = None;
         let mut menu_focus = None;
@@ -898,11 +952,11 @@ impl Tables {
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         let (allocation, _) = ui.allocate_exact_size(
-                            rect.size() + egui::vec2(EDGE_SIZE, 2.0 * EDGE_SIZE),
+                            egui::vec2(rect.width() + EDGE_SIZE, placement.height()),
                             egui::Sense::hover(),
                         );
                         let outer = egui::Rect::from_min_size(
-                            allocation.min + egui::vec2(0.0, EDGE_SIZE),
+                            allocation.min + egui::vec2(0.0, TOP_HEIGHT + placement.title_height),
                             rect.size(),
                         );
                         crate::ui_probe::record(
@@ -912,18 +966,46 @@ impl Tables {
                         );
                         let border = crate::theme::table_border(ui);
                         ui.painter().rect_filled(outer, 0, ui.visuals().window_fill);
+                        let title_rect = egui::Rect::from_min_max(
+                            outer.left_top() + egui::vec2(0.5, 0.5 - placement.title_height),
+                            outer.right_top() + egui::vec2(-0.5, 0.5),
+                        );
+                        if placement.title_height > 0.0 {
+                            let title = controls::title_field(
+                                ui,
+                                &mut self.title,
+                                id,
+                                table,
+                                &view.model,
+                                title_rect,
+                            );
+                            if let Some(action) = title.action {
+                                edit = Some((table, action));
+                            }
+                            if title.focus_header {
+                                menu_focus = Some((table, 0, 0));
+                                separate_edit = true;
+                                ui.ctx().request_repaint();
+                            }
+                        }
+                        let mut reduced_rows = Vec::new();
                         let row_count = view.cells.len();
                         let mut y = outer.top() + 0.5;
                         for (row, cells) in view.cells.iter_mut().enumerate() {
+                            let row_widths =
+                                crate::table_layout::row_widths(&placement.widths, cells.len());
+                            if cells.len() != placement.widths.len() {
+                                reduced_rows.push(egui::Rangef::new(y, y + placement.heights[row]));
+                            }
                             let mut x = outer.left() + 0.5;
                             for (column, cell) in cells.iter_mut().enumerate() {
                                 let key = (table, row, column);
                                 let field_id = cell_id(id, key);
                                 let cell_rect = egui::Rect::from_min_size(
                                     egui::pos2(x, y),
-                                    egui::vec2(placement.widths[column], placement.heights[row]),
+                                    egui::vec2(row_widths[column], placement.heights[row]),
                                 );
-                                x += placement.widths[column];
+                                x += row_widths[column];
                                 if !cell_rect.intersects(ui.clip_rect())
                                     && pending_focus != Some(key)
                                 {
@@ -1321,6 +1403,14 @@ impl Tables {
                                         keep_selection = true;
                                         ui.close();
                                     }
+                                    if controls::title_menu(ui, view.model.title.is_some()) {
+                                        title_request = Some(table);
+                                    }
+                                    if let Some(action) = controls::row_menu(ui, &view.model, row) {
+                                        edit = Some((table, action));
+                                        menu_focus = Some(key);
+                                        clear_selection = true;
+                                    }
                                     ui.separator();
                                     if let Some(selection) = selected {
                                         let (rows, chosen) = selection.ranges(count, columns);
@@ -1501,6 +1591,7 @@ impl Tables {
                                     outer,
                                     &placement.widths,
                                     &placement.heights,
+                                    &view.model,
                                     pointer,
                                 );
                                 if head != (origin.1, origin.2) || self.selection.is_some() {
@@ -1519,48 +1610,84 @@ impl Tables {
                             && !selected_rows.is_empty()
                             && !selected_columns.is_empty()
                         {
-                            let left = outer.left()
-                                + 0.5
-                                + placement.widths[..selected_columns.start]
-                                    .iter()
-                                    .sum::<f32>();
-                            let top = outer.top()
+                            let accent = crate::theme::accent(ui);
+                            let mut extent = egui::Rect::NOTHING;
+                            let mut top = outer.top()
                                 + 0.5
                                 + placement.heights[..selected_rows.start].iter().sum::<f32>();
-                            let area = egui::Rect::from_min_size(
-                                egui::pos2(left, top),
-                                egui::vec2(
-                                    placement.widths[selected_columns].iter().sum(),
-                                    placement.heights[selected_rows].iter().sum(),
-                                ),
-                            );
-                            let accent = crate::theme::accent(ui);
-                            ui.painter()
-                                .rect_filled(area, 0, accent.gamma_multiply(0.15));
-                            ui.painter().rect_stroke(
-                                area,
-                                0,
-                                egui::Stroke::new(2.0, accent),
-                                egui::StrokeKind::Inside,
-                            );
+                            for row in selected_rows {
+                                let widths = crate::table_layout::row_widths(
+                                    &placement.widths,
+                                    view.model.row_columns(row),
+                                );
+                                let end = selected_columns.end.min(widths.len());
+                                if selected_columns.start < end {
+                                    let left = outer.left()
+                                        + 0.5
+                                        + widths[..selected_columns.start].iter().sum::<f32>();
+                                    let area = egui::Rect::from_min_size(
+                                        egui::pos2(left, top),
+                                        egui::vec2(
+                                            widths[selected_columns.start..end].iter().sum(),
+                                            placement.heights[row],
+                                        ),
+                                    );
+                                    extent |= area;
+                                    ui.painter()
+                                        .rect_filled(area, 0, accent.gamma_multiply(0.15));
+                                    if !reduced_rows.is_empty() {
+                                        ui.painter().rect_stroke(
+                                            area,
+                                            0,
+                                            egui::Stroke::new(1.0, accent),
+                                            egui::StrokeKind::Inside,
+                                        );
+                                    }
+                                }
+                                top += placement.heights[row];
+                            }
+                            if reduced_rows.is_empty() {
+                                ui.painter().rect_stroke(
+                                    extent,
+                                    0,
+                                    egui::Stroke::new(2.0, accent),
+                                    egui::StrokeKind::Inside,
+                                );
+                            }
                             crate::ui_probe::record(
                                 ui.ctx(),
                                 format!("edit-table-selection:{table}"),
-                                area.intersect(ui.clip_rect()),
+                                extent.intersect(ui.clip_rect()),
                             );
                         }
                         let hovered = ui
                             .input(|input| input.pointer.hover_pos())
                             .filter(|pointer| outer.expand(6.0).contains(*pointer))
                             .map(|pointer| {
-                                cell_under(outer, &placement.widths, &placement.heights, pointer)
+                                cell_under(
+                                    outer,
+                                    &placement.widths,
+                                    &placement.heights,
+                                    &view.model,
+                                    pointer,
+                                )
                             });
                         let mut picked: Option<(bool, usize, bool, egui::Response)> = None;
                         let mut edge = outer.left();
+                        let grip_top = reduced_rows.iter().fold(outer.top() + 0.5, |y, row| {
+                            if (row.min - y).abs() < 0.01 {
+                                row.max
+                            } else {
+                                y
+                            }
+                        });
                         for column in 0..columns {
+                            if grip_top >= outer.bottom() - 1.0 {
+                                break;
+                            }
                             let width = placement.widths[column];
                             let rect = egui::Rect::from_center_size(
-                                egui::pos2(edge + width / 2.0, outer.top() + 4.0),
+                                egui::pos2(edge + width / 2.0, grip_top + 3.5),
                                 egui::vec2(28.0, 7.0),
                             );
                             edge += width;
@@ -1649,6 +1776,16 @@ impl Tables {
                                     return;
                                 };
                                 let (chosen_rows, chosen_columns) = selection.ranges(rows, columns);
+                                if !column_grip && chosen_rows.len() == 1 {
+                                    if let Some(action) =
+                                        controls::row_menu(ui, &view.model, chosen_rows.start)
+                                    {
+                                        edit = Some((table, action));
+                                        clear_selection = true;
+                                        menu_focus = Some((table, chosen_rows.start, 0));
+                                    }
+                                    ui.separator();
+                                }
                                 let mut pick =
                                     |ui: &mut egui::Ui,
                                      label: &str,
@@ -1784,43 +1921,62 @@ impl Tables {
                             outer,
                             &placement.widths,
                             placement.available,
+                            &reduced_rows,
                         );
                         let strip = egui::vec2(outer.width(), EDGE_SIZE);
-                        let header_hovered = hovered.is_some_and(|cell| cell.0 == 0)
-                            && !egui::Popup::is_any_open(ui.ctx());
+                        let top = egui::Rect::from_min_size(
+                            allocation.min,
+                            egui::vec2(outer.width(), TOP_HEIGHT),
+                        );
+                        let titled = placement.title_height > 0.0;
+                        let header_hovered = !egui::Popup::is_any_open(ui.ctx())
+                            && (hovered.is_some_and(|cell| cell.0 == 0)
+                                || ui.input(|i| {
+                                    i.pointer
+                                        .hover_pos()
+                                        .is_some_and(|p| top.contains(p) || title_rect.contains(p))
+                                }));
+                        let mut row_button = top;
+                        let mut title_button = top;
+                        if !titled {
+                            row_button.max.x = top.center().x;
+                            title_button.min.x = top.center().x;
+                        }
                         for edge in Edge::ALL {
-                            let (origin, size, action, focus) = match edge {
-                                Edge::Bottom => (
-                                    outer.left_bottom(),
-                                    strip,
-                                    Action::InsertRow(rows),
-                                    (table, rows, 0),
-                                ),
-                                Edge::Right => (
+                            let button = match edge {
+                                Edge::Bottom => {
+                                    egui::Rect::from_min_size(outer.left_bottom(), strip)
+                                }
+                                Edge::Right => egui::Rect::from_min_size(
                                     outer.right_top(),
                                     egui::vec2(EDGE_SIZE, outer.height()),
-                                    Action::InsertColumn(columns),
-                                    (table, 0, columns),
                                 ),
-                                Edge::Top => (
-                                    outer.left_top() - egui::vec2(0.0, EDGE_SIZE),
-                                    strip,
-                                    Action::InsertRow(0),
-                                    (table, 0, 0),
-                                ),
+                                Edge::Top => row_button,
+                                Edge::Title if titled => continue,
+                                Edge::Title => title_button,
                             };
-                            if edge_button(
+                            if !edge_button(
                                 ui,
                                 edge.id(id, table),
                                 table,
-                                egui::Rect::from_min_size(origin, size),
+                                button,
                                 edge,
                                 header_hovered,
                             ) {
-                                insertion = Some((table, action));
-                                menu_focus = Some(focus);
-                                clear_selection = true;
+                                continue;
                             }
+                            let (action, focus) = match edge {
+                                Edge::Bottom => (Action::InsertRow(rows), (table, rows, 0)),
+                                Edge::Right => (Action::InsertColumn(columns), (table, 0, columns)),
+                                Edge::Top => (Action::InsertRow(0), (table, 0, 0)),
+                                Edge::Title => {
+                                    title_request = Some(table);
+                                    continue;
+                                }
+                            };
+                            insertion = Some((table, action));
+                            menu_focus = Some(focus);
+                            clear_selection = true;
                         }
                     });
             });
@@ -1859,16 +2015,22 @@ impl Tables {
                 self.apply(ui, tab, id, table, action);
             }
         }
+        if let Some(table) = title_request {
+            checkpoint(ui.ctx(), id, &tab.document.text);
+            self.title = Some(TitleEdit::new(table, &self.views[table].model.title));
+            self.selection = None;
+            self.focus = None;
+            menu_focus = None;
+            ui.memory_mut(|m| m.request_focus(TitleEdit::id(id, table)));
+            ui.ctx().request_repaint();
+        }
         if let Some((table, row, column)) = menu_focus
             && let Some(model) = rustidian::editor::Markdown::parse(&tab.document.text)
                 .tables
                 .get(table)
         {
-            let key = (
-                table,
-                row.min(model.rows.len() - 1),
-                column.min(model.alignments.len() - 1),
-            );
+            let row = row.min(model.rows.len() - 1);
+            let key = (table, row, column.min(model.row_columns(row) - 1));
             if menu_restore {
                 self.focus_restore = Some(key);
             } else {
@@ -1876,11 +2038,14 @@ impl Tables {
             }
         }
         if let Some(((table, row, column), direction)) = navigation {
-            let columns = self.views[table].model.alignments.len();
-            let rows = self.views[table].model.rows.len();
+            let model = &self.views[table].model;
+            let columns = model.row_columns(row);
+            let rows = model.rows.len();
             let destination = match direction {
                 TableAction::Previous if column > 0 => Some((table, row, column - 1)),
-                TableAction::Previous if row > 0 => Some((table, row - 1, columns - 1)),
+                TableAction::Previous if row > 0 => {
+                    Some((table, row - 1, model.row_columns(row - 1) - 1))
+                }
                 TableAction::Next if column + 1 < columns => Some((table, row, column + 1)),
                 TableAction::Next if row + 1 < rows => Some((table, row + 1, 0)),
                 TableAction::Next => {
@@ -1945,7 +2110,18 @@ impl Tables {
                 checkpoint(ui.ctx(), id, &tab.document.text);
                 self.selection = None;
             }
-            self.focus = destination;
+            self.focus = destination.map(|(table, row, column)| {
+                let model = &self.views[table].model;
+                (
+                    table,
+                    row,
+                    if row < model.rows.len() {
+                        column.min(model.row_columns(row) - 1)
+                    } else {
+                        column
+                    },
+                )
+            });
             ui.ctx().request_repaint();
         }
         if let Some(character) = exit {
@@ -2132,7 +2308,7 @@ impl Tables {
     }
 
     fn apply(&mut self, ui: &egui::Ui, tab: &mut Tab, id: egui::Id, table: usize, action: Action) {
-        let structural = !matches!(action, Action::Cell { .. });
+        let structural = !matches!(action, Action::Cell { .. } | Action::SetTitle(_));
         if structural {
             checkpoint(ui.ctx(), id, &tab.document.text);
         }

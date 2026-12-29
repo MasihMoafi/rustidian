@@ -77,6 +77,8 @@ struct Code {
 #[derive(Clone, Default)]
 struct Table {
     alignments: Vec<pulldown_cmark::Alignment>,
+    /// A spanning first row, included in reading order for Find and Copy.
+    has_title: bool,
     rows: Vec<Vec<Vec<Inline>>>,
 }
 
@@ -194,6 +196,23 @@ struct Parsed {
     fallback: bool,
 }
 
+/// Only suppress title markup when the Markdown parser actually found its table.
+fn table_titles(source: &str) -> std::collections::VecDeque<(usize, usize, String)> {
+    if !source.contains(rustidian::tables::TITLE_MARKER) {
+        return Default::default();
+    }
+    Parser::new_ext(source, rustidian::editor::markdown_options())
+        .into_offset_iter()
+        .filter_map(|(event, range)| {
+            if !matches!(event, Event::Start(Tag::Table(_))) {
+                return None;
+            }
+            let (start, title) = rustidian::tables::title_before(source, range.start)?;
+            Some((start, range.start, title))
+        })
+        .collect()
+}
+
 impl Parsed {
     fn new(source: &str) -> Self {
         let mut parsed = Self {
@@ -236,6 +255,8 @@ impl Parsed {
         let mut table_ordinal = 0;
         let mut original_code = None;
         let mut table_row = Vec::new();
+        let mut row_columns = 0;
+        let mut titles = table_titles(source);
         // Open HTML wrapper elements and whether each centres its content.
         let mut html_stack: Vec<(String, Option<rustidian::html_layout::Alignment>)> = Vec::new();
         // An image just ended in this paragraph, so a following one joins its row.
@@ -258,6 +279,15 @@ impl Parsed {
             Parser::new_ext(source, rustidian::editor::markdown_options()).into_offset_iter()
         {
             let block_html = matches!(event, Event::Html(_));
+            if let Some(&(start, header, _)) = titles.front()
+                && range.start < header
+                && range.end <= header
+                && (range.start >= start
+                    || (range.end == start && matches!(event, Event::SoftBreak | Event::HardBreak)))
+                && !matches!(event, Event::End(TagEnd::Paragraph))
+            {
+                continue;
+            }
             if quote_frames
                 .iter()
                 .rev()
@@ -676,17 +706,36 @@ impl Parsed {
                     flush(&mut block, &mut parsed.blocks);
                     block.ordinal = table_ordinal;
                     table_ordinal += 1;
-                    block.table = Some(Table {
+                    let mut table = Table {
                         alignments,
-                        rows: Vec::new(),
-                    });
+                        ..Default::default()
+                    };
+                    if titles.front().is_some_and(|title| title.1 == range.start)
+                        && let Some((_, _, text)) = titles.pop_front()
+                    {
+                        table.has_title = true;
+                        table.rows.push(vec![vec![Inline {
+                            text,
+                            bold: true,
+                            ..Default::default()
+                        }]]);
+                    }
+                    block.table = Some(table);
                     table_row.clear();
+                }
+                Event::Start(Tag::TableHead | Tag::TableRow) => {
+                    if let Some(table) = &block.table {
+                        let line = source[range].lines().next().unwrap_or_default();
+                        row_columns =
+                            rustidian::tables::parse_row_columns(line, table.alignments.len());
+                    }
                 }
                 Event::End(TagEnd::TableCell) => {
                     table_row.push(std::mem::take(&mut block.parts));
                 }
                 Event::End(TagEnd::TableHead | TagEnd::TableRow) => {
                     if let Some(table) = &mut block.table {
+                        table_row.truncate(row_columns);
                         table.rows.push(std::mem::take(&mut table_row));
                     }
                 }
@@ -2718,6 +2767,7 @@ fn dataview_results(
             }
             let rendered = Table {
                 alignments: vec![pulldown_cmark::Alignment::None; columns],
+                has_title: false,
                 rows,
             };
             let empty = table.rows.is_empty();
@@ -2828,6 +2878,7 @@ fn show_table(
 ) -> Option<String> {
     use egui::text::CCursor;
     let columns = table.alignments.len();
+    let header = usize::from(table.has_title);
     let mut widths = vec![0.0_f32; columns];
     let mut minimums = vec![56.0_f32; columns];
     let mut heights = Vec::new();
@@ -2840,7 +2891,8 @@ fn show_table(
                 .as_deref_mut()
                 .map(|find| find.next_matches(&parts_text(parts)))
                 .unwrap_or_default();
-            let (job, math) = table_job(ui, parts, row_index == 0, f32::INFINITY, &cell_matches);
+            let (job, math) =
+                table_job(ui, parts, row_index <= header, f32::INFINITY, &cell_matches);
             let mut character = 0;
             let mut links = Vec::new();
             let mut code_ranges = Vec::new();
@@ -2859,11 +2911,11 @@ fn show_table(
             let mut galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
             let line_height = table_line_height(&galley, !code_ranges.is_empty(), !math.is_empty());
             crate::theme::set_line_height(&mut galley, line_height);
-            minimums[column] =
-                minimums[column].max(crate::table_layout::minimum_word_width(&galley));
             let content_width = galley.size().x + if previous_code { INLINE_PADDING } else { 0.0 };
-            if let Some(width) = widths.get_mut(column) {
-                *width = width.max(content_width + 17.0);
+            if row_index >= header && row.len() == columns {
+                minimums[column] =
+                    minimums[column].max(crate::table_layout::minimum_word_width(&galley));
+                widths[column] = widths[column].max(content_width + 17.0);
             }
             height = height.max(galley.size().y);
             shaped_row.push((
@@ -2881,9 +2933,11 @@ fn show_table(
     let available = ui.available_width();
     let resized =
         crate::table_layout::widths(ui.ctx(), from, ordinal, &widths, &minimums, available);
-    if resized != widths {
-        widths = resized;
-        for (row, cells) in cells.iter_mut().enumerate() {
+    let changed = resized != widths;
+    widths = resized;
+    for (row, cells) in cells.iter_mut().enumerate() {
+        if changed || cells.len() != columns || row < header {
+            let row_widths = crate::table_layout::row_widths(&widths, cells.len());
             let mut height = 23.4_f32;
             for (column, (galley, content_width, _, code_ranges, math, cell_matches)) in
                 cells.iter_mut().enumerate()
@@ -2891,8 +2945,8 @@ fn show_table(
                 let (job, placements) = table_job(
                     ui,
                     &table.rows[row][column],
-                    row == 0,
-                    (widths[column] - 17.0).max(1.0),
+                    row <= header,
+                    (row_widths[column] - 17.0).max(1.0),
                     cell_matches,
                 );
                 *math = placements;
@@ -2900,6 +2954,9 @@ fn show_table(
                 let line_height =
                     table_line_height(galley, !code_ranges.is_empty(), !math.is_empty());
                 crate::theme::set_line_height(galley, line_height);
+                if row < header {
+                    center_rows(galley, 0.5);
+                }
                 *content_width = galley.size().x;
                 height = height.max(galley.size().y);
             }
@@ -2925,19 +2982,40 @@ fn show_table(
             );
             let start = outer.min + egui::vec2(0.5, 0.5);
             let mut y = start.y;
-            for (row_index, row) in cells.iter().enumerate() {
+            let mut grid_rect = outer;
+            let mut reduced_rows = Vec::new();
+            let mixed = cells.iter().any(|row| row.len() != columns);
+            for (index, row) in cells.iter().enumerate() {
+                let title = index < header;
+                let row_index = index.saturating_sub(header);
+                let row_widths = crate::table_layout::row_widths(&widths, row.len());
+                let bottom = y + heights[index];
+                if title {
+                    grid_rect.min.y += heights[index];
+                } else if row.len() != columns {
+                    reduced_rows.push(egui::Rangef::new(y, bottom));
+                }
                 let mut x = start.x;
                 for (column, (galley, width, links, codes, math, cell_matches)) in
                     row.iter().enumerate()
                 {
-                    let Some(&cell_width) = widths.get(column) else {
+                    let Some(&cell_width) = row_widths.get(column) else {
                         continue;
                     };
                     let cell = egui::Rect::from_min_size(
                         egui::pos2(x, y),
-                        egui::vec2(cell_width, heights[row_index]),
+                        egui::vec2(cell_width, heights[index]),
                     );
-                    let text_x = match table.alignments[column] {
+                    if mixed && column > 0 {
+                        ui.painter()
+                            .line_segment([cell.left_top(), cell.left_bottom()], border);
+                    }
+                    let alignment = if title {
+                        pulldown_cmark::Alignment::Center
+                    } else {
+                        table.alignments[column]
+                    };
+                    let text_x = match alignment {
                         pulldown_cmark::Alignment::Center => cell.center().x - width / 2.0,
                         pulldown_cmark::Alignment::Right => cell.right() - 8.5 - width,
                         _ => cell.left() + 8.5,
@@ -2967,7 +3045,11 @@ fn show_table(
                     }
                     crate::ui_probe::record(
                         ui.ctx(),
-                        format!("table-cell:{ordinal}:{row_index}:{column}"),
+                        if title {
+                            format!("table-title:{ordinal}")
+                        } else {
+                            format!("table-cell:{ordinal}:{row_index}:{column}")
+                        },
                         cell.intersect(ui.clip_rect()),
                     );
                     for range in codes {
@@ -2995,7 +3077,11 @@ fn show_table(
                     }
                     crate::ui_probe::record(
                         ui.ctx(),
-                        format!("table-text:{ordinal}:{row_index}:{column}"),
+                        if title {
+                            format!("table-title-text:{ordinal}")
+                        } else {
+                            format!("table-text:{ordinal}:{row_index}:{column}")
+                        },
                         text_rect.intersect(ui.clip_rect()),
                     );
                     for (link_index, (range, destination)) in links.iter().enumerate() {
@@ -3034,13 +3120,15 @@ fn show_table(
                     }
                     x += cell_width;
                 }
-                y += heights[row_index];
+                y = bottom;
             }
             let stroke = border;
             let mut x = start.x;
-            for width in widths.iter().chain(std::iter::once(&0.0)) {
-                ui.painter()
-                    .line_segment([egui::pos2(x, start.y), egui::pos2(x, y)], stroke);
+            for (column, width) in widths.iter().chain(std::iter::once(&0.0)).enumerate() {
+                if !mixed || column == 0 || column == columns {
+                    ui.painter()
+                        .line_segment([egui::pos2(x, start.y), egui::pos2(x, y)], stroke);
+                }
                 x += width;
             }
             let mut y = start.y;
@@ -3054,7 +3142,15 @@ fn show_table(
                     .unwrap_or(false)
             });
             if !in_hover_card {
-                crate::table_layout::handles(ui, from, ordinal, outer, &widths, available);
+                crate::table_layout::handles(
+                    ui,
+                    from,
+                    ordinal,
+                    grid_rect,
+                    &widths,
+                    available,
+                    &reduced_rows,
+                );
             }
         });
     if let Some(rect) = active_match_rect
@@ -3618,6 +3714,52 @@ mod tests {
             assert_eq!(plain.format.background, egui::Color32::TRANSPARENT);
         })
         .drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn reading_table_title_and_custom_rows_copy_and_search_only_visible_cells() {
+        let parsed = Parsed::new(concat!(
+            "Earlier paragraph.\n\n**Plan \\| A** <!--rustidian:table-title-->\n\n",
+            "| First | Next | End |\n| --- | --- | --- |\n",
+            "| <!--rustidian:cells=1-->Whole | | |\n",
+            "| <!--rustidian:cells=2-->**Left** | Right | |\n",
+            "| A | B | C |\n",
+        ));
+        assert_eq!(parsed.blocks.len(), 2);
+        let table = parsed.blocks[1].table.as_ref().unwrap();
+        assert!(table.has_title && table.rows[0][0][0].bold);
+        assert!(table.rows[3][0][0].bold);
+        assert_eq!(
+            super::plain_text(&parsed.blocks),
+            "Earlier paragraph.\nPlan | A\nFirst\tNext\tEnd\nWhole\nLeft\tRight\nA\tB\tC"
+        );
+        assert_eq!(count_matches_in_blocks(&parsed.blocks, "Plan"), 1);
+        assert_eq!(count_matches_in_blocks(&parsed.blocks, "rustidian"), 0);
+    }
+
+    #[test]
+    fn reading_table_preserves_unattached_titles_and_nonempty_trailing_fields() {
+        let parsed = Parsed::new(concat!(
+            "**Earlier** <!--rustidian:table-title-->\n\nUnrelated.\n\n",
+            "| A | B |\n| --- | --- |\n",
+            "| <!--rustidian:cells=1-->Keep | Both |\n",
+        ));
+        assert_eq!(super::plain_text(&parsed.blocks[..1]).trim(), "Earlier");
+        assert_eq!(
+            super::plain_text(&parsed.blocks[1..]),
+            "Unrelated.\nA\tB\nKeep\tBoth"
+        );
+    }
+
+    #[test]
+    fn reading_quoted_title_stays_with_its_table() {
+        let parsed = Parsed::new(concat!(
+            "> **Group** <!--rustidian:table-title-->\n>\n",
+            "> | A | B |\n> | --- | --- |\n",
+            "> | <!--rustidian:cells=1-->One | |\n",
+        ));
+        assert_eq!(super::plain_text(&parsed.blocks), "Group\nA\tB\nOne");
+        assert!(parsed.blocks[0].table.as_ref().unwrap().has_title);
     }
 
     #[test]
