@@ -5073,7 +5073,21 @@ impl NotesApp {
             || self.ctx.input(|input| {
                 input.modifiers.command || input.pointer.button_clicked(egui::PointerButton::Middle)
             });
-        self.open_note_at(&mention.path, new_tab);
+        // A backlink identifies a precise range, possibly in an unsaved draft.
+        // Reuse that editor and its Undo history even when preserving the target.
+        if let Some(index) = self
+            .tabs
+            .iter()
+            .position(|tab| tab.document.path == mention.path && tab.view != View::Graph)
+        {
+            self.initial_open_fallback = None;
+            self.record_open(&mention.path);
+            self.active = index;
+            self.tabs[index].show_document();
+            self.focus_editor();
+        } else {
+            self.open_note_at(&mention.path, new_tab);
+        }
         self.reveal_mention(mention);
     }
 

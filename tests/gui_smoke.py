@@ -14269,8 +14269,10 @@ int rename(const char *source, const char *destination) {
                 for path,data in snapshots.items(): assert path.read_bytes()==data, path
                 close_tabs(); open_note('Backlink Sources/Context.md',title='Context'); command('Source editing'); command('Reading view')
                 key('ctrl+t'); open_target(); path,offset,raw=expected[0]
+                before_jump = control_bounds("tab-count")[0]
                 xdo('keydown','ctrl'); click_control('backlink-mention:'+path+':'+str(offset)); xdo('keyup','ctrl')
                 selected(raw); control_bounds('view-mode:Source mode'); control_bounds('tab-full:Backlink Target.md')
+                assert control_bounds("tab-count")[0] == before_jump, "Backlink duplicated an open source tab"
                 results.append('Ctrl-click retained the target tab and activated an already-open source from Reading in its remembered editing mode, selecting the precise linked occurrence')
                 close_tabs(); open_target(); command('Toggle pin'); control_bounds('unpin-tab:Backlink Target.md')
                 click_control('backlink-mention:'+path+':'+str(offset)); selected(raw); control_bounds('unpin-tab:Backlink Target.md')
