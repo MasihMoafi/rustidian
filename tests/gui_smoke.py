@@ -3802,7 +3802,10 @@ int rename(const char *source, const char *destination) {
                 click_link(3)
                 title_contains("Linked target")
                 control_bounds("tab-full:Notes/Linked target.md")
-                control_bounds("reading-block:0")
+                # The reader can restore its earlier position near Section two.
+                # This body line is present at both ends of the target fixture.
+                control_bounds("view-mode:Reading")
+                control_bounds("reading-text:Introduction paragraph.")
                 assert tab_count() == before, "A plain local note link must reuse its tab"
                 assert handler_requests() == before_requests, "A vault note must stay in Rustidian"
                 key("alt+Left")
