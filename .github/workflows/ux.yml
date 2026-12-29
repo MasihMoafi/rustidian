@@ -190,6 +190,12 @@ jobs:
           cargo test --locked --lib html_layout::tests 2>&1 | tee reports/html-layout-tests.log
           cargo test --locked --lib assets::tests 2>&1 | tee reports/html-asset-tests.log
           cargo test --locked --bin rustidian preview::tests 2>&1 | tee reports/html-preview-tests.log
+      - name: Verify deferred file reads, conflict handling and session restoration
+        if: ${{ inputs.gui_only && contains(inputs.sections, 'startup') }}
+        run: |
+          cargo test --locked --test vault_behavior a_restored_note_reads_current_bytes_only_on_activation
+          cargo test --locked --test vault_behavior replacing_an_unopened_folder_with_a_link_keeps_the_tab_unreadable
+          cargo test --locked --bin rustidian session::tests
       - name: Check literal, encoded and slugged headings before driving the reading view
         if: ${{ inputs.gui_only && inputs.reuse_run == '' && contains(inputs.sections, 'reading-links') }}
         run: |
