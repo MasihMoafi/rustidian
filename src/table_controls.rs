@@ -196,7 +196,7 @@ pub(super) fn row_menu(ui: &mut egui::Ui, model: &Table, row: usize) -> Option<A
     };
     if total <= 6 {
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.spacing_mut().item_spacing.x = crate::theme::space::XXS;
             ui.label("Cells in row");
             numbers(ui);
         });
