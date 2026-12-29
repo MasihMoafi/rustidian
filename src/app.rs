@@ -841,6 +841,10 @@ impl NotesApp {
         let Some(vault) = &mut self.vault else {
             return false;
         };
+        if tab.document.loading().is_some() {
+            self.error = Some("Wait for the source file to load before converting it.".into());
+            return false;
+        }
         match vault.import_html(&tab.document) {
             Ok(document) => {
                 let path = document.path.clone();
@@ -870,6 +874,11 @@ impl NotesApp {
         let Some(OpenDocument { path, fragment }) = self.open.startup_document.clone() else {
             return;
         };
+        // Leave standalone HTML for the normal browser handoff after the
+        // listing arrives. Explicit source tabs are restored independently.
+        if rustidian::html_import::is_html(&path) {
+            return;
+        }
         let Ok(document) = Document::pending_note(root, &path) else {
             return;
         };

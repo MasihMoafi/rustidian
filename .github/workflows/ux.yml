@@ -240,21 +240,16 @@ jobs:
           python3 scripts/package-deb.py --binary target/release/rustidian --notices reports/THIRD_PARTY_NOTICES.txt --output reports/rustidian-linux-amd64.deb
           python3 tests/linux_bundle.py --binary target/release/rustidian 2>&1 | tee reports/package-tests.log
           python3 tests/debian_package.py --binary target/release/rustidian --package reports/rustidian-linux-amd64.deb --notices reports/THIRD_PARTY_NOTICES.txt --system 2>&1 | tee reports/debian-tests.log
-      - name: Exact optimized app workflows
+      - name: Open individual files in the optimized app
         if: ${{ !inputs.gui_only }}
         run: |
           gui_status=0
-          for section in large-files drawing-menu graph-animation graph-relationships sidebar-boundary tab-drag table-resize table-edges trash-options palettes tab-actions tab-overflow table-edit essential undo settings folders code reading-code visual-controls; do
-            if ! python3 tests/gui_smoke.py --binary target/release/rustidian --default-vault --section "$section" > "reports/gui-$section.log" 2>&1; then
+          for extension in html md txt rs toml; do
+            log="reports/gui-open-$extension.log"
+            if ! python3 tests/gui_smoke.py --binary target/release/rustidian --open-file "$extension" > "$log" 2>&1; then
               gui_status=1
-              tail -n 80 "reports/gui-$section.log"
-              if test -f "reports/gui-$section-failure-app.log"; then tail -n 80 "reports/gui-$section-failure-app.log"; fi
+              tail -n 80 "$log"
             fi
-          done
-          python3 tests/gui_smoke.py --binary target/release/rustidian --open-file md > reports/gui-open-md.log 2>&1 || gui_status=1
-          python3 tests/gui_smoke.py --binary target/release/rustidian --open-file txt > reports/gui-open-txt.log 2>&1 || gui_status=1
-          for extension in rs html toml; do
-            python3 tests/gui_smoke.py --binary target/release/rustidian --open-file "$extension" > "reports/gui-open-$extension.log" 2>&1 || gui_status=1
           done
           exit "$gui_status"
       - name: Selected native GUI workflows
@@ -319,7 +314,7 @@ jobs:
         if: ${{ inputs.gui_only && inputs.package_after_checks }}
         run: CARGO_PROFILE_RELEASE_LTO=false cargo test --locked --release --no-default-features --lib --tests --no-fail-fast 2>&1 | tee reports/package-core-tests.log
       - name: Share candidate binary for parallel GUI shards
-        if: ${{ inputs.gui_only && inputs.package_after_checks }}
+        if: ${{ !inputs.gui_only || inputs.package_after_checks }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: rustidian-shard-bin-${{ github.run_id }}
@@ -327,6 +322,8 @@ jobs:
             target/release/rustidian
             target/release/plugins/
             reports/
+            !reports/*.deb
+            !reports/*.tar.gz
           retention-days: 1
           compression-level: 1
       - name: Retain exact candidate and evidence
@@ -341,8 +338,8 @@ jobs:
 
   gui-shards:
     needs: linux
-    if: ${{ inputs.publish_run == '' && inputs.gui_only && inputs.package_after_checks }}
-    runs-on: ubuntu-24.04
+    if: ${{ inputs.publish_run == '' && (!inputs.gui_only || inputs.package_after_checks) }}
+    runs-on: ${{ inputs.gui_only && 'ubuntu-24.04' || 'ubuntu-22.04' }}
     timeout-minutes: 65
     strategy:
       fail-fast: false
@@ -351,12 +348,18 @@ jobs:
     env:
       LIBGL_ALWAYS_SOFTWARE: '1'
       GUI_SECTIONS: ${{ inputs.sections }}
+      FULL_RUN: ${{ !inputs.gui_only }}
       SHARD_INDEX: ${{ matrix.shard }}
       SHARD_TOTAL: ${{ needs.linux.outputs.gui_shard_count }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        if: ${{ !inputs.gui_only }}
+        with:
+          python-version: '3.11'
       - name: Install native GUI tools
         run: |
+          if [[ "$FULL_RUN" = true ]]; then python3 -m pip install --user pillow python-xlib; fi
           sudo apt-get -o Acquire::http::Proxy=DIRECT -o Acquire::https::Proxy=DIRECT update -qq
           sudo apt-get -o Acquire::http::Proxy=DIRECT -o Acquire::https::Proxy=DIRECT install -y --no-install-recommends libxkbcommon-x11-0 libgl1-mesa-dri libsonic0 strace xvfb xdotool xclip x11-utils x11-xserver-utils openbox zenity python3-pil python3-xlib fontconfig fonts-dejavu-core fonts-liberation
       - name: Install the system player for HTML media verification
@@ -371,13 +374,18 @@ jobs:
           chmod +x target/release/rustidian target/release/plugins/*/rustidian-*-plugin
           sha256sum -c reports/plugins.sha256
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          options=()
+          if [[ "$FULL_RUN" = true ]]; then
+            GUI_SECTIONS="large-files drawing-menu graph-animation graph-relationships sidebar-boundary tab-drag table-resize table-edges trash-options palettes tab-actions tab-overflow table-edit essential undo settings folders code reading-code visual-controls"
+            options=(--default-vault)
+          fi
           read -ra all_sections <<< "$GUI_SECTIONS"
           gui_status=0
           for i in "${!all_sections[@]}"; do
             if [ $((i % SHARD_TOTAL)) -ne "$SHARD_INDEX" ]; then continue; fi
             section="${all_sections[$i]}"
             [[ "$section" =~ ^[a-z]+(-[a-z]+)*$ ]] || exit 2
-            if python3 tests/gui_smoke.py --binary target/release/rustidian --section "$section" > "reports/selected-$section.log" 2>&1; then
+            if python3 tests/gui_smoke.py --binary target/release/rustidian "${options[@]}" --section "$section" > "reports/selected-$section.log" 2>&1; then
               echo "PASSED: $section"
             else
               gui_status=1

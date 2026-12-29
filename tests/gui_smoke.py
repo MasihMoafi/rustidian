@@ -403,6 +403,19 @@ def main():
         def xdo(*arguments):
             return subprocess.check_output(["xdotool", *arguments], env=environment, text=True, stderr=subprocess.DEVNULL).strip()
 
+        def copied_utf8():
+            # The clipboard owner changes asynchronously. Wait for its text
+            # target without repeating the action or accepting different bytes.
+            deadline = time.monotonic() + 3
+            while True:
+                result = subprocess.run(["xclip", "-selection", "clipboard", "-out", "-target", "UTF8_STRING"],
+                                        env=environment, capture_output=True, timeout=3)
+                if result.returncode == 0:
+                    return result.stdout.decode()
+                if time.monotonic() >= deadline:
+                    result.check_returncode()
+                time.sleep(.05)
+
         def pause():
             time.sleep(0.25)
             assert app.poll() is None, "The native app exited unexpectedly"
@@ -14962,7 +14975,11 @@ int rename(const char *source, const char *destination) {
                 for name,path in bulk.items():path.write_text(bulk_originals[name])
                 switch(clean);switch(fixture)
                 def bulk_tabs():return [path.removeprefix("Bulk ").removesuffix(".md") for path in tabs()]
-                def bulk_expect(*names):assert bulk_tabs()==list(names),(names,bulk_tabs())
+                def bulk_expect(*names):
+                    deadline = time.monotonic() + 3
+                    while bulk_tabs() != list(names) and time.monotonic() < deadline:
+                        time.sleep(.05)
+                    assert bulk_tabs() == list(names), (names, bulk_tabs())
                 def bulk_select(name):click_control(f"tab-full:Bulk {name}.md");title_contains("Bulk "+name)
                 open_note("Bulk A");command("Toggle pin")
                 for name in "BCD":key("ctrl+t");open_note("Bulk "+name)
@@ -15280,8 +15297,7 @@ int rename(const char *source, const char *destination) {
                                             cropped["y"] + cropped["height"] / 2)
                     xdo("mousemove", "--sync", *map(str, center), "click", "3")
                     click_control("drawing-context:copy-svg")
-                    copied = subprocess.check_output(["xclip", "-selection", "clipboard", "-out", "-target", "UTF8_STRING"],
-                                                     env=environment, timeout=5).decode()
+                    copied = copied_utf8()
                     source = data["files"][cropped["fileId"]]["dataURL"]
                     assert source not in copied, "The clipboard disclosed the uncropped source"
                     images = [item for item in ET.fromstring(copied).iter() if item.tag.endswith("image")]
@@ -15974,8 +15990,10 @@ int rename(const char *source, const char *destination) {
 
                 click_control("drawing-tool:rectangle")
                 key("ctrl+p")
+                control_bounds("dialog-input-focused")
                 type_text("Switch appearance")
                 key("Escape")
+                wait_for(lambda: not control_bounds("dialog-input", required=False), "Palette stayed open")
                 drag(canvas_point(420, 260), canvas_point(620, 405))
                 data = wait_elements(path, 1)
                 assert data["elements"][0]["type"] == "rectangle", "Typing in the command palette changed the drawing tool"
@@ -19732,7 +19750,7 @@ int rename(const char *source, const char *destination) {
 
                 def read_field(name):
                     click_control(name, hold=.15); key("ctrl+a"); key("ctrl+c")
-                    return subprocess.check_output(["xclip", "-selection", "clipboard", "-out", "-target", "UTF8_STRING"], env=environment, text=True, timeout=3)
+                    return copied_utf8()
 
                 def camera(prefix):
                     return [metric(prefix, name) for name in ("pan-x", "pan-y", "zoom")]
