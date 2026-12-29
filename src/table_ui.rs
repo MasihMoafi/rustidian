@@ -273,7 +273,7 @@ impl Placement {
     }
 }
 
-#[derive(Clone, Copy, Hash)]
+#[derive(Clone, Copy, Debug, Hash)]
 enum Edge {
     Bottom,
     Right,
