@@ -11,6 +11,164 @@ fn table(source: &str) -> Table {
 }
 
 #[test]
+fn titles_round_trip_with_containers_and_survive_structural_changes() {
+    let title = r"π | **Q1** \ <code> [[alias]]";
+    for original in [
+        "Intro\r\n\r\n| A | B |\r\n| --- | --- |\r\n| α | β |\r\n\r\nEnd",
+        "- | A | B |\n  | --- | --- |\n  | α | β |\n",
+        "> | A | B |\n> | --- | --- |\n> | α | β |\n",
+        "| A |\n| --- |",
+    ] {
+        let mut source = original.to_owned();
+        let start = table(&source).range.start;
+        table(&source)
+            .apply(&mut source, Action::SetTitle(Some(title.into())))
+            .unwrap();
+        let model = table(&source);
+        assert_eq!(model.range.start, start);
+        assert_eq!(model.title.as_deref(), Some(title), "{source:?}");
+        assert_eq!(
+            model.copy(&source, 0..model.rows.len(), 0..model.alignments.len()),
+            source[model.range.clone()]
+        );
+        assert_eq!(model.cell(&source, 0, 0), "A");
+        assert!(source.contains(
+            r"**π \| \*\*Q1\*\* \\ \<code\> \[\[alias\]\]** <!--rustidian:table-title-->"
+        ));
+        let mut edited = source.clone();
+        model.apply(&mut edited, Action::InsertRow(1)).unwrap();
+        assert_eq!(table(&edited).title.as_deref(), Some(title));
+        model
+            .apply(&mut source, Action::SetTitle(Some("New".into())))
+            .unwrap();
+        assert_eq!(table(&source).title.as_deref(), Some("New"));
+        table(&source)
+            .apply(&mut source, Action::SetTitle(None))
+            .unwrap();
+        assert_eq!(source, original);
+    }
+}
+
+#[test]
+fn resizing_one_row_keeps_markup_drafts_and_every_other_line() {
+    let original = "A|B|C|D\r\n:--|--:|:--:|---\r\n**α** | [[Page\\|Alias]] | γ | δ\r\nx|y|z|w";
+    let mut source = original.to_owned();
+    let apply = |text: &mut String, row, columns| {
+        table(text)
+            .apply(text, Action::SetRowColumns { row, columns })
+            .unwrap();
+    };
+    apply(&mut source, 1, 2);
+    assert_eq!(
+        source,
+        original.replace(
+            "**α** | [[Page\\|Alias]] | γ | δ",
+            "| <!--rustidian:cells=2-->**α**<br>[[Page\\|Alias]] | γ<br>δ |  |  |"
+        )
+    );
+    let model = table(&source);
+    assert_eq!(model.cell_text(&source, 1, 0), "**α**\n[[Page|Alias]]");
+    assert_eq!(model.cell_at(source.find("\r\nx").unwrap()), (1, 1));
+    assert!(
+        model
+            .edit_cell(&mut source, 1, 2, "hidden".into(), None)
+            .is_err()
+    );
+    let mut draft = None;
+    for text in ["", "  ", " new ", "π | λ"] {
+        draft = Some(
+            table(&source)
+                .edit_cell(&mut source, 1, 0, text.into(), draft.as_ref())
+                .unwrap(),
+        );
+        let model = table(&source);
+        assert_eq!(model.row_columns(1), 2);
+        assert_eq!(model.cell_text(&source, 1, 0), text.trim());
+    }
+    apply(&mut source, 0, 1);
+    apply(&mut source, 1, 4);
+    let model = table(&source);
+    assert_eq!(model.row_columns(0), 1);
+    assert_eq!(model.cell_text(&source, 0, 0), "A\nB\nC\nD");
+    assert_eq!(model.row_columns(1), 4);
+    assert_eq!(model.cell_text(&source, 1, 0), "π | λ");
+    assert_eq!(model.cell_text(&source, 1, 1), "γ\nδ");
+    assert_eq!(model.cell(&source, 1, 2), "");
+    assert!(source.ends_with("\r\nx|y|z|w"));
+}
+
+#[test]
+fn compact_rows_follow_sort_and_move_without_losing_content_to_column_changes() {
+    let mut source = "| A | B | C |\n| --- | --- | --- |\n| x | y | z |\n| a |  | b |\n".to_owned();
+    let mut row = 2;
+    for action in [
+        Action::SetRowColumns { row: 2, columns: 2 },
+        Action::Sort {
+            column: 2,
+            descending: false,
+        },
+        Action::MoveRow { from: 1, to: 2 },
+        Action::InsertColumn(0),
+        Action::MoveColumn { from: 1, to: 3 },
+        Action::RemoveColumn(0),
+    ] {
+        match &action {
+            Action::Sort { .. } => row = 1,
+            Action::MoveRow { .. } => row = 2,
+            _ => {}
+        }
+        table(&source).apply(&mut source, action).unwrap();
+        let model = table(&source);
+        assert_eq!(model.row_columns(row), 2, "{source:?}");
+        assert_eq!(model.cell(&source, row, 0), "a");
+        assert_eq!(model.cell(&source, row, 1), "b");
+    }
+    table(&source)
+        .apply(&mut source, Action::RemoveColumns(0..2))
+        .unwrap();
+    assert_eq!(table(&source).cell_text(&source, 2, 0), "a\nb");
+}
+
+#[test]
+fn invalid_layouts_never_hide_content_or_consume_unrelated_text() {
+    use rustidian::tables::{parse_row_columns, parse_title};
+    assert_eq!(
+        parse_title("Other **Title** <!--rustidian:table-title-->"),
+        None
+    );
+    assert_eq!(
+        parse_row_columns("> | <!--rustidian:cells=1-->A |  |", 2),
+        1
+    );
+    for body in [
+        "<!--rustidian:cells=1-->A | B",
+        "<!--rustidian:cells=0-->A | ",
+        "<!--rustidian:cells=3-->A | ",
+        "<!--rustidian:cells=x-->A | ",
+    ] {
+        let mut source = format!("**Other**\n\n| A | B |\n| --- | --- |\n| {body} |\n");
+        let original = source.clone();
+        let model = table(&source);
+        assert!(model.title.is_none());
+        assert_eq!(model.row_columns(1), 2);
+        assert!(
+            model
+                .cell(&source, 1, 0)
+                .starts_with("<!--rustidian:cells=")
+        );
+        for action in [
+            Action::SetTitle(Some("one\ntwo".into())),
+            Action::SetRowColumns { row: 1, columns: 0 },
+            Action::SetRowColumns { row: 1, columns: 3 },
+            Action::SetRowColumns { row: 2, columns: 1 },
+        ] {
+            assert!(model.apply(&mut source, action).is_err());
+            assert_eq!(source, original);
+        }
+    }
+}
+
+#[test]
 fn cell_edit_preserves_unicode_markup_escapes_crlf_and_every_other_byte() {
     let mut source = "Before π\r\n\r\n| Item | Value |\r\n| :--- | ---: |\r\n| **Alpha** | `a\\|b` |\r\n| [[Home\\|Alias]] | |\r\n\r\nAfter سلام\r\n".to_owned();
     let original = source.clone();

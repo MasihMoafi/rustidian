@@ -310,6 +310,11 @@ jobs:
             target/release/plugins/
             reports/
           retention-days: 1
+      - name: Check table layout round trips and reading order
+        if: ${{ inputs.gui_only && contains(inputs.sections, 'table-layout') && inputs.reuse_run == '' }}
+        run: |
+          cargo test --locked --test table_behavior
+          cargo test --locked --bin rustidian -- reading_table_ reading_quoted_title
       - name: Check core behavior for the package candidate
         if: ${{ inputs.gui_only && inputs.package_after_checks }}
         run: CARGO_PROFILE_RELEASE_LTO=false cargo test --locked --release --no-default-features --lib --tests --no-fail-fast 2>&1 | tee reports/package-core-tests.log
