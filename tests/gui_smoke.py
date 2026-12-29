@@ -3795,7 +3795,18 @@ int rename(const char *source, const char *destination) {
                     key("ctrl+w")
                     title_contains("Navigation UI")
 
-                external_link(3, file_uri)
+                # An exact file URL to a note in this vault follows the same
+                # single-click and Back behavior as a relative note link.
+                before_requests = handler_requests()
+                before = tab_count()
+                click_link(3)
+                title_contains("Linked target")
+                control_bounds("tab-full:Notes/Linked target.md")
+                control_bounds("reading-block:0")
+                assert tab_count() == before, "A plain local note link must reuse its tab"
+                assert handler_requests() == before_requests, "A vault note must stay in Rustidian"
+                key("alt+Left")
+                title_contains("Navigation UI")
                 guest_link(4)
                 # An in-vault text document such as .json opens in the app's source editor, in the same tab.
                 before_requests = handler_requests()
@@ -3825,7 +3836,7 @@ int rename(const char *source, const char *destination) {
                 assert note.read_text() == source
                 assert target.read_text() == target_source
                 capture("native-navigation.png")
-                results.append("Wiki and Markdown clicks, encoded spaces, heading targets and keyboard and mouse history work. Outside text opens as a guest tab, relative in-vault text opens in Source mode, and an in-vault file URI and outside binary reach the desktop handler. Source bytes stay intact")
+                results.append("Wiki and Markdown clicks, encoded spaces, heading targets and keyboard and mouse history work. Outside text opens as a guest tab, relative in-vault text opens in Source mode, local note URLs stay in their tab and the outside binary reaches the desktop handler. Source bytes stay intact")
 
                 plan = fixture / "Notes/Plan UI.md"
                 spec = fixture / "Notes/spec.md"
