@@ -5224,6 +5224,10 @@ int rename(const char *source, const char *destination) {
 
                 command("Live preview")
                 click_control("edit-table-title:0")
+                key("ctrl+a"); type_text("Discard me")
+                key("Escape"); save(document(3))
+                results.append("Escape cancels a title rename without changing the table")
+                click_control("edit-table-title:0")
                 key("ctrl+a"); key("BackSpace"); key("Return")
                 save(document(3, ""))
                 assert control_bounds("edit-table-title:0", required=False) is None

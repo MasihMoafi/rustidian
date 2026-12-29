@@ -96,6 +96,13 @@ pub(super) fn title_field(
             .desired_rows(1)
             .desired_width(inner.width())
             .return_key(None)
+            // Keep Escape and Tab in the field until the title handles them.
+            .event_filter(egui::EventFilter {
+                horizontal_arrows: true,
+                vertical_arrows: true,
+                tab: true,
+                escape: true,
+            })
             .margin(0)
             .frame(egui::Frame::NONE)
             .font(title_font(ui))
