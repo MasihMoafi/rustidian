@@ -56,12 +56,16 @@ impl FileMatcher {
 
     pub fn from_vault(vault: &crate::vault::Vault) -> Self {
         let mut matcher = Self::from_notes(&vault.notes);
-        matcher
-            .entries
-            .extend(vault.attachments.iter().map(|path| Entry {
-                path: path.clone(),
-                label: path.to_string_lossy().into_owned(),
-            }));
+        matcher.entries.extend(
+            vault
+                .attachments
+                .iter()
+                .chain(vault.busy_notes())
+                .map(|path| Entry {
+                    path: path.clone(),
+                    label: path.to_string_lossy().into_owned(),
+                }),
+        );
         matcher
     }
 

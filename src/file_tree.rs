@@ -574,7 +574,12 @@ impl FolderToggle {
 
 impl Tree {
     pub fn from_vault(vault: &Vault) -> Self {
-        let notes: Vec<PathBuf> = vault.notes.iter().map(|note| note.path.clone()).collect();
+        let notes: Vec<PathBuf> = vault
+            .notes
+            .iter()
+            .map(|note| note.path.clone())
+            .chain(vault.busy_notes().iter().cloned())
+            .collect();
         Self::from_paths(&notes, &vault.attachments, &vault.folders)
     }
 

@@ -1274,6 +1274,7 @@ impl NotesApp {
         let previous = refreshing
             .map(|vault| vault.notes.clone())
             .unwrap_or_default();
+        let overflow_signal = Arc::downgrade(&self.watch_overflow);
         let watcher_matches = self.watcher_root.as_deref() == Some(root.as_path());
         let current_watch = refreshing
             .and_then(|_| self.watcher.clone())
@@ -1356,6 +1357,10 @@ impl NotesApp {
                     for (id, path, revision, guest) in targets {
                         if cancelled.load(Ordering::Relaxed) {
                             return Err("Opening cancelled.".into());
+                        }
+                        if vault.busy_notes().contains(&path) {
+                            // Keep the existing tab until the lease is released.
+                            continue;
                         }
                         let contents = if let Some(text) = vault.indexed_text(&path) {
                             if text.contains('\0') {
@@ -1478,8 +1483,31 @@ impl NotesApp {
                             return;
                         }
                         crate::phase_log::mark("index_worker_sent");
-                        let _ = sender.send(Ok(IndexEvent::Ready(prepared)));
+                        // Publish every available note first. A lease release is not
+                        // a content change, so the watcher may never signal it.
+                        let busy = prepared.vault.busy_notes().to_vec();
+                        let refresh_scheduled = listing || prepared.watched;
+                        let signal = prepared
+                            .monitoring
+                            .as_ref()
+                            .map_or(overflow_signal, |monitor| Arc::downgrade(&monitor.overflow));
+                        if sender.send(Ok(IndexEvent::Ready(prepared))).is_err() {
+                            return;
+                        }
                         ctx.request_repaint();
+                        if !busy.is_empty() && !refresh_scheduled {
+                            for delay in [100, 200, 400, 800, 1600, 3200] {
+                                std::thread::sleep(Duration::from_millis(delay));
+                                let Some(signal) = signal.upgrade() else {
+                                    break;
+                                };
+                                if busy.iter().any(|path| Vault::can_open_note(&root, path)) {
+                                    signal.store(true, Ordering::Relaxed);
+                                    ctx.request_repaint();
+                                    break;
+                                }
+                            }
+                        }
                     }
                     Err(error) => {
                         let _ = sender.send(Err(error));
@@ -1837,7 +1865,19 @@ impl NotesApp {
                             self.finish_auto_open();
                         }
                         if let Some(vault) = &self.vault {
-                            self.status = format!("{} notes", vault.notes.len());
+                            let count = vault.notes.len() + vault.busy_notes().len();
+                            self.status = if vault.busy_notes().is_empty() {
+                                if count == 1 {
+                                    "1 note".into()
+                                } else {
+                                    format!("{count} notes")
+                                }
+                            } else {
+                                format!(
+                                    "{count} total · {} waiting for access",
+                                    vault.busy_notes().len()
+                                )
+                            };
                             if !vault.warnings.is_empty() {
                                 // Each path goes to the log; the window gets one short line,
                                 // once per vault, however often the folder is rescanned.
@@ -1960,7 +2000,7 @@ impl NotesApp {
                 .find(|tab| tab.document.path == relative)
                 .and_then(|tab| tab.document.saved_text())
         });
-        known.is_some_and(|text| std::fs::read(path).is_ok_and(|bytes| bytes == text.as_bytes()))
+        known.is_some_and(|text| vault.matches_saved_bytes(relative, text))
     }
 
     // A vault switch must not wait for a disk flush in the editor frame.
@@ -5748,6 +5788,18 @@ impl NotesApp {
         if current.document.loading().is_some() {
             current.document.request_contents(ui.ctx());
             current.document.finish_loading();
+            if current.document.loading().is_none()
+                && self
+                    .vault
+                    .as_ref()
+                    .is_some_and(|vault| vault.busy_notes().contains(&current.document.path))
+            {
+                // Unlocking a file need not emit a filesystem event. Coalesce
+                // this with any pending refresh instead of waiting for a save.
+                self.refresh_required = true;
+                self.refresh_due = Some(Instant::now());
+                ui.ctx().request_repaint();
+            }
             if current.document.path.is_absolute()
                 && let Some(Err(error)) = current
                     .document

@@ -328,6 +328,9 @@ pub struct Vault {
     revision: u64,
     /// False for a path-only listing until the content index reads the notes.
     content_indexed: bool,
+    // Files that refused a nonblocking open still belong in filename navigation.
+    // Keep them separate so unknown bytes cannot be mistaken for an empty note.
+    busy_notes: Vec<PathBuf>,
 }
 
 fn next_vault_revision() -> u64 {
@@ -430,6 +433,15 @@ impl Vault {
     /// Whether every note carries its content (the content index has run).
     pub fn content_indexed(&self) -> bool {
         self.content_indexed
+    }
+
+    /// Probe a transiently unavailable note without reading its contents.
+    pub fn can_open_note(root: &Path, path: &Path) -> bool {
+        open_vault_file(root, path).is_ok()
+    }
+
+    pub fn busy_notes(&self) -> &[PathBuf] {
+        &self.busy_notes
     }
 
     pub fn open(root: &Path) -> Result<Self> {
@@ -539,6 +551,7 @@ impl Vault {
             incoming: std::sync::OnceLock::new(),
             revision: next_vault_revision(),
             content_indexed: false,
+            busy_notes: Vec::new(),
         };
         vault.refresh_cancellable(previous, cancelled, progress, workers)?;
         Ok(vault)
@@ -665,6 +678,7 @@ impl Vault {
             incoming: std::sync::OnceLock::new(),
             revision: next_vault_revision(),
             content_indexed: false,
+            busy_notes: Vec::new(),
         };
         vault.rebuild_lookup();
         vault
@@ -749,7 +763,7 @@ impl Vault {
             .max(1)
             .min(total.div_ceil(batch).max(1));
         let cursor = std::sync::atomic::AtomicUsize::new(0);
-        let collected: std::sync::Mutex<Vec<(usize, std::result::Result<Note, String>)>> =
+        let collected: std::sync::Mutex<Vec<(usize, std::io::Result<Note>)>> =
             std::sync::Mutex::new(Vec::with_capacity(total));
         let read_nanos = std::sync::atomic::AtomicU64::new(0);
         let parse_nanos = std::sync::atomic::AtomicU64::new(0);
@@ -779,7 +793,6 @@ impl Vault {
                             cancelled_seen_ref.store(true, Ordering::Relaxed);
                             break;
                         }
-                        let absolute = root.join(path);
                         let read_started = Instant::now();
                         let read = read_vault_file(root, path);
                         read_nanos
@@ -801,7 +814,7 @@ impl Vault {
                                 );
                                 Ok(note)
                             }
-                            Err(error) => Err(format!("{}: {error}", absolute.display())),
+                            Err(error) => Err(error),
                         };
                         if cancelled_ref() {
                             cancelled_seen_ref.store(true, Ordering::Relaxed);
@@ -846,10 +859,17 @@ impl Vault {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         merged.sort_by_key(|(ordinal, _)| *ordinal);
         let mut notes = Vec::with_capacity(merged.len());
-        for (_, outcome) in merged {
+        self.busy_notes.clear();
+        for (ordinal, outcome) in merged {
             match outcome {
                 Ok(note) => notes.push(note),
-                Err(warning) => warnings.push(warning),
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    self.busy_notes.push(markdown[ordinal].clone());
+                }
+                Err(error) => warnings.push(format!(
+                    "{}: {error}",
+                    root.join(&markdown[ordinal]).display()
+                )),
             }
         }
         let merge_time = merge_started.elapsed();
@@ -1268,6 +1288,7 @@ impl Vault {
     }
 
     fn index_note(&mut self, path: PathBuf, text: String) {
+        self.busy_notes.retain(|busy| busy != &path);
         let legacy_text = path
             .extension()
             .is_some_and(|extension| extension.eq_ignore_ascii_case("txt"));
@@ -1345,6 +1366,10 @@ impl Vault {
             }
         }
         Err("Cannot find an available copy name.".into())
+    }
+
+    pub fn matches_saved_bytes(&self, path: &Path, expected: &str) -> bool {
+        read_vault_file(&self.root, path).is_ok_and(|bytes| bytes == expected)
     }
 
     /// A listing knows the path, but its placeholder is not a saved empty file.

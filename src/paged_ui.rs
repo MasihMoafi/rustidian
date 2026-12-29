@@ -3,7 +3,12 @@ use rustidian::{paged::Pages, tab::Tab};
 
 pub fn show(ui: &mut egui::Ui, tab: &mut Tab) -> bool {
     if let Some(load) = tab.document.loading() {
-        ui.weak("Opening file…");
+        let margin = crate::theme::space::XL;
+        egui::Frame::NONE
+            .inner_margin(crate::theme::space::margin(margin, crate::theme::space::M))
+            .show(ui, |ui| {
+                ui.weak("Opening file…");
+            });
         if let Some(text) = load.preview.get() {
             ScrollArea::vertical().show(ui, |ui| {
                 ui.label(RichText::new(text).monospace());
