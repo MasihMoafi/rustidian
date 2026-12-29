@@ -57,6 +57,7 @@ pub struct Manager {
 }
 
 struct Card {
+    revision: u64,
     request: Request,
     path: Option<PathBuf>,
     tab: Option<Tab>,
@@ -162,9 +163,11 @@ impl Manager {
                     }
                     let document = path.as_ref().map(|path| {
                         tabs.iter()
-                            .find(|tab| tab.document.path == *path)
+                            .find(|tab| {
+                                tab.document.path == *path && tab.document.loading().is_none()
+                            })
                             .map(|tab| Ok(tab.document.clone()))
-                            .unwrap_or_else(|| vault.open_document(path))
+                            .unwrap_or_else(|| vault.deferred_tab(path))
                     });
                     let (tab, error) = match document {
                         Some(Ok(document)) if !document.is_image() && !document.is_plain_text() => {
@@ -178,6 +181,7 @@ impl Manager {
                         None => (None, None),
                     };
                     self.card = Some(Card {
+                        revision: vault.revision(),
                         request,
                         path,
                         tab,
@@ -210,19 +214,32 @@ impl Manager {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
         if let (Some(path), Some(tab)) = (&card.path, &mut card.tab) {
-            if let Some(current) = tabs.iter().find(|current| current.document.path == *path) {
+            if let Some(current) = tabs.iter().find(|current| {
+                current.document.path == *path && current.document.loading().is_none()
+            }) {
                 if current.document.text != tab.document.text
                     || current.document.saved_revision() != tab.document.saved_revision()
                 {
                     tab.replace(current.document.clone());
                 }
-            } else if !tab.document.dirty()
+            } else if card.revision != vault.revision()
+                && !tab.document.dirty()
                 && let Some(current) = vault.indexed_text(path)
                 && tab.document.saved_text() != Some(current)
             {
-                match vault.open_document(path) {
+                match vault.deferred_tab(path) {
                     Ok(document) => tab.replace(document),
                     Err(error) => card.error = Some(error),
+                }
+            }
+            card.revision = vault.revision();
+            if tab.document.loading().is_some() {
+                tab.document.request_contents(ctx);
+                tab.document.finish_loading();
+                if let Some(Err(message)) =
+                    tab.document.loading().and_then(|load| load.result.get())
+                {
+                    card.error = Some(message.clone());
                 }
             }
         }
@@ -304,6 +321,10 @@ impl Manager {
                             error.clone(),
                         );
                     } else if let Some(tab) = &mut card.tab {
+                        if tab.document.loading().is_some() {
+                            ui.weak("Opening preview…");
+                            return;
+                        }
                         let before = tab.document.clone();
                         let anchor =
                             card.request.target.split_once('#').map(|(_, fragment)| {

@@ -379,6 +379,10 @@ pub fn index_workers() -> usize {
 /// Read a note under the vault root without following symlinks at any path
 /// component, so a file swapped for a link after the walk cannot be read.
 fn read_vault_file(root: &Path, relative: &Path) -> std::io::Result<String> {
+    std::io::read_to_string(open_vault_file(root, relative)?)
+}
+
+pub(crate) fn open_vault_file(root: &Path, relative: &Path) -> std::io::Result<fs::File> {
     #[cfg(unix)]
     {
         use rustix::fs::{CWD, Mode, OFlags, openat};
@@ -409,11 +413,12 @@ fn read_vault_file(root: &Path, relative: &Path) -> std::io::Result<String> {
                 "note is not a regular file",
             ));
         }
-        std::io::read_to_string(file)
+        Ok(file)
     }
     #[cfg(not(unix))]
     {
-        fs::read_to_string(root.join(relative))
+        let path = safe_file_path(root, relative, false).map_err(std::io::Error::other)?;
+        fs::File::open(path)
     }
 }
 

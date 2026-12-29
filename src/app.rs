@@ -1180,7 +1180,7 @@ impl NotesApp {
         let restored = self.restore_session(ctx);
         crate::phase_log::mark("session_restore_end");
         self.missing_fonts = theme::set_fonts(ctx, &self.fonts);
-        let mut auto_open_failed = false;
+        let mut check_first_note = false;
         if had_provisional {
             self.open.startup_document = None;
             if let Some(provisional) = provisional {
@@ -1192,17 +1192,20 @@ impl NotesApp {
                 && let Some(path) = first
             {
                 self.open_note(&path);
-                auto_open_failed = self.tabs.iter().all(|tab| tab.document.is_blank());
+                check_first_note = self
+                    .tabs
+                    .iter()
+                    .all(|tab| tab.document.is_blank() || tab.document.loading().is_some());
             }
             if let Some(document) = self.open.startup_document.take() {
                 let html = rustidian::html_import::is_html(&document.path);
                 self.open_requested_document(document);
                 if !restored && !html && self.tabs.iter().all(|tab| tab.document.is_blank()) {
-                    auto_open_failed = true;
+                    check_first_note = true;
                 }
             }
         }
-        self.initial_open_fallback = if listed && auto_open_failed {
+        self.initial_open_fallback = if listed && check_first_note {
             Some((
                 self.tabs.iter().map(Tab::id).collect::<Vec<_>>(),
                 self.active,
@@ -1257,6 +1260,13 @@ impl NotesApp {
             self.vault_mode.for_file
         };
         let listing = opening_root && !self.vault_listed;
+        // A failed cross-vault file request must leave the old workspace intact.
+        let switching_document = self
+            .open
+            .startup_document
+            .as_ref()
+            .filter(|_| listing && self.vault.is_some())
+            .map(|document| document.path.clone());
         let refreshing = self
             .vault
             .as_ref()
@@ -1310,6 +1320,9 @@ impl NotesApp {
                             &listing.attachments,
                         );
                         let vault = Vault::from_listing(&listing);
+                        if let Some(path) = switching_document {
+                            vault.open_tab(&path)?;
+                        }
                         crate::phase_log::mark("listing_ready");
                         Ok(PreparedListing { vault, tree, files })
                     };
@@ -1506,7 +1519,47 @@ impl NotesApp {
         }
     }
 
+    // The directory walk can nominate a file that the full index rejects.
+    // Whichever finishes last (index or active read) can resolve that choice.
+    fn finish_auto_open(&mut self) {
+        let Some((ids, active)) = &self.initial_open_fallback else {
+            return;
+        };
+        if self.loading_root.is_some() {
+            return;
+        }
+        if *active != self.active || self.tabs.iter().map(Tab::id).ne(ids.iter().copied()) {
+            self.initial_open_fallback = None;
+            return;
+        }
+        if let Some(tab) = self.tabs.get(self.active)
+            && !tab.document.is_blank()
+        {
+            match tab.document.loading().map(|load| load.result.get()) {
+                Some(None) => return,
+                Some(Some(Err(_))) => {}
+                _ => {
+                    self.initial_open_fallback = None;
+                    return;
+                }
+            }
+        }
+        self.initial_open_fallback = None;
+        if let Some(vault) = &self.vault
+            && vault.content_indexed()
+            && let Some(note) = vault
+                .notes
+                .iter()
+                .find(|note| note.path == Path::new("Home.md"))
+                .or_else(|| vault.notes.first())
+        {
+            let path = note.path.clone();
+            self.open_note(&path);
+        }
+    }
+
     fn background(&mut self, ctx: &egui::Context) {
+        self.finish_auto_open();
         self.poll_html_browser();
         if let Some(cfg) = crate::read_aloud_service::take_floating_config_changed() {
             let before = self.voice.clone();
@@ -1781,46 +1834,7 @@ impl NotesApp {
                             if changed {
                                 self.persist_session();
                             }
-                            let fallback_state_matches = self
-                                .initial_open_fallback
-                                .as_ref()
-                                .is_some_and(|(ids, active)| {
-                                    *active == self.active
-                                        && self.tabs.iter().map(Tab::id).collect::<Vec<_>>() == *ids
-                                });
-                            if opening
-                                && fallback_state_matches
-                                && self.tabs.iter().all(|tab| tab.document.is_blank())
-                            {
-                                // The listing's first note was unreadable (e.g. invalid
-                                // UTF-8): open the first readable note from the index.
-                                let candidates: Vec<PathBuf> = self
-                                    .vault
-                                    .as_ref()
-                                    .map(|vault| {
-                                        let mut paths: Vec<PathBuf> = vault
-                                            .notes
-                                            .iter()
-                                            .map(|note| note.path.clone())
-                                            .collect();
-                                        if let Some(index) = paths
-                                            .iter()
-                                            .position(|path| path == Path::new("Home.md"))
-                                        {
-                                            paths.remove(index);
-                                            paths.insert(0, PathBuf::from("Home.md"));
-                                        }
-                                        paths
-                                    })
-                                    .unwrap_or_default();
-                                for path in candidates {
-                                    self.open_note(&path);
-                                    if !self.tabs.iter().all(|tab| tab.document.is_blank()) {
-                                        break;
-                                    }
-                                }
-                            }
-                            self.initial_open_fallback = None;
+                            self.finish_auto_open();
                         }
                         if let Some(vault) = &self.vault {
                             self.status = format!("{} notes", vault.notes.len());
@@ -2649,6 +2663,17 @@ impl NotesApp {
     }
 
     fn ask(&mut self, dialog: Dialog) {
+        if matches!(
+            dialog,
+            Dialog::AddProperty | Dialog::InsertTemplate | Dialog::SaveCopy
+        ) && self
+            .tabs
+            .get(self.active)
+            .is_some_and(|tab| tab.document.loading().is_some())
+        {
+            self.error = Some("Wait for the note to open before editing it.".into());
+            return;
+        }
         if dialog == Dialog::Settings {
             self.saved_default_vault = rustidian::vaults::saved_default_vault();
             self.env_default_vault = rustidian::vaults::env_default_vault();
@@ -3621,7 +3646,7 @@ impl NotesApp {
     /// Ctrl+O's results, ranked again only when the query or a file list changes: the dialog
     /// repaints for every blink and pointer move, and ranking the ~200,000 files elsewhere
     /// on each of those frames kept a core busy.
-    fn quick_open_matches(&mut self, ctx: &egui::Context) -> Vec<PathBuf> {
+    fn quick_open_matches(&mut self, ctx: &egui::Context) -> Arc<Vec<PathBuf>> {
         let key = (
             self.dialog_input.trim().to_owned(),
             (self.files.generation(), self.open_history_version),
@@ -3637,9 +3662,9 @@ impl NotesApp {
         if let Some((cached, results)) = ctx.data(|data| data.get_temp::<Ranked>(id))
             && cached == key
         {
-            return results.to_vec();
+            return results;
         }
-        let results = self.rank_quick_open(ctx);
+        let results = Arc::new(self.rank_quick_open(ctx));
         // Starting the background list changes the key; keep the results under the new one.
         let key = (
             key.0,
@@ -3648,7 +3673,7 @@ impl NotesApp {
                 .as_ref()
                 .map(|(root, index)| (root.clone(), index.ready())),
         );
-        ctx.data_mut(|data| data.insert_temp::<Ranked>(id, (key, Arc::new(results.clone()))));
+        ctx.data_mut(|data| data.insert_temp::<Ranked>(id, (key, results.clone())));
         results
     }
 
@@ -4325,7 +4350,9 @@ impl NotesApp {
                             .tabs
                             .iter()
                             .map(|tab| &tab.document)
-                            .filter(|document| vault.is_guest(&document.path))
+                            .filter(|document| {
+                                document.loading().is_none() && vault.is_guest(&document.path)
+                            })
                             .collect();
                         self.search_cache
                             .update(&self.search, vault, &guests, move || wake.request_repaint());
@@ -4784,14 +4811,44 @@ impl NotesApp {
             .filter(|_| self.right_tab == 1)
             .zip(self.vault.as_ref())
             .map(|(document, vault)| {
-                let open: Vec<_> = self
+                // A hidden, unread tab must not shadow the indexed text with an empty draft.
+                let sources: Vec<_> = self
                     .tabs
+                    .iter()
+                    .filter(|tab| {
+                        tab.document.loading().is_none()
+                            && !tab.document.is_blank()
+                            && tab.document.path != document.path
+                    })
+                    .collect();
+                let key = (
+                    vault.revision(),
+                    document.path.clone(),
+                    sources
+                        .iter()
+                        .map(|tab| (tab.id(), tab.document.saved_revision(), tab.edited_at))
+                        .collect::<Vec<_>>(),
+                );
+                let id = egui::Id::unique("linked-mention-cache");
+                type Cached = (
+                    (u64, PathBuf, Vec<(u64, u64, Option<Instant>)>),
+                    Arc<Vec<rustidian::vault::LinkedMention>>,
+                );
+                if let Some((old, mentions)) = ui.ctx().data(|data| data.get_temp::<Cached>(id))
+                    && old == key
+                {
+                    return mentions;
+                }
+                let open: Vec<_> = sources
                     .iter()
                     .map(|tab| (tab.document.path.as_path(), tab.document.text.as_str()))
                     .collect();
-                vault.backlink_mentions(&document.path, &open)
-            })
-            .unwrap_or_default();
+                let mentions = Arc::new(vault.backlink_mentions(&document.path, &open));
+                ui.ctx()
+                    .data_mut(|data| data.insert_temp::<Cached>(id, (key, mentions.clone())));
+                mentions
+            });
+        let backlinks = backlinks.as_deref().map(Vec::as_slice).unwrap_or_default();
         let mut selected_backlink = None;
         let mut follow = None;
         let mut jump = None;
@@ -4965,7 +5022,7 @@ impl NotesApp {
                                 );
                             }
                             if theme::link_clicked(&row) {
-                                selected_backlink = Some(mention);
+                                selected_backlink = Some(mention.clone());
                             }
                             ui.add_space(theme::space::XS);
                         }
@@ -5677,6 +5734,16 @@ impl NotesApp {
         if current.document.loading().is_some() {
             current.document.request_contents(ui.ctx());
             current.document.finish_loading();
+            if current.document.path.is_absolute()
+                && let Some(Err(error)) = current
+                    .document
+                    .loading()
+                    .and_then(|load| load.result.get())
+            {
+                self.error = Some(error.clone());
+                self.close_tab(self.active);
+                return;
+            }
         }
         if current.document.loading().is_none()
             && let Some(target) = current.destination.take()
@@ -5707,6 +5774,23 @@ impl NotesApp {
                     ui.scope_id().with(("image", tab.id(), &tab.document.path)),
                     tab.image_scale,
                 );
+            }
+            return;
+        }
+        if let Some(Err(error)) = tab.document.loading().and_then(|load| load.result.get()) {
+            ui.label(format!("Cannot open this file. {error}"));
+            let retry = ui.button("Retry");
+            crate::ui_probe::record(ui.ctx(), "retry-file", retry.rect);
+            if retry.clicked()
+                && let Some(vault) = &self.vault
+            {
+                match vault.deferred_tab(&tab.document.path) {
+                    Ok(document) => {
+                        tab.document = document;
+                        self.focus_editor();
+                    }
+                    Err(error) => self.error = Some(error),
+                }
             }
             return;
         }
@@ -7205,6 +7289,15 @@ impl NotesApp {
                     self.dialog_selected =
                         self.dialog_selected.min(matches.len().saturating_sub(1));
                     let enter = submit_enter;
+                    #[cfg(target_os = "linux")]
+                    if !enter && !self.dialog_input.trim().is_empty()
+                        && let Some(path) = matches.get(self.dialog_selected)
+                        && let Some(vault) = &self.vault
+                        && path.is_relative() && rustidian::vault::is_text_document(path)
+                        && !self.tabs.iter().any(|tab| tab.document.path == *path)
+                    {
+                        rustidian::paged::prefetch(ctx, vault, path);
+                    }
                     if enter {
                         select = matches.get(self.dialog_selected).cloned();
                     }
@@ -7539,8 +7632,16 @@ impl NotesApp {
         }
         for tab in &mut self.tabs {
             tab.history.rename_path(source, destination);
-            tab.document.path =
-                rustidian::paths::moved_path(&tab.document.path, source, destination, true);
+            let moved = rustidian::paths::moved_path(&tab.document.path, source, destination, true);
+            if moved != tab.document.path
+                && tab.document.loading().is_some()
+                && let Some(vault) = &self.vault
+                && let Ok(next) = vault.deferred_tab(&moved)
+            {
+                tab.replace(next);
+            } else {
+                tab.document.path = moved;
+            }
         }
     }
 
@@ -7596,7 +7697,9 @@ impl NotesApp {
                     .tabs
                     .iter()
                     .enumerate()
-                    .filter(|(_, tab)| tab.document.path == before.path)
+                    .filter(|(_, tab)| {
+                        tab.document.path == before.path && tab.document.loading().is_none()
+                    })
                     .map(|(index, _)| index)
                     .collect();
                 if indices
@@ -8880,7 +8983,10 @@ impl eframe::App for NotesApp {
                 _ => false,
             })
         });
-        if self.rename_job.is_none() {
+        if self.first_frame {
+            // Paint the shell before installing a listing or restoring a session.
+            ctx.request_repaint();
+        } else if self.rename_job.is_none() {
             self.background(&ctx);
         }
         if crate::table_layout::take_changed(&ctx)
@@ -8987,7 +9093,15 @@ impl eframe::App for NotesApp {
                         if let Some(tab) = self.tabs.get(self.active)
                             && (tab.pages.is_some() || tab.document.loading().is_some())
                         {
-                            ui.weak(format!("{} bytes", tab.document.text.len()));
+                            if let Some(load) = tab.document.loading() {
+                                ui.weak(if matches!(load.result.get(), Some(Err(_))) {
+                                    "Unavailable"
+                                } else {
+                                    "Opening…"
+                                });
+                            } else {
+                                ui.weak(format!("{} bytes", tab.document.text.len()));
+                            }
                             status_controls_left = ui.cursor().right();
                             return;
                         }
@@ -9024,14 +9138,32 @@ impl eframe::App for NotesApp {
                                     label.rect,
                                 );
                             }
+                            let id = egui::Id::unique("document-counts");
+                            let key = (
+                                tab.id(),
+                                document.saved_revision(),
+                                tab.edited_at,
+                                document.text.len(),
+                            );
+                            type Counts = ((u64, u64, Option<Instant>, usize), usize, usize);
+                            let (words, characters) = match ui
+                                .ctx()
+                                .data(|data| data.get_temp::<Counts>(id))
+                            {
+                                Some((old, words, characters)) if old == key => (words, characters),
+                                _ => {
+                                    let words = document.text.split_whitespace().count();
+                                    let characters = document.text.chars().count();
+                                    ui.ctx().data_mut(|data| {
+                                        data.insert_temp::<Counts>(id, (key, words, characters))
+                                    });
+                                    (words, characters)
+                                }
+                            };
                             ui.label(
-                                RichText::new(format!(
-                                    "{} words   {} characters",
-                                    document.text.split_whitespace().count(),
-                                    document.text.chars().count()
-                                ))
-                                .size(11.0)
-                                .weak(),
+                                RichText::new(format!("{words} words   {characters} characters"))
+                                    .size(11.0)
+                                    .weak(),
                             );
                             if document.dirty() {
                                 ui.label(

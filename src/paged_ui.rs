@@ -3,17 +3,13 @@ use rustidian::{paged::Pages, tab::Tab};
 
 pub fn show(ui: &mut egui::Ui, tab: &mut Tab) -> bool {
     if let Some(load) = tab.document.loading() {
-        if let Some(Err(error)) = load.result.get() {
-            ui.label(format!("Cannot open this file. {error}"));
-        } else {
-            ui.label("Opening file…");
-            if let Some(text) = load.preview.get() {
-                ScrollArea::vertical().show(ui, |ui| {
-                    ui.label(RichText::new(text).monospace());
-                });
-            }
-            crate::ui_probe::record(ui.ctx(), "opening-file", ui.max_rect());
+        ui.weak("Opening file…");
+        if let Some(text) = load.preview.get() {
+            ScrollArea::vertical().show(ui, |ui| {
+                ui.label(RichText::new(text).monospace());
+            });
         }
+        crate::ui_probe::record(ui.ctx(), "opening-file", ui.max_rect());
         return true;
     }
     let text = &tab.document.text;

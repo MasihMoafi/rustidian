@@ -17,10 +17,28 @@ enum Source {
 }
 
 impl Source {
-    fn open(self) -> Result<File, String> {
+    fn open(self, owner: &Weak<Loading>) -> Result<File, String> {
         let path = match self {
             Self::Open(file) => return Ok(file),
-            Self::Vault(root, path) => crate::vault::safe_file_path(&root, &path, false)?,
+            Self::Vault(root, path) => {
+                // A shared drive can temporarily refuse a nonblocking open. Never
+                // wait on the window thread, follow links, or retry a closed tab.
+                let mut delay = std::time::Duration::from_millis(20);
+                for _ in 0..24 {
+                    match crate::vault::open_vault_file(&root, &path) {
+                        Ok(file) => return Ok(file),
+                        Err(error)
+                            if error.kind() == std::io::ErrorKind::WouldBlock
+                                && owner.strong_count() != 0 =>
+                        {
+                            std::thread::sleep(delay);
+                            delay = (delay * 2).min(std::time::Duration::from_millis(250));
+                        }
+                        Err(error) => return Err(error.to_string()),
+                    }
+                }
+                return Err("The file is busy. Try opening it again.".into());
+            }
             Self::Guest(path) => {
                 if path.canonicalize().as_ref().ok() != Some(&path) {
                     return Err("The guest file moved or is no longer available.".into());
@@ -77,7 +95,7 @@ impl Loading {
             .name("rustidian-file".into())
             .spawn(move || {
                 let result = source
-                    .open()
+                    .open(&owner)
                     .and_then(|mut file| read(&mut file, &owner, ctx.as_ref()));
                 if let Some(state) = owner.upgrade() {
                     let _ = state.result.set(result);
@@ -124,6 +142,59 @@ fn read(
         bytes.extend_from_slice(&buffer[..n]);
     }
     Err("Opening cancelled.".into())
+}
+
+/// Warm just the start of a likely next file in the operating system's cache.
+/// The actual open still validates its path and reads current bytes.
+#[cfg(target_os = "linux")]
+pub fn prefetch(ctx: &egui::Context, vault: &crate::vault::Vault, path: &std::path::Path) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+    // Ignore passing keystrokes. Issue one hint for the settled selection.
+    type Hint = (u64, PathBuf, Option<Instant>);
+    let id = egui::Id::unique("quick-open-prefetch");
+    let now = Instant::now();
+    match ctx.data(|data| data.get_temp::<Hint>(id)) {
+        Some((revision, selected, due)) if revision == vault.revision() && selected == path => {
+            let Some(deadline) = due else { return };
+            if let Some(left) = deadline.checked_duration_since(now) {
+                ctx.request_repaint_after(left);
+                return;
+            }
+        }
+        _ => {
+            let delay = Duration::from_millis(150);
+            ctx.data_mut(|data| {
+                data.insert_temp::<Hint>(id, (vault.revision(), path.to_owned(), Some(now + delay)))
+            });
+            ctx.request_repaint_after(delay);
+            return;
+        }
+    }
+    ctx.data_mut(|data| data.insert_temp::<Hint>(id, (vault.revision(), path.to_owned(), None)));
+    let root = vault.root.clone();
+    let path = path.to_owned();
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    if BUSY.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    if std::thread::Builder::new()
+        .name("rustidian-prefetch".into())
+        .spawn(move || {
+            if let Ok(file) = crate::vault::open_vault_file(&root, &path) {
+                let _ = rustix::fs::fadvise(
+                    &file,
+                    0,
+                    std::num::NonZeroU64::new(PAGE as u64),
+                    rustix::fs::Advice::WillNeed,
+                );
+            }
+            BUSY.store(false, Ordering::Release);
+        })
+        .is_err()
+    {
+        BUSY.store(false, Ordering::Release);
+    }
 }
 
 /// Keep each page stable as edits move later pages. Never split UTF-8 or CRLF.

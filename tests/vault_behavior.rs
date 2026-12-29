@@ -703,6 +703,47 @@ fn a_save_revalidates_parent_symlinks_on_the_writer_not_only_when_prepared() {
 }
 
 #[test]
+fn a_restored_note_reads_current_bytes_only_on_activation() {
+    let dir = tempdir().unwrap();
+    let name = Path::new("Saved.md");
+    let path = dir.path().join(name);
+    fs::write(&path, "old").unwrap();
+    let mut vault = Vault::open(dir.path()).unwrap();
+    let mut tab = vault.deferred_tab(name).unwrap();
+    assert!(vault.prepare_save(&tab).is_err());
+    let actual = "current سلام\r\n";
+    fs::write(&path, actual).unwrap();
+    tab.finish_loading();
+    if let Some(load) = tab.loading() {
+        load.result.wait().as_ref().unwrap();
+        tab.finish_loading();
+    }
+    assert_eq!(tab.text, actual);
+    tab.text.push('!');
+    fs::write(&path, "elsewhere").unwrap();
+    assert!(vault.save(&mut tab).is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"elsewhere");
+}
+
+#[cfg(unix)]
+#[test]
+fn replacing_an_unopened_folder_with_a_link_keeps_the_tab_unreadable() {
+    let dir = tempdir().unwrap();
+    let elsewhere = tempdir().unwrap();
+    let folder = dir.path().join("Notes");
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("Target.md"), "inside").unwrap();
+    fs::write(elsewhere.path().join("Target.md"), "outside").unwrap();
+    let vault = Vault::open(dir.path()).unwrap();
+    let mut tab = vault.deferred_tab(Path::new("Notes/Target.md")).unwrap();
+    fs::rename(&folder, dir.path().join("Moved")).unwrap();
+    std::os::unix::fs::symlink(elsewhere.path(), folder).unwrap();
+    tab.finish_loading();
+    assert!(tab.loading().unwrap().result.wait().is_err());
+    assert!(vault.prepare_save(&tab).is_err());
+}
+
+#[test]
 fn large_tab_never_saves_a_preview_or_overwrites_a_concurrent_change() {
     let dir = tempdir().unwrap();
     let name = Path::new("source.js");
