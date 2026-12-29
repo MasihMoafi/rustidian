@@ -221,6 +221,31 @@ impl Document {
         }
     }
 
+    /// A cold launch can start the target read before the vault walk.
+    pub fn pending_note(root: &Path, path: &Path) -> Result<Self> {
+        if !is_text_document(path) || path.is_absolute() {
+            return Err("Choose a note inside the vault.".into());
+        }
+        let absolute = safe_file_path(root, path, false)?;
+        Self::pending_file(root, path, &absolute)
+    }
+
+    fn pending_file(root: &Path, path: &Path, absolute: &Path) -> Result<Self> {
+        if !absolute.symlink_metadata().is_ok_and(|info| info.is_file()) {
+            return Err("This file no longer exists.".into());
+        }
+        Ok(Self {
+            kind: DocumentKind::Loading(crate::paged::Loading::pending(root, path)),
+            ..Self::new(path.to_owned())
+        })
+    }
+
+    pub fn request_contents(&self, ctx: &egui::Context) {
+        if let DocumentKind::Loading(load) = &self.kind {
+            load.start_with_wake(Some(ctx.clone()));
+        }
+    }
+
     pub fn finish_loading(&mut self) {
         let DocumentKind::Loading(load) = &mut self.kind else {
             return;
@@ -897,6 +922,15 @@ impl Vault {
         })
     }
 
+    /// Construct the tab without opening its file. The visible tab starts the read.
+    pub fn deferred_tab(&self, path: &Path) -> Result<Document> {
+        if !is_text_document(path) {
+            return self.open_document(path);
+        }
+        let absolute = self.document_path(path, false)?;
+        Document::pending_file(&self.root, path, &absolute)
+    }
+
     /// Only interactive opens may defer the read. Callers that transform a file
     /// must always receive its complete contents.
     pub fn open_tab(&self, path: &Path) -> Result<Document> {
@@ -1188,6 +1222,18 @@ impl Vault {
     /// Open a file outside this vault as a guest: the document keeps its
     /// absolute path, which is how the window tells it from the vault's notes.
     pub fn open_guest(&mut self, file: &Path) -> Result<Document> {
+        self.guest_tab(file, Self::open_tab)
+    }
+
+    pub fn deferred_guest(&mut self, file: &Path) -> Result<Document> {
+        self.guest_tab(file, Self::deferred_tab)
+    }
+
+    fn guest_tab(
+        &mut self,
+        file: &Path,
+        open: fn(&Self, &Path) -> Result<Document>,
+    ) -> Result<Document> {
         let absolute = file
             .canonicalize()
             .map_err(|error| format!("Cannot open {}: {error}", file.display()))?;
@@ -1198,7 +1244,7 @@ impl Vault {
             return Err("Choose a supported Markdown, text or source-code file.".into());
         }
         self.guests.insert(absolute.clone());
-        let document = self.open_tab(&absolute);
+        let document = open(self, &absolute);
         if document.is_err() {
             self.guests.remove(&absolute);
         }

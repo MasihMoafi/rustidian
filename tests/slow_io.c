@@ -20,6 +20,7 @@ static void gate_path(const char *operation, const char *path) {
     if (access(blocked, F_OK)) return;
     if (!strstr(path, "/Test Vault/") && !strstr(path, "/Loading Desktop")
         && !strstr(path, "/Loose Desktop")) return;
+    if (!strcmp(operation, "open") && !strstr(path, "/Held ")) return;
     if (!strcmp(operation, "copy") && !strstr(path, "/.rustidian-copy-")) return;
     snprintf(entered, sizeof entered, "%s.entered-%s", prefix, operation);
     int marker = open(entered, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
@@ -75,6 +76,7 @@ char *realpath(const char *path, char *resolved) {
 ssize_t read(int fd, void *buffer, size_t count) {
     ssize_t (*real)(int, void *, size_t) = dlsym(RTLD_NEXT, "read");
     gate("copy", fd);
+    if (!index_thread()) gate("open", fd);
     if (index_thread()) gate("index", fd);
     return real(fd, buffer, count);
 }

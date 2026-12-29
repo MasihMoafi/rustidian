@@ -26,7 +26,7 @@ Rustidian implements selected Obsidian-style workflows in native Rust. Full pari
 
 ## Verification
 
-The native `background-io` check toggles two tasks while a save is pending, then repeats the action before indexing finishes. It checks both edits on disk after restart. The `table-select` check drags from prose into a table and checks the copied Markdown. The [input regression](../tests/undo_input_behavior.rs) compares mouse events delivered together and in separate frames.
+The native `startup` check holds a small or large note read while opening Quick open, then releases it and checks the editor and saved bytes. The `background-io` check toggles two tasks while a save is pending, then repeats the action before indexing finishes. It checks both edits on disk after restart. The `table-select` check drags from prose into a table and checks the copied Markdown. The [input regression](../tests/undo_input_behavior.rs) compares mouse events delivered together and in separate frames.
 
 The [native checks](../tests/gui_smoke.py) cover checking and unchecking tasks after an embedded HTML table (`tasks`) and following links after renames that introduce duplicate filenames or a trailing bracket (`title`).
 

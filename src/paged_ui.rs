@@ -2,7 +2,6 @@ use eframe::egui::{self, RichText, ScrollArea, TextEdit};
 use rustidian::{paged::Pages, tab::Tab};
 
 pub fn show(ui: &mut egui::Ui, tab: &mut Tab) -> bool {
-    tab.document.finish_loading();
     if let Some(load) = tab.document.loading() {
         if let Some(Err(error)) = load.result.get() {
             ui.label(format!("Cannot open this file. {error}"));
@@ -13,8 +12,7 @@ pub fn show(ui: &mut egui::Ui, tab: &mut Tab) -> bool {
                     ui.label(RichText::new(text).monospace());
                 });
             }
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(32));
+            crate::ui_probe::record(ui.ctx(), "opening-file", ui.max_rect());
         }
         return true;
     }

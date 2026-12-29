@@ -65,7 +65,7 @@ def main():
     parser.add_argument("--scroll-document", type=Path, help="Read-only source copied into the private scrolling fixture")
     parser.add_argument("--section", choices=["all", "html-media", "view-modes", "narrow-html", "html-import", "system-open", "system-theme", "graph", "graph-relationships", "graph-state", "graph-animation", "sidebar-boundary", "toolbar-fill", "middle-pan", "agent-terminal", "chat-clipboard", "lifecycle", "quit", "idle-cpu", "emoji", "properties", "images", "tasks", "large-search", "folders", "folder-create", "watch-limit", "instance", "speed", "explorer", "explorer-multi", "reveal", "vault-switch", "vaults", "desktop-vault", "tab-state", "file-toolbar", "folding", "typography", "font-controls", "font-families", "visual-controls", "home-note", "settings", "code", "tab-overflow", "tab-drag", "list-indent", "list-enter", "external-rename", "customize", "rename-unsupported", "delimiter-pairs", "image-import", "note-dialogs", "syntax", "sidebar-keys", "large-folders", "tree-scroll", "context-menu", "keyboard-focus", "reading-code", "tables", "inline-styles", "table-edit", "table-links", "table-input", "table-resize", "table-edges", "table-select", "chrome-spacing", "find-navigation", "trash-options", "palettes", "callouts", "persian", "attachments", "bookmarks", "essential", "colors", "native-highlights", "page-preview", "quick-ranking", "quick-create", "navigation", "hover", "title", "scrolling", "diagrams", "math", "chrome", "note-aids", "note-creators", "tab-actions", "tab-restore", "tab-close-menu", "link-fragments", "block-completion", "note-embeds", "backlink-context", "file-copy", "folder-copy", "file-move", "drag-move", "explorer-order", "read-aloud", "dictation", "voice-account", "workspaces", "recovery", "palette-queued", "unicode-queued", "undo", "drawing", "drawing-gestures", "drawing-library", "drawing-tools"], default="all")
     parser.add_argument("--report-dir", type=Path, help="Retain this run in a separate evidence directory")
-    parser._option_string_actions["--section"].choices += ["reading-links", "drawing-menu", "large-files", "everyday", "background-io", "quiet-warning", "html-standalone", "deletion-undo", "deletion-storage", "quiet-errors"]
+    parser._option_string_actions["--section"].choices += ["startup", "reading-links", "drawing-menu", "large-files", "everyday", "background-io", "quiet-warning", "html-standalone", "deletion-undo", "deletion-storage", "quiet-errors"]
     args = parser.parse_args()
     reports = (args.report_dir or ROOT / "reports").resolve()
     reports.mkdir(parents=True, exist_ok=True)
@@ -186,7 +186,7 @@ def main():
             original_launcher = "[Desktop Entry]\nType=Application\nName=Rustidian\nExec=/usr/bin/true %f\nIcon=old-teal\nStartupWMClass=rustidian\nActions=Example;\n\n[Desktop Action Example]\nName=Keep this action\nExec=/usr/bin/true\nIcon=keep-action-icon\n"
             system_launcher.write_text(original_launcher)
         # Keep native GTK pickers on this test display instead of the user's portal.
-        if args.section in ("background-io", "desktop-vault", "all"):
+        if args.section in ("startup", "background-io", "desktop-vault", "all"):
             slow_io = base / "slow-io.so"
             subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-Wall", "-Wextra", "-Werror",
                             "-o", str(slow_io), str(ROOT / "tests/slow_io.c"), "-ldl"], check=True)
@@ -19899,6 +19899,45 @@ int rename(const char *source, const char *destination) {
                 quiet_warning_checks()
                 (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
                 print(json.dumps({"status": "passed", "checks": len(results), "section": "quiet-warning"}))
+                return
+            if args.section == "startup":
+                gate = base / "io-gate.open"
+                entered = base / "io-gate.entered-open"
+                for large in (False, True):
+                    confirm_quit()
+                    app.wait(timeout=5)
+                    target = fixture / ("Held large.md" if large else "Held small.md")
+                    original = b"Waiting for disk.\n" * (20000 if large else 1)
+                    target.write_bytes(original)
+                    entered.unlink(missing_ok=True)
+                    gate.touch()
+                    try:
+                        app = launch_app([str(ROOT / args.binary), str(target)])
+                        window = ready_window()
+                        title_contains(target.stem)
+                        control_bounds("opening-file")
+                        assert entered.exists() and str(target) in entered.read_text()
+                        assert control_bounds("editor", required=False) is None
+                        capture("native-startup-" + target.stem + ".png")
+                        key("ctrl+o")
+                        control_bounds("dialog-input-focused")
+                        key("Escape")
+                        assert target.read_bytes() == original
+                    finally:
+                        gate.unlink(missing_ok=True)
+                    control_bounds("large-file-editor" if large else "editor")
+                    if not large:
+                        editor_end()
+                        type_text("EDIT")
+                        key("ctrl+s")
+                        wait_note(target, original.decode() + "EDIT")
+                        key("ctrl+z")
+                        key("ctrl+s")
+                        wait_note(target, original.decode())
+                    assert target.read_bytes() == original
+                    results.append(f"{target.name}: visible workspace and Quick open before file read, exact bytes after release")
+                (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
+                print(json.dumps({"status": "passed", "checks": len(results), "section": "startup"}))
                 return
             if args.section == "background-io":
                 background_io_checks()

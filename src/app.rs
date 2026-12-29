@@ -28,7 +28,7 @@ use eframe::egui::{
 };
 use egui_commonmark::CommonMarkCache;
 use rustidian::commands::Scope;
-use rustidian::tab::{ClosedTab, Tab, View};
+use rustidian::tab::{ClosedTab, Destination, Tab, View};
 use rustidian::vault::{Document, Vault, outgoing_links};
 use std::{
     path::{Path, PathBuf},
@@ -870,41 +870,24 @@ impl NotesApp {
         let Some(OpenDocument { path, fragment }) = self.open.startup_document.clone() else {
             return;
         };
-        if !rustidian::vault::is_text_document(&path) {
-            return;
-        }
-        let absolute = if path.is_absolute() {
-            path.clone()
-        } else {
-            root.join(&path)
-        };
-        // Leave large files to the normal background loader.
-        let Ok(metadata) = std::fs::symlink_metadata(&absolute) else {
+        let Ok(document) = Document::pending_note(root, &path) else {
             return;
         };
-        if !metadata.is_file() || metadata.len() >= rustidian::paged::THRESHOLD as u64 {
-            return;
-        }
-        let Ok(text) = std::fs::read_to_string(&absolute) else {
-            return;
-        };
-        if text.contains('\0') {
-            return;
-        }
         crate::phase_log::mark("provisional_open_start");
-        let document = rustidian::vault::Document::provisional(path.clone(), text);
+        document.request_contents(&self.ctx);
+        let absolute = root.join(&path);
         let mut tab = Tab::new(document);
         self.editor_preferences.apply(&mut tab);
         let tab_id = tab.id();
         self.tabs.push(tab);
         self.active = self.tabs.len() - 1;
-        self.pending_anchor = fragment.clone();
+        self.tabs[self.active].destination = fragment.clone().map(Destination::Heading);
         self.provisional = Some(ProvisionalState { tab_id, fragment });
         self.record_open(&absolute);
         self.cache = CommonMarkCache::default();
         self.find = Default::default();
         self.focus_editor();
-        crate::phase_log::mark("provisional_open_ready");
+        crate::phase_log::mark("provisional_tab_ready");
     }
 
     fn has_provisional(&self) -> bool {
@@ -924,36 +907,32 @@ impl NotesApp {
     }
 
     fn reconcile_provisional(&mut self, provisional: Provisional) {
-        let path = provisional.tab.document.path.clone();
-        let fresh = self.vault.as_mut().and_then(|vault| {
-            if path.is_absolute() {
-                vault.open_guest(&path).ok()
-            } else {
-                vault.open_tab(&path).ok()
-            }
-        });
         let (tabs, active, fragment) = crate::session::merge_provisional(
             provisional.tab,
             std::mem::take(&mut self.tabs),
-            fresh,
+            None,
             provisional.fragment,
         );
         self.tabs = tabs;
         self.active = active;
         if let Some(fragment) = fragment {
-            match self.view() {
-                View::Read | View::Split => self.pending_anchor = Some(fragment),
-                View::Live | View::Source => {
-                    if rustidian::structure::find_anchor(
-                        &self.tabs[self.active].document.text,
-                        &fragment,
-                    )
-                    .is_some()
-                    {
-                        self.jump_to_anchor(&fragment);
+            if self.tabs[self.active].document.loading().is_some() {
+                self.tabs[self.active].destination = Some(Destination::Heading(fragment));
+            } else {
+                match self.view() {
+                    View::Read | View::Split => self.pending_anchor = Some(fragment),
+                    View::Live | View::Source => {
+                        if rustidian::structure::find_anchor(
+                            &self.tabs[self.active].document.text,
+                            &fragment,
+                        )
+                        .is_some()
+                        {
+                            self.jump_to_anchor(&fragment);
+                        }
                     }
+                    View::Graph => {}
                 }
-                View::Graph => {}
             }
         }
         self.cache = CommonMarkCache::default();
@@ -1208,7 +1187,10 @@ impl NotesApp {
                 self.reconcile_provisional(provisional);
             }
         } else {
-            if !restored && let Some(path) = first {
+            if !restored
+                && self.open.startup_document.is_none()
+                && let Some(path) = first
+            {
                 self.open_note(&path);
                 auto_open_failed = self.tabs.iter().all(|tab| tab.document.is_blank());
             }
@@ -1275,14 +1257,6 @@ impl NotesApp {
             self.vault_mode.for_file
         };
         let listing = opening_root && !self.vault_listed;
-        let document = opening_root
-            .then(|| {
-                self.open
-                    .startup_document
-                    .as_ref()
-                    .map(|doc| doc.path.clone())
-            })
-            .flatten();
         let refreshing = self
             .vault
             .as_ref()
@@ -1399,17 +1373,6 @@ impl NotesApp {
                             revision,
                             contents,
                         });
-                    }
-                    if let Some(path) = &document
-                        && let Err(error) = vault.open_tab(path)
-                    {
-                        // The listing already opened the startup document; a
-                        // failed re-open here must not abort the content index.
-                        eprintln!("startup document not reopened by index worker: {error}");
-                    }
-                    crate::phase_log::mark("index_document_opened");
-                    if cancelled.load(Ordering::Relaxed) {
-                        return Err("Opening cancelled.".into());
                     }
                     let tree = Tree::from_vault(&vault);
                     crate::phase_log::mark("index_tree_built");
@@ -2214,7 +2177,7 @@ impl NotesApp {
             .iter()
             .find(|tab| tab.document.path == path)
             .map(|tab| Ok(tab.document.clone()))
-            .unwrap_or_else(|| vault.open_tab(path));
+            .unwrap_or_else(|| vault.deferred_tab(path));
         match document {
             Ok(document) => {
                 if new_tab || self.tabs.is_empty() {
@@ -2254,7 +2217,7 @@ impl NotesApp {
         if let Some(path) = path
             && let Some(vault) = &self.vault
         {
-            match vault.open_tab(&path) {
+            match vault.deferred_tab(&path) {
                 Ok(document) => {
                     tab.replace(document);
                     tab.show_document();
@@ -2476,6 +2439,10 @@ impl NotesApp {
         let Some(tab) = self.tabs.get(self.active) else {
             return;
         };
+        if tab.document.loading().is_some() {
+            self.tabs[self.active].destination = Some(Destination::Heading(fragment.to_owned()));
+            return;
+        }
         if let Some(character) = rustidian::structure::find_anchor(&tab.document.text, fragment) {
             if self.view() == View::Read {
                 self.pending_anchor = Some(fragment.into());
@@ -3798,7 +3765,7 @@ impl NotesApp {
         let Some(vault) = &mut self.vault else {
             return;
         };
-        match vault.open_guest(&absolute) {
+        match vault.deferred_guest(&absolute) {
             Ok(document) => {
                 let mut tab = Tab::new(document);
                 self.editor_preferences.apply(&mut tab);
@@ -5050,6 +5017,10 @@ impl NotesApp {
                 input.modifiers.command || input.pointer.button_clicked(egui::PointerButton::Middle)
             });
         self.open_note_at(&mention.path, new_tab);
+        self.reveal_mention(mention);
+    }
+
+    fn reveal_mention(&mut self, mention: rustidian::vault::LinkedMention) {
         let Some(tab) = self
             .tabs
             .get_mut(self.active)
@@ -5057,6 +5028,10 @@ impl NotesApp {
         else {
             return;
         };
+        if tab.document.loading().is_some() {
+            tab.destination = Some(Destination::Mention(mention));
+            return;
+        }
         if tab.document.text.get(mention.range.clone()) != Some(mention.link.as_str()) {
             self.error = Some(
                 "The linked mention changed. Select it again to open its current location.".into(),
@@ -5698,6 +5673,19 @@ impl NotesApp {
         if self.active >= self.tabs.len() {
             return;
         }
+        let current = &mut self.tabs[self.active];
+        if current.document.loading().is_some() {
+            current.document.request_contents(ui.ctx());
+            current.document.finish_loading();
+        }
+        if current.document.loading().is_none()
+            && let Some(target) = current.destination.take()
+        {
+            match target {
+                Destination::Heading(heading) => self.jump_to_anchor(&heading),
+                Destination::Mention(mention) => self.reveal_mention(mention),
+            }
+        }
         let drawing_root = self
             .vault
             .as_ref()
@@ -5707,6 +5695,7 @@ impl NotesApp {
         let open_notes: Vec<_> = before
             .iter()
             .chain(after.iter())
+            .filter(|tab| tab.document.loading().is_none())
             .map(|tab| (tab.document.path.as_path(), tab.document.text.as_str()))
             .collect();
         if tab.document.is_image() {
@@ -5723,7 +5712,9 @@ impl NotesApp {
         }
         if crate::paged_ui::show(ui, tab) {
             self.pending_anchor = None;
-            self.editor.focus = false;
+            if tab.document.loading().is_none() {
+                self.editor.focus = false;
+            }
             return;
         }
         let document_key = (tab.id(), tab.document.path.clone());

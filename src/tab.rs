@@ -24,7 +24,14 @@ pub enum ImageScale {
     Actual,
 }
 
+#[derive(Clone, Debug)]
+pub enum Destination {
+    Heading(String),
+    Mention(crate::vault::LinkedMention),
+}
+
 pub struct Tab {
+    pub destination: Option<Destination>,
     id: u64,
     pub document: Document,
     pub pages: Option<crate::paged::Pages>,
@@ -140,6 +147,7 @@ impl Tab {
         }
         Self {
             id: NEXT_TAB_ID.fetch_add(1, Ordering::Relaxed),
+            destination: None,
             document,
             pages: None,
             history,
@@ -237,6 +245,7 @@ impl Tab {
             self.view = self.editing_view;
         }
         self.pages = None;
+        self.destination = None;
         self.document = document;
         if graph {
             self.view = View::Graph;

@@ -96,9 +96,9 @@ impl Session {
                 // comes back where it lies (5 Nov: the active guest tab was
                 // skipped, so reopening showed the first tab instead).
                 let opened = if path.is_absolute() {
-                    vault.open_guest(path)
+                    vault.deferred_guest(path)
                 } else {
-                    vault.open_tab(path)
+                    vault.deferred_tab(path)
                 };
                 let Ok(document) = opened else {
                     continue;
@@ -316,9 +316,12 @@ pub(crate) fn merge_provisional(
         let restored_pinned = restored.pinned;
         let restored_scroll = restored.restore_scroll;
         let restored_history = restored.history;
-        merged
-            .document
-            .reconcile(fresh.unwrap_or(restored.document));
+        // The cold open already owns the read. A lazy session tab has no bytes
+        // to merge and must never replace a pending read or an early edit.
+        let incoming = fresh.unwrap_or(restored.document);
+        if incoming.loading().is_none() {
+            merged.document.reconcile(incoming);
+        }
         merged.pinned = restored_pinned;
         merged.set_view(restored_editing);
         merged.set_view(restored_view);
@@ -557,7 +560,15 @@ mod tests {
             assert!(tabs[0].pinned);
             assert!(!tabs[1].pinned);
             assert_eq!(tabs[0].editing_view(), View::Source);
-            assert_eq!(tabs[1].document.text.as_bytes(), bytes);
+            let mut restored = tabs[1].document.clone();
+            assert!(restored.loading().is_some());
+            assert!(vault.prepare_save(&restored).is_err());
+            restored.finish_loading();
+            if let Some(load) = restored.loading() {
+                load.result.wait().as_ref().unwrap();
+                restored.finish_loading();
+            }
+            assert_eq!(restored.text.as_bytes(), bytes);
             assert!(tabs[2].document.is_blank());
         }
         assert_eq!(std::fs::read(root.path().join("Home.md")).unwrap(), bytes);

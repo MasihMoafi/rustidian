@@ -2,6 +2,7 @@
 use std::{
     fs::File,
     io::Read,
+    path::PathBuf,
     sync::{Arc, Mutex, OnceLock, Weak},
 };
 
@@ -9,16 +10,54 @@ pub const THRESHOLD: usize = 256 * 1024;
 const PAGE: usize = 16 * 1024;
 
 #[derive(Debug)]
+enum Source {
+    Open(File),
+    Vault(PathBuf, PathBuf),
+    Guest(PathBuf),
+}
+
+impl Source {
+    fn open(self) -> Result<File, String> {
+        let path = match self {
+            Self::Open(file) => return Ok(file),
+            Self::Vault(root, path) => crate::vault::safe_file_path(&root, &path, false)?,
+            Self::Guest(path) => {
+                if path.canonicalize().as_ref().ok() != Some(&path) {
+                    return Err("The guest file moved or is no longer available.".into());
+                }
+                path
+            }
+        };
+        if !path.symlink_metadata().is_ok_and(|info| info.is_file()) {
+            return Err("This file is no longer available.".into());
+        }
+        File::open(path).map_err(|error| error.to_string())
+    }
+}
+
+#[derive(Debug)]
 pub struct Loading {
-    file: Mutex<Option<File>>,
+    source: Mutex<Option<Source>>,
     pub preview: OnceLock<String>,
     pub result: OnceLock<Result<(String, String), String>>,
 }
 
 impl Loading {
     pub fn deferred(file: File) -> Arc<Self> {
+        Self::new(Source::Open(file))
+    }
+
+    pub(crate) fn pending(root: &std::path::Path, path: &std::path::Path) -> Arc<Self> {
+        Self::new(if path.is_absolute() {
+            Source::Guest(path.to_owned())
+        } else {
+            Source::Vault(root.to_owned(), path.to_owned())
+        })
+    }
+
+    fn new(source: Source) -> Arc<Self> {
         Arc::new(Self {
-            file: Mutex::new(Some(file)),
+            source: Mutex::new(Some(source)),
             preview: OnceLock::new(),
             result: OnceLock::new(),
         })
@@ -26,16 +65,25 @@ impl Loading {
 
     /// Session restore can create many tabs. Start only when one becomes visible.
     pub fn start(self: &Arc<Self>) {
-        let Some(mut file) = self.file.lock().unwrap().take() else {
+        self.start_with_wake(None);
+    }
+
+    pub(crate) fn start_with_wake(self: &Arc<Self>, ctx: Option<egui::Context>) {
+        let Some(source) = self.source.lock().unwrap().take() else {
             return;
         };
         let owner = Arc::downgrade(self);
         if let Err(error) = std::thread::Builder::new()
             .name("rustidian-file".into())
             .spawn(move || {
-                let result = read(&mut file, &owner);
+                let result = source
+                    .open()
+                    .and_then(|mut file| read(&mut file, &owner, ctx.as_ref()));
                 if let Some(state) = owner.upgrade() {
                     let _ = state.result.set(result);
+                    if let Some(ctx) = ctx {
+                        ctx.request_repaint();
+                    }
                 }
             })
         {
@@ -44,7 +92,11 @@ impl Loading {
     }
 }
 
-fn read(file: &mut File, owner: &Weak<Loading>) -> Result<(String, String), String> {
+fn read(
+    file: &mut File,
+    owner: &Weak<Loading>,
+    ctx: Option<&egui::Context>,
+) -> Result<(String, String), String> {
     let mut bytes = Vec::new();
     let mut buffer = [0; PAGE];
     while owner.strong_count() > 0 {
@@ -57,12 +109,16 @@ fn read(file: &mut File, owner: &Weak<Loading>) -> Result<(String, String), Stri
             return Err("This file contains binary data and cannot be edited as text.".into());
         }
         if bytes.is_empty()
+            && n == PAGE
             && let Some(state) = owner.upgrade()
         {
             let prefix = std::str::from_utf8(&buffer[..n]).unwrap_or_else(|error| {
                 std::str::from_utf8(&buffer[..error.valid_up_to()]).unwrap()
             });
             let _ = state.preview.set(prefix.to_owned());
+            if let Some(ctx) = ctx {
+                ctx.request_repaint();
+            }
         }
         bytes.try_reserve(n).map_err(|error| error.to_string())?;
         bytes.extend_from_slice(&buffer[..n]);
