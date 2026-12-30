@@ -423,11 +423,19 @@ impl NotesApp {
         ui.add_space(crate::theme::space::S);
         group(ui, |ui| {
             let draft_id = egui::Id::unique("settings-custom-theme-css-draft");
-            let mut css = match ctx.data(|data| data.get_temp::<String>(draft_id)) {
-                Some(css) => css,
-                None => {
+            let source_revision_id = draft_id.with("source-revision");
+            let source_revision = theme::custom::revision(ctx);
+            let mut css = match (
+                ctx.data(|data| data.get_temp::<String>(draft_id)),
+                ctx.data(|data| data.get_temp::<u64>(source_revision_id)),
+            ) {
+                (Some(css), Some(revision)) if revision == source_revision => css,
+                _ => {
                     let css = theme::custom::css_text();
-                    ctx.data_mut(|data| data.insert_temp(draft_id, css.clone()));
+                    ctx.data_mut(|data| {
+                        data.insert_temp(draft_id, css.clone());
+                        data.insert_temp(source_revision_id, source_revision);
+                    });
                     css
                 }
             };
