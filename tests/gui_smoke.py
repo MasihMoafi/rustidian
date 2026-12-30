@@ -4849,6 +4849,8 @@ int rename(const char *source, const char *destination) {
   --accent-s: 72%;
   --accent-l: 50%;
 }
+@import url("data:text/plain;utf8,semi;colon");
+.x { content: '/* { */ }'; background-image: url("data:image/svg+xml;utf8,<svg><path d='{ }'/></svg>"); }
 @keyframes pulse { from { opacity: 0; } to { opacity: 1; } }
 @media (min-width: 800px) {
   :root { --background-primary: #000000; }
