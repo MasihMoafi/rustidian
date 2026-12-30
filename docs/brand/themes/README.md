@@ -16,47 +16,108 @@ Rustidian uses its own [palette definitions](../../../src/palette.rs) and [launc
 
 ## Custom colors
 
-Choose **Custom** in the palette picker. A small CSS editor appears below it with Rustidian's default values. Change the values and choose **Apply colors**; the result applies immediately and is used the next time Rustidian opens. The exact file location is shown above the editor for people who prefer their own text editor; restart Rustidian after editing that file externally.
+Choose **Custom** in the palette picker. A CSS color editor appears below it with Rustidian's default values. Change the values and choose **Apply colors**; the result applies immediately and is used the next time Rustidian opens. The exact file location is shown above the editor for people who prefer their own text editor; restart Rustidian after editing that file externally.
 
-Use Rustidian's variables for the most predictable result:
+The editor accepts color custom properties up to 512 KB. If some recognized variables are invalid but others resolve, Rustidian applies the valid colors and explains what it skipped. A file is rejected only when no recognized color variable resolves.
 
-| Variable | Controls |
+### Rustidian variables
+
+Use Rustidian's variables for the most predictable result. Prefix any of them with `light-` or `dark-` when the two appearances need different values.
+
+| Variables | Control |
 | --- | --- |
-| `--light-background`, `--dark-background` | Main window and document surface |
-| `--light-sidebar`, `--dark-sidebar` | Sidebars and panels |
-| `--light-accent`, `--dark-accent` | Links, focus and important controls |
-| `--light-text`, `--dark-text` | Primary text |
-| `--light-muted`, `--dark-muted` | Secondary text |
+| `--background`, `--sidebar` | Main window/document surface and sidebars |
+| `--accent` | Links, focus and important controls |
+| `--text`, `--muted`, `--faint` | Primary, secondary and faint text |
+| `--error`, `--selection`, `--caret` | Errors, selected text and the editing caret |
+| `--code-background`, `--code-text` | Inline and block code surface/text |
+| `--border`, `--hover`, `--pressed` | Control borders and interaction fills |
+| `--scroll-handle`, `--scroll-track` | Scrollbar handle and track |
+| `--h1` … `--h6` | Heading text |
+| `--bold`, `--italic`, `--strikethrough`, `--highlight` | Emphasis and default `==highlight==` color |
+| `--blockquote-text`, `--blockquote-background`, `--blockquote-border` | Quote text, fill and edge |
+| `--table-text`, `--table-border`, `--table-header-background`, `--table-header-text`, `--table-row-alt`, `--table-row-hover` | Table colors |
+| `--graph-text`, `--graph-line`, `--graph-node`, `--graph-focused`, `--graph-unresolved`, `--graph-tag`, `--graph-attachment` | Graph labels, edges and node kinds |
+| `--syntax-normal`, `--syntax-comment`, `--syntax-function`, `--syntax-important`, `--syntax-keyword`, `--syntax-operator`, `--syntax-property`, `--syntax-punctuation`, `--syntax-string`, `--syntax-tag`, `--syntax-value` | Code-token colors |
 
-A variable without the `light-` or `dark-` prefix, such as `--background` or `--accent`, applies to both appearances. Values may be opaque hex, `rgb()` or `hsl()` colors. Simple `var()` references and fallbacks resolve when they refer to custom properties in the same file.
+For example:
 
-For CSS copied from an Obsidian theme, Rustidian recognizes these common aliases:
+```css
+:root {
+  --background: #f7f6f2;
+  --accent: #0e757c;
+  --bold: #7a3ea0;
+}
 
-| Obsidian variable | Rustidian color |
+:root {
+  --dark-background: #171b1d;
+  --dark-accent: #65b7b6;
+  --dark-syntax-keyword: #ff4fd8;
+}
+```
+
+### Obsidian color variables
+
+Rustidian also recognizes the color variables commonly used by Obsidian themes. Rustidian's names win when both forms are present.
+
+| Obsidian variables | Rustidian color |
 | --- | --- |
 | `--background-primary` | Background |
 | `--background-secondary`, `--background-secondary-alt` | Sidebar |
-| `--text-normal` | Primary text |
-| `--text-muted`, `--text-faint` | Secondary text |
+| `--text-normal`, `--text-muted`, `--text-faint` | Text and secondary text |
 | `--text-accent`, `--link-color`, `--interactive-accent`, `--color-accent` | Accent |
+| `--text-error`, `--text-selection`, `--caret-color` | Error, selection and caret |
+| `--code-background`, `--code-bg`, `--text-code` | Code surface or inline code text |
+| `--code-normal`, `--code-comment`, `--code-function`, `--code-important`, `--code-keyword`, `--code-operator`, `--code-property`, `--code-punctuation`, `--code-string`, `--code-tag`, `--code-value` | Code-token colors |
+| `--h1-color` … `--h6-color` | Heading text |
+| `--bold-color`, `--text-bold`, `--italic-color`, `--text-italic`, `--strikethrough-color`, `--text-highlight-bg` | Emphasis and default highlight |
+| `--blockquote-color`, `--text-blockquote`, `--blockquote-background-color`, `--blockquote-border-color` | Quote colors |
+| `--table-text-color`, `--table-border-color`, `--table-header-background`, `--table-header-color`, `--background-table-rows`, `--table-row-alt-background`, `--table-row-background-hover` | Table colors |
+| `--graph-text`, `--graph-line`, `--graph-node`, `--graph-node-focused`, `--graph-node-unresolved`, `--graph-node-tag`, `--graph-node-attachment` | Graph colors |
+| `--background-modifier-border*`, `--divider-color` | Borders/dividers |
+| `--background-modifier-hover`, `--background-modifier-active-hover` | Hover and pressed fills |
+| `--scrollbar-thumb-bg`, `--scrollbar-active-thumb-bg`, `--scrollbar-bg` | Scrollbar colors |
 
-Rustidian reads custom properties in `:root`, `body`, `html`, `.theme-light`, `.theme-dark` and light or dark `prefers-color-scheme` media queries. For example:
+### Scopes and values
+
+Rustidian reads custom properties in `:root`, `html`, `body`, exact `.theme-light` and `.theme-dark` selectors, matching `html[data-theme="light"]`/`html[data-theme="dark"]` forms, `@layer` blocks, and light or dark `prefers-color-scheme` media queries. Optional theme-variant classes are not guessed: a compound such as `.theme-dark.minimal-dark-black` is skipped because Rustidian cannot know whether that class is active.
+
+Supported values include:
+
+- hex colors with three, four, six or eight digits;
+- `rgb()`/`rgba()` in comma or space-slash form;
+- `hsl()`/`hsla()` with `deg`, `rad`, `turn` or `grad` hue units;
+- `oklch()`;
+- `transparent` and the CSS named colors;
+- nested `var()` references and fallbacks;
+- unit-aware `calc()` arithmetic inside color channels;
+- `color-mix()` in `srgb`, `srgb-linear` or `oklch`;
+- `light-dark()`.
+
+For example:
 
 ```css
+body {
+  --accent-h: 174;
+  --accent-s: 72%;
+  --accent-l: 50%;
+  --color-red-rgb: 255, 32, 96;
+}
+
 .theme-dark {
   --page: #071622;
   --background-primary: var(--page);
-  --text-normal: #e8f4ff;
-  --text-accent: rgb(64, 180, 255);
+  --accent: hsl(var(--accent-h), var(--accent-s), calc(var(--accent-l) - 10%));
+  --code-string: rgba(var(--color-red-rgb), .9);
+  --h2-color: color-mix(in srgb, #0000ff 25%, #ff0000);
 }
 
 @media (prefers-color-scheme: light) {
   :root {
-    --page: #fff7df;
-    --background-primary: var(--page);
-    --text-accent: hsl(24, 80%, 34%);
+    --background-primary: #fff7df;
+    --background-secondary: light-dark(#eee0b8, #031018);
   }
 }
 ```
 
-This is a color bridge, not a browser CSS engine. Rustidian does not load complete Obsidian themes or snippets, and it does not apply layout, typography, animation, pseudo-class or arbitrary selector CSS. Code syntax highlighting has its own fixed light and dark colors for now. Values with transparency, unresolved references or unsupported functions are rejected with an inline error instead of overwriting the saved theme.
+This is Obsidian-style color support, not a browser CSS engine. Rustidian does not apply layout, typography, animation, pseudo-class behavior, external resources or element-specific selectors. `hwb()`, `lab()`, `lch()`, `currentColor`, system colors, `min()`/`max()`/`clamp()` and additional interpolation spaces are outside the supported color subset. Unsupported non-color CSS is ignored; unsupported values for recognized color variables are reported in Settings.
