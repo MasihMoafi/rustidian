@@ -59,4 +59,4 @@ Rustidian reads custom properties in `:root`, `body`, `html`, `.theme-light`, `.
 }
 ```
 
-This is a color bridge, not a browser CSS engine. Rustidian does not load complete Obsidian themes or snippets, and it does not apply layout, typography, animation, pseudo-class or arbitrary selector CSS. Values with transparency, unknown references or unsupported functions are rejected with an inline error instead of overwriting the saved theme.
+This is a color bridge, not a browser CSS engine. Rustidian does not load complete Obsidian themes or snippets, and it does not apply layout, typography, animation, pseudo-class or arbitrary selector CSS. Values with transparency, unresolved references or unsupported functions are rejected with an inline error instead of overwriting the saved theme.
