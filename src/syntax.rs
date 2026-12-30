@@ -31,11 +31,12 @@ struct Settings {
 }
 
 fn color(value: Color32) -> Color {
+    let rgba = value.to_srgba_unmultiplied();
     Color {
-        r: value.r(),
-        g: value.g(),
-        b: value.b(),
-        a: 255,
+        r: rgba[0],
+        g: rgba[1],
+        b: rgba[2],
+        a: rgba[3],
     }
 }
 
@@ -219,8 +220,12 @@ fn compute(
         };
         for (style, text) in highlighted {
             let end = offset + text.len();
-            let mut foreground =
-                Color32::from_rgb(style.foreground.r, style.foreground.g, style.foreground.b);
+            let mut foreground = Color32::from_rgba_unmultiplied(
+                style.foreground.r,
+                style.foreground.g,
+                style.foreground.b,
+                style.foreground.a,
+            );
             // Syntect groups Rust primitives with declaration keywords.
             // The measured reference leaves these types in the normal code color.
             if !reading
@@ -1012,6 +1017,21 @@ mod tests {
         );
         assert_eq!(normal_color(true, None), crate::theme::DARK_MUTED);
         assert_eq!(normal_color(false, None), crate::theme::LIGHT_MUTED);
+
+        let translucent = SyntaxColors {
+            string: Some(Color32::from_rgba_unmultiplied(255, 0, 0, 128)),
+            ..Default::default()
+        };
+        assert_eq!(
+            scope_foreground(&palette(true, false, Some(&translucent)), "string"),
+            Some(Color {
+                r: 255,
+                g: 0,
+                b: 0,
+                a: 128
+            }),
+            "custom syntax alpha stays translucent instead of darkening"
+        );
     }
 
     #[test]

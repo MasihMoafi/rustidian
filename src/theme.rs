@@ -131,12 +131,14 @@ pub mod radius {
 
 /// Mix opaque surface colors without tying them to a widget's hover/focus state.
 fn blend(surface: Color32, foreground: Color32, amount: f32) -> Color32 {
+    let surface = surface.to_srgba_unmultiplied();
+    let foreground = foreground.to_srgba_unmultiplied();
     let channel =
         |a: u8, b: u8| (f32::from(a) * (1.0 - amount) + f32::from(b) * amount).round() as u8;
     Color32::from_rgb(
-        channel(surface.r(), foreground.r()),
-        channel(surface.g(), foreground.g()),
-        channel(surface.b(), foreground.b()),
+        channel(surface[0], foreground[0]),
+        channel(surface[1], foreground[1]),
+        channel(surface[2], foreground[2]),
     )
 }
 
