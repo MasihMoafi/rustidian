@@ -4874,8 +4874,8 @@ int rename(const char *source, const char *destination) {
   --background-primary: #010203;
 }
 """
-                large_css = noise * 850 + copied_css
-                assert len(large_css.encode()) > 65_536
+                large_css = noise * 2400 + copied_css
+                assert len(large_css.encode()) > 200_000
                 open_custom_settings()
                 replace_css(large_css)
                 control_bounds("settings-theme-css-warning")
