@@ -82,6 +82,8 @@ Rustidian also recognizes the color variables commonly used by Obsidian themes. 
 
 Rustidian reads custom properties in `:root`, `html`, `body`, exact `.theme-light` and `.theme-dark` selectors, matching `html[data-theme="light"]`/`html[data-theme="dark"]` forms, `@layer` blocks, and light or dark `prefers-color-scheme` media queries. Optional theme-variant classes are not guessed: a compound such as `.theme-dark.minimal-dark-black` is skipped because Rustidian cannot know whether that class is active.
 
+The cascade is flattened into light and dark values: a mode-specific declaration wins over an unconditional declaration for the same variable, and the later declaration wins within the same scope. Rustidian's native variable names win over Obsidian aliases. This is intentionally not browser specificity or inheritance.
+
 Supported values include:
 
 - hex colors with three, four, six or eight digits;
