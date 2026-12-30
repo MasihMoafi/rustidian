@@ -1,11 +1,14 @@
 use eframe::egui::{self, Color32};
+use std::collections::HashMap;
 use std::io::Write;
 use std::path::PathBuf;
 
 pub const TEMPLATE: &str = "/* Rustidian custom theme. Literal hex, rgb(), hsl(), var(), calc(), light-dark() and Obsidian color variables are supported. */\n:root {\n  --light-background: #f7f6f2;\n  --light-sidebar: #e9ebe7;\n  --light-accent: #0e757c;\n  --light-text: #252524;\n  --light-muted: #657071;\n\n  --dark-background: #171b1d;\n  --dark-sidebar: #111517;\n  --dark-accent: #65b7b6;\n  --dark-text: #e6e0d3;\n  --dark-muted: #9ba5a5;\n}\n";
 // Whole Obsidian themes (e.g. Minimal ≈ 267 KB) paste in far above 64 KiB.
-// The cap only bounds memory and parse time, not what can be expressed.
+// The input cap only bounds what can be pasted; the expansion cap separately
+// bounds memory and parse time when custom properties reference one another.
 const FILE_LIMIT: usize = 512 * 1024;
+const EXPANSION_LIMIT: usize = 64 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Colors {
@@ -257,7 +260,7 @@ pub fn analyze(css: &str) -> Result<ParseReport, String> {
     let css = strip_comments(css);
     let mut parsed = Parsed::default();
     let mut order = 0;
-    parse_rules(&css, Scope::Both, &mut parsed, &mut order)?;
+    parse_rules(&css, Scope::Both, &mut parsed, &mut order, 0)?;
     for (index, declaration) in parsed.declarations.iter().enumerate() {
         parsed
             .by_name
@@ -564,7 +567,7 @@ enum Mode {
     Both,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Scope {
     Light,
     Dark,
@@ -576,7 +579,11 @@ fn parse_rules(
     inherited: Scope,
     parsed: &mut Parsed,
     order: &mut usize,
+    depth: usize,
 ) -> Result<(), String> {
+    if depth > 32 {
+        return Err("The theme nests CSS rules too deeply.".into());
+    }
     let mut position = 0;
     while position < input.len() {
         position = skip_separators(input, position);
@@ -608,10 +615,10 @@ fn parse_rules(
         let lower = selector.to_ascii_lowercase();
         if lower.starts_with("@media") {
             if let Some(scope) = media_scope(&lower).and_then(|scope| narrow(inherited, scope)) {
-                parse_rules(body, scope, parsed, order)?;
+                parse_rules(body, scope, parsed, order, depth + 1)?;
             }
         } else if lower.starts_with("@layer") {
-            parse_rules(body, inherited, parsed, order)?;
+            parse_rules(body, inherited, parsed, order, depth + 1)?;
         } else if !lower.starts_with('@')
             && let Some(scope) = rule_scope(&lower).and_then(|scope| narrow(inherited, scope))
         {
@@ -654,21 +661,44 @@ fn parse_declarations(body: &str, scope: Scope, parsed: &mut Parsed, order: &mut
     }
 }
 
+/// Advance string scanning for one byte. Returns true when the byte belongs
+/// to a string (including the opening or closing quote). CSS ends an invalid
+/// unclosed string at a newline, which keeps one bad value from swallowing a
+/// whole declaration block.
+fn scan_quote(byte: u8, quote: &mut Option<u8>, escaped: &mut bool) -> bool {
+    if let Some(mark) = *quote {
+        if *escaped {
+            *escaped = false;
+        } else if byte == b'\\' {
+            *escaped = true;
+        } else if byte == mark || matches!(byte, b'\n' | b'\r') {
+            *quote = None;
+        }
+        return true;
+    }
+    if matches!(byte, b'"' | b'\'') {
+        *quote = Some(byte);
+        return true;
+    }
+    false
+}
+
 /// Split a declaration block on `;` at paren depth zero outside strings, so
 /// data URIs and functions cannot hide later custom properties.
 fn split_declarations(body: &str) -> Vec<&str> {
     let mut parts = Vec::new();
     let mut depth = 0usize;
     let mut quote: Option<u8> = None;
+    let mut escaped = false;
     let mut start = 0;
     for (index, byte) in body.bytes().enumerate() {
-        match (quote, byte) {
-            (Some(mark), b) if b == mark => quote = None,
-            (Some(_), _) => {}
-            (None, b'"' | b'\'') => quote = Some(byte),
-            (None, b'(') => depth += 1,
-            (None, b')') => depth = depth.saturating_sub(1),
-            (None, b';') if depth == 0 => {
+        if scan_quote(byte, &mut quote, &mut escaped) {
+            continue;
+        }
+        match byte {
+            b'(' => depth += 1,
+            b')' => depth = depth.saturating_sub(1),
+            b';' if depth == 0 => {
                 parts.push(&body[start..index]);
                 start = index + 1;
             }
@@ -832,7 +862,14 @@ fn applies(scope: Scope, mode: Scope) -> bool {
 }
 
 fn resolve_color(parsed: &Parsed, value: &str, mode: Scope) -> Option<Color32> {
-    color_node(parsed, without_important(value), mode, &mut Vec::new(), 0)
+    color_node(
+        parsed,
+        without_important(value),
+        mode,
+        &mut Vec::new(),
+        0,
+        &mut HashMap::new(),
+    )
 }
 
 fn color_node(
@@ -841,6 +878,7 @@ fn color_node(
     mode: Scope,
     stack: &mut Vec<String>,
     depth: usize,
+    memo: &mut HashMap<(String, Scope), String>,
 ) -> Option<Color32> {
     if depth >= 16 {
         return None;
@@ -852,10 +890,10 @@ fn color_node(
             return None;
         }
         let pick = if mode == Scope::Dark { 1 } else { 0 };
-        return color_node(parsed, parts[pick], mode, stack, depth + 1);
+        return color_node(parsed, parts[pick], mode, stack, depth + 1, memo);
     }
-    let expanded = substitute_vars(parsed, value, mode, stack, depth)?;
-    literal_color(parsed, &expanded, mode, stack, depth)
+    let expanded = substitute_vars(parsed, value, mode, stack, depth, memo)?;
+    literal_color(parsed, &expanded, mode, stack, depth, memo)
 }
 
 /// Replace every `var()` reference with its declared value, recursively.
@@ -867,6 +905,7 @@ fn substitute_vars(
     mode: Scope,
     stack: &mut Vec<String>,
     depth: usize,
+    memo: &mut HashMap<(String, Scope), String>,
 ) -> Option<String> {
     if depth >= 16 {
         return None;
@@ -884,25 +923,41 @@ fn substitute_vars(
             if !name.starts_with("--") || name.chars().any(char::is_whitespace) {
                 return None;
             }
+            let key = (name.clone(), mode);
             let replacement = if stack.iter().any(|entry| entry == &name) {
                 None
+            } else if let Some(cached) = memo.get(&key) {
+                Some(cached.clone())
             } else if let Some(declaration) = parsed.declaration_for(&name, mode) {
                 stack.push(name.clone());
-                let resolved = substitute_vars(parsed, &declaration.value, mode, stack, depth + 1);
+                let resolved =
+                    substitute_vars(parsed, &declaration.value, mode, stack, depth + 1, memo);
                 stack.pop();
+                if let Some(resolved) = &resolved {
+                    memo.insert(key, resolved.clone());
+                }
                 resolved
             } else {
                 None
             };
             let replacement = match replacement {
                 Some(resolved) => Some(resolved),
-                None => fallback
-                    .and_then(|fallback| substitute_vars(parsed, fallback, mode, stack, depth + 1)),
+                None => fallback.and_then(|fallback| {
+                    substitute_vars(parsed, fallback, mode, stack, depth + 1, memo)
+                }),
             };
-            output.push_str(replacement?.trim());
+            let replacement = replacement?;
+            let replacement = replacement.trim();
+            if output.len() + replacement.len() > EXPANSION_LIMIT {
+                return None;
+            }
+            output.push_str(replacement);
             position = close + 1;
         } else {
             let character = text[position..].chars().next()?;
+            if output.len() + character.len_utf8() > EXPANSION_LIMIT {
+                return None;
+            }
             output.push(character);
             position += character.len_utf8();
         }
@@ -912,7 +967,12 @@ fn substitute_vars(
 
 fn paren_close(text: &str, open: usize) -> Option<usize> {
     let mut depth = 0usize;
+    let mut quote: Option<u8> = None;
+    let mut escaped = false;
     for (index, byte) in text.bytes().enumerate().skip(open) {
+        if scan_quote(byte, &mut quote, &mut escaped) {
+            continue;
+        }
         match byte {
             b'(' => depth += 1,
             b')' => {
@@ -931,10 +991,15 @@ fn paren_close(text: &str, open: usize) -> Option<usize> {
 /// left, the whole fallback expression on the right.
 fn split_var(inner: &str) -> Option<(&str, Option<&str>)> {
     let mut depth = 0usize;
+    let mut quote: Option<u8> = None;
+    let mut escaped = false;
     for (index, byte) in inner.bytes().enumerate() {
+        if scan_quote(byte, &mut quote, &mut escaped) {
+            continue;
+        }
         match byte {
-            b'(' => depth += 1,
-            b')' => depth = depth.saturating_sub(1),
+            b'(' | b'[' => depth += 1,
+            b')' | b']' => depth = depth.saturating_sub(1),
             b',' if depth == 0 => {
                 let name = inner[..index].trim();
                 let fallback = inner[index + 1..].trim();
@@ -954,15 +1019,16 @@ fn split_top_commas(text: &str) -> Vec<&str> {
     let mut parts = Vec::new();
     let mut depth = 0usize;
     let mut quote: Option<u8> = None;
+    let mut escaped = false;
     let mut start = 0;
     for (index, byte) in text.bytes().enumerate() {
-        match (quote, byte) {
-            (Some(mark), b) if b == mark => quote = None,
-            (Some(_), _) => {}
-            (None, b'"' | b'\'') => quote = Some(byte),
-            (None, b'(' | b'[') => depth += 1,
-            (None, b')' | b']') => depth = depth.saturating_sub(1),
-            (None, b',') if depth == 0 => {
+        if scan_quote(byte, &mut quote, &mut escaped) {
+            continue;
+        }
+        match byte {
+            b'(' | b'[' => depth += 1,
+            b')' | b']' => depth = depth.saturating_sub(1),
+            b',' if depth == 0 => {
                 parts.push(text[start..index].trim());
                 start = index + 1;
             }
@@ -997,6 +1063,7 @@ fn literal_color(
     mode: Scope,
     stack: &mut Vec<String>,
     depth: usize,
+    memo: &mut HashMap<(String, Scope), String>,
 ) -> Option<Color32> {
     let value = value.trim();
     if value.eq_ignore_ascii_case("transparent") {
@@ -1024,9 +1091,9 @@ fn literal_color(
                 return None;
             }
             let pick = if mode == Scope::Dark { 1 } else { 0 };
-            color_node(parsed, parts[pick], mode, stack, depth + 1)
+            color_node(parsed, parts[pick], mode, stack, depth + 1, memo)
         }
-        "color-mix" => color_mix(parsed, arguments, mode, stack, depth),
+        "color-mix" => color_mix(parsed, arguments, mode, stack, depth, memo),
         _ => None,
     }
 }
@@ -1092,11 +1159,19 @@ fn channels(arguments: &str) -> Option<(Vec<&str>, Option<&str>)> {
 fn split_top_whitespace(text: &str) -> Vec<&str> {
     let mut parts = Vec::new();
     let mut depth = 0usize;
+    let mut quote: Option<u8> = None;
+    let mut escaped = false;
     let mut start: Option<usize> = None;
     for (index, byte) in text.bytes().enumerate() {
+        if scan_quote(byte, &mut quote, &mut escaped) {
+            if start.is_none() {
+                start = Some(index);
+            }
+            continue;
+        }
         match byte {
-            b'(' => depth += 1,
-            b')' => depth = depth.saturating_sub(1),
+            b'(' | b'[' => depth += 1,
+            b')' | b']' => depth = depth.saturating_sub(1),
             b if b.is_ascii_whitespace() && depth == 0 => {
                 if let Some(from) = start.take() {
                     parts.push(&text[from..index]);
@@ -1220,7 +1295,8 @@ fn color_to_oklab(color: Color32) -> (f64, f64, f64) {
             ((gamma + 0.055) / 1.055).powf(2.4)
         }
     };
-    let (red, green, blue) = (decode(color.r()), decode(color.g()), decode(color.b()));
+    let [red, green, blue, _] = color.to_srgba_unmultiplied();
+    let (red, green, blue) = (decode(red), decode(green), decode(blue));
     let l = (0.412_221_470_8 * red + 0.536_332_536_3 * green + 0.051_445_992_9 * blue).cbrt();
     let m = (0.211_903_498_2 * red + 0.680_699_545_1 * green + 0.107_396_956_6 * blue).cbrt();
     let s = (0.088_302_461_9 * red + 0.281_718_837_6 * green + 0.629_978_700_5 * blue).cbrt();
@@ -1239,6 +1315,7 @@ fn color_mix(
     mode: Scope,
     stack: &mut Vec<String>,
     depth: usize,
+    memo: &mut HashMap<(String, Scope), String>,
 ) -> Option<Color32> {
     let parts = split_top_commas(arguments);
     if parts.len() != 3 {
@@ -1252,8 +1329,8 @@ fn color_mix(
     let (first, second) = (parts[1], parts[2]);
     let (first, first_weight) = mix_part(first)?;
     let (second, second_weight) = mix_part(second)?;
-    let first = color_node(parsed, first, mode, stack, depth + 1)?;
-    let second = color_node(parsed, second, mode, stack, depth + 1)?;
+    let first = color_node(parsed, first, mode, stack, depth + 1, memo)?;
+    let second = color_node(parsed, second, mode, stack, depth + 1, memo)?;
     let (first_weight, second_weight) = match (first_weight, second_weight) {
         (None, None) => (0.5, 0.5),
         (Some(a), None) => (a, 1.0 - a),
@@ -1268,13 +1345,15 @@ fn color_mix(
     }
     let (a, b) = (first_weight / total, second_weight / total);
     let mix = |x: u8, y: u8| (f64::from(x) * a + f64::from(y) * b).round() as u8;
-    let alpha = (f64::from(first.a()) * a + f64::from(second.a()) * b).round() * total.min(1.0);
-    let alpha = alpha.clamp(0.0, 255.0) as u8;
+    let alpha = (f64::from(first.a()) * a + f64::from(second.a()) * b) * total.min(1.0);
+    let alpha = alpha.round().clamp(0.0, 255.0) as u8;
+    let [first_red, first_green, first_blue, _] = first.to_srgba_unmultiplied();
+    let [second_red, second_green, second_blue, _] = second.to_srgba_unmultiplied();
     Some(match space.as_str() {
         "srgb" => Color32::from_rgba_unmultiplied(
-            mix(first.r(), second.r()),
-            mix(first.g(), second.g()),
-            mix(first.b(), second.b()),
+            mix(first_red, second_red),
+            mix(first_green, second_green),
+            mix(first_blue, second_blue),
             alpha,
         ),
         "srgb-linear" => {
@@ -1296,9 +1375,9 @@ fn color_mix(
             };
             let mix_linear = |x: u8, y: u8| encode(decode(x) * a + decode(y) * b);
             Color32::from_rgba_unmultiplied(
-                mix_linear(first.r(), second.r()),
-                mix_linear(first.g(), second.g()),
-                mix_linear(first.b(), second.b()),
+                mix_linear(first_red, second_red),
+                mix_linear(first_green, second_green),
+                mix_linear(first_blue, second_blue),
                 alpha,
             )
         }
@@ -1575,8 +1654,9 @@ fn hue_channel(text: &str) -> Option<f64> {
 fn rule_scope(selector: &str) -> Option<Scope> {
     let mut light = false;
     let mut dark = false;
+    let mut unscoped = false;
     let mut any = false;
-    for part in selector.split(',') {
+    for part in split_top_commas(selector) {
         let Some(subject) = subject_compound(part) else {
             continue;
         };
@@ -1585,14 +1665,25 @@ fn rule_scope(selector: &str) -> Option<Scope> {
             continue;
         }
         // An ancestor compound can narrow the scope; the subject decides
-        // whether the rule targets a theme root at all.
+        // whether the rule targets a theme root at all. A selector that
+        // requires both appearances at once can never match Rustidian.
         let flags = theme_flags(part);
+        if flags.0 && flags.1 {
+            continue;
+        }
         any = true;
-        light |= flags.0;
-        dark |= flags.1;
+        if flags.0 || flags.1 {
+            light |= flags.0;
+            dark |= flags.1;
+        } else {
+            unscoped = true;
+        }
     }
     if !any {
         return None;
+    }
+    if unscoped || (light && dark) {
+        return Some(Scope::Both);
     }
     Some(match (light, dark) {
         (true, false) => Scope::Light,
@@ -1734,8 +1825,15 @@ fn classify_compound(compound: &str) -> (bool, bool, bool) {
                     extra = true;
                 }
             }
+            b')' | b']' => {
+                extra = true;
+                index += 1;
+            }
             _ => index += 1,
         }
+    }
+    if light && dark {
+        extra = true;
     }
     (marker && !extra, light, dark)
 }
@@ -1802,27 +1900,45 @@ fn theme_flags(part: &str) -> (bool, bool) {
 }
 
 fn media_scope(media: &str) -> Option<Scope> {
-    let compact: String = media.split_whitespace().collect();
-    let mut light = false;
-    let mut dark = false;
-    let mut rest = compact.as_str();
-    while let Some(at) = rest.find("prefers-color-scheme:") {
-        rest = &rest[at + "prefers-color-scheme:".len()..];
-        let end = rest
-            .find(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '-'))
-            .unwrap_or(rest.len());
-        match &rest[..end] {
-            "dark" => dark = true,
-            "light" => light = true,
-            _ => {}
+    let queries = media.trim().strip_prefix("@media")?.trim();
+    let mut result: Option<Scope> = None;
+    for query in split_top_commas(queries) {
+        let compact: String = query.split_whitespace().collect();
+        let mut rest = compact.as_str();
+        let mut inverted = false;
+        if let Some(after) = rest.strip_prefix("not") {
+            inverted = true;
+            rest = after;
         }
+        if let Some(after) = rest.strip_prefix("only") {
+            rest = after;
+        }
+        for prefix in ["screenand", "alland"] {
+            if let Some(after) = rest.strip_prefix(prefix) {
+                rest = after;
+                break;
+            }
+        }
+        let scope = if rest == "(prefers-color-scheme:light)" {
+            Scope::Light
+        } else if rest == "(prefers-color-scheme:dark)" {
+            Scope::Dark
+        } else {
+            return None;
+        };
+        let scope = match (scope, inverted) {
+            (Scope::Light, true) => Scope::Dark,
+            (Scope::Dark, true) => Scope::Light,
+            (scope, _) => scope,
+        };
+        result = Some(match (result, scope) {
+            (None, scope) => scope,
+            (Some(Scope::Both), _) | (_, Scope::Both) => Scope::Both,
+            (Some(left), right) if left == right => left,
+            _ => Scope::Both,
+        });
     }
-    match (light, dark) {
-        (true, false) => Some(Scope::Light),
-        (false, true) => Some(Scope::Dark),
-        (false, false) => None,
-        (true, true) => Some(Scope::Both),
-    }
+    result
 }
 
 fn narrow(outer: Scope, inner: Scope) -> Option<Scope> {
@@ -1850,18 +1966,10 @@ fn find_outside(text: &str, wanted: u8) -> Option<usize> {
     let mut escaped = false;
     let mut depth = 0usize;
     for (index, byte) in text.bytes().enumerate() {
-        if let Some(mark) = quote {
-            if escaped {
-                escaped = false;
-            } else if byte == b'\\' {
-                escaped = true;
-            } else if byte == mark {
-                quote = None;
-            }
+        if scan_quote(byte, &mut quote, &mut escaped) {
             continue;
         }
         match byte {
-            b'"' | b'\'' => quote = Some(byte),
             b'(' | b'[' => depth += 1,
             b')' | b']' => depth = depth.saturating_sub(1),
             _ if byte == wanted && depth == 0 => return Some(index),
@@ -1878,18 +1986,10 @@ fn matching_brace(input: &str, open: usize) -> Option<usize> {
     let mut quote: Option<u8> = None;
     let mut escaped = false;
     for (index, byte) in input.bytes().enumerate().skip(open) {
-        if let Some(mark) = quote {
-            if escaped {
-                escaped = false;
-            } else if byte == b'\\' {
-                escaped = true;
-            } else if byte == mark {
-                quote = None;
-            }
+        if scan_quote(byte, &mut quote, &mut escaped) {
             continue;
         }
         match byte {
-            b'"' | b'\'' => quote = Some(byte),
             b'{' => depth += 1,
             b'}' => {
                 depth = depth.checked_sub(1)?;
@@ -1913,14 +2013,7 @@ fn strip_comments(css: &str) -> String {
     let mut copied = 0;
     while index < bytes.len() {
         let byte = bytes[index];
-        if let Some(mark) = quote {
-            if escaped {
-                escaped = false;
-            } else if byte == b'\\' {
-                escaped = true;
-            } else if byte == mark {
-                quote = None;
-            }
+        if scan_quote(byte, &mut quote, &mut escaped) {
             index += 1;
             continue;
         }
@@ -1935,9 +2028,6 @@ fn strip_comments(css: &str) -> String {
             output.push(' ');
             continue;
         }
-        if matches!(byte, b'"' | b'\'') {
-            quote = Some(byte);
-        }
         index += 1;
     }
     output.push_str(&css[copied..]);
@@ -1945,7 +2035,7 @@ fn strip_comments(css: &str) -> String {
 }
 
 fn without_important(value: &str) -> &str {
-    const IMPORTANT: &str = "!important";
+    const IMPORTANT: &str = "important";
     let value = value.trim();
     let start = value.len().saturating_sub(IMPORTANT.len());
     if value.len() >= IMPORTANT.len()
@@ -1953,10 +2043,12 @@ fn without_important(value: &str) -> &str {
             .get(start..)
             .is_some_and(|suffix| suffix.eq_ignore_ascii_case(IMPORTANT))
     {
-        value[..start].trim()
-    } else {
-        value
+        let before = value[..start].trim_end();
+        if let Some(color) = before.strip_suffix('!') {
+            return color.trim_end();
+        }
     }
+    value
 }
 
 /// The full CSS named-color keyword table, including `rebeccapurple` and the
@@ -2358,6 +2450,86 @@ mod tests {
         .unwrap();
         assert_eq!(rgb(theme.dark.background), [1, 2, 3]);
         assert!(parse(":root { --background: #010203;").is_err());
+    }
+
+    #[test]
+    fn selector_unions_and_media_queries_keep_their_real_scope() {
+        let theme = parse(
+            "body, .theme-light { --background: #010203; }
+             @media not (prefers-color-scheme: dark) { :root { --accent: #040506; } }
+             @media (prefers-color-scheme: light), (prefers-color-scheme: dark) {
+               :root { --text: #070809; }
+             }",
+        )
+        .unwrap();
+        assert_eq!(rgb(theme.light.background), [1, 2, 3]);
+        assert_eq!(rgb(theme.dark.background), [1, 2, 3]);
+        assert_eq!(rgb(theme.light.accent), [4, 5, 6]);
+        assert_ne!(rgb(theme.dark.accent), [4, 5, 6]);
+        assert_eq!(rgb(theme.light.text), [7, 8, 9]);
+        assert_eq!(rgb(theme.dark.text), [7, 8, 9]);
+
+        let conservative = parse(
+            ":root:not(.unknown, .theme-dark) { --background: #010203; }
+             :root { --accent: #040506; }",
+        )
+        .unwrap();
+        assert_ne!(rgb(conservative.light.background), [1, 2, 3]);
+        assert_ne!(rgb(conservative.dark.background), [1, 2, 3]);
+    }
+
+    #[test]
+    fn escaped_and_bad_strings_do_not_hide_later_variables() {
+        let theme = parse(
+            r#":root {
+               --noise: "a\";";
+               --background: #010203;
+               --broken: 'unterminated
+               ;
+               --accent: #040506 ! important;
+             }"#,
+        )
+        .unwrap();
+        assert_eq!(rgb(theme.light.background), [1, 2, 3]);
+        assert_eq!(rgb(theme.light.accent), [4, 5, 6]);
+    }
+
+    #[test]
+    fn var_expansion_is_capped_without_exponential_rework() {
+        let filler = "x".repeat(8 * 1024);
+        let css = format!(
+            ":root {{
+               --background: #010203;
+               --z: {filler};
+               --y: var(--z) var(--z);
+               --x: var(--y) var(--y);
+               --w: var(--x) var(--x);
+               --v: var(--w) var(--w);
+               --u: var(--v) var(--v);
+               --t: var(--u) var(--u);
+               --accent: var(--t);
+             }}"
+        );
+        let report = analyze(&css).unwrap();
+        assert_eq!(rgb(report.theme.light.background), [1, 2, 3]);
+        assert!(
+            report
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("--accent"))
+        );
+    }
+
+    #[test]
+    fn color_mix_applies_translucent_channels_once() {
+        let theme = parse(
+            ":root { --accent: color-mix(in srgb, rgba(100, 0, 0, 0.5) 50%, rgba(0, 200, 0, 0.5) 50%); }",
+        )
+        .unwrap();
+        assert_eq!(
+            theme.light.accent.to_srgba_unmultiplied(),
+            [50, 100, 0, 128]
+        );
     }
 
     #[test]
