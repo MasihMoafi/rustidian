@@ -981,13 +981,15 @@ mod tests {
                 "{scope} keeps its reference color when the theme omits the role"
             );
         }
+        let property_scopes = "variable.other.property, entity.other.attribute-name, \
+                 support.type.property-name, meta.property-name";
         assert_eq!(
-            scope_foreground(&themed, "variable.other.property"),
+            scope_foreground(&themed, property_scopes),
             Some(color(Color32::from_rgb(8, 8, 8))),
             "roles with no built-in scope extend the theme"
         );
         assert!(
-            scope_foreground(&base, "variable.other.property").is_none(),
+            scope_foreground(&base, property_scopes).is_none(),
             "the built-in theme gains no scopes"
         );
         assert_eq!(

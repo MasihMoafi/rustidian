@@ -2024,7 +2024,8 @@ mod tests {
     use super::*;
 
     fn rgb(color: Color32) -> [u8; 3] {
-        [color.r(), color.g(), color.b()]
+        let rgba = color.to_srgba_unmultiplied();
+        [rgba[0], rgba[1], rgba[2]]
     }
 
     #[test]
