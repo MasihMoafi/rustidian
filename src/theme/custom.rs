@@ -299,16 +299,16 @@ fn parse_rules(
         };
         let body = &input[open + 1..close];
         let lower = selector.to_ascii_lowercase();
-        if lower.starts_with("@media") {
-            if let Some(scope) = narrow(inherited, themed_scope(&lower)) {
-                parse_rules(body, scope, parsed, order)?;
-            }
+        if lower.starts_with("@media")
+            && let Some(scope) = narrow(inherited, themed_scope(&lower))
+        {
+            parse_rules(body, scope, parsed, order)?;
         } else if lower.starts_with("@supports") || lower.starts_with("@layer") {
             parse_rules(body, inherited, parsed, order)?;
-        } else if !lower.starts_with('@') {
-            if let Some(scope) = rule_scope(&lower).and_then(|scope| narrow(inherited, scope)) {
-                parse_declarations(body, scope, parsed, order);
-            }
+        } else if !lower.starts_with('@')
+            && let Some(scope) = rule_scope(&lower).and_then(|scope| narrow(inherited, scope))
+        {
+            parse_declarations(body, scope, parsed, order);
         }
         position = close + 1;
     }
