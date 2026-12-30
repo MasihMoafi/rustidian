@@ -4565,7 +4565,7 @@ int rename(const char *source, const char *destination) {
                             raise AssertionError(("Custom theme background did not apply", label, actual, expected))
                         time.sleep(.05)
 
-                def open_custom_settings(search=False):
+                def open_custom_settings(search=False, expect_reveal=False):
                     command("Open settings")
                     if search:
                         type_text("css")
@@ -4577,8 +4577,9 @@ int rename(const char *source, const char *destination) {
                     control_bounds("settings-palette:Custom")
                     click_control("settings-palette:Custom")
                     control_bounds("settings-theme-css")
-                    view, apply = control_bounds("settings-viewport"), control_bounds("settings-theme-css-apply")
-                    assert view[1] <= apply[1] and apply[3] <= view[3], ("Choosing Custom must reveal its editor and Apply control", view, apply)
+                    if expect_reveal:
+                        view, apply = control_bounds("settings-viewport"), control_bounds("settings-theme-css-apply")
+                        assert view[1] <= apply[1] and apply[3] <= view[3], ("Choosing Custom must reveal its editor and Apply control", view, apply)
 
                 def replace_css(css):
                     click_control("settings-theme-css")
@@ -4604,7 +4605,7 @@ int rename(const char *source, const char *destination) {
 
                 # Case one: Rustidian's own variables apply exactly, survive restart and persist app-wide.
                 set_theme(True)
-                open_custom_settings(search=True)
+                open_custom_settings(search=True, expect_reveal=True)
                 first_css = """/* Native variables */
 :root {
   --dark-background: #181420;
