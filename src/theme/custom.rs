@@ -587,11 +587,11 @@ fn parse_rules(
             break;
         }
         let rest = &input[position..];
-        let Some(open_offset) = rest.find('{') else {
+        let Some(open_offset) = find_outside(rest, b'{') else {
             break;
         };
         if rest.starts_with('@')
-            && let Some(end) = rest.find(';')
+            && let Some(end) = find_outside(rest, b';')
             && end < open_offset
         {
             position += end + 1;
@@ -1843,10 +1843,53 @@ fn skip_separators(input: &str, mut position: usize) -> usize {
     position
 }
 
+/// Find a byte outside strings and parenthesized/bracketed text. CSS parsing
+/// here only needs ASCII tokens; multi-byte characters simply never match.
+fn find_outside(text: &str, wanted: u8) -> Option<usize> {
+    let mut quote: Option<u8> = None;
+    let mut escaped = false;
+    let mut depth = 0usize;
+    for (index, byte) in text.bytes().enumerate() {
+        if let Some(mark) = quote {
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == mark {
+                quote = None;
+            }
+            continue;
+        }
+        match byte {
+            b'"' | b'\'' => quote = Some(byte),
+            b'(' | b'[' => depth += 1,
+            b')' | b']' => depth = depth.saturating_sub(1),
+            _ if byte == wanted && depth == 0 => return Some(index),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Match braces without letting quoted SVG/data URIs, strings or attribute
+/// values contribute fake opening and closing braces.
 fn matching_brace(input: &str, open: usize) -> Option<usize> {
     let mut depth = 0usize;
+    let mut quote: Option<u8> = None;
+    let mut escaped = false;
     for (index, byte) in input.bytes().enumerate().skip(open) {
+        if let Some(mark) = quote {
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == mark {
+                quote = None;
+            }
+            continue;
+        }
         match byte {
+            b'"' | b'\'' => quote = Some(byte),
             b'{' => depth += 1,
             b'}' => {
                 depth = depth.checked_sub(1)?;
@@ -1860,17 +1903,44 @@ fn matching_brace(input: &str, open: usize) -> Option<usize> {
     None
 }
 
+/// Remove comments without treating `/*` inside a quoted string as markup.
 fn strip_comments(css: &str) -> String {
+    let bytes = css.as_bytes();
     let mut output = String::with_capacity(css.len());
-    let mut rest = css;
-    while let Some(start) = rest.find("/*") {
-        output.push_str(&rest[..start]);
-        let Some(end) = rest[start + 2..].find("*/") else {
-            return output;
-        };
-        rest = &rest[start + 2 + end + 2..];
+    let mut quote: Option<u8> = None;
+    let mut escaped = false;
+    let mut index = 0;
+    let mut copied = 0;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if let Some(mark) = quote {
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == mark {
+                quote = None;
+            }
+            index += 1;
+            continue;
+        }
+        if byte == b'/' && bytes.get(index + 1) == Some(&b'*') {
+            output.push_str(&css[copied..index]);
+            index += 2;
+            while index + 1 < bytes.len() && !(bytes[index] == b'*' && bytes[index + 1] == b'/') {
+                index += 1;
+            }
+            index = (index + 2).min(bytes.len());
+            copied = index;
+            output.push(' ');
+            continue;
+        }
+        if matches!(byte, b'"' | b'\'') {
+            quote = Some(byte);
+        }
+        index += 1;
     }
-    output.push_str(rest);
+    output.push_str(&css[copied..]);
     output
 }
 
@@ -2276,6 +2346,18 @@ mod tests {
         // The widget-scoped rule never leaks into the document roles.
         assert_eq!(theme.light_roles.interface.faint, None);
         assert_eq!(rgb(theme.light_roles.document.h2.unwrap()), [0, 128, 128]);
+    }
+
+    #[test]
+    fn quoted_braces_and_comment_text_do_not_break_rule_boundaries() {
+        let theme = parse(
+            ".x { content: '/* { */ }'; background: url(\"data:image/svg+xml;utf8,<svg><path d='{ }'/></svg>\"); }
+             a[href*='{'] { color: blue; }
+             :root { --background: #010203; }",
+        )
+        .unwrap();
+        assert_eq!(rgb(theme.dark.background), [1, 2, 3]);
+        assert!(parse(":root { --background: #010203;").is_err());
     }
 
     #[test]
