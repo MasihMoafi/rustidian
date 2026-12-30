@@ -20472,7 +20472,7 @@ int rename(const char *source, const char *destination) {
                 return
             if args.section == "custom-theme":
                 custom_theme_checks()
-                (reports / "gui-custom-theme-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
+                (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
                 print(json.dumps({"status": "passed", "checks": len(results), "section": "custom-theme"}))
                 return
             if args.section == "image-import":
