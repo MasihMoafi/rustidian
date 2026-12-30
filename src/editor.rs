@@ -148,6 +148,8 @@ pub struct Style {
     pub task_checked: bool,
     pub highlight: Option<crate::highlight::Rgba>,
     pub native_highlight: Option<crate::highlight::NativeColor>,
+    /// A bare `==highlight==` or `<mark>` span with no explicit color.
+    pub default_mark: bool,
     pub html: crate::inline_style::Style,
     pub property: bool,
     pub image: bool,
@@ -516,15 +518,17 @@ impl Markdown {
                 }
                 Event::InlineHtml(tag) => match crate::inline_style::parse(&tag) {
                     Some(crate::inline_style::Tag::Open(element, style)) => {
-                        mark_stack.push((element, range, style));
+                        let default_mark = element == crate::inline_style::Element::Mark
+                            && !tag.to_ascii_lowercase().contains("background");
+                        mark_stack.push((element, range, style, default_mark));
                     }
                     Some(crate::inline_style::Tag::Close(element))
                         if mark_stack
                             .last()
-                            .is_some_and(|(open, _, _)| *open == element) =>
+                            .is_some_and(|(open, _, _, _)| *open == element) =>
                     {
-                        let (_, opening, style) = mark_stack.pop().unwrap();
-                        marks.push((opening, range, style));
+                        let (_, opening, style, default_mark) = mark_stack.pop().unwrap();
+                        marks.push((opening, range, style, default_mark));
                     }
                     _ => {}
                 },
@@ -587,6 +591,7 @@ impl Markdown {
                     {
                         styles.patch(marker_end..index, |style| {
                             style.native_highlight = native.map(|(color, _)| color);
+                            style.default_mark = native.is_none();
                             style.highlight = native
                                 .is_none()
                                 .then_some(crate::highlight::Color::Yellow.rgba());
@@ -607,13 +612,14 @@ impl Markdown {
                 }
             }
         }
-        marks.sort_by_key(|(opening, _, _)| opening.start);
-        for (opening, closing, html) in marks {
+        marks.sort_by_key(|(opening, _, _, _)| opening.start);
+        for (opening, closing, html, default_mark) in marks {
             if styles[opening.start].property || styles[closing.start].property {
                 continue;
             }
             styles.patch(opening.end..closing.start, |style| {
                 style.html.overlay(html);
+                style.default_mark = default_mark;
                 if let Some(background) = html.background {
                     style.highlight = Some(background);
                 }
@@ -1442,6 +1448,27 @@ baz
             paragraph_range_at(source, source.find("# C").unwrap()),
             None
         );
+    }
+
+    #[test]
+    fn bare_highlights_are_distinguished_from_explicit_mark_colors() {
+        let source =
+            "==plain== <mark>html</mark> <mark style=\"background:#123456\">explicit</mark>";
+        let parsed = Markdown::parse(source);
+        let style_at = |needle: &str| {
+            let byte = source.find(needle).unwrap();
+            parsed
+                .spans
+                .iter()
+                .find(|span| span.range.contains(&byte))
+                .unwrap_or_else(|| panic!("no span for {needle}"))
+                .style
+        };
+        assert!(style_at("plain").default_mark);
+        assert!(style_at("html").default_mark);
+        let explicit = style_at("explicit");
+        assert!(!explicit.default_mark);
+        assert_eq!(explicit.highlight, Some([0x12, 0x34, 0x56, 255]));
     }
 
     #[test]

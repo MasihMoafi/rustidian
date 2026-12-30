@@ -4779,19 +4779,13 @@ fn layout(
             // keeping the muted fallback when the theme leaves it unset.
             let roles = crate::theme::custom_roles(ui.ctx(), ui.visuals().dark_mode);
             let code_role = roles.and_then(|roles| roles.interface.code_text);
-            // A span the `==…==` pass marked is the default document highlight,
-            // so `--text-highlight-bg` recolors it; explicit mark/span/native
+            // Bare `==…==` and `<mark>` spans are default document highlights,
+            // so `--text-highlight-bg` recolors them; explicit mark/span/native
             // colors keep their own paint.
-            let default_mark = style.native_highlight.is_none()
-                && style.highlight.is_some()
-                && parsed
-                    .highlights
-                    .iter()
-                    .any(|range| range.start <= start && range.end >= end);
-            let theme_mark = default_mark
+            let theme_mark = (style.default_mark && style.native_highlight.is_none())
                 .then(|| crate::theme::highlight(ui))
                 .flatten()
-                .map(|color| [color.r(), color.g(), color.b(), color.a()]);
+                .map(|color| color.to_srgba_unmultiplied());
             let document_highlight = style
                 .native_highlight
                 .map(|color| color.rgba(ui.visuals().dark_mode))

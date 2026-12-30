@@ -2588,7 +2588,7 @@ fn inline_format(
         .default_mark
         .then(|| crate::theme::highlight(ui))
         .flatten()
-        .map(|color| [color.r(), color.g(), color.b(), color.a()]);
+        .map(|color| color.to_srgba_unmultiplied());
     let highlighted = part
         .native_highlight
         .map(|color| color.rgba(ui.visuals().dark_mode))
