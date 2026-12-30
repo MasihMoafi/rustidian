@@ -988,9 +988,7 @@ fn literal_color(
     if let Some(rgb) = named_color(value) {
         return Some(Color32::from_rgb(rgb[0], rgb[1], rgb[2]));
     }
-    let Some(open) = value.find('(') else {
-        return None;
-    };
+    let open = value.find('(')?;
     if !value.ends_with(')') {
         return None;
     }
@@ -1384,9 +1382,7 @@ impl ExprCursor<'_> {
             }
             self.position += 1;
             let right = self.term()?;
-            let unit = if left.1 == right.1 {
-                left.1
-            } else if right.1 == Unit::None {
+            let unit = if left.1 == right.1 || right.1 == Unit::None {
                 left.1
             } else if left.1 == Unit::None {
                 right.1
@@ -1663,10 +1659,11 @@ fn classify_compound(compound: &str) -> (bool, bool, bool) {
                 } else {
                     extra = true;
                 }
-                if index < bytes.len() && bytes[index] == b'(' {
-                    if let Some(close) = paren_close(compound, index) {
-                        index = close + 1;
-                    }
+                if index < bytes.len()
+                    && bytes[index] == b'('
+                    && let Some(close) = paren_close(compound, index)
+                {
+                    index = close + 1;
                 }
             }
             b'[' => {
