@@ -203,7 +203,7 @@ Press **Ctrl+P** and choose **Open local graph** to see the notes linked to **Ho
 
 ## Make it yours
 
-Pick a palette in **Settings → Appearance**, or choose **Custom** to edit the window background, sidebar, accent and text colors with CSS variables. Use **Light** or **Dark**, or let **System** follow your desktop. Your choices stay with you when you switch notebooks.
+Pick a palette in **Settings → Appearance**, or choose **Custom** to edit interface, editor, code, table and graph colors with CSS variables. Use **Light** or **Dark**, or let **System** follow your desktop. Your choices stay with you when you switch notebooks.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/images/rustidian-palettes-light.png">
