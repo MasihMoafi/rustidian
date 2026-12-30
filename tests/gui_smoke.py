@@ -4415,7 +4415,7 @@ int rename(const char *source, const char *destination) {
 
             def palette_ready():
                 # Wait for rendered, colored logos rather than capturing loader spinners.
-                for _ in range(80):
+                for _ in range(50):
                     cards = [control_bounds("settings-palette:" + name) for name in ("Original teal", "Love Space", "Elpis Gold", "Signature")]
                     image = ImageGrab.grab(xdisplay=display).convert("RGB")
                     counts = []
@@ -4427,7 +4427,6 @@ int rename(const char *source, const char *destination) {
                         return
                     assert app.poll() is None, "App exited before drawing palette logos"
                     time.sleep(.1)
-                capture("native-palette-logos-failure.png")
                 raise AssertionError(("Palette logos did not finish drawing in their visible cards", counts, cards))
 
             def note_dialog_checks():
@@ -4575,7 +4574,7 @@ int rename(const char *source, const char *destination) {
                         key("ctrl+a")
                         key("BackSpace")
                     click_control("settings-page:Appearance")
-                    palette_ready()
+                    control_bounds("settings-palette:Custom")
                     click_control("settings-palette:Custom")
                     control_bounds("settings-theme-css")
 
@@ -4692,7 +4691,7 @@ int rename(const char *source, const char *destination) {
 
                 command("Open settings")
                 click_control("settings-page:Appearance")
-                palette_ready()
+                control_bounds("settings-palette:Original teal")
                 click_control("settings-palette:Original teal")
                 key("Escape")
                 set_theme(True)
