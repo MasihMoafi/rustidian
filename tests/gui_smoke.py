@@ -4691,7 +4691,13 @@ int rename(const char *source, const char *destination) {
 
                 command("Open settings")
                 click_control("settings-page:Appearance")
-                control_bounds("settings-palette:Original teal")
+                for _ in range(30):
+                    if control_bounds("settings-palette:Original teal", required=False):
+                        break
+                    view = control_bounds("settings-viewport")
+                    xdo("mousemove", "--sync", str(round((view[0] + view[2]) / 2)), str(round((view[1] + view[3]) / 2)))
+                    xdo("click", "4")
+                    time.sleep(.1)
                 click_control("settings-palette:Original teal")
                 key("Escape")
                 set_theme(True)
