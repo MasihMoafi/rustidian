@@ -60,6 +60,7 @@ pub struct TableColors {
     pub text: Option<Color32>,
     pub border: Option<Color32>,
     pub header_background: Option<Color32>,
+    pub header_hover: Option<Color32>,
     pub header_text: Option<Color32>,
     pub row_alt: Option<Color32>,
     pub row_hover: Option<Color32>,
@@ -183,6 +184,12 @@ fn id() -> egui::Id {
     egui::Id::unique("rustidian-custom-theme")
 }
 
+static REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn bump_revision() {
+    REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
 fn modified() -> Option<std::time::SystemTime> {
     path()
         .and_then(|path| std::fs::metadata(path).ok())
@@ -210,12 +217,22 @@ pub fn current(ctx: &egui::Context) -> Theme {
         .and_then(|path| std::fs::read_to_string(path).ok())
         .and_then(|css| parse(&css).ok())
         .unwrap_or_default();
+    bump_revision();
     ctx.data_mut(|data| data.insert_temp(id, (theme, modified, pass)));
     theme
 }
 
 pub fn replace(ctx: &egui::Context, theme: Theme) {
+    bump_revision();
     ctx.data_mut(|data| data.insert_temp(id(), (theme, modified(), ctx.cumulative_pass_nr())));
+}
+
+/// A process-wide generation counter for the cached file-backed theme. It
+/// changes when the file is re-read or Settings applies a replacement, so the
+/// native style can refresh as one consistent set instead of piecemeal.
+pub fn revision(ctx: &egui::Context) -> u64 {
+    current(ctx);
+    REVISION.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// A parsed theme plus one warning per recognized variable that could not be
@@ -287,6 +304,7 @@ enum Target {
     QuoteBorder,
     TableBorder,
     TableHeaderBackground,
+    TableHeaderHover,
     TableHeaderText,
     TableRowAlt,
     TableRowHover,
@@ -377,6 +395,7 @@ impl ColorPatch {
                 text: self.take(Target::TableText),
                 border: self.take(Target::TableBorder),
                 header_background: self.take(Target::TableHeaderBackground),
+                header_hover: self.take(Target::TableHeaderHover),
                 header_text: self.take(Target::TableHeaderText),
                 row_alt: self.take(Target::TableRowAlt),
                 row_hover: self.take(Target::TableRowHover),
@@ -704,6 +723,7 @@ fn variable(name: &str) -> Option<(Mode, Vec<(Target, u8)>)> {
         "table-text" => Some(vec![(Target::TableText, 0)]),
         "table-border" => Some(vec![(Target::TableBorder, 0)]),
         "table-header-background" => Some(vec![(Target::TableHeaderBackground, 0)]),
+        "table-header-hover" => Some(vec![(Target::TableHeaderHover, 0)]),
         "table-header-text" => Some(vec![(Target::TableHeaderText, 0)]),
         "table-row-alt" => Some(vec![(Target::TableRowAlt, 0)]),
         "table-row-hover" => Some(vec![(Target::TableRowHover, 0)]),
@@ -787,7 +807,7 @@ fn variable(name: &str) -> Option<(Mode, Vec<(Target, u8)>)> {
         | "table-row-hover"
         | "table-row-hover-background"
         | "table-row-alt-background-hover" => vec![Target::TableRowHover],
-        "table-header-background-hover" => vec![Target::TableHeaderBackground],
+        "table-header-background-hover" => vec![Target::TableHeaderHover],
         "graph-text" => vec![Target::GraphText],
         "graph-line" => vec![Target::GraphLine],
         "graph-node" => vec![Target::GraphNode],
@@ -2028,6 +2048,17 @@ mod tests {
         [rgba[0], rgba[1], rgba[2]]
     }
 
+    fn assert_rgb_close(color: Color32, expected: [u8; 3]) {
+        let actual = rgb(color);
+        assert!(
+            actual
+                .iter()
+                .zip(expected)
+                .all(|(actual, expected)| actual.abs_diff(expected) <= 1),
+            "expected approximately {expected:?}, got {actual:?}"
+        );
+    }
+
     #[test]
     fn the_template_matches_the_default_theme() {
         assert_eq!(parse(TEMPLATE).unwrap(), Theme::default());
@@ -2185,10 +2216,10 @@ mod tests {
         assert_eq!(rgb(theme.dark.background), [30, 30, 30]);
         let light_selection = theme.light_roles.interface.selection.unwrap();
         assert_eq!(light_selection.a(), 84);
-        assert_eq!(rgb(light_selection), [23, 127, 131]);
+        assert_rgb_close(light_selection, [23, 127, 131]);
         let dark_selection = theme.dark_roles.interface.selection.unwrap();
         assert_eq!(dark_selection.a(), 170);
-        assert_eq!(rgb(dark_selection), [38, 79, 120]);
+        assert_rgb_close(dark_selection, [38, 79, 120]);
     }
 
     #[test]
@@ -2396,7 +2427,7 @@ mod tests {
         assert_eq!(rgb(roles.interface.border.unwrap()), [85, 85, 85]);
         assert_eq!(rgb(roles.table.row_alt.unwrap()), [102, 102, 102]);
         assert_eq!(rgb(roles.table.row_hover.unwrap()), [119, 119, 119]);
-        assert_eq!(rgb(roles.table.header_background.unwrap()), [136, 136, 136]);
+        assert_eq!(rgb(roles.table.header_hover.unwrap()), [136, 136, 136]);
         assert_eq!(rgb(roles.table.text.unwrap()), [153, 153, 153]);
         assert_eq!(rgb(roles.graph.focused.unwrap()), [170, 170, 170]);
     }

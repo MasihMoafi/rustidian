@@ -485,6 +485,10 @@ pub fn table_header_background(ui: &egui::Ui) -> Option<Color32> {
     role_color(ui, |roles| roles.table.header_background)
 }
 
+pub fn table_header_hover(ui: &egui::Ui) -> Option<Color32> {
+    role_color(ui, |roles| roles.table.header_hover)
+}
+
 /// Alternating row background (`--table-row-alt-*`); the owner composites or
 /// falls back when the theme leaves it unset.
 pub fn table_row_alt(ui: &egui::Ui) -> Option<Color32> {

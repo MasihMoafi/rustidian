@@ -1018,11 +1018,16 @@ impl Tables {
                             } else {
                                 None
                             };
-                            if row > 0
-                                && ui.rect_contains_pointer(row_rect)
-                                && let Some(hover) = crate::theme::table_row_hover(ui)
-                            {
-                                fill = Some(hover);
+                            if ui.rect_contains_pointer(row_rect) {
+                                if row == 0
+                                    && let Some(hover) = crate::theme::table_header_hover(ui)
+                                {
+                                    fill = Some(hover);
+                                } else if row > 0
+                                    && let Some(hover) = crate::theme::table_row_hover(ui)
+                                {
+                                    fill = Some(hover);
+                                }
                             }
                             if let Some(fill) = fill
                                 && row_rect.intersects(ui.clip_rect())

@@ -3075,11 +3075,16 @@ fn show_table(
                 } else {
                     None
                 };
-                if index > header
-                    && ui.rect_contains_pointer(row_rect)
-                    && let Some(hover) = crate::theme::table_row_hover(ui)
-                {
-                    fill = Some(hover);
+                if ui.rect_contains_pointer(row_rect) {
+                    if index == header
+                        && let Some(hover) = crate::theme::table_header_hover(ui)
+                    {
+                        fill = Some(hover);
+                    } else if index > header
+                        && let Some(hover) = crate::theme::table_row_hover(ui)
+                    {
+                        fill = Some(hover);
+                    }
                 }
                 if let Some(fill) = fill
                     && row_rect.intersects(ui.clip_rect())

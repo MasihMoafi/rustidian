@@ -9027,6 +9027,14 @@ impl eframe::App for NotesApp {
                 }
             }
         }
+        if theme::palette::current(&ctx) == theme::palette::Palette::Custom {
+            let revision = theme::custom::revision(&ctx);
+            let id = egui::Id::unique("applied-custom-theme-revision");
+            if ctx.data(|data| data.get_temp::<u64>(id)) != Some(revision) {
+                theme::apply_appearance(&ctx, self.appearance);
+                ctx.data_mut(|data| data.insert_temp(id, revision));
+            }
+        }
         self.dark = ctx.theme() == egui::Theme::Dark;
         crate::ui_probe::metric(
             &ctx,
