@@ -4695,9 +4695,10 @@ int rename(const char *source, const char *destination) {
                 command("Open settings")
                 click_control("settings-page:Appearance")
                 for _ in range(30):
-                    if control_bounds("settings-palette:Original teal", required=False):
-                        break
                     view = control_bounds("settings-viewport")
+                    bounds = control_bounds("settings-palette:Original teal", required=False)
+                    if bounds and view[1] <= bounds[1] and bounds[3] <= view[3]:
+                        break
                     xdo("mousemove", "--sync", str(round(view[2] + 3)), str(round((view[1] + view[3]) / 2)))
                     xdo("click", "4")
                     time.sleep(.1)
