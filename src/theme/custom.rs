@@ -287,9 +287,17 @@ fn parse_rules(
         if input.as_bytes()[position] == b'}' {
             break;
         }
-        let Some(open_offset) = input[position..].find('{') else {
+        let rest = &input[position..];
+        let Some(open_offset) = rest.find('{') else {
             break;
         };
+        if rest.starts_with('@')
+            && let Some(end) = rest.find(';')
+            && end < open_offset
+        {
+            position += end + 1;
+            continue;
+        }
         let open = position + open_offset;
         let selector = input[position..open].trim();
         let Some(close) = matching_brace(input, open) else {
@@ -375,7 +383,9 @@ fn variable(name: &str) -> Option<(Target, Mode, u8)> {
         "background-secondary" | "background-secondary-alt" => Some(Target::Sidebar),
         "text-normal" => Some(Target::Text),
         "text-muted" | "text-faint" => Some(Target::Muted),
-        "text-accent" | "link-color" | "interactive-accent" => Some(Target::Accent),
+        "text-accent" | "link-color" | "interactive-accent" | "color-accent" => {
+            Some(Target::Accent)
+        }
         _ => None,
     };
     alias.map(|target| (target, Mode::Both, 10))
@@ -637,7 +647,7 @@ mod tests {
     #[test]
     fn obsidian_aliases_follow_light_and_dark_scopes() {
         let theme = parse(
-            ":root { --background-primary: #101010; --text-normal: rgb(20, 30, 40); }\n\
+            ":root { --background-primary: #101010; --text-normal: rgb(20, 30, 40); --color-accent: #112233; }\n\
              .theme-dark { --background-primary: #010203; --text-accent: #a0b0c0; }\n\
              @media (prefers-color-scheme: light) { :root { --background-primary: #fafafa; } }",
         )
@@ -647,7 +657,7 @@ mod tests {
         assert_eq!(rgb(theme.light.text), [20, 30, 40]);
         assert_eq!(rgb(theme.dark.text), [20, 30, 40]);
         assert_eq!(rgb(theme.dark.accent), [160, 176, 192]);
-        assert_eq!(rgb(theme.light.accent), rgb(Theme::default().light.accent));
+        assert_eq!(rgb(theme.light.accent), [17, 34, 51]);
     }
 
     #[test]
@@ -698,6 +708,17 @@ mod tests {
         .unwrap();
         assert_eq!(rgb(theme.dark.accent), [51, 102, 153]);
         assert!(parse(":root { --accent: var(--brand); --brand: var(--accent); }").is_err());
+    }
+
+    #[test]
+    fn braceless_at_rules_are_skipped_without_hiding_theme_variables() {
+        let theme = parse(
+            "@charset \"UTF-8\";\n\
+             @import url(https://example.invalid/theme.css);\n\
+             :root { --background-primary: #010203; }",
+        )
+        .unwrap();
+        assert_eq!(rgb(theme.dark.background), [1, 2, 3]);
     }
 
     #[test]

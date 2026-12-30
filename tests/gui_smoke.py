@@ -4651,8 +4651,8 @@ int rename(const char *source, const char *destination) {
   --page: #071622;
   --background-primary: var(--page);
   --background-secondary: #031018;
-  --accent-color: rgb(64, 180, 255);
-  --text-accent: var(--accent-color);
+  --color-accent: rgb(64, 180, 255);
+  --text-accent: var(--color-accent);
   --text-normal: #e8f4ff;
   --text-muted: hsl(210, 20%, 70%);
 }
@@ -4661,8 +4661,8 @@ int rename(const char *source, const char *destination) {
     --page: #fff7df;
     --background-primary: var(--page);
     --background-secondary: #eee0b8;
-    --accent-color: hsl(24, 80%, 34%);
-    --text-accent: var(--accent-color);
+    --color-accent: hsl(24, 80%, 34%);
+    --text-accent: var(--color-accent);
   }
 }
 """

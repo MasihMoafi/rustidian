@@ -38,7 +38,7 @@ For CSS copied from an Obsidian theme, Rustidian recognizes these common aliases
 | `--background-secondary`, `--background-secondary-alt` | Sidebar |
 | `--text-normal` | Primary text |
 | `--text-muted`, `--text-faint` | Secondary text |
-| `--text-accent`, `--link-color`, `--interactive-accent` | Accent |
+| `--text-accent`, `--link-color`, `--interactive-accent`, `--color-accent` | Accent |
 
 Rustidian reads custom properties in `:root`, `body`, `html`, `.theme-light`, `.theme-dark` and light or dark `prefers-color-scheme` media queries. For example:
 
