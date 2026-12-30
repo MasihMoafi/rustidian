@@ -4577,6 +4577,8 @@ int rename(const char *source, const char *destination) {
                     control_bounds("settings-palette:Custom")
                     click_control("settings-palette:Custom")
                     control_bounds("settings-theme-css")
+                    view, apply = control_bounds("settings-viewport"), control_bounds("settings-theme-css-apply")
+                    assert view[1] <= apply[1] and apply[3] <= view[3], ("Choosing Custom must reveal its editor and Apply control", view, apply)
 
                 def replace_css(css):
                     click_control("settings-theme-css")

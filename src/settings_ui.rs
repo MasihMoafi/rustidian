@@ -409,7 +409,10 @@ impl NotesApp {
         changed
     }
 
-    fn custom_theme_controls(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+    fn custom_theme_controls(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, reveal: bool) {
+        if reveal {
+            ui.scroll_to_cursor(Some(Align::Min));
+        }
         ui.add_space(crate::theme::space::XL);
         ui.strong("Custom colors");
         ui.add_space(crate::theme::space::XS);
@@ -613,9 +616,11 @@ impl NotesApp {
                             return;
                         }
                         if self.settings_page == Page::Appearance {
-                            changed |= theme::palette::picker(ui, &mut self.palette, self.dark);
+                            let palette_changed =
+                                theme::palette::picker(ui, &mut self.palette, self.dark);
+                            changed |= palette_changed;
                             if self.palette == theme::palette::Palette::Custom {
-                                self.custom_theme_controls(ui, ctx);
+                                self.custom_theme_controls(ui, ctx, palette_changed);
                             }
                         }
                         group(ui, |ui| match self.settings_page {
