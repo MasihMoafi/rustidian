@@ -542,6 +542,8 @@ struct ThemeKey {
     weak: Color32,
     code_background: Color32,
     accent: Color32,
+    /// Custom-theme roles coloring inline text and code; `None` on built-ins.
+    roles: Option<crate::theme::custom::ColorRoles>,
 }
 
 impl ThemeKey {
@@ -555,6 +557,7 @@ impl ThemeKey {
             weak: visuals.weak_text_color(),
             code_background: visuals.code_bg_color,
             accent: visuals.hyperlink_color,
+            roles: crate::theme::custom_roles(ui.ctx(), visuals.dark_mode),
         }
     }
 }
@@ -900,6 +903,12 @@ fn live_images(
             crate::theme::accent(ui)
         } else if style.heading > 0 {
             crate::theme::heading(ui, style.heading)
+        } else if style.strong {
+            crate::theme::bold_text(ui)
+        } else if style.italic {
+            crate::theme::italic_text(ui)
+        } else if style.quote {
+            crate::theme::blockquote_text(ui)
         } else {
             ui.visuals().text_color()
         };
@@ -2608,6 +2617,7 @@ impl Editor {
         cp.at(2096);
         let cursor_style = ui.visuals().text_cursor.clone();
         cp.at(2097);
+        let quote_background = ui.painter().add(egui::Shape::Noop);
         let code_background = ui.painter().add(egui::Shape::Noop);
         cp.at(2098);
         let callout_background = ui.painter().add(egui::Shape::Noop);
@@ -2974,6 +2984,7 @@ impl Editor {
             &self.parsed,
             live,
             active_line.as_ref(),
+            quote_background,
         );
         cp.at(2361);
         for (ordinal, image) in images.iter().enumerate() {
@@ -4129,6 +4140,7 @@ fn paint_markers(
     parsed: &Markdown,
     live: bool,
     active_line: Option<&Range<usize>>,
+    quote_background: egui::layers::ShapeIdx,
 ) {
     let output = positioned.output;
     let mut previous_byte = 0;
@@ -4154,8 +4166,16 @@ fn paint_markers(
         );
     }
     if !live {
+        ui.painter()
+            .set(quote_background, egui::Shape::Vec(Vec::new()));
         return;
     }
+    // `--blockquote-background-color` fills each quote line's real block area
+    // behind the text (a reserved slot below the galley, not a per-glyph
+    // highlight), and `--blockquote-border-color` paints the same bar.
+    let quote_fill = crate::theme::blockquote_background(ui);
+    let mut fills = Vec::new();
+    let bar = crate::theme::blockquote_border(ui).color;
     for (ordinal, quote) in parsed.quotes.iter().enumerate() {
         if parsed
             .callouts
@@ -4176,6 +4196,9 @@ fn paint_markers(
             egui::pos2(left, start.top()),
             egui::pos2(output.response.rect.right(), end.bottom()),
         );
+        if let Some(fill) = quote_fill {
+            fills.push(egui::Shape::rect_filled(rect, 0.0, fill));
+        }
         for depth in 0..quote.depth {
             ui.painter().rect_filled(
                 egui::Rect::from_min_max(
@@ -4183,7 +4206,7 @@ fn paint_markers(
                     egui::pos2(left + 17.0 * depth as f32 + 2.0, rect.bottom()),
                 ),
                 0.0,
-                crate::theme::interactive(ui),
+                bar,
             );
         }
         crate::ui_probe::record(ui.ctx(), format!("quote:{ordinal}"), rect);
@@ -4191,6 +4214,7 @@ fn paint_markers(
             crate::ui_probe::record(ui.ctx(), format!("quote-source:{ordinal}"), rect);
         }
     }
+    ui.painter().set(quote_background, egui::Shape::Vec(fills));
 }
 
 fn paint_image_selection(
@@ -4751,6 +4775,27 @@ fn layout(
             };
             let uses_italic_family =
                 !style.code && !style.math && style.heading != 1 && !want_bold && want_italic;
+            // The theme's `--code-*`/`--code-text` fallback for ordinary code,
+            // keeping the muted fallback when the theme leaves it unset.
+            let roles = crate::theme::custom_roles(ui.ctx(), ui.visuals().dark_mode);
+            let code_role = roles.and_then(|roles| roles.interface.code_text);
+            // A span the `==…==` pass marked is the default document highlight,
+            // so `--text-highlight-bg` recolors it; explicit mark/span/native
+            // colors keep their own paint.
+            let default_mark = style.native_highlight.is_none()
+                && style.highlight.is_some()
+                && parsed
+                    .highlights
+                    .iter()
+                    .any(|range| range.start <= start && range.end >= end);
+            let theme_mark = default_mark
+                .then(|| crate::theme::highlight(ui))
+                .flatten()
+                .map(|color| [color.r(), color.g(), color.b(), color.a()]);
+            let document_highlight = style
+                .native_highlight
+                .map(|color| color.rgba(ui.visuals().dark_mode))
+                .or(theme_mark.or(style.highlight));
             let color = if hidden {
                 Color32::TRANSPARENT
             } else if style.marker {
@@ -4761,19 +4806,31 @@ fn layout(
                 crate::theme::accent(ui)
             } else if style.heading > 0 {
                 crate::theme::heading(ui, style.heading)
-            } else if style.block_code || (live && style.task_checked) {
+            } else if style.block_code {
+                code_role.unwrap_or_else(|| ui.visuals().weak_text_color())
+            } else if live && style.task_checked {
                 ui.visuals().weak_text_color()
+            } else if style.code {
+                code_role.unwrap_or_else(|| ui.visuals().text_color())
+            } else if want_bold {
+                // Bold wins over italic when both are set on the same text.
+                crate::theme::bold_text(ui)
+            } else if want_italic {
+                crate::theme::italic_text(ui)
+            } else if style.quote
+                && !parsed
+                    .callouts
+                    .iter()
+                    .any(|callout| callout.range.contains(&start))
+            {
+                crate::theme::blockquote_text(ui)
             } else {
                 ui.visuals().text_color()
             };
             let color = if live && !hidden && !style.marker && style.html.color.is_none() {
-                style
-                    .native_highlight
-                    .map(|color| color.rgba(ui.visuals().dark_mode))
-                    .or(style.highlight)
-                    .map_or(color, |highlight| {
-                        crate::theme::highlight_text(ui, color, highlight)
-                    })
+                document_highlight.map_or(color, |highlight| {
+                    crate::theme::highlight_text(ui, color, highlight)
+                })
             } else {
                 color
             };
@@ -4868,10 +4925,11 @@ fn layout(
                 } else {
                     0.0
                 },
+                // `--strikethrough-color` paints only the line, not the text.
                 strikethrough: if style.html.strike.unwrap_or(style.strike)
                     || (live && style.task_checked)
                 {
-                    Stroke::new(1.0, color)
+                    crate::theme::strikethrough(ui, color)
                 } else {
                     Stroke::NONE
                 },
@@ -4884,11 +4942,8 @@ fn layout(
                 } else {
                     Stroke::NONE
                 },
-                background: if let Some([red, green, blue, alpha]) = style
-                    .native_highlight
-                    .map(|color| color.rgba(ui.visuals().dark_mode))
-                    .or(style.highlight)
-                    .filter(|_| live && !hidden)
+                background: if let Some([red, green, blue, alpha]) =
+                    document_highlight.filter(|_| live && !hidden)
                 {
                     Color32::from_rgba_unmultiplied(red, green, blue, alpha)
                 } else if highlighted {

@@ -58,9 +58,12 @@ pub fn reading_with_find(
     let mut job = LayoutJob::default();
     job.wrap.max_width = (ui.available_width() - 2.0 * HORIZONTAL_INSET).max(1.0);
     let colors = crate::syntax::code_tokens(ui, &display, language, true);
+    let code_text = crate::theme::custom_roles(ui.ctx(), ui.visuals().dark_mode)
+        .and_then(|roles| roles.interface.code_text)
+        .unwrap_or_else(|| ui.visuals().weak_text_color());
     let format = egui::TextFormat {
         font_id: FontId::monospace(crate::theme::document_size(ui, FONT_SIZE)),
-        color: ui.visuals().weak_text_color(),
+        color: code_text,
         line_height: Some(crate::theme::document_size(ui, LINE_HEIGHT)),
         ..Default::default()
     };

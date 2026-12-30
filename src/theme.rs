@@ -140,6 +140,18 @@ fn blend(surface: Color32, foreground: Color32, amount: f32) -> Color32 {
     )
 }
 
+/// Keep a theme color usable as an opaque surface fill: a translucent CSS
+/// value composites over `base` instead of leaving a window or panel
+/// see-through. Semantically translucent colors (selection, highlights, text)
+/// never go through here.
+fn opaque(base: Color32, color: Color32) -> Color32 {
+    if color.a() == 255 {
+        color
+    } else {
+        blend(base, color, f32::from(color.a()) / 255.0)
+    }
+}
+
 /// Keep inherited text readable on imported highlights in either appearance.
 /// Explicit document foreground colors are handled by the caller.
 pub fn highlight_text(ui: &egui::Ui, foreground: Color32, highlight: [u8; 4]) -> Color32 {
@@ -350,6 +362,9 @@ pub fn subtle_control(ui: &egui::Ui) -> Color32 {
 }
 
 pub fn table_border(ui: &egui::Ui) -> Stroke {
+    if let Some(color) = role_color(ui, |roles| roles.table.border) {
+        return Stroke::new(1.0, color);
+    }
     if ui.visuals().dark_mode {
         ui.visuals().widgets.noninteractive.bg_stroke
     } else {
@@ -361,6 +376,10 @@ pub fn table_border(ui: &egui::Ui) -> Stroke {
 }
 
 pub fn marker(ui: &egui::Ui) -> Color32 {
+    // Obsidian marks list markers with its faint text role.
+    if let Some(color) = role_color(ui, |roles| roles.interface.faint) {
+        return color;
+    }
     if ui.visuals().dark_mode {
         DARK_FAINT
     } else {
@@ -379,7 +398,149 @@ pub fn interactive(ui: &egui::Ui) -> Color32 {
     }
 }
 
+/// Optional roles declared by the active custom theme for one appearance.
+/// `None` for every built-in palette, so callers keep the color they derive
+/// today. The precedence everywhere is: an explicit document, HTML or link
+/// style first, then this semantic role, then the derived default.
+pub fn custom_roles(ctx: &egui::Context, dark: bool) -> Option<custom::ColorRoles> {
+    (palette::current(ctx) == palette::Palette::Custom).then(|| custom::current(ctx).roles(dark))
+}
+
+/// The custom theme's `--code-*` syntax colors, for the syntax pass to fold
+/// over its own palette. `None` outside the Custom palette.
+pub fn custom_syntax(ctx: &egui::Context, dark: bool) -> Option<custom::SyntaxColors> {
+    custom_roles(ctx, dark).map(|roles| roles.syntax)
+}
+
+/// A role color from the active custom theme, or `None` when no theme role
+/// covers it (every built-in palette included).
+fn role_color(
+    ui: &egui::Ui,
+    pick: impl FnOnce(&custom::ColorRoles) -> Option<Color32>,
+) -> Option<Color32> {
+    custom_roles(ui.ctx(), ui.visuals().dark_mode).and_then(|roles| pick(&roles))
+}
+
+/// A role color or the document's plain text when the theme leaves it unset.
+fn role_text(ui: &egui::Ui, pick: impl FnOnce(&custom::ColorRoles) -> Option<Color32>) -> Color32 {
+    role_color(ui, pick).unwrap_or_else(|| ui.visuals().text_color())
+}
+
+/// Bold inline text: the theme's `--bold`/`--bold-color` role, else plain text.
+pub fn bold_text(ui: &egui::Ui) -> Color32 {
+    role_text(ui, |roles| roles.document.bold)
+}
+
+/// Italic inline text: the theme's `--italic`/`--italic-color` role.
+pub fn italic_text(ui: &egui::Ui) -> Color32 {
+    role_text(ui, |roles| roles.document.italic)
+}
+
+/// The strikethrough line: the theme's `--strikethrough` role, else a line in
+/// the exact text color it crosses out.
+pub fn strikethrough(ui: &egui::Ui, fallback: Color32) -> Stroke {
+    Stroke::new(
+        1.0,
+        role_color(ui, |roles| roles.document.strikethrough).unwrap_or(fallback),
+    )
+}
+
+/// Inline code and code-block text: the theme's `--code-text` role.
+pub fn code_text(ui: &egui::Ui) -> Color32 {
+    role_text(ui, |roles| roles.interface.code_text)
+}
+
+/// Blockquote body text: the theme's `--blockquote-text`/`--blockquote-color`
+/// role, else plain text like Obsidian's default.
+pub fn blockquote_text(ui: &egui::Ui) -> Color32 {
+    role_text(ui, |roles| roles.blockquote.text)
+}
+
+/// The bar beside a blockquote: the theme's `--blockquote-border` role, else
+/// the accent bar Obsidian draws by default.
+pub fn blockquote_border(ui: &egui::Ui) -> Stroke {
+    Stroke::new(
+        1.0,
+        role_color(ui, |roles| roles.blockquote.border).unwrap_or_else(|| interactive(ui)),
+    )
+}
+
+/// A blockquote background when the theme declares one (`None` is the
+/// Obsidian default: the quote sits on the page surface).
+pub fn blockquote_background(ui: &egui::Ui) -> Option<Color32> {
+    role_color(ui, |roles| roles.blockquote.background)
+}
+
+pub fn table_text(ui: &egui::Ui) -> Option<Color32> {
+    role_color(ui, |roles| roles.table.text)
+}
+
+pub fn table_header_text(ui: &egui::Ui) -> Option<Color32> {
+    role_color(ui, |roles| roles.table.header_text)
+}
+
+pub fn table_header_background(ui: &egui::Ui) -> Option<Color32> {
+    role_color(ui, |roles| roles.table.header_background)
+}
+
+/// Alternating row background (`--table-row-alt-*`); the owner composites or
+/// falls back when the theme leaves it unset.
+pub fn table_row_alt(ui: &egui::Ui) -> Option<Color32> {
+    role_color(ui, |roles| roles.table.row_alt)
+}
+
+pub fn table_row_hover(ui: &egui::Ui) -> Option<Color32> {
+    role_color(ui, |roles| roles.table.row_hover)
+}
+
+/// The default `==highlight==` background; `None` keeps the document's
+/// built-in highlight.
+pub fn highlight(ui: &egui::Ui) -> Option<Color32> {
+    role_color(ui, |roles| roles.document.highlight)
+}
+
+pub fn graph_text(ui: &egui::Ui) -> Option<Color32> {
+    role_color(ui, |roles| roles.graph.text)
+}
+
+pub fn graph_line(ui: &egui::Ui) -> Option<Color32> {
+    role_color(ui, |roles| roles.graph.line)
+}
+
+pub fn graph_node(ui: &egui::Ui) -> Option<Color32> {
+    role_color(ui, |roles| roles.graph.node)
+}
+
+pub fn graph_unresolved(ui: &egui::Ui) -> Option<Color32> {
+    role_color(ui, |roles| roles.graph.unresolved)
+}
+
+pub fn graph_tag(ui: &egui::Ui) -> Option<Color32> {
+    role_color(ui, |roles| roles.graph.tag)
+}
+
+pub fn graph_attachment(ui: &egui::Ui) -> Option<Color32> {
+    role_color(ui, |roles| roles.graph.attachment)
+}
+
+pub fn graph_focused(ui: &egui::Ui) -> Option<Color32> {
+    role_color(ui, |roles| roles.graph.focused)
+}
+
 pub fn heading(ui: &egui::Ui, level: u8) -> Color32 {
+    if let Some(color) = role_color(ui, |roles| {
+        let document = roles.document;
+        match level {
+            1 => document.h1,
+            2 => document.h2,
+            3 => document.h3,
+            4 => document.h4,
+            5 => document.h5,
+            _ => document.h6,
+        }
+    }) {
+        return color;
+    }
     if palette::current(ui.ctx()) != palette::Palette::Teal {
         return blend(
             ui.visuals().text_color(),
@@ -541,7 +702,15 @@ fn apply_style(ctx: &egui::Context, dark: bool) {
     visuals.widgets.hovered.bg_stroke = Stroke::NONE;
     visuals.widgets.active.bg_fill = visuals.widgets.active.weak_bg_fill;
     let palette = palette::current(ctx);
-    let colors = palette_colors(ctx, palette, dark);
+    let mut colors = palette_colors(ctx, palette, dark);
+    let interface = custom_roles(ctx, dark).map(|roles| roles.interface);
+    if interface.is_some() {
+        // Window and panel fills stay opaque: a translucent CSS surface would
+        // make the native window see-through, so it composites over the
+        // palette-derived surface it replaces.
+        colors.background = opaque(palette.background(dark), colors.background);
+        colors.sidebar = opaque(palette.side(dark), colors.sidebar);
+    }
     if palette != palette::Palette::Teal {
         let accent = colors.accent;
         visuals.panel_fill = colors.sidebar;
@@ -563,7 +732,7 @@ fn apply_style(ctx: &egui::Context, dark: bool) {
     // translucent fills made tabs and menus change temperature on hover.
     // Match the restrained shadcn/Material interaction pattern: a quiet neutral
     // wash on hover, a slightly deeper wash while pressed, never a tint of the whole surface.
-    let (hover, pressed) = if palette == palette::Palette::LoveSpace {
+    let (mut hover, mut pressed) = if palette == palette::Palette::LoveSpace {
         // Love Spot/shadcn interaction colors: a light neutral accent in light
         // mode and a lifted neutral accent in dark mode. They are interaction
         // states only; Love Space's own surface color stays visible underneath.
@@ -593,7 +762,32 @@ fn apply_style(ctx: &egui::Context, dark: bool) {
             ),
         )
     };
-    let border = Stroke::new(1.0, blend(visuals.panel_fill, foreground, 0.52));
+    let mut border = Stroke::new(1.0, blend(visuals.panel_fill, foreground, 0.52));
+    if let Some(interface) = interface {
+        // Roles the theme declared replace the derived interaction colors one
+        // for one; anything left unset keeps the derived color above.
+        if let Some(color) = interface.hover {
+            hover = color;
+        }
+        if let Some(color) = interface.pressed {
+            pressed = color;
+        }
+        if let Some(color) = interface.border {
+            border = Stroke::new(1.0, color);
+        }
+        if let Some(color) = interface.error {
+            visuals.error_fg_color = color;
+        }
+        if let Some(color) = interface.selection {
+            visuals.selection.bg_fill = color;
+        }
+        if let Some(color) = interface.caret {
+            visuals.text_cursor.stroke.color = color;
+        }
+        if let Some(color) = interface.code_background {
+            visuals.code_bg_color = opaque(visuals.panel_fill, color);
+        }
+    }
     visuals.widgets.inactive.bg_fill = visuals.panel_fill;
     visuals.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
     visuals.widgets.inactive.bg_stroke = border;
@@ -615,8 +809,12 @@ fn apply_style(ctx: &egui::Context, dark: bool) {
             .unwrap_or_else(|| blend(background, foreground, 0.80))
     });
     visuals.faint_bg_color = blend(background, Color32::WHITE, if dark { 0.025 } else { 0.42 });
-    visuals.widgets.noninteractive.bg_stroke =
-        Stroke::new(1.0, blend(background, foreground, 0.15));
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(
+        1.0,
+        interface
+            .and_then(|interface| interface.border)
+            .unwrap_or_else(|| blend(background, foreground, 0.15)),
+    );
     for widget in [
         &mut visuals.widgets.inactive,
         &mut visuals.widgets.hovered,
@@ -629,8 +827,12 @@ fn apply_style(ctx: &egui::Context, dark: bool) {
     }
     // The same track and thumb serve every ScrollArea. Keep text/focus colors
     // independent; light handles darken on hover, dark handles brighten.
-    let handle_color = blend(background, foreground, if dark { 0.8 } else { 0.55 });
-    let track_color = blend(background, foreground, 0.1);
+    let handle_color = interface
+        .and_then(|interface| interface.scroll_handle)
+        .unwrap_or_else(|| blend(background, foreground, if dark { 0.8 } else { 0.55 }));
+    let track_color = interface
+        .and_then(|interface| interface.scroll_track)
+        .unwrap_or_else(|| blend(background, foreground, 0.1));
     ctx.style_mut_of(egui::Theme::from_dark_mode(dark), |style| {
         style.visuals = visuals;
         style.animation_time = 0.12;

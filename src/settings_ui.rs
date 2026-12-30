@@ -416,16 +416,21 @@ impl NotesApp {
         ui.add_space(crate::theme::space::XL);
         ui.strong("Custom colors");
         ui.add_space(crate::theme::space::XS);
-        ui.weak("Use opaque hex, rgb(), hsl() or simple var() colors. Common Obsidian aliases are recognized in :root, .theme-light, .theme-dark and matching media queries; other CSS is not applied.");
+        ui.weak("Paste Rustidian or Obsidian color variables. Hex, rgb(), hsl(), oklch(), color-mix(), light-dark(), var() and calc() colors are recognized in :root, .theme-light, .theme-dark and matching color-scheme media queries. Layout, fonts, animation and element-specific CSS are ignored.");
         if let Some(path) = theme::custom::path() {
             ui.weak(format!("Saved as {}", path.display()));
         }
         ui.add_space(crate::theme::space::S);
         group(ui, |ui| {
             let draft_id = egui::Id::unique("settings-custom-theme-css-draft");
-            let mut css = ctx
-                .data(|data| data.get_temp::<String>(draft_id))
-                .unwrap_or_else(theme::custom::css_text);
+            let mut css = match ctx.data(|data| data.get_temp::<String>(draft_id)) {
+                Some(css) => css,
+                None => {
+                    let css = theme::custom::css_text();
+                    ctx.data_mut(|data| data.insert_temp(draft_id, css.clone()));
+                    css
+                }
+            };
             let response = ui.add(
                 TextEdit::multiline(&mut css)
                     .id(draft_id.with("editor"))
@@ -444,15 +449,46 @@ impl NotesApp {
             if response.changed() {
                 ctx.data_mut(|data| data.insert_temp(draft_id, css.clone()));
             }
-            let validation = theme::custom::parse(&css).err();
-            if let Some(error) = &validation {
+            // Full Obsidian themes are hundreds of kilobytes. Parse once per
+            // edit rather than once per frame.
+            let validation_id = draft_id.with("validation");
+            let validation = ctx
+                .data(|data| {
+                    data.get_temp::<std::sync::Arc<Result<theme::custom::ParseReport, String>>>(
+                        validation_id,
+                    )
+                })
+                .filter(|_| !response.changed())
+                .unwrap_or_else(|| {
+                    let validation = std::sync::Arc::new(theme::custom::analyze(&css));
+                    ctx.data_mut(|data| data.insert_temp(validation_id, validation.clone()));
+                    validation
+                });
+            let fatal = validation.as_ref().as_ref().err();
+            if let Some(error) = &fatal {
                 ui.add_space(crate::theme::space::XS);
                 let error_label = ui.colored_label(ui.visuals().error_fg_color, error.as_str());
                 crate::ui_probe::record(ctx, "settings-theme-css-error", error_label.rect);
+            } else if let Ok(report) = validation.as_ref().as_ref()
+                && !report.warnings.is_empty()
+            {
+                ui.add_space(crate::theme::space::XS);
+                let first = &report.warnings[0];
+                let detail = if report.warnings.len() == 1 {
+                    first.clone()
+                } else {
+                    format!(
+                        "{} ({} unsupported color values skipped)",
+                        first,
+                        report.warnings.len()
+                    )
+                };
+                let warning = ui.weak(detail);
+                crate::ui_probe::record(ctx, "settings-theme-css-warning", warning.rect);
             }
             ui.add_space(crate::theme::space::M);
             ui.horizontal_wrapped(|ui| {
-                let apply = ui.add_enabled(validation.is_none(), egui::Button::new("Apply colors"));
+                let apply = ui.add_enabled(fatal.is_none(), egui::Button::new("Apply colors"));
                 crate::ui_probe::record(ctx, "settings-theme-css-apply", apply.rect);
                 if apply.clicked() {
                     match theme::custom::write(&css) {

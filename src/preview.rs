@@ -18,6 +18,10 @@ struct Inline {
     strike: bool,
     highlight: Option<rustidian::highlight::Rgba>,
     native_highlight: Option<rustidian::highlight::NativeColor>,
+    /// `==x==` or a bare `<mark>`: the document's default highlight, which a
+    /// custom theme's `--text-highlight-bg` recolors. Explicit
+    /// `style="background:…"` and native emoji colors keep their own paint.
+    default_mark: bool,
     html: rustidian::inline_style::Style,
     link: Option<String>,
     /// The link's index in document order, shared with `editor::link_spans`, so
@@ -85,6 +89,9 @@ struct Table {
 /// Share the reading renderer's inline styles with editable table cells.
 pub(crate) struct TableCell {
     parts: Vec<Inline>,
+    /// True for real Markdown table cells; callout titles share this painter
+    /// but must not pick up `--table-header-*` colors.
+    in_table: bool,
     painted: RefCell<Option<(Weak<egui::Galley>, Vec<crate::math_inline::Placement>)>>,
 }
 
@@ -98,8 +105,16 @@ impl TableCell {
                 .into_iter()
                 .flat_map(|block| block.math.into_iter().chain(block.parts))
                 .collect(),
+            in_table: false,
             painted: RefCell::new(None),
         }
+    }
+
+    /// A cell owned by a Markdown table, so a custom theme's table header
+    /// roles apply where the caller marks a row as the header.
+    pub fn in_table(mut self) -> Self {
+        self.in_table = true;
+        self
     }
 
     pub fn plain_text(&self) -> String {
@@ -133,8 +148,11 @@ impl TableCell {
         job.first_row_min_height = crate::theme::document_size(ui, 23.4);
         let mut math = Vec::new();
         let mut character = 0;
+        let header_role = (header && self.in_table)
+            .then(|| crate::theme::table_header_text(ui))
+            .flatten();
         for part in &self.parts {
-            let mut format = inline_format(ui, part, 0, Some(header));
+            let mut format = inline_format(ui, part, 0, Some(header), false, header_role);
             if let Some(color) = color {
                 format.color = color;
             }
@@ -161,7 +179,7 @@ impl TableCell {
             job.append(
                 "",
                 0.0,
-                inline_format(ui, &Inline::default(), 0, Some(header)),
+                inline_format(ui, &Inline::default(), 0, Some(header), false, header_role),
             );
         }
         let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
@@ -624,9 +642,11 @@ impl Parsed {
                                             style.html,
                                             style.highlight,
                                             style.native_highlight,
+                                            style.default_mark,
                                         ));
                                         style.highlight = None;
                                         style.native_highlight = Some(color);
+                                        style.default_mark = false;
                                     } else {
                                         match rustidian::inline_style::parse(raw) {
                                             Some(rustidian::inline_style::Tag::Open(
@@ -638,23 +658,34 @@ impl Parsed {
                                                     style.html,
                                                     style.highlight,
                                                     style.native_highlight,
+                                                    style.default_mark,
                                                 ));
                                                 style.html.overlay(value);
                                                 if let Some(background) = value.background {
                                                     style.highlight = Some(background);
                                                     style.native_highlight = None;
                                                 }
+                                                // A <mark> whose style names no
+                                                // background keeps the default
+                                                // document highlight.
+                                                style.default_mark = element
+                                                    == rustidian::inline_style::Element::Mark
+                                                    && !tag.attribute("style").is_some_and(|css| {
+                                                        css.to_ascii_lowercase()
+                                                            .contains("background")
+                                                    });
                                             }
                                             Some(rustidian::inline_style::Tag::Close(element))
                                                 if highlights.last().is_some_and(
-                                                    |(open, _, _, _)| *open == element,
+                                                    |(open, _, _, _, _)| *open == element,
                                                 ) =>
                                             {
-                                                let (_, value, highlight, native) =
+                                                let (_, value, highlight, native, marked) =
                                                     highlights.pop().unwrap();
                                                 style.html = value;
                                                 style.highlight = highlight;
                                                 style.native_highlight = native;
+                                                style.default_mark = marked;
                                             }
                                             _ => {}
                                         }
@@ -1986,7 +2017,7 @@ fn show_blocks(
                         response.rect.left_top() - egui::vec2(25.0, 0.0),
                         response.rect.left_bottom() - egui::vec2(25.0, 0.0),
                     ],
-                    egui::Stroke::new(2.0, crate::theme::interactive(ui)),
+                    egui::Stroke::new(2.0, crate::theme::blockquote_border(ui).color),
                 );
             }
             ui.add_space(18.0);
@@ -2108,7 +2139,7 @@ fn show_blocks(
             .map(|find| find.next_matches(&parts_text(&block.parts)))
             .unwrap_or_default();
         for (part_index, part) in block.parts.iter().enumerate() {
-            let mut format = inline_format(ui, part, block.heading, None);
+            let mut format = inline_format(ui, part, block.heading, None, block.quote, None);
             if block.task.is_some_and(|(_, checked)| checked) {
                 format.color = ui.visuals().weak_text_color();
                 format.strikethrough = egui::Stroke::new(1.0, format.color);
@@ -2213,6 +2244,13 @@ fn show_blocks(
                 })
                 .inner
         };
+        // A real block background behind quote text, painted under the label
+        // through a reserved paint slot so it stays behind the glyphs.
+        let quote_background = block
+            .quote
+            .then(|| crate::theme::blockquote_background(ui))
+            .flatten()
+            .map(|color| (ui.painter().add(egui::Shape::Noop), color));
         let response = if block.center {
             ui.vertical_centered(draw).inner
         } else if block.right {
@@ -2221,6 +2259,14 @@ fn show_blocks(
         } else {
             draw(ui)
         };
+        if let Some((slot, color)) = quote_background {
+            let rect = egui::Rect::from_min_max(
+                egui::pos2(response.rect.left() - 26.0, response.rect.top()),
+                egui::pos2(ui.max_rect().right(), response.rect.bottom()),
+            );
+            ui.painter()
+                .set(slot, egui::Shape::rect_filled(rect, 0.0, color));
+        }
         if embedding.is_some() {
             crate::ui_probe::record(
                 ui.ctx(),
@@ -2400,7 +2446,7 @@ fn show_blocks(
                     response.rect.left_top() - egui::vec2(25.0, 0.0),
                     response.rect.left_bottom() - egui::vec2(25.0, 0.0),
                 ],
-                egui::Stroke::new(2.0, crate::theme::interactive(ui)),
+                egui::Stroke::new(2.0, crate::theme::blockquote_border(ui).color),
             );
         }
         if block.heading == 2 {
@@ -2503,6 +2549,8 @@ fn inline_format(
     part: &Inline,
     heading: u8,
     table_header: Option<bool>,
+    quote: bool,
+    header_role: Option<egui::Color32>,
 ) -> egui::TextFormat {
     let mut size = if heading > 0 || !part.code {
         crate::theme::prose_size(ui, heading)
@@ -2533,6 +2581,18 @@ fn inline_format(
         crate::theme::fonts::text("regular")
     };
     let uses_italic_family = !part.code && heading != 1 && !want_bold && want_italic;
+    // An explicit highlight background: native emoji colors first, then an
+    // explicit span/mark background. A default `==mark==` takes the theme's
+    // `--text-highlight-bg` when it declares one, keeping its alpha.
+    let theme_mark = part
+        .default_mark
+        .then(|| crate::theme::highlight(ui))
+        .flatten()
+        .map(|color| [color.r(), color.g(), color.b(), color.a()]);
+    let highlighted = part
+        .native_highlight
+        .map(|color| color.rgba(ui.visuals().dark_mode))
+        .or(theme_mark.or(part.highlight));
     let color = if let Some([red, green, blue, alpha]) = part.html.color {
         egui::Color32::from_rgba_unmultiplied(red, green, blue, alpha)
     } else if part.link.is_some() {
@@ -2541,16 +2601,28 @@ fn inline_format(
         crate::theme::heading(ui, heading)
     } else if part.code && table_header.is_some() {
         ui.visuals().weak_text_color()
+    } else if part.code {
+        crate::theme::code_text(ui)
+    } else if want_bold {
+        // Bold wins over italic when both are set on the same text.
+        crate::theme::bold_text(ui)
+    } else if want_italic {
+        crate::theme::italic_text(ui)
+    } else if let Some(role) = header_role {
+        role
+    } else if table_header.is_some()
+        && let Some(role) = crate::theme::table_text(ui)
+    {
+        role
+    } else if quote {
+        crate::theme::blockquote_text(ui)
     } else {
         ui.visuals().text_color()
     };
     let color = if part.html.color.is_none() {
-        part.native_highlight
-            .map(|color| color.rgba(ui.visuals().dark_mode))
-            .or(part.highlight)
-            .map_or(color, |highlight| {
-                crate::theme::highlight_text(ui, color, highlight)
-            })
+        highlighted.map_or(color, |highlight| {
+            crate::theme::highlight_text(ui, color, highlight)
+        })
     } else {
         color
     };
@@ -2574,19 +2646,16 @@ fn inline_format(
                 1.62
             },
         ),
-        background: if let Some([red, green, blue, alpha]) = part
-            .native_highlight
-            .map(|color| color.rgba(ui.visuals().dark_mode))
-            .or(part.highlight)
-        {
+        background: if let Some([red, green, blue, alpha]) = highlighted {
             egui::Color32::from_rgba_unmultiplied(red, green, blue, alpha)
         } else if part.code && table_header.is_none() {
             ui.visuals().code_bg_color
         } else {
             egui::Color32::TRANSPARENT
         },
+        // `--strikethrough-color` paints only the line, not the crossed text.
         strikethrough: if part.html.strike.unwrap_or(part.strike) {
-            egui::Stroke::new(1.0, color)
+            crate::theme::strikethrough(ui, color)
         } else {
             egui::Stroke::NONE
         },
@@ -2823,9 +2892,12 @@ fn table_job(
     let mut math = Vec::new();
     let mut previous_code = false;
     let mut character = 0;
+    let header_role = header
+        .then(|| crate::theme::table_header_text(ui))
+        .flatten();
     for part in parts {
         let leading = INLINE_PADDING * (usize::from(part.code) + usize::from(previous_code)) as f32;
-        let format = inline_format(ui, part, 0, Some(header));
+        let format = inline_format(ui, part, 0, Some(header), false, header_role);
         if let Some(formula) = &part.math {
             if let Some(placement) = crate::math_inline::append(
                 ui,
@@ -2850,7 +2922,7 @@ fn table_job(
         job.append(
             "",
             0.0,
-            inline_format(ui, &Inline::default(), 0, Some(header)),
+            inline_format(ui, &Inline::default(), 0, Some(header), false, header_role),
         );
     }
     (job, math)
@@ -2990,6 +3062,30 @@ fn show_table(
                 let row_index = index.saturating_sub(header);
                 let row_widths = crate::table_layout::row_widths(&widths, row.len());
                 let bottom = y + heights[index];
+                // Custom theme surfaces: header fill, alternating body rows and
+                // the hovered body row. CSS alpha composites over the page.
+                let row_rect = egui::Rect::from_min_max(
+                    egui::pos2(start.x, y),
+                    egui::pos2(start.x + row_widths.iter().sum::<f32>(), bottom),
+                );
+                let mut fill = if index <= header {
+                    crate::theme::table_header_background(ui)
+                } else if (index - header) % 2 == 0 {
+                    crate::theme::table_row_alt(ui)
+                } else {
+                    None
+                };
+                if index > header
+                    && ui.rect_contains_pointer(row_rect)
+                    && let Some(hover) = crate::theme::table_row_hover(ui)
+                {
+                    fill = Some(hover);
+                }
+                if let Some(fill) = fill
+                    && row_rect.intersects(ui.clip_rect())
+                {
+                    ui.painter().rect_filled(row_rect, 0, fill);
+                }
                 if title {
                     grid_rect.min.y += heights[index];
                 } else if row.len() != columns {
