@@ -63,7 +63,7 @@ def main():
     parser.add_argument("--default-vault", action="store_true", help="Test an extracted executable beside its sample vault, without a vault argument")
     parser.add_argument("--open-file", choices=["md", "txt", "rs", "py", "html", "json", "toml"], help="Check opening and saving an individual document")
     parser.add_argument("--scroll-document", type=Path, help="Read-only source copied into the private scrolling fixture")
-    parser.add_argument("--section", choices=["all", "html-media", "view-modes", "narrow-html", "html-import", "system-open", "system-theme", "graph", "graph-relationships", "graph-state", "graph-animation", "sidebar-boundary", "toolbar-fill", "middle-pan", "agent-terminal", "chat-clipboard", "lifecycle", "quit", "idle-cpu", "emoji", "properties", "images", "tasks", "large-search", "folders", "folder-create", "watch-limit", "instance", "speed", "explorer", "explorer-multi", "reveal", "vault-switch", "vaults", "desktop-vault", "tab-state", "file-toolbar", "folding", "typography", "font-controls", "font-families", "visual-controls", "home-note", "settings", "code", "tab-overflow", "tab-drag", "list-indent", "list-enter", "external-rename", "customize", "rename-unsupported", "delimiter-pairs", "image-import", "note-dialogs", "syntax", "sidebar-keys", "large-folders", "tree-scroll", "context-menu", "keyboard-focus", "reading-code", "tables", "inline-styles", "table-edit", "table-links", "table-input", "table-resize", "table-edges", "table-layout", "table-select", "chrome-spacing", "find-navigation", "trash-options", "palettes", "callouts", "persian", "attachments", "bookmarks", "essential", "colors", "native-highlights", "page-preview", "quick-ranking", "quick-create", "navigation", "hover", "title", "scrolling", "diagrams", "math", "chrome", "note-aids", "note-creators", "tab-actions", "tab-restore", "tab-close-menu", "link-fragments", "block-completion", "note-embeds", "backlink-context", "file-copy", "folder-copy", "file-move", "drag-move", "explorer-order", "read-aloud", "dictation", "voice-account", "workspaces", "recovery", "palette-queued", "unicode-queued", "undo", "drawing", "drawing-gestures", "drawing-library", "drawing-tools"], default="all")
+    parser.add_argument("--section", choices=["all", "html-media", "view-modes", "narrow-html", "html-import", "system-open", "system-theme", "graph", "graph-relationships", "graph-state", "graph-animation", "sidebar-boundary", "toolbar-fill", "middle-pan", "agent-terminal", "chat-clipboard", "lifecycle", "quit", "idle-cpu", "emoji", "properties", "images", "tasks", "large-search", "folders", "folder-create", "watch-limit", "instance", "speed", "explorer", "explorer-multi", "reveal", "vault-switch", "vaults", "desktop-vault", "tab-state", "file-toolbar", "folding", "typography", "font-controls", "font-families", "visual-controls", "home-note", "settings", "code", "tab-overflow", "tab-drag", "list-indent", "list-enter", "external-rename", "customize", "rename-unsupported", "delimiter-pairs", "image-import", "note-dialogs", "syntax", "sidebar-keys", "large-folders", "tree-scroll", "context-menu", "keyboard-focus", "reading-code", "tables", "inline-styles", "table-edit", "table-links", "table-input", "table-resize", "table-edges", "table-layout", "table-select", "chrome-spacing", "find-navigation", "trash-options", "palettes", "custom-theme", "callouts", "persian", "attachments", "bookmarks", "essential", "colors", "native-highlights", "page-preview", "quick-ranking", "quick-create", "navigation", "hover", "title", "scrolling", "diagrams", "math", "chrome", "note-aids", "note-creators", "tab-actions", "tab-restore", "tab-close-menu", "link-fragments", "block-completion", "note-embeds", "backlink-context", "file-copy", "folder-copy", "file-move", "drag-move", "explorer-order", "read-aloud", "dictation", "voice-account", "workspaces", "recovery", "palette-queued", "unicode-queued", "undo", "drawing", "drawing-gestures", "drawing-library", "drawing-tools"], default="all")
     parser.add_argument("--report-dir", type=Path, help="Retain this run in a separate evidence directory")
     parser._option_string_actions["--section"].choices += ["startup", "reading-links", "drawing-menu", "large-files", "everyday", "background-io", "quiet-warning", "html-standalone", "deletion-undo", "deletion-storage", "quiet-errors"]
     args = parser.parse_args()
@@ -4541,6 +4541,165 @@ int rename(const char *source, const char *destination) {
                 results.append("Settings close control stays inside the shared padded header in dark and light, and real clicks close the dialog")
                 results.append("Standard form actions share readable button geometry; Trash has a non-editable target and cancellation preserves every original note")
 
+            def custom_theme_checks():
+                nonlocal app, window
+                source = "# Custom theme sample\n\n[[Home]] and **custom color** text.\n\n- [x] Keep contrast\n"
+                note = fixture / "Notes/Custom theme sample.md"
+                note.write_text(source)
+                command("Refresh vault")
+                open_note("Custom theme sample")
+                theme_file = base / "state/rustidian/theme.css"
+
+                def background_color():
+                    header = control_bounds("button:More options")
+                    return ImageGrab.grab(xdisplay=display).getpixel((round((header[0] + header[2]) / 2), round(header[3] + 12)))[:3]
+
+                def expect_background(expected, label):
+                    deadline = time.monotonic() + 3
+                    while True:
+                        actual = background_color()
+                        if max(abs(a-b) for a,b in zip(actual, expected)) <= 2:
+                            return actual
+                        assert app.poll() is None, "App exited before presenting the custom theme"
+                        if time.monotonic() >= deadline:
+                            raise AssertionError(("Custom theme background did not apply", label, actual, expected))
+                        time.sleep(.05)
+
+                def open_custom_settings(search=False):
+                    command("Open settings")
+                    if search:
+                        type_text("css")
+                        control_bounds("settings-palette:Custom")
+                        capture("native-custom-theme-search-css.png")
+                        key("ctrl+a")
+                        key("BackSpace")
+                    click_control("settings-page:Appearance")
+                    palette_ready()
+                    click_control("settings-palette:Custom")
+                    control_bounds("settings-theme-css")
+
+                def replace_css(css):
+                    click_control("settings-theme-css")
+                    key("ctrl+a")
+                    paste_text(css)
+                    time.sleep(.3)
+
+                def apply_css(css):
+                    replace_css(css)
+                    click_control("settings-theme-css-apply")
+                    deadline = time.monotonic() + 3
+                    while True:
+                        if theme_file.exists() and theme_file.read_text() == css:
+                            return
+                        assert app.poll() is None, "App exited before saving the custom theme"
+                        if time.monotonic() >= deadline:
+                            raise AssertionError(("theme.css did not preserve the exact CSS", theme_file.exists(), theme_file.read_text() if theme_file.exists() else None, css))
+                        time.sleep(.05)
+
+                def session_state():
+                    states = [json.loads(path.read_text()) for path in (base / "state/rustidian").glob("*.json")]
+                    return next((state for state in states if any(path == "Notes/Custom theme sample.md" for path, _ in state.get("tabs", []))), None)
+
+                # Case one: Rustidian's own variables apply exactly, survive restart and persist app-wide.
+                set_theme(True)
+                open_custom_settings(search=True)
+                first_css = """/* Native variables */
+:root {
+  --dark-background: #181420;
+  --dark-sidebar: #100d18;
+  --dark-accent: #c678dd;
+  --dark-text: #f2e8ff;
+  --dark-muted: #a899c0;
+  --light-background: #fff8e8;
+  --light-sidebar: #efe4c8;
+  --light-accent: #8a4b00;
+  --light-text: #302410;
+  --light-muted: #76644a;
+}
+"""
+                capture("native-custom-theme-editor.png")
+                apply_css(first_css)
+                assert json.loads((base / "state/rustidian/palette").read_text()) == "custom"
+                key("Escape")
+                expect_background((24, 20, 32), "native variables in dark")
+                capture("native-custom-theme-document-dark.png")
+                deadline = time.monotonic() + 3
+                while True:
+                    state = session_state()
+                    if state and state.get("palette") == "custom" and state.get("dark") is True:
+                        break
+                    assert app.poll() is None, "App exited before saving the custom palette session"
+                    if time.monotonic() >= deadline:
+                        raise AssertionError(("Custom palette was not saved in the vault session", state))
+                    time.sleep(.05)
+                results.append("The Settings search finds CSS, the Custom palette accepts exact native color variables and applies them immediately")
+
+                confirm_quit()
+                app.wait(timeout=10)
+                app = launch_app(launch_command)
+                window = ready_window()
+                expect_background((24, 20, 32), "native variables after restart")
+                capture("native-custom-theme-restored-dark.png")
+                results.append("A real restart restores the Custom palette and exact theme.css colors before Settings opens")
+
+                # Case two: common Obsidian aliases follow their light and dark scopes.
+                second_css = """:root {
+  --background-primary: #101010;
+  --text-normal: #202020;
+}
+.theme-dark {
+  --page: #071622;
+  --background-primary: var(--page);
+  --background-secondary: #031018;
+  --accent-color: rgb(64, 180, 255);
+  --text-accent: var(--accent-color);
+  --text-normal: #e8f4ff;
+  --text-muted: hsl(210, 20%, 70%);
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --page: #fff7df;
+    --background-primary: var(--page);
+    --background-secondary: #eee0b8;
+    --accent-color: hsl(24, 80%, 34%);
+    --text-accent: var(--accent-color);
+  }
+}
+"""
+                open_custom_settings()
+                apply_css(second_css)
+                key("Escape")
+                expect_background((7, 22, 34), "Obsidian aliases in dark")
+                capture("native-custom-theme-obsidian-dark.png")
+                set_theme(False)
+                expect_background((255, 247, 223), "Obsidian aliases in light")
+                capture("native-custom-theme-obsidian-light.png")
+                results.append("Obsidian color aliases inside .theme-dark and a light media query produce distinct dark and light native appearances")
+
+                # Case three: invalid input is explained, cannot overwrite the saved theme and leaves the window unchanged.
+                valid_before = theme_file.read_bytes()
+                open_custom_settings()
+                replace_css(":root { --accent: url(https://example.invalid/accent.svg); }\n")
+                control_bounds("settings-theme-css-error")
+                click_control("settings-theme-css-apply")
+                capture("native-custom-theme-invalid.png")
+                assert theme_file.read_bytes() == valid_before, "Invalid CSS must not overwrite theme.css"
+                key("Escape")
+                expect_background((255, 247, 223), "invalid CSS leaves light unchanged")
+                assert note.read_text() == source
+                results.append("Invalid CSS shows an inline error, Apply does not write it and the previous light appearance remains intact")
+
+                command("Open settings")
+                click_control("settings-page:Appearance")
+                palette_ready()
+                click_control("settings-palette:Original teal")
+                key("Escape")
+                set_theme(True)
+                expect_background((23, 27, 29), "restored teal dark")
+                assert json.loads((base / "state/rustidian/palette").read_text()) == "teal"
+                assert note.read_text() == source
+                results.append("Returning to Original teal restores the built-in dark palette without changing the note")
+
             def palette_checks():
                 nonlocal app, window
                 def expect_icons(value):
@@ -4590,7 +4749,7 @@ int rename(const char *source, const char *destination) {
                         click_control("settings-palette:" + label)
                         palette_ready()
                         expect_icons(value)
-                        cards = [control_bounds("settings-palette:" + name) for name, _ in palettes]
+                        cards = [control_bounds("settings-palette:" + name) for name, _ in palettes] + [control_bounds("settings-palette:Custom")]
                         viewport = control_bounds("settings-viewport")
                         assert all(card[0] >= viewport[0] and card[2] <= viewport[2] for card in cards), ("Every palette card must be visible without horizontal scrolling", cards, viewport)
                         xdo("mousemove", "--sync", "100", "20");pause()
@@ -20301,6 +20460,11 @@ int rename(const char *source, const char *destination) {
                 (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
                 print(json.dumps({"status": "passed", "checks": len(results), "section": "palettes"}))
                 return
+            if args.section == "custom-theme":
+                custom_theme_checks()
+                (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
+                print(json.dumps({"status": "passed", "checks": len(results), "section": "custom-theme"}))
+                return
             if args.section == "image-import":
                 image_import_checks()
                 (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2))
@@ -20991,6 +21155,7 @@ int rename(const char *source, const char *destination) {
                 table_layout_checks,
                 trash_options_checks,
                 palette_checks,
+                custom_theme_checks,
                 callout_checks,
                 bookmark_checks,
                 persian_checks,

@@ -6,6 +6,9 @@ mod emoji_glyphs;
 #[path = "palette.rs"]
 pub mod palette;
 
+#[path = "theme/custom.rs"]
+pub mod custom;
+
 #[path = "fonts.rs"]
 pub mod fonts;
 #[cfg(target_os = "macos")]
@@ -56,6 +59,29 @@ pub const DARK_MUTED: Color32 = Color32::from_rgb(155, 165, 165);
 pub const LIGHT_MUTED: Color32 = Color32::from_rgb(101, 112, 113);
 pub const DARK_FAINT: Color32 = Color32::from_rgb(104, 115, 117);
 pub const DEFAULT_DOCUMENT_FONT_SIZE: u8 = 18;
+
+pub(crate) fn palette_colors(
+    ctx: &egui::Context,
+    palette: palette::Palette,
+    dark: bool,
+) -> custom::Colors {
+    if palette == palette::Palette::Custom {
+        return custom::current(ctx).colors(dark);
+    }
+    custom::Colors {
+        background: palette.background(dark),
+        sidebar: palette.side(dark),
+        accent: palette.accent(dark),
+        text: palette.foreground(dark).unwrap_or(if dark {
+            DARK_TEXT
+        } else {
+            Color32::from_rgb(37, 37, 36)
+        }),
+        muted: palette
+            .muted(dark)
+            .unwrap_or(if dark { DARK_MUTED } else { LIGHT_MUTED }),
+    }
+}
 
 /// The one spacing scale for the app chrome: every gap, margin and padding is one of
 /// these. Note text keeps Obsidian's em-based typography (`preview.rs`), not this scale.
@@ -515,17 +541,20 @@ fn apply_style(ctx: &egui::Context, dark: bool) {
     visuals.widgets.hovered.bg_stroke = Stroke::NONE;
     visuals.widgets.active.bg_fill = visuals.widgets.active.weak_bg_fill;
     let palette = palette::current(ctx);
+    let colors = palette_colors(ctx, palette, dark);
     if palette != palette::Palette::Teal {
-        let accent = palette.accent(dark);
-        visuals.panel_fill = palette.side(dark);
+        let accent = colors.accent;
+        visuals.panel_fill = colors.sidebar;
         visuals.extreme_bg_color = visuals.panel_fill;
-        visuals.window_fill = palette.background(dark);
+        visuals.window_fill = colors.background;
         visuals.code_bg_color = visuals.panel_fill;
         visuals.hyperlink_color = accent;
         visuals.selection.bg_fill = accent.gamma_multiply(0.20);
         visuals.selection.stroke = Stroke::new(1.0, accent);
     }
-    if let Some(foreground) = palette.foreground(dark) {
+    if palette == palette::Palette::Custom {
+        visuals.override_text_color = Some(colors.text);
+    } else if let Some(foreground) = palette.foreground(dark) {
         visuals.override_text_color = Some(foreground);
     }
     let background = visuals.window_fill;
@@ -578,11 +607,13 @@ fn apply_style(ctx: &egui::Context, dark: bool) {
     visuals.widgets.open.weak_bg_fill = hover;
     visuals.widgets.open.bg_stroke = border;
     visuals.window_stroke = border;
-    visuals.weak_text_color = Some(
+    visuals.weak_text_color = Some(if palette == palette::Palette::Custom {
+        colors.muted
+    } else {
         palette
             .muted(dark)
-            .unwrap_or_else(|| blend(background, foreground, 0.80)),
-    );
+            .unwrap_or_else(|| blend(background, foreground, 0.80))
+    });
     visuals.faint_bg_color = blend(background, Color32::WHITE, if dark { 0.025 } else { 0.42 });
     visuals.widgets.noninteractive.bg_stroke =
         Stroke::new(1.0, blend(background, foreground, 0.15));

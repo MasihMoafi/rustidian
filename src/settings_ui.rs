@@ -90,7 +90,7 @@ impl Page {
     fn matches(self, query: &str) -> bool {
         let terms = match self {
             Self::Appearance => {
-                "appearance base color scheme theme palette system dark light button outlines borders font text size interface monospace family"
+                "appearance base color scheme theme palette custom css colors variables stylesheet system dark light button outlines borders font text size interface monospace family"
             }
             Self::Interface => "interface zoom sidebar shortcuts toolbar",
             Self::Editor => {
@@ -409,6 +409,69 @@ impl NotesApp {
         changed
     }
 
+    fn custom_theme_controls(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        ui.add_space(crate::theme::space::XL);
+        ui.strong("Custom colors");
+        ui.add_space(crate::theme::space::XS);
+        ui.weak("Edit literal hex, rgb(), hsl() or var() color variables. Common Obsidian aliases such as --background-primary, --text-normal and --text-accent are recognized inside :root, .theme-light, .theme-dark and light or dark media queries.");
+        if let Some(path) = theme::custom::path() {
+            ui.weak(format!("Saved as {}", path.display()));
+        }
+        ui.add_space(crate::theme::space::S);
+        group(ui, |ui| {
+            let draft_id = egui::Id::unique("settings-custom-theme-css-draft");
+            if ctx.data(|data| data.get_temp::<String>(draft_id)).is_none() {
+                ctx.data_mut(|data| data.insert_temp(draft_id, theme::custom::css_text()));
+            }
+            let mut css = ctx
+                .data(|data| data.get_temp::<String>(draft_id))
+                .unwrap_or_else(theme::custom::css_text);
+            let response = ui.add(
+                TextEdit::multiline(&mut css)
+                    .id(draft_id.with("editor"))
+                    .font(egui::FontId::monospace(13.0))
+                    .desired_width(f32::INFINITY)
+                    .desired_rows(9)
+                    .margin(crate::theme::space::margin(
+                        crate::theme::space::S,
+                        crate::theme::space::S,
+                    )),
+            );
+            crate::ui_probe::record(ctx, "settings-theme-css", response.rect);
+            if response.has_focus() {
+                crate::ui_probe::record(ctx, "settings-theme-css-focused", response.rect);
+            }
+            if response.changed() {
+                ctx.data_mut(|data| data.insert_temp(draft_id, css.clone()));
+            }
+            let validation = theme::custom::parse(&css).err();
+            if let Some(error) = &validation {
+                ui.add_space(crate::theme::space::XS);
+                let error_label = ui.colored_label(ui.visuals().error_fg_color, error.as_str());
+                crate::ui_probe::record(ctx, "settings-theme-css-error", error_label.rect);
+            }
+            ui.add_space(crate::theme::space::M);
+            ui.horizontal_wrapped(|ui| {
+                let apply = ui.add_enabled(validation.is_none(), egui::Button::new("Apply colors"));
+                crate::ui_probe::record(ctx, "settings-theme-css-apply", apply.rect);
+                if apply.clicked() {
+                    match theme::custom::write(&css) {
+                        Ok(custom) => {
+                            theme::custom::replace(ctx, custom);
+                            theme::apply_appearance(ctx, self.appearance);
+                            self.status = "Custom colors applied".into();
+                            self.error = None;
+                        }
+                        Err(error) => {
+                            self.error = Some(format!("Custom colors weren’t saved: {error}"));
+                        }
+                    }
+                }
+                ui.weak("Applies immediately when the Custom palette is selected.");
+            });
+        });
+    }
+
     pub(super) fn settings_ui(
         &mut self,
         ui: &mut egui::Ui,
@@ -554,6 +617,9 @@ impl NotesApp {
                         }
                         if self.settings_page == Page::Appearance {
                             changed |= theme::palette::picker(ui, &mut self.palette, self.dark);
+                            if self.palette == theme::palette::Palette::Custom {
+                                self.custom_theme_controls(ui, ctx);
+                            }
                         }
                         group(ui, |ui| match self.settings_page {
                             Page::Appearance => {
