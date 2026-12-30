@@ -413,16 +413,13 @@ impl NotesApp {
         ui.add_space(crate::theme::space::XL);
         ui.strong("Custom colors");
         ui.add_space(crate::theme::space::XS);
-        ui.weak("Edit literal hex, rgb(), hsl() or var() color variables. Common Obsidian aliases such as --background-primary, --text-normal and --text-accent are recognized inside :root, .theme-light, .theme-dark and light or dark media queries.");
+        ui.weak("Use opaque hex, rgb(), hsl() or simple var() colors. Common Obsidian aliases are recognized in :root, .theme-light, .theme-dark and matching media queries; other CSS is not applied.");
         if let Some(path) = theme::custom::path() {
             ui.weak(format!("Saved as {}", path.display()));
         }
         ui.add_space(crate::theme::space::S);
         group(ui, |ui| {
             let draft_id = egui::Id::unique("settings-custom-theme-css-draft");
-            if ctx.data(|data| data.get_temp::<String>(draft_id)).is_none() {
-                ctx.data_mut(|data| data.insert_temp(draft_id, theme::custom::css_text()));
-            }
             let mut css = ctx
                 .data(|data| data.get_temp::<String>(draft_id))
                 .unwrap_or_else(theme::custom::css_text);
@@ -431,7 +428,7 @@ impl NotesApp {
                     .id(draft_id.with("editor"))
                     .font(egui::FontId::monospace(13.0))
                     .desired_width(f32::INFINITY)
-                    .desired_rows(9)
+                    .desired_rows(8)
                     .margin(crate::theme::space::margin(
                         crate::theme::space::S,
                         crate::theme::space::S,

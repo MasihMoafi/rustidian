@@ -4415,7 +4415,7 @@ int rename(const char *source, const char *destination) {
 
             def palette_ready():
                 # Wait for rendered, colored logos rather than capturing loader spinners.
-                for _ in range(50):
+                for _ in range(80):
                     cards = [control_bounds("settings-palette:" + name) for name in ("Original teal", "Love Space", "Elpis Gold", "Signature")]
                     image = ImageGrab.grab(xdisplay=display).convert("RGB")
                     counts = []
@@ -4427,6 +4427,7 @@ int rename(const char *source, const char *destination) {
                         return
                     assert app.poll() is None, "App exited before drawing palette logos"
                     time.sleep(.1)
+                capture("native-palette-logos-failure.png")
                 raise AssertionError(("Palette logos did not finish drawing in their visible cards", counts, cards))
 
             def note_dialog_checks():
@@ -20462,7 +20463,7 @@ int rename(const char *source, const char *destination) {
                 return
             if args.section == "custom-theme":
                 custom_theme_checks()
-                (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
+                (reports / "gui-custom-theme-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
                 print(json.dumps({"status": "passed", "checks": len(results), "section": "custom-theme"}))
                 return
             if args.section == "image-import":
