@@ -307,11 +307,14 @@ fn parse_rules(
         };
         let body = &input[open + 1..close];
         let lower = selector.to_ascii_lowercase();
-        if lower.starts_with("@media")
-            && let Some(scope) = narrow(inherited, themed_scope(&lower))
-        {
-            parse_rules(body, scope, parsed, order)?;
-        } else if lower.starts_with("@supports") || lower.starts_with("@layer") {
+        let compact: String = lower.split_whitespace().collect();
+        if lower.starts_with("@media") {
+            if compact.contains("prefers-color-scheme")
+                && let Some(scope) = narrow(inherited, themed_scope(&lower))
+            {
+                parse_rules(body, scope, parsed, order)?;
+            }
+        } else if lower.starts_with("@layer") {
             parse_rules(body, inherited, parsed, order)?;
         } else if !lower.starts_with('@')
             && let Some(scope) = rule_scope(&lower).and_then(|scope| narrow(inherited, scope))
@@ -669,6 +672,28 @@ mod tests {
         .unwrap();
         assert_eq!(rgb(theme.dark.background), [34, 34, 34]);
         assert_eq!(rgb(theme.dark.accent), [51, 102, 153]);
+    }
+
+    #[test]
+    fn unscoped_rustidian_variables_beat_scoped_obsidian_aliases() {
+        for css in [
+            ":root { --background: #222222; } .theme-dark { --background-primary: #111111; }",
+            ".theme-dark { --background-primary: #111111; } :root { --background: #222222; }",
+        ] {
+            let theme = parse(css).unwrap();
+            assert_eq!(rgb(theme.dark.background), [34, 34, 34]);
+        }
+    }
+
+    #[test]
+    fn unsupported_conditional_blocks_do_not_override_fallbacks() {
+        let theme = parse(
+            ":root { --background-primary: #fafafa; }
+             @supports (color: oklch(50% 0.1 200)) { :root { --background-primary: #000000; } }
+             @media (min-width: 1px) { :root { --background-primary: #111111; } }",
+        )
+        .unwrap();
+        assert_eq!(rgb(theme.light.background), [250, 250, 250]);
     }
 
     #[test]
