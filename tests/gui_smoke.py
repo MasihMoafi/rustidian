@@ -4699,7 +4699,7 @@ int rename(const char *source, const char *destination) {
                     bounds = control_bounds("settings-palette:Original teal", required=False)
                     if bounds and view[1] <= bounds[1] and bounds[3] <= view[3]:
                         break
-                    xdo("mousemove", "--sync", str(round(view[2] + 3)), str(round((view[1] + view[3]) / 2)))
+                    xdo("mousemove", "--sync", str(round(view[0] + 10)), str(round((view[1] + view[3]) / 2)))
                     xdo("click", "4")
                     time.sleep(.1)
                 click_control("settings-palette:Original teal")
