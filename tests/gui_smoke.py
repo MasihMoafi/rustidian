@@ -4343,6 +4343,7 @@ int rename(const char *source, const char *destination) {
                 click_control("copy-code:1")
                 create_note_named('Reading clipboard.md')
                 command("Source editing")
+                editor_end()
                 key("ctrl+a")
                 key("ctrl+v")
                 key("ctrl+s")
@@ -4543,9 +4544,28 @@ int rename(const char *source, const char *destination) {
 
             def custom_theme_checks():
                 nonlocal app, window
-                source = "# Custom theme sample\n\n[[Home]] and **custom color** text.\n\n- [x] Keep contrast\n"
+                source = (
+                    "# Custom theme sample\n\n"
+                    "[[Home]] and **custom color** plus *italic* text, `inline code`, ==default highlight== and ~~strike~~.\n\n"
+                    "## Theme section\n\n"
+                    "> Quoted words stay readable.\n\n"
+                    "| Name | Value |\n"
+                    "| --- | --- |\n"
+                    "| Alpha | One |\n"
+                    "| Beta | Two |\n\n"
+                    "```rust\n"
+                    "fn main() {\n"
+                    "    // custom comment\n"
+                    "    let text = \"custom string\";\n"
+                    "    let number = 42;\n"
+                    "}\n"
+                    "```\n"
+                )
                 note = fixture / "Notes/Custom theme sample.md"
                 note.write_text(source)
+                isolated = fixture / "Notes/Theme isolated.md"
+                isolated_text = "# Theme isolated\n\nOne node with no links.\n"
+                isolated.write_text(isolated_text)
                 command("Refresh vault")
                 open_note("Custom theme sample")
                 theme_file = base / "state/rustidian/theme.css"
@@ -4599,8 +4619,31 @@ int rename(const char *source, const char *destination) {
                             raise AssertionError(("theme.css did not preserve the exact CSS", theme_file.exists(), theme_file.read_text() if theme_file.exists() else None, css))
                         time.sleep(.05)
 
+                def count_color(picture, color, box=None, tolerance=12):
+                    if box is not None:
+                        picture = picture.crop(tuple(round(value) for value in box))
+                    return sum(
+                        max(abs(pixel[channel] - color[channel]) for channel in range(3)) <= tolerance
+                        for pixel in pixel_data(picture)
+                    )
+
+                def expect_picture_colors(name, checks):
+                    picture = Image.open(reports / name).convert("RGB")
+                    missing = []
+                    for color, minimum in checks:
+                        count = count_color(picture, color)
+                        if count < minimum:
+                            missing.append((color, count, minimum))
+                    assert not missing, (name, missing)
+
+                def sidebar_color():
+                    # Six pixels inside the panel inset: empty padding rather
+                    # than a file row, button glyph, border or status bar.
+                    return ImageGrab.grab(xdisplay=display).getpixel((6, 500))[:3]
+
                 def session_state():
                     states = [json.loads(path.read_text()) for path in (base / "state/rustidian").glob("*.json")]
+                    states = [state for state in states if isinstance(state, dict)]
                     return next((state for state in states if any(path == "Notes/Custom theme sample.md" for path, _ in state.get("tabs", []))), None)
 
                 # Case one: Rustidian's own variables apply exactly, survive restart and persist app-wide.
@@ -4645,7 +4688,7 @@ int rename(const char *source, const char *destination) {
                 capture("native-custom-theme-restored-dark.png")
                 results.append("A real restart restores the Custom palette and exact theme.css colors before Settings opens")
 
-                # Case two: common Obsidian aliases follow their light and dark scopes.
+                # Case two: common Obsidian aliases and semantic color roles follow their light and dark scopes.
                 second_css = """:root {
   --background-primary: #101010;
   --text-normal: #202020;
@@ -4658,6 +4701,38 @@ int rename(const char *source, const char *destination) {
   --text-accent: var(--color-accent);
   --text-normal: #e8f4ff;
   --text-muted: hsl(210, 20%, 70%);
+  --text-faint: #5f7080;
+  --text-selection: rgba(64, 180, 255, .35);
+  --caret-color: #ff00ff;
+  --code-background: #101820;
+  --code-normal: #d0e8ff;
+  --code-keyword: #ff4fd8;
+  --code-string: #4fff88;
+  --code-comment: #778899;
+  --code-value: #ffaa33;
+  --h1-color: #ff3355;
+  --bold-color: #ff7f00;
+  --italic-color: #00d5a0;
+  --strikethrough-color: #ffff00;
+  --text-highlight-bg: rgba(255, 0, 128, .45);
+  --blockquote-color: #b8e0ff;
+  --blockquote-border-color: #ff00aa;
+  --blockquote-background-color: #14283c;
+  --table-text-color: #e0f0ff;
+  --table-header-color: #ffff66;
+  --table-header-background: #203040;
+  --table-row-alt-background: #182838;
+  --table-row-background-hover: #26465e;
+  --table-border-color: #446677;
+  --graph-text: #e8f4ff;
+  --graph-line: #406080;
+  --graph-node: #80a0c0;
+  --graph-node-focused: #ffcc00;
+  --background-modifier-border: #334455;
+  --background-modifier-hover: #306040;
+  --background-modifier-active-hover: #2a4050;
+  --scrollbar-thumb-bg: #557788;
+  --scrollbar-bg: #101820;
 }
 @media (prefers-color-scheme: light) {
   :root {
@@ -4673,13 +4748,176 @@ int rename(const char *source, const char *destination) {
                 apply_css(second_css)
                 key("Escape")
                 expect_background((7, 22, 34), "Obsidian aliases in dark")
+                assert max(abs(a-b) for a,b in zip(sidebar_color(), (3, 16, 24))) <= 2, sidebar_color()
+                command("Reading view")
+                control_bounds("code-block:0")
                 capture("native-custom-theme-obsidian-dark.png")
+                expect_picture_colors("native-custom-theme-obsidian-dark.png", [
+                    ((255, 51, 85), 2),    # h1
+                    ((255, 127, 0), 2),    # bold
+                    ((0, 213, 160), 2),    # italic
+                    ((208, 232, 255), 2),  # ordinary inline/fenced code
+                    ((255, 0, 170), 2),    # quote border
+                    ((20, 40, 60), 20),    # quote background
+                    ((32, 48, 64), 20),    # table header background
+                    ((255, 255, 102), 2),  # table header text
+                    ((24, 40, 56), 20),    # alternating table row
+                    ((68, 102, 119), 4),   # table border
+                ])
+                colored_pixels([
+                    (255, 79, 216),   # keyword
+                    (79, 255, 136),   # string
+                    (119, 136, 153),  # comment
+                    (255, 170, 51),   # number/value
+                ])
+                results.append("Obsidian color aliases inside .theme-dark produce exact document, quote, table and syntax colors in Reading view")
+
+                collapse_folders()
+                row = control_bounds("file:Home.md")
+                xdo("mousemove", "--sync", "1000", "880")
+                pause()
+                xdo("mousemove", "--sync", str(round((row[0] + row[2]) / 2)), str(round((row[1] + row[3]) / 2)))
+                deadline = time.monotonic() + 2
+                while True:
+                    hovered = ImageGrab.grab(xdisplay=display).crop(tuple(round(value) for value in row)).convert("RGB")
+                    hover_count = count_color(hovered, (48, 96, 64), tolerance=8)
+                    if hover_count > 20:
+                        break
+                    assert time.monotonic() < deadline, ("Custom hover fill did not appear on a real file row", hover_count)
+                    time.sleep(.1)
+                xdo("mousemove", "--sync", "1000", "880")
+                pause()
+                results.append("The custom background-modifier hover color appears on a real sidebar row without changing selection behavior")
+
+                command("Source editing")
+                editor_end()
+                key("ctrl+a")
+                capture("native-custom-theme-selection-dark.png")
+                picture = Image.open(reports / "native-custom-theme-selection-dark.png").convert("RGB")
+                assert count_color(picture, (27, 77, 111), tolerance=18) > 20, "Translucent text-selection did not composite over the dark document"
+                key("Right")
+                command("Live preview")
+                time.sleep(.5)
+                capture("native-custom-theme-live-dark.png")
+                expect_picture_colors("native-custom-theme-live-dark.png", [
+                    ((255, 51, 85), 2),
+                    ((255, 127, 0), 2),
+                    ((0, 213, 160), 2),
+                    ((20, 40, 60), 10),
+                    ((32, 48, 64), 10),
+                ])
+                colored_pixels([(255, 79, 216), (79, 255, 136), (119, 136, 153)])
+                assert note.read_text() == source
+                results.append("Live preview keeps the same heading, emphasis, quote, table and syntax roles without changing note bytes")
+
+                command("Graph view: Open graph view")
+                control_bounds("global-graph:canvas")
+                time.sleep(1)
+                capture("native-custom-theme-graph-dark.png")
+                expect_picture_colors("native-custom-theme-graph-dark.png", [
+                    ((128, 160, 192), 2),  # ordinary nodes
+                    ((64, 96, 128), 1),    # edges
+                ])
+                key("ctrl+w")
+                open_note("Theme isolated")
+                command("Graph view: Open local graph")
+                control_bounds("local-graph:canvas")
+                time.sleep(1)
+                capture("native-custom-theme-local-graph-dark.png")
+                expect_picture_colors("native-custom-theme-local-graph-dark.png", [
+                    ((255, 204, 0), 2),  # focused root node
+                ])
+                click_control("local-graph:close", hold=.15)
+                open_note("Custom theme sample")
+                command("Reading view")
+                assert isolated.read_text() == isolated_text
+                results.append("Graph nodes, edges and the focused local root honor their custom color roles")
+
                 set_theme(False)
                 expect_background((255, 247, 223), "Obsidian aliases in light")
+                assert max(abs(a-b) for a,b in zip(sidebar_color(), (238, 224, 184))) <= 2, sidebar_color()
                 capture("native-custom-theme-obsidian-light.png")
-                results.append("Obsidian color aliases inside .theme-dark and a light media query produce distinct dark and light native appearances")
+                results.append("The light color-scheme media query produces a distinct light native appearance")
+                # Case three: a large copied theme keeps its valid colors despite hostile unrelated CSS.
+                set_theme(True)
+                noise = "/* copied theme noise */\n.widget-aaaaaaaa { margin: 0; animation: pulse 1s; --unused-aaaaaaaa: 12px; }\n"
+                copied_css = """body {
+  --base-h: 210;
+  --base-s: 35%;
+  --base-l: 18%;
+  --accent-h: 174;
+  --accent-s: 72%;
+  --accent-l: 50%;
+}
+@keyframes pulse { from { opacity: 0; } to { opacity: 1; } }
+@media (min-width: 800px) {
+  :root { --background-primary: #000000; }
+}
+.theme-dark {
+  background-image: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg"></svg>');
+  animation: pulse 1s linear infinite;
+  --bg1: hsl(var(--base-h), var(--base-s), calc(var(--base-l) - 4%));
+  --background-primary: var(--bg1);
+  --background-secondary: light-dark(#fff7df, #031018);
+  --accent: hsl(var(--accent-h), var(--accent-s), calc(var(--accent-l) - 10%));
+  --color-red-rgb: 255, 32, 96;
+  --code-string: rgba(var(--color-red-rgb), .9);
+  --h2-color: color-mix(in srgb, #0000ff 25%, #ff0000);
+  --muted: not-a-color;
+}
+.markdown-preview-view {
+  --background-primary: #ffffff;
+}
+.theme-darkness {
+  --background-primary: #010203;
+}
+"""
+                large_css = noise * 850 + copied_css
+                assert len(large_css.encode()) > 65_536
+                open_custom_settings()
+                replace_css(large_css)
+                control_bounds("settings-theme-css-warning")
+                started = time.monotonic()
+                apply_css(large_css)
+                apply_elapsed = time.monotonic() - started
+                assert apply_elapsed < 8, ("A full-theme paste took too long to validate and save", apply_elapsed)
+                first_large_bytes = theme_file.read_bytes()
+                click_control("settings-theme-css-apply")
+                deadline = time.monotonic() + 3
+                while theme_file.read_bytes() != first_large_bytes and time.monotonic() < deadline:
+                    time.sleep(.05)
+                assert theme_file.read_bytes() == first_large_bytes, "Repeating Apply must be byte-stable"
+                key("Escape")
+                expect_background((23, 36, 48), "large copied theme in dark")
+                command("Reading view")
+                capture("native-custom-theme-large-copied-dark.png")
+                expect_picture_colors("native-custom-theme-large-copied-dark.png", [
+                    ((29, 175, 161), 2),   # hsl+var+calc accent/link
+                    ((191, 0, 64), 2),     # color-mix h2
+                    ((3, 16, 24), 20),     # light-dark sidebar surface
+                ])
+                assert note.read_text() == source
+                results.append(f"A {len(large_css.encode())}-byte copied theme with layout, animation, a data URL, false selectors and one invalid variable still applied its valid var/hsl/calc/rgb/color-mix colors in {apply_elapsed:.2f}s")
 
-                # Case three: invalid input is explained, cannot overwrite the saved theme and leaves the window unchanged.
+                # A corrupt external file falls back to the default custom colors; restoring valid bytes restores the theme.
+                valid_before = theme_file.read_bytes()
+                confirm_quit()
+                app.wait(timeout=10)
+                theme_file.write_text(":root { --accent: url(https://example.invalid/accent.svg); }\n")
+                app = launch_app(launch_command)
+                window = ready_window()
+                expect_background((23, 27, 29), "corrupt theme.css falls back in dark")
+                capture("native-custom-theme-corrupt-fallback.png")
+                confirm_quit()
+                app.wait(timeout=10)
+                theme_file.write_bytes(valid_before)
+                app = launch_app(launch_command)
+                window = ready_window()
+                expect_background((23, 36, 48), "restored valid theme.css after restart")
+                assert note.read_text() == source
+                results.append("Corrupt theme.css never blocks startup and falls back to the default custom colors; valid external bytes load again on restart")
+
+                # Case four: invalid input is explained, cannot overwrite the saved theme and leaves the window unchanged.
                 valid_before = theme_file.read_bytes()
                 open_custom_settings()
                 replace_css(":root { --accent: url(https://example.invalid/accent.svg); }\n")
@@ -4688,9 +4926,9 @@ int rename(const char *source, const char *destination) {
                 capture("native-custom-theme-invalid.png")
                 assert theme_file.read_bytes() == valid_before, "Invalid CSS must not overwrite theme.css"
                 key("Escape")
-                expect_background((255, 247, 223), "invalid CSS leaves light unchanged")
+                expect_background((23, 36, 48), "invalid CSS leaves the custom dark appearance unchanged")
                 assert note.read_text() == source
-                results.append("Invalid CSS shows an inline error, Apply does not write it and the previous light appearance remains intact")
+                results.append("Invalid CSS shows an inline error, Apply does not write it and the previous custom appearance remains intact")
 
                 command("Open settings")
                 click_control("settings-page:Appearance")
