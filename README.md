@@ -50,7 +50,7 @@ The launch figures are medians from ten warm starts with matching 100-note folde
 | [Search and explore](#explore-your-notes) | Quick search, embedded queries, local and global graphs, filters, color groups and animated history |
 | [Draw and diagram](#drawboard) | Editable Excalidraw files, region fills, alignment tools, charts from tables, Mermaid and equations |
 | [Work with an agent](#native-plugins) | Open Codex, Claude Code or Elpis beside your notes with **Ctrl+Shift+A** |
-| [Listen and dictate](#listen-and-dictate) | Read a selection aloud or dictate at the cursor with local or hosted speech tools |
+| [Listen and dictate](#listen-and-dictate) | Read a selection aloud with a local or hosted voice, or dictate at the cursor using online transcription |
 | [Customize the workspace](#make-it-yours) | Saved layouts, draggable tabs, configurable shortcuts, eight built-in palettes, custom colors and system appearance |
 | [Protect edits](#compatibility) | Autosave, recovery, conflict detection and the option to save a separate copy |
 | [Extend the app](#how-rustidian-works) | Four native plugins run in separate processes and can be updated or rolled back independently |
@@ -112,15 +112,19 @@ For one note, choose **Open local graph**. Raise **Depth** to follow links furth
 
 ## Listen and dictate
 
-Install **Read aloud** and **Speech to text** in **Settings → Plugins**. Set up [Kokoro](https://github.com/thewh1teagle/kokoro-onnx) and [WhisperType](https://github.com/MasihMoafi/WhisperType) for local audio, or use your own [OpenRouter](https://openrouter.ai) key for hosted processing.
+In **Settings → Plugins**, install **Read aloud**, **Speech to text** or both.
 
 ### Read aloud
+
+Choose [Kokoro](https://github.com/thewh1teagle/kokoro-onnx) or Qwen for local playback. For a hosted voice, use your own [OpenRouter](https://openrouter.ai) key.
 
 Select a passage and press **Ctrl+Shift+R**. Hover over a heading to hear its section, or use the toolbar speaker for the entire note. Change the speed or jump back to the passage you're hearing.
 
 https://github.com/user-attachments/assets/ffa86f67-2869-4b31-a748-9938c9ab750f
 
 ### Speech to text
+
+**Dictation sends your recording to an online service.** Check which provider you selected before you record. Rustidian sends the audio to OpenRouter or uses [WhisperType](https://github.com/MasihMoafi/WhisperType#recordings-and-privacy) to send it to Codex.
 
 Put the cursor where the words belong. Click the microphone, speak and click again. The transcript appears there. One Undo removes the entire dictation.
 
@@ -274,7 +278,7 @@ Rustidian is written in Rust with egui. [Start contributing](CONTRIBUTING.md) wi
 - [Elpis](https://github.com/MasihMoafi/Elpis): a coding agent harness for Linux with an [Electron desktop app](https://elpis.masihmoafi.com/#desktop-app) and a Rust terminal
 - [rag-mcp](https://github.com/MasihMoafi/rag-mcp): local hybrid search over your documents, as a CLI and MCP server
 - [Skills](https://github.com/MasihMoafi/skills): SKILL.md workflows for coding agents
-- [WhisperType](https://github.com/MasihMoafi/WhisperType): local voice input for developers
+- [WhisperType](https://github.com/MasihMoafi/WhisperType) for online dictation
 - [Read Aloud](https://github.com/MasihMoafi/read-aloud): select text, press Super+R, hear it in a local voice
 - [Love Spot](https://github.com/MasihMoafi/love-spot): a shared drawing board where characters talk, draw and compete with you
 - [SVG Studio](https://svg.masihmoafi.com): high-quality image vectorization
