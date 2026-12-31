@@ -8,7 +8,7 @@ description: |
   • Tables, tasks, callouts, code with syntax highlighting, LaTeX math and Mermaid diagrams
   • A global graph and a local graph that follows the note you are reading
   • Daily notes, templates, bookmarks, pinned tabs, workspaces and file recovery
-  • Four colour palettes, in light and dark
+  • Eight built-in palettes and custom colours, fonts and spacing
 
   It opens Obsidian-format vaults. Try it on a copy of your vault first: Obsidian plugins, Canvas and Bases are not supported yet. Rustidian is an independent project and is not affiliated with Obsidian.
 

@@ -18,8 +18,10 @@ GitHub, not on this machine. Run network commands directly, without local proxy 
 5. **Verified package.** `gh workflow run ux.yml --ref BRANCH -f gui_only=true -f package_after_checks=true`.
    Only this run creates the `rustidian-verified-<commit>` artifact that publishing needs. Artifacts live one day.
 6. **Preflight.** `python3 scripts/preflight-release.py RUN_ID_OF_STEP_5`. Fix every FAIL before going on.
-7. **Publish.** `gh workflow run ux.yml --ref BRANCH -f publish_run=RUN_ID_OF_STEP_5`. It creates the release and
-   fast-forwards `main`. `main` must be an ancestor of the branch: cherry-pick onto the current `main`, never merge.
+7. **Publish.** Pin the verified portable archive checksum in the Arch recipe. Merge through a reviewed
+   pull request after required checks pass. Confirm the merged tree matches the tested runtime and rerun
+   preflight on `main`. Dispatch `gh workflow run ux.yml --ref main -f publish_run=RUN_ID_OF_STEP_5`.
+   The publisher requires the selected revision to be the current `main` and leaves the branch untouched.
 8. **npm.** Once the release exists and its assets answer, `cd npm && npm publish` (needs a publish-capable
    token in `~/.npmrc`; minting one needs the npm account password). Confirm `npm view rustidian version`
    matches the release. `npm-publish.yml` is ready for trusted publishing (OIDC — no tokens), but it only
