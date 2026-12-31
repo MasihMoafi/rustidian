@@ -723,8 +723,15 @@ mod worker_tests {
         assert!(!obsolete_called.load(Ordering::SeqCst));
         // A late, already-delivered result from an obsolete generation is also rejected.
         let worker = cache.worker.as_ref().unwrap();
-        worker.0.queue.lock().unwrap().done = Some((0, Ok(vec![PathBuf::from("Old.md")])));
+        worker.0.queue.lock().unwrap().done = Some((
+            0,
+            Ok(super::Results {
+                paths: vec![PathBuf::from("Old.md")],
+                previews: vec![Some(super::Preview::from_match("old content", 0..3))],
+            }),
+        ));
         cache.update("new", &new_vault, &[], || {});
         assert_eq!(cache.paths, [PathBuf::from("New.md")]);
+        assert_eq!(cache.preview(0).unwrap().matched, "new");
     }
 }
