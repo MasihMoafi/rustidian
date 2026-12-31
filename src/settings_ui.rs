@@ -414,9 +414,9 @@ impl NotesApp {
             ui.scroll_to_cursor(Some(Align::Min));
         }
         ui.add_space(crate::theme::space::XL);
-        ui.strong("Custom colors");
+        ui.strong("Custom theme");
         ui.add_space(crate::theme::space::XS);
-        ui.weak("Edit the colors below or paste Rustidian or Obsidian color variables. Layout and fonts stay unchanged.");
+        ui.weak("Paste a theme or edit colors, fonts and spacing. Enable full CSS below for selectors, layout and animation in Reading view.");
         if let Some(path) = theme::custom::path() {
             ui.weak(format!("Saved as {}", path.display()));
         }
@@ -508,24 +508,52 @@ impl NotesApp {
             }
             ui.add_space(crate::theme::space::M);
             ui.horizontal_wrapped(|ui| {
-                let apply = ui.add_enabled(fatal.is_none(), egui::Button::new("Apply colors"));
+                let apply = ui.add_enabled(fatal.is_none(), egui::Button::new("Apply theme"));
                 crate::ui_probe::record(ctx, "settings-theme-css-apply", apply.rect);
                 if apply.clicked() {
                     match theme::custom::write(&css) {
                         Ok(custom) => {
                             theme::custom::replace(ctx, custom);
                             theme::apply_appearance(ctx, self.appearance);
-                            self.status = "Custom colors applied".into();
+                            self.status = "Custom theme applied".into();
                             self.error = None;
                         }
                         Err(error) => {
-                            self.error = Some(format!("Custom colors weren’t saved: {error}"));
+                            self.error = Some(format!("Custom theme wasn’t saved: {error}"));
                         }
                     }
                 }
-                ui.weak("Applies immediately when the Custom palette is selected.");
+                ui.weak("Applies immediately to all vaults.");
             });
         });
+        let mut options = crate::css_reader::Options::read(ctx);
+        let before = options;
+        group(ui, |ui| {
+            toggle(
+                ui,
+                "Full CSS in Reading view",
+                "Uses an isolated Chrome, Chromium or Brave process. Only local fonts and embedded resources load.",
+                "settings-css-reader",
+                &mut options.enabled,
+            );
+            if options.enabled {
+                ui.separator();
+                toggle(
+                    ui,
+                    "Reduce motion",
+                    "Turn off theme animations and transitions in Reading view.",
+                    "settings-css-reduce",
+                    &mut options.reduce_motion,
+                );
+            }
+        });
+        if options != before {
+            if let Err(error) = options.save(ctx) {
+                self.error = Some(format!("Reading preferences weren’t saved: {error}"));
+            } else {
+                self.css_reader.stop();
+            }
+        }
     }
 
     pub(super) fn settings_ui(

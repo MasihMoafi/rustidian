@@ -1,6 +1,7 @@
 mod app;
 mod callout_ui;
 mod code_ui;
+mod css_reader;
 mod diagrams;
 mod dictation_service;
 mod dictation_wire;

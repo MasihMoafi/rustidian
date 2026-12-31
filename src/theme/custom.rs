@@ -2,6 +2,11 @@ use eframe::egui::{self, Color32};
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::Arc;
+#[path = "typography.rs"]
+mod typography;
+pub use typography::DocumentLayout;
+use typography::Typography;
 
 pub const TEMPLATE: &str = r"/* Custom colors with GitHub-style code highlighting */
 :root {
@@ -134,8 +139,9 @@ pub struct ColorRoles {
     pub syntax: SyntaxColors,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Theme {
+    typography: Arc<[Typography; 2]>,
     pub light: Colors,
     pub dark: Colors,
     pub light_roles: ColorRoles,
@@ -143,13 +149,13 @@ pub struct Theme {
 }
 
 impl Theme {
-    pub fn colors(self, dark: bool) -> Colors {
+    pub fn colors(&self, dark: bool) -> Colors {
         if dark { self.dark } else { self.light }
     }
 
     /// Optional theme-defined roles for one appearance. Everything left as
     /// `None` keeps the color Rustidian derives today.
-    pub fn roles(self, dark: bool) -> ColorRoles {
+    pub fn roles(&self, dark: bool) -> ColorRoles {
         if dark {
             self.dark_roles
         } else {
@@ -161,6 +167,7 @@ impl Theme {
 impl Default for Theme {
     fn default() -> Self {
         Self {
+            typography: Default::default(),
             light: Colors {
                 background: Color32::from_rgb(247, 246, 242),
                 sidebar: Color32::from_rgb(233, 235, 231),
@@ -178,6 +185,35 @@ impl Default for Theme {
             light_roles: ColorRoles::default(),
             dark_roles: ColorRoles::default(),
         }
+    }
+}
+
+pub(super) fn document_layout(ui: &egui::Ui, pane: f32, readable: bool) -> DocumentLayout {
+    let size = egui::TextStyle::Body.resolve(ui.style()).size;
+    with_typography(ui.ctx(), |style| {
+        DocumentLayout::new(style, size, pane, readable)
+    })
+}
+
+pub(super) fn font_size(ctx: &egui::Context, base: f32) -> f32 {
+    with_typography(ctx, |style| style.font_size(base))
+}
+
+pub(super) fn leading(ui: &egui::Ui) -> f32 {
+    let size = egui::TextStyle::Body.resolve(ui.style()).size;
+    with_typography(ui.ctx(), |style| style.leading(size))
+}
+
+pub(super) fn font_families(ctx: &egui::Context) -> super::fonts::Fonts {
+    with_typography(ctx, |style| style.families.clone())
+}
+
+fn with_typography<R>(ctx: &egui::Context, f: impl FnOnce(&Typography) -> R) -> R {
+    if super::palette::current(ctx) == super::palette::Palette::Custom {
+        let dark = ctx.theme() == egui::Theme::Dark;
+        f(&current(ctx).typography[usize::from(dark)])
+    } else {
+        f(&Typography::default())
     }
 }
 
@@ -240,12 +276,12 @@ pub fn current(ctx: &egui::Context) -> Theme {
         ctx.data(|data| data.get_temp::<(Theme, Option<std::time::SystemTime>, u64)>(id))
         && cached == modified
     {
-        ctx.data_mut(|data| data.insert_temp(id, (theme, modified, pass)));
+        ctx.data_mut(|data| data.insert_temp(id, (theme.clone(), modified, pass)));
         return theme;
     }
     let theme = parse(&css_text()).unwrap_or_default();
     bump_revision();
-    ctx.data_mut(|data| data.insert_temp(id, (theme, modified, pass)));
+    ctx.data_mut(|data| data.insert_temp(id, (theme.clone(), modified, pass)));
     theme
 }
 
@@ -264,9 +300,9 @@ pub fn revision(ctx: &egui::Context) -> u64 {
 }
 
 /// A parsed theme plus one warning per recognized variable that could not be
-/// resolved. Fatal failures (too large, unbalanced braces, no recognized
-/// variable resolving to a color) still come back as `Err`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// resolved. Fatal failures (too large, unbalanced braces, no usable
+/// declarations) still come back as `Err`.
+#[derive(Clone, Debug, PartialEq)]
 pub struct ParseReport {
     pub theme: Theme,
     pub warnings: Vec<String>,
@@ -473,14 +509,11 @@ struct Parsed {
     /// Variable name → declaration indices, so `var()` lookups do not scan
     /// every declaration. Indices stay in order of appearance.
     by_name: std::collections::HashMap<String, Vec<usize>>,
-    recognized: usize,
+    stylesheet: bool,
 }
 
 impl Parsed {
     fn finish(&self) -> Result<ParseReport, String> {
-        if self.recognized == 0 {
-            return Err("Add at least one Rustidian color variable.".into());
-        }
         let mut patch = Patch::default();
         let mut warnings = Vec::new();
         let mut seen_warnings = std::collections::HashSet::new();
@@ -523,13 +556,16 @@ impl Parsed {
                 }
             }
         }
-        if applied == 0 {
-            return Err(first_failure.unwrap_or_else(|| {
-                "None of the recognized color variables resolved to a color.".into()
-            }));
+        let typography = [Scope::Light, Scope::Dark].map(|mode| Typography::parse(self, mode));
+        if applied == 0
+            && !self.stylesheet
+            && typography.iter().all(|t| *t == Typography::default())
+        {
+            return Err(first_failure
+                .unwrap_or_else(|| "Add a CSS rule or a supported theme variable.".into()));
         }
         Ok(ParseReport {
-            theme: patch.finish(),
+            theme: patch.finish(typography),
             warnings,
         })
     }
@@ -576,11 +612,12 @@ impl Patch {
         }
     }
 
-    fn finish(self) -> Theme {
+    fn finish(self, typography: [Typography; 2]) -> Theme {
         let default = Theme::default();
         let (light, light_roles) = self.light.finish(default.light);
         let (dark, dark_roles) = self.dark.finish(default.dark);
         Theme {
+            typography: Arc::new(typography),
             light,
             dark,
             light_roles,
@@ -645,35 +682,59 @@ fn parse_rules(
         if lower.starts_with("@media") {
             if let Some(scope) = media_scope(&lower).and_then(|scope| narrow(inherited, scope)) {
                 parse_rules(body, scope, parsed, order, depth + 1)?;
+            } else {
+                parsed.stylesheet |= body.contains('{') && body.contains(':');
             }
         } else if lower.starts_with("@layer") {
             parse_rules(body, inherited, parsed, order, depth + 1)?;
-        } else if !lower.starts_with('@')
-            && let Some(scope) = rule_scope(&lower).and_then(|scope| narrow(inherited, scope))
-        {
-            parse_declarations(body, scope, parsed, order);
+        } else if lower.starts_with('@') {
+            parsed.stylesheet |= body.contains(':');
+        } else if !lower.is_empty() {
+            parse_declarations(body, &lower, inherited, parsed, order);
         }
         position = close + 1;
     }
     Ok(())
 }
 
-fn parse_declarations(body: &str, scope: Scope, parsed: &mut Parsed, order: &mut usize) {
+fn parse_declarations(
+    body: &str,
+    selector: &str,
+    inherited: Scope,
+    parsed: &mut Parsed,
+    order: &mut usize,
+) {
+    let root = rule_scope(selector).and_then(|scope| narrow(inherited, scope));
+    let mut property_cache = HashMap::new();
     for declaration in split_declarations(body) {
         let declaration = declaration.trim();
-        if !declaration.starts_with("--") {
-            continue;
-        }
         let Some((name, value)) = declaration.split_once(':') else {
             continue;
         };
         let name = name.trim().to_ascii_lowercase();
+        let (name, scope) = if name.starts_with("--") {
+            let Some(scope) = root else { continue };
+            (name, scope)
+        } else {
+            // Other selectors and properties are rendered by the reading view.
+            if name.is_empty() || !name.bytes().all(is_ident) || value.trim().is_empty() {
+                continue;
+            }
+            parsed.stylesheet = true;
+            let Some((property, scope)) = *property_cache
+                .entry(name)
+                .or_insert_with_key(|name| typography::native_property(selector, name))
+            else {
+                continue;
+            };
+            let Some(scope) = narrow(inherited, scope) else {
+                continue;
+            };
+            (property.to_owned(), scope)
+        };
         let (declared_mode, targets) = variable(&name)
             .map(|(mode, targets)| (Some(mode), targets))
             .unwrap_or((None, Vec::new()));
-        if !targets.is_empty() {
-            parsed.recognized += 1;
-        }
         let scope = match declared_mode {
             Some(Mode::Light) => Scope::Light,
             Some(Mode::Dark) => Scope::Dark,
@@ -2414,8 +2475,30 @@ mod tests {
     }
 
     #[test]
-    fn a_theme_without_recognized_variables_is_rejected() {
-        assert!(parse("body { color: red; }").is_err());
+    fn reading_stylesheets_can_have_no_native_variables() {
+        assert!(parse("body { color: red; }").is_ok());
+        assert!(parse(".markdown-rendered h1 { font-weight: 600; }").is_ok());
+        assert!(parse("@keyframes pulse { from { opacity: 0; } to { opacity: 1; } }").is_ok());
+        assert!(parse(":root { --unrelated: nope; }").is_err());
+        assert!(parse(":root { --font-text-size: var(--cycle); --cycle: var(--cycle); }").is_err());
+    }
+
+    #[test]
+    fn native_document_lengths_resolve_in_the_active_appearance() {
+        let theme = parse(":root { --base: 15pt; --font-text-size: var(--base); --file-line-width: 32rem; --file-margins: 1em 10%; --font-text-theme: 'Example', serif; }
+            .theme-dark { --base: 22px; }
+            .theme-light .cm-content { line-height: 175%; }
+            .markdown-rendered h1 {font-size: 4em;}").unwrap();
+        let [light, dark] = theme.typography.as_ref();
+        assert_eq!(light.font_size(18.), 20.);
+        assert_eq!(dark.font_size(18.), 22.);
+        assert_eq!(light.leading(20.), 1.75);
+        assert_eq!(dark.leading(22.), 1.62);
+        assert_eq!(light.families.text, "'Example', serif");
+        let wide = super::DocumentLayout::new(light, 20., 1000., true);
+        assert_eq!((wide.width, wide.margin, wide.top), (512., 244., 20.));
+        let narrow = super::DocumentLayout::new(light, 20., 400., true);
+        assert_eq!((narrow.width, narrow.margin), (320., 40.));
     }
 
     #[test]

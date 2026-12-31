@@ -10,7 +10,7 @@ Yes. Start with the demo notebook. To try your own notes, open a copy of the fol
 
 ## How do I change the colors?
 
-Compare the [light and dark palettes](brand/themes/README.md), or choose **Custom** in **Settings → Appearance** and edit CSS color variables there. Rustidian supports its own color roles and common Obsidian color variables, including code, quote, table and graph colors; it does not apply complete Obsidian theme layout or arbitrary CSS. To rearrange the sidebars or change shortcuts, see [Make it yours](../README.md#make-it-yours) and [Shortcuts](../README.md#shortcuts).
+Choose **Settings → Appearance → Custom** to paste a stylesheet. The [theme guide](brand/themes/README.md#custom-theme) covers colors, fonts, margins and the optional full CSS reader. For sidebars and shortcuts see [Make it yours](../README.md#make-it-yours) and [Shortcuts](../README.md#shortcuts).
 
 ## How do I add drawings, chat or voice tools?
 

@@ -65,7 +65,7 @@ def main():
     parser.add_argument("--scroll-document", type=Path, help="Read-only source copied into the private scrolling fixture")
     parser.add_argument("--section", choices=["all", "html-media", "view-modes", "narrow-html", "html-import", "system-open", "system-theme", "graph", "graph-relationships", "graph-state", "graph-animation", "sidebar-boundary", "toolbar-fill", "middle-pan", "agent-terminal", "chat-clipboard", "lifecycle", "quit", "idle-cpu", "emoji", "properties", "images", "tasks", "large-search", "folders", "folder-create", "watch-limit", "instance", "speed", "explorer", "explorer-multi", "reveal", "vault-switch", "vaults", "desktop-vault", "tab-state", "file-toolbar", "folding", "typography", "font-controls", "font-families", "visual-controls", "home-note", "settings", "code", "tab-overflow", "tab-drag", "list-indent", "list-enter", "external-rename", "customize", "rename-unsupported", "delimiter-pairs", "image-import", "note-dialogs", "syntax", "sidebar-keys", "large-folders", "tree-scroll", "context-menu", "keyboard-focus", "reading-code", "tables", "inline-styles", "table-edit", "table-links", "table-input", "table-resize", "table-edges", "table-layout", "table-select", "chrome-spacing", "find-navigation", "trash-options", "palettes", "custom-theme", "callouts", "persian", "attachments", "bookmarks", "essential", "colors", "native-highlights", "page-preview", "quick-ranking", "quick-create", "navigation", "hover", "title", "scrolling", "diagrams", "math", "chrome", "note-aids", "note-creators", "tab-actions", "tab-restore", "tab-close-menu", "link-fragments", "block-completion", "note-embeds", "backlink-context", "file-copy", "folder-copy", "file-move", "drag-move", "explorer-order", "read-aloud", "dictation", "voice-account", "workspaces", "recovery", "palette-queued", "unicode-queued", "undo", "drawing", "drawing-gestures", "drawing-library", "drawing-tools"], default="all")
     parser.add_argument("--report-dir", type=Path, help="Retain this run in a separate evidence directory")
-    parser._option_string_actions["--section"].choices += ["startup", "reading-links", "drawing-menu", "large-files", "everyday", "background-io", "quiet-warning", "html-standalone", "deletion-undo", "deletion-storage", "quiet-errors"]
+    parser._option_string_actions["--section"].choices += ["css-reader", "startup", "reading-links", "drawing-menu", "large-files", "everyday", "background-io", "quiet-warning", "html-standalone", "deletion-undo", "deletion-storage", "quiet-errors"]
     args = parser.parse_args()
     reports = (args.report_dir or ROOT / "reports").resolve()
     reports.mkdir(parents=True, exist_ok=True)
@@ -360,6 +360,8 @@ def main():
             (base / "ui-probe.json").unlink(missing_ok=True)
             return subprocess.Popen(command, cwd=base, env=environment, stdout=log, stderr=log)
 
+        if args.section == "css-reader":
+            environment["TMPDIR"] = str(base)
         if args.section in ("agent-terminal", "chat-clipboard", "lifecycle"):
             import agent_terminal_checks
             agent_terminal_checks.prepare(base, environment)
@@ -535,7 +537,7 @@ def main():
                     if not view or not bounds or (bounds[1] >= view[1] and bounds[3] <= view[3]):
                         break
                     # Scroll the settings pane outside any nested theme editor.
-                    scroll_x = view[0] + 10 if name.startswith("settings-theme-css") else (view[0] + view[2]) / 2
+                    scroll_x = view[0] + 10 if name.startswith(("settings-theme-css", "settings-css-")) else (view[0] + view[2]) / 2
                     xdo("mousemove", "--sync", str(round(scale*scroll_x)), str(round(scale*(view[1] + view[3]) / 2)))
                     xdo("click", "5" if bounds[3] > view[3] else "4")
                     time.sleep(.1)
@@ -4582,6 +4584,182 @@ int rename(const char *source, const char *destination) {
                     assert control_bounds("settings-close", required=False) is None
                 results.append("Settings close control stays inside the shared padded header in dark and light, and real clicks close the dialog")
                 results.append("Standard form actions share readable button geometry; Trash has a non-editable target and cancellation preserves every original note")
+
+            def css_reader_checks():
+                nonlocal app, window
+                # A local socket records attempted connections without serving content.
+                import socket
+                import select
+                listener = socket.socket()
+                listener.bind(("127.0.0.1", 0))
+                listener.listen(1)
+                profiles = lambda: list(base.glob("rustidian-css-*"))
+                timing = {}
+                note = fixture / "Notes/CSS sample.md"
+                source = ("---\ncssclasses: [journal]\n---\n# Field notes\n\nA styled line and \x60inline code\x60."
+                          "\n\n- [ ] Check this line\n\n[[Home]]\n\n> [!tip] Note\n> Keep these bytes.\n"
+                          "\n~~~rust\nlet plants = 24;\n~~~\n")
+                note.write_text(source)
+                command("Refresh vault")
+                open_note("CSS sample")
+                set_theme(True)
+                command("Live preview")
+
+                def until(test, why, seconds=10):
+                    end = time.monotonic() + seconds
+                    while time.monotonic() < end:
+                        assert app.poll() is None, "Rustidian stopped"
+                        if test():
+                            return
+                        time.sleep(.08)
+                    capture("native-css-reader-error.png")
+                    raise AssertionError(why)
+
+                def present(name):
+                    return control_bounds(name, required=False)
+
+                def appearance():
+                    command("Open settings")
+                    click_control("settings-page:Appearance")
+
+                def reveal(name, direction="5"):
+                    for _ in range(14):
+                        view = control_bounds("settings-viewport")
+                        rect = present(name)
+                        if rect and view[1] <= rect[1] and rect[3] <= view[3]:
+                            return
+                        xdo("mousemove", str(round(view[0] + 8)), str(round(view[1] + 50)))
+                        xdo("click", "4" if rect and rect[1] < view[1] else direction)
+                        time.sleep(.15)
+                    capture("native-css-reader-scrolling.png")
+                    raise AssertionError(("Cannot reach setting", name, rect, view))
+
+                def toggle_setting(name):
+                    reveal(name)
+                    click_control(name)
+                    pause()
+
+                def apply(css):
+                    reveal("settings-theme-css")
+                    click_control("settings-theme-css")
+                    key("ctrl+a")
+                    paste_text(css)
+                    reveal("settings-theme-css-apply")
+                    click_control("settings-theme-css-apply")
+                    path = base / "state/rustidian/theme.css"
+                    until(lambda: path.is_file() and path.read_text()==css, "Theme was not saved intact")
+
+                css = """@font-face { font-family: Journal; src: local('DejaVu Serif'); }
+:root {
+  --font-text-theme: "Missing Family", "DejaVu Serif";
+  --font-interface-theme: "DejaVu Sans";
+  --font-monospace-theme: "DejaVu Sans Mono";
+  --font-text-size: 20px;
+  --line-height-normal: 1.8;
+  --file-line-width: 600px;
+  --file-margins: 24px 32px;
+}
+.theme-dark { --background-primary: #181d29; --text-normal: #e8eaf2; }
+.journal .markdown-preview-sizer { display: grid; grid-template-columns: 220px 1fr; gap: 18px; }
+.markdown-preview-sizer > :not(.el-h1, .el-p) { grid-column: 1 / -1; }
+.markdown-rendered h1 { font: bold 24px/48px Journal, serif; margin: 0; color: #fff;
+  padding-left: 10px; background: #7242a6; animation: cycle 1.2s steps(1) infinite; }
+.markdown-preview-view p { margin: 0; padding: 6px; background: #203d49; }
+.markdown-rendered p code { color: #f5bc53; }
+@keyframes cycle { 0% { background-color: #2357c8; } 50% { background-color: #a43580; } }
+"""
+                css += "@media (max-width: 960px) { .journal .markdown-preview-sizer { display: block; } }\n"
+                css += "body {background-image: url(http://127.0.0.1:%d/theme.png);}\n" % listener.getsockname()[1]
+                original = control_bounds("document-font-size")[0]
+                appearance()
+                toggle_setting("settings-palette:Custom")
+                apply(css)
+                capture("native-css-editor.png")
+                key("Escape")
+                for name, value in [("document-font-size", 20), ("document-line-height", 36),
+                                    ("document-content-width", 600), ("custom-font-text", 1),
+                                    ("custom-font-monospace", 1), ("custom-font-interface", 1)]:
+                    until(lambda: present(name) and abs(present(name)[0]-value)<.1,
+                          ("Native theme metric", name, value))
+                capture("native-css-live.png")
+                assert not present("css-reader") and not profiles()
+                results.append("The native editor applies an installed fallback font, code and interface families, 600px width and 36px leading")
+
+                appearance()
+                toggle_setting("settings-css-reader")
+                capture("native-css-settings.png")
+                key("Escape")
+                command("Reading view")
+                until(lambda: present("css-reader:heading"), "No styled heading was presented", 20)
+                assert len(profiles()) == 1, "Expected one private CSS renderer profile"
+                heading = control_bounds("css-reader:heading")
+                line = control_bounds("css-reader:line")
+                assert abs(heading[1]-line[1]) <= 1 and abs(line[0]-heading[2]-18) <= 1, (heading, line)
+                assert abs(heading[2]-heading[0]-220) <= 1, heading
+                def color():
+                    return ImageGrab.grab(xdisplay=display).getpixel((round(heading[0]+4),round(heading[1]+6)))[:3]
+                def matches(expected):
+                    return max(abs(a-b) for a,b in zip(color(),expected)) <= 4
+                for expected,label in [((35,87,200),"blue"),((164,53,128),"berry")]:
+                    until(lambda: matches(expected), ("Missing animation phase", expected, color()))
+                    capture("native-css-reader-"+label+".png")
+                assert note.read_text()==source
+                results.append("Reading view displays a two-column grid with an 18px gap and two painted keyframe colors")
+
+                xdo("windowsize", window, "860", "560")
+                def stacked():
+                    head, body = present("css-reader:heading"), present("css-reader:line")
+                    return head and body and body[1] >= head[3] and abs(body[0] - head[0]) <= 1
+                until(stacked, "Narrow media query did not stack the note")
+                capture("native-css-reader-narrow.png", (860, 560))
+                xdo("windowsize", window, "1440", "960")
+                until(lambda: present("css-reader:line") == line, "Grid did not recover after resizing")
+                assert not select.select([listener], [], [], 0)[0], "A theme requested a network resource"
+                listener.close()
+                results.append("Narrow layout stacked and recovered, and a remote background URL made no connection")
+                for state, expected in (("check", source.replace("[ ] Check", "[x] Check")), ("uncheck", source)):
+                    until(lambda: present("css-reader:action-0"), "Task missing after render")
+                    # Measure click to persisted Markdown. Asking xdotool to wait for
+                    # motion at the same coordinates can stall before the second click.
+                    l,t,r,b = control_bounds("css-reader:action-0")
+                    xdo("mousemove", str(round((l+r)/2)), str(round((t+b)/2)))
+                    started = time.monotonic()
+                    xdo("click", "1")
+                    wait_note(note, expected)
+                    timing[state] = round((time.monotonic() - started) * 1000)
+                    assert timing[state] <= 5000, timing
+                (reports / "native-css-timing.json").write_text(json.dumps(timing))
+                results.append("The styled checkbox toggles the correct Markdown byte and restores it")
+
+                appearance()
+                toggle_setting("settings-css-reduce")
+                key("Escape")
+                until(lambda: present("css-reader:heading") and matches((114,66,166)), "Motion reduction did not restore the static style")
+                capture("native-css-reduced.png")
+                time.sleep(.8)
+                assert matches((114,66,166)), color()
+                confirm_quit()
+                app.wait(timeout=10)
+                assert not profiles(), "Renderer profile survived application exit"
+                app = launch_app(launch_command)
+                window = ready_window()
+                until(lambda: present("css-reader:heading") and matches((114,66,166)), "Reader and motion choice lost after restart", 20)
+                results.append("Reduced motion suppresses keyframes and both controls survive a restart")
+
+                appearance()
+                toggle_setting("settings-css-reader")
+                key("Escape")
+                until(lambda: not present("css-reader") and present("task:0"), "Native reader did not return")
+                assert abs(control_bounds("document-content-width")[0]-600) <= 1
+                until(lambda: not profiles(), "Renderer profile survived switching back to native")
+                appearance()
+                reveal("settings-palette:Original teal", "4")
+                click_control("settings-palette:Original teal")
+                key("Escape")
+                until(lambda: present("document-font-size") and abs(present("document-font-size")[0]-original)<.1, "Previous font size not restored")
+                assert all(control_bounds("custom-font-"+name)[0]==0 for name in ("text","interface","monospace"))
+                assert note.read_text()==source
+                results.append("Switching off full CSS returns to native Reading view, and changing palette restores the saved font preferences")
 
             def custom_theme_checks():
                 nonlocal app, window
@@ -20785,10 +20963,13 @@ int rename(const char *source, const char *destination) {
                 (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
                 print(json.dumps({"status": "passed", "checks": len(results), "section": "palettes"}))
                 return
-            if args.section == "custom-theme":
-                custom_theme_checks()
+            if args.section in ("custom-theme", "css-reader"):
+                if args.section == "css-reader":
+                    css_reader_checks()
+                else:
+                    custom_theme_checks()
                 (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
-                print(json.dumps({"status": "passed", "checks": len(results), "section": "custom-theme"}))
+                print(json.dumps({"status": "passed", "checks": len(results), "section": args.section}))
                 return
             if args.section == "image-import":
                 image_import_checks()

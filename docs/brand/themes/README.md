@@ -14,11 +14,63 @@ The picker also includes Christmas, a red and green palette added after these sc
 
 Rustidian uses its own [palette definitions](../../../src/palette.rs) and [launcher icons](../../../assets/brand/). Elpis Gold and Kanagawa share a gold icon and have different backgrounds and accents.
 
-## Custom colors
+## Custom theme
 
-Choose **Custom** in the palette picker. A CSS color editor appears below it with GitHub-style code highlighting for light and dark modes. Change `--inline-code-text` and `--inline-code-background` to style backtick spans separately from fenced code. Change the values and choose **Apply colors**; the result applies immediately and is used the next time Rustidian opens. The exact file location is shown above the editor for people who prefer their own text editor; restart Rustidian after editing that file externally.
+Open **Settings → Appearance → Custom**, paste a stylesheet and choose **Apply theme**. The built-in starting point gives inline code its own colors and uses GitHub-style highlighting in fenced blocks. The editor shows the path to `theme.css` if you prefer to edit it in another application.
 
-The editor accepts color custom properties up to 512 KB. If some recognized variables are invalid but others resolve, Rustidian applies the valid colors and explains what it skipped. A file is rejected only when no recognized color variable resolves.
+You can switch back to another palette without losing your stylesheet. Your saved font preferences return when you leave Custom.
+
+### Fonts, spacing and width
+
+Try this in a note with a heading and a paragraph.
+
+```css
+:root {
+  --font-text-theme: "DejaVu Serif", "Liberation Serif";
+  --font-monospace-theme: "DejaVu Sans Mono";
+  --font-text-size: 20px;
+  --line-height-normal: 1.7;
+  --file-line-width: 42rem;
+  --file-margins: 24px 32px;
+}
+```
+
+The native editor and reader use the first available installed font from each list. Use `--font-interface-theme` for menus and controls. The native font picker uses Fontconfig to find installed families. If the system cannot find a family, Rustidian keeps your existing choice.
+
+The width sets a maximum while **Readable line length** is on. Native layout uses the top inset and equal side gutters, then centers the column. It accepts pixels, points, percentages and relative lengths. In native layout a character unit approximates half an em. Rustidian also recognizes common font and layout declarations on `.markdown-preview-view`, `.markdown-preview-sizer`, `.markdown-rendered`, `.cm-content` and `.cm-sizer`. See Obsidian’s [typography](https://docs.obsidian.md/css/typography) and [file variables](https://docs.obsidian.md/css/file).
+
+### Full CSS in Reading view
+
+Turn on **Full CSS in Reading view** below the theme editor and switch to Reading view. The optional renderer applies the stylesheet to the note inside Rustidian. It supports browser layout, selectors, pseudo-elements, media queries, embedded fonts, transitions and keyframes. Turn on **Reduce motion** to stop CSS animations and transitions.
+
+For example, add `cssclasses: [journal]` to the frontmatter of a note. These rules style its headings and arrange its blocks in two columns on wide screens.
+
+```css
+.journal h2 {
+  font-family: Georgia, serif;
+  border-bottom: 2px solid currentColor;
+  animation: arrive 300ms ease-out;
+}
+
+@media (min-width: 900px) {
+  .journal .markdown-preview-sizer {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem 2rem;
+  }
+  .journal .mod-header, .journal .el-h1 { grid-column: 1 / -1; }
+}
+
+@keyframes arrive {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+```
+
+- The note supports `.theme-light`, `.theme-dark`, `.markdown-reading-view`, `.markdown-rendered`, `.inline-title`, `.callout`, `.task-list-item` and other [reading styles](../../../src/css_reader/base.css). Selectors that depend on Obsidian’s workspace, plugins or editor internals have no corresponding elements. The editor and surrounding controls stay native.
+- Full CSS uses a separate headless browser process with a temporary profile. It looks for a standard installation of Chrome, Chromium or Brave. It uses more memory than the native view. If the renderer is unavailable, you can continue in the native reader. Find, read-aloud playback and Markdown files larger than 2 MiB use the native view.
+- Use trusted stylesheets. A theme can hide or reposition content inside a note. The reader blocks remote resources and local file URLs. Use installed fonts or embed font data in the stylesheet. Raw HTML and math appear as text, images show their descriptions and external links are inactive. Turn off the switch to restore the native reader for media, diagrams or other native features.
+- The editor accepts up to 512 KiB. Invalid native color values produce a warning if other rules can still apply. A rejected edit leaves the last saved file intact.
 
 ### Rustidian variables
 
@@ -123,4 +175,4 @@ body {
 }
 ```
 
-This is Obsidian-style color support, not a browser CSS engine. Rustidian does not apply layout, typography, animation, pseudo-class behavior, external resources or element-specific selectors. `hwb()`, `lab()`, `lch()`, `currentColor`, system colors, `min()`/`max()`/`clamp()` and additional interpolation spaces are outside the supported color subset. Unsupported non-color CSS is ignored; unsupported values for recognized color variables are reported in Settings.
+The native color parser skips unsupported values and reports them in Settings. Full CSS uses the installed browser’s color functions and cascade for the rendered note.

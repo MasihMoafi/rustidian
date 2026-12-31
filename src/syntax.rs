@@ -581,6 +581,25 @@ fn grammar(language: &str) -> Option<String> {
     .then(|| language.to_owned())
 }
 
+/// Run the existing reading grammar on the stylesheet worker, away from the editor.
+pub(crate) fn reading_tokens(
+    body: &str,
+    language: &str,
+    dark: bool,
+    colors: SyntaxColors,
+) -> Vec<Token> {
+    let Some(language) = grammar(language) else {
+        return Vec::new();
+    };
+    compute(
+        body,
+        &language,
+        dark,
+        true,
+        (colors != SyntaxColors::default()).then_some(colors),
+    )
+}
+
 pub fn code_tokens(ui: &egui::Ui, body: &str, language: &str, reading: bool) -> Vec<Token> {
     let Some(language) = grammar(language) else {
         return Vec::new();

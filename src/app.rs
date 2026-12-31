@@ -415,6 +415,7 @@ pub struct NotesApp {
     open_picker: rustidian::native_picker::Picker,
     reveal_result: Option<Receiver<Result<(), String>>>,
     html_browser: standalone_html::Browser,
+    css_reader: crate::css_reader::Reader,
     pub(crate) note_aids: rustidian::note_aids::Config,
     pub(crate) home_note: String,
     pub(crate) home_note_vault: Option<PathBuf>,
@@ -700,6 +701,7 @@ impl NotesApp {
             open_picker: Default::default(),
             reveal_result: None,
             html_browser: Default::default(),
+            css_reader: Default::default(),
             note_aids: Default::default(),
             home_note: String::new(),
             home_note_vault: None,
@@ -5983,6 +5985,39 @@ impl NotesApp {
             state.store(ui.ctx(), id);
         }
         crate::editor_ui::find_bar(ui, &mut self.find, tab, id);
+        if view == View::Read
+            && self.palette == theme::palette::Palette::Custom
+            && !self.find.open
+            && self.pending_anchor.is_none()
+            && !crate::read_aloud_service::player_visible()
+        {
+            let blocked = self.dialog.is_some()
+                || self.pending.is_some()
+                || !ui.is_enabled()
+                || !ui.memory(|m| m.allows_interaction(ui.layer_id()));
+            if let Some(target) = self.css_reader.show(
+                ui,
+                tab,
+                self.editor_preferences.inline_title,
+                self.document_font_size,
+                blocked,
+            ) {
+                if let Some(target) = target
+                    && let Some(path) = self
+                        .vault
+                        .as_ref()
+                        .and_then(|v| v.resolve(&tab.document.path, &target))
+                    && !path.is_absolute()
+                    && rustidian::vault::is_markdown(&path)
+                {
+                    self.open_note(&path);
+                    self.jump_to_link_fragment(&target);
+                }
+                return;
+            }
+        } else {
+            self.css_reader.stop();
+        }
         let mut follow = None;
         let anchor = self.pending_anchor.take();
         let mut add_property = false;
@@ -6028,17 +6063,11 @@ impl NotesApp {
             theme::document_style(ui, self.document_font_size);
             let width = ui.available_width();
             ui.set_min_width(width);
-            // Obsidian's readable column is narrow (about 40rem) and always
-            // keeps a comfortable gutter: when the pane is close to the cap the
-            // margin must not collapse, or the text jams against the edge.
-            let content_width = if self.editor_preferences.readable_line_length {
-                width.min(820.0)
-            } else {
-                width
-            }
-            .min((width - 96.0).max(100.0));
+            let document_layout =
+                theme::document_layout(ui, width, self.editor_preferences.readable_line_length);
+            let content_width = document_layout.width;
             crate::ui_probe::metric(ui.ctx(), "document-content-width", content_width);
-            let margin = ((width - content_width) / 2.0).max(0.0);
+            let margin = document_layout.margin;
             if view == View::Split {
                 ui.columns(2, |columns| {
                     follow = self.editor.show(
@@ -6073,7 +6102,7 @@ impl NotesApp {
                         Layout::top_down(Align::Min),
                         |ui| {
                             ui.set_width(content_width);
-                            ui.add_space(32.0); // obsidian metric: document top
+                            ui.add_space(document_layout.top);
                             if self.editor_preferences.inline_title {
                                 let name = self.title.show(ui, &tab.document.path, &title);
                                 let enter = self.title.take_body_focus();
@@ -8796,6 +8825,7 @@ impl NotesApp {
 
 impl Drop for NotesApp {
     fn drop(&mut self) {
+        self.css_reader.shutdown();
         self.retire_recorder();
         for worker in self.closing_recorders.drain(..) {
             if worker.join().is_err() {
@@ -9024,6 +9054,9 @@ impl eframe::App for NotesApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let frame_started = Instant::now();
         let ctx = ui.ctx().clone();
+        if self.view() != View::Read || self.palette != theme::palette::Palette::Custom {
+            self.css_reader.stop();
+        }
         // Only a running feature consumes frame context; plugins decide that
         // themselves so a vault without an agent gets no `.rustidian` folder.
         self.plugins
@@ -9053,6 +9086,7 @@ impl eframe::App for NotesApp {
                 ctx.data_mut(|data| data.insert_temp(id, revision));
             }
         }
+        theme::refresh_theme_fonts(&ctx, &self.fonts, &mut self.missing_fonts);
         self.dark = ctx.theme() == egui::Theme::Dark;
         crate::ui_probe::metric(
             &ctx,

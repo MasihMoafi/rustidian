@@ -2642,7 +2642,7 @@ fn inline_format(
             } else if heading > 0 {
                 1.2
             } else {
-                1.62
+                crate::theme::document_leading(ui)
             },
         ),
         background: if let Some([red, green, blue, alpha]) = highlighted {

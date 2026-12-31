@@ -270,7 +270,8 @@ pub fn slider(ui: &mut egui::Ui, slider: egui::Slider<'_>) -> egui::Response {
 
 /// Apply document typography inside its own UI, leaving window controls unchanged.
 pub fn document_style(ui: &mut egui::Ui, size: u8) {
-    let scale = f32::from(size) / f32::from(DEFAULT_DOCUMENT_FONT_SIZE);
+    let size = custom::font_size(ui.ctx(), f32::from(size));
+    let scale = size / f32::from(DEFAULT_DOCUMENT_FONT_SIZE);
     let style = ui.style_mut();
     for (kind, base) in [
         (TextStyle::Body, 18.0),
@@ -284,13 +285,26 @@ pub fn document_style(ui: &mut egui::Ui, size: u8) {
                 _ => fonts::text("regular"),
             };
             font.size = if kind == TextStyle::Body {
-                f32::from(size)
+                size
             } else {
                 base * scale
             };
         }
     }
-    crate::ui_probe::metric(ui.ctx(), "document-font-size", f32::from(size));
+    crate::ui_probe::metric(ui.ctx(), "document-font-size", size);
+    crate::ui_probe::metric(ui.ctx(), "document-line-height", document_line_height(ui));
+}
+
+pub fn document_layout(ui: &egui::Ui, pane: f32, readable: bool) -> custom::DocumentLayout {
+    custom::document_layout(ui, pane, readable)
+}
+
+pub fn document_leading(ui: &egui::Ui) -> f32 {
+    custom::leading(ui)
+}
+
+pub fn document_line_height(ui: &egui::Ui) -> f32 {
+    TextStyle::Body.resolve(ui.style()).size * document_leading(ui)
 }
 
 pub fn document_size(ui: &egui::Ui, size: f32) -> f32 {
@@ -880,9 +894,66 @@ pub fn install_fonts(ctx: &egui::Context) {
     set_fonts(ctx, &fonts::Fonts::default());
 }
 
+fn font_theme_key(ctx: &egui::Context) -> Option<(u64, bool)> {
+    (palette::current(ctx) == palette::Palette::Custom)
+        .then(|| (custom::revision(ctx), ctx.theme() == egui::Theme::Dark))
+}
+
+type AppliedFonts = (Option<(u64, bool)>, fonts::Fonts, [bool; 3]);
+
+fn applied_fonts_id() -> egui::Id {
+    egui::Id::unique("applied-font-families")
+}
+
+/// Reload the atlas only when a switch actually changes a family.
+pub fn refresh_theme_fonts(ctx: &egui::Context, chosen: &fonts::Fonts, missing: &mut Vec<String>) {
+    let key = font_theme_key(ctx);
+    let mut cached = ctx.data(|d| d.get_temp::<AppliedFonts>(applied_fonts_id()));
+    if cached
+        .as_ref()
+        .is_none_or(|(previous, _, _)| *previous != key)
+    {
+        let (effective, flags) = fonts::with_theme(chosen, &custom::font_families(ctx));
+        if cached.as_ref().is_none_or(|(_, old, _)| old != &effective) {
+            *missing = install_families(ctx, &effective);
+        }
+        let entry = (key, effective, flags);
+        ctx.data_mut(|d| d.insert_temp(applied_fonts_id(), entry.clone()));
+        cached = Some(entry);
+    }
+    if let Some((_, effective, flags)) = cached {
+        for ((key, name), active) in [
+            ("custom-font-text", effective.text),
+            ("custom-font-interface", effective.interface),
+            ("custom-font-monospace", effective.monospace),
+        ]
+        .into_iter()
+        .zip(flags)
+        {
+            crate::ui_probe::metric(
+                ctx,
+                key,
+                if active && !missing.contains(&name) {
+                    1.
+                } else {
+                    0.
+                },
+            );
+        }
+    }
+}
+
 /// Install Rustidian's fonts with the chosen families in front; returns the
 /// chosen names that could not be loaded.
 pub fn set_fonts(ctx: &egui::Context, chosen: &fonts::Fonts) -> Vec<String> {
+    let (effective, flags) = fonts::with_theme(chosen, &custom::font_families(ctx));
+    let key = font_theme_key(ctx);
+    let missing = install_families(ctx, &effective);
+    ctx.data_mut(|d| d.insert_temp(applied_fonts_id(), (key, effective, flags)));
+    missing
+}
+
+fn install_families(ctx: &egui::Context, chosen: &fonts::Fonts) -> Vec<String> {
     let mut fonts = egui::FontDefinitions::empty();
     for (name, bytes) in [
         ("ubuntu-light", crate::font_assets::ubuntu_light()),
