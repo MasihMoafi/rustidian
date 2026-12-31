@@ -534,7 +534,9 @@ def main():
                     view, bounds = control_bounds("settings-viewport", required=False), control_bounds(name, required=False)
                     if not view or not bounds or (bounds[1] >= view[1] and bounds[3] <= view[3]):
                         break
-                    xdo("mousemove", "--sync", str(round(scale*(view[0] + view[2]) / 2)), str(round(scale*(view[1] + view[3]) / 2)))
+                    # Scroll the settings pane outside any nested theme editor.
+                    scroll_x = view[0] + 10 if name.startswith("settings-theme-css") else (view[0] + view[2]) / 2
+                    xdo("mousemove", "--sync", str(round(scale*scroll_x)), str(round(scale*(view[1] + view[3]) / 2)))
                     xdo("click", "5" if bounds[3] > view[3] else "4")
                     time.sleep(.1)
             left, top, right, bottom = control_bounds(name)
@@ -4647,12 +4649,19 @@ int rename(const char *source, const char *destination) {
                     paste_text(css)
                     time.sleep(.3)
 
-                def apply_css(css):
+                def apply_css(css, *, expect_warning=False):
+                    started = time.monotonic()
                     replace_css(css)
+                    if expect_warning:
+                        control_bounds("settings-theme-css-warning")
+                    pasted = time.monotonic()
                     click_control("settings-theme-css-apply")
                     deadline = time.monotonic() + 3
                     while True:
                         if theme_file.exists() and theme_file.read_text() == css:
+                            if expect_warning:
+                                print("Theme paste and validation", pasted - started,
+                                      "Apply and save", time.monotonic() - pasted)
                             return
                         assert app.poll() is None, "App exited before saving the custom theme"
                         if time.monotonic() >= deadline:
@@ -4933,16 +4942,16 @@ int rename(const char *source, const char *destination) {
                 large_css = noise * 2400 + copied_css
                 assert len(large_css.encode()) > 200_000
                 open_custom_settings()
-                replace_css(large_css)
-                control_bounds("settings-theme-css-warning")
                 started = time.monotonic()
-                apply_css(large_css)
+                apply_css(large_css, expect_warning=True)
                 apply_elapsed = time.monotonic() - started
                 assert apply_elapsed < 8, ("A full-theme paste took too long to validate and save", apply_elapsed)
                 first_large_bytes = theme_file.read_bytes()
+                saved = theme_file.stat().st_mtime_ns
                 click_control("settings-theme-css-apply")
                 deadline = time.monotonic() + 3
-                while theme_file.read_bytes() != first_large_bytes and time.monotonic() < deadline:
+                while theme_file.stat().st_mtime_ns == saved:
+                    assert time.monotonic() < deadline, "Second Apply did not finish"
                     time.sleep(.05)
                 assert theme_file.read_bytes() == first_large_bytes, "Repeating Apply must be byte-stable"
                 key("Escape")
