@@ -8,7 +8,9 @@
 
 [**Download for Linux**](https://github.com/MasihMoafi/rustidian/releases/latest) · [**Download for macOS (preview)**](https://github.com/MasihMoafi/rustidian/releases/tag/v0.1.15-macos.1)
 
-[Project overview](https://masihmoafi.com/projects/rustidian) · [Explore a sample vault](https://masihmoafi.com/rustidian/draw/index.html) · [Install](#quick-start) · [Compare with Obsidian](#speed-and-memory)
+[Project overview](https://masihmoafi.com/projects/rustidian) · [Install](#quick-start) · [Compare with Obsidian](#speed-and-memory)
+
+**Try it in your browser.** [Open the sample notebook][sample] and follow **Field recording**. What hit the boat just before the water went quiet? [Tell me what you found](https://github.com/MasihMoafi/rustidian/discussions/56).
 
 ![In Your Hands. Two figures touch noses beneath a golden moon, framed by flowers and stars.](docs/images/in-your-hands.png)
 
@@ -18,13 +20,12 @@
 
 [Download the in-app replay (MP4)][replay]
 
+[sample]: https://masihmoafi.com/rustidian/draw/index.html
 [replay]: https://github.com/MasihMoafi/rustidian/raw/refs/heads/main/docs/images/rustidian-drawing.mp4
 
 </div>
 
 Rustidian is a local-first note-taking app built with Rust and egui. Open a folder of Markdown files, type `[[` to link two notes and follow the backlinks to see what points here. Your files stay on disk, where you can edit them with other tools.
-
-**Try it in a minute.** [Open the sample notebook](https://masihmoafi.com/rustidian/draw/index.html), follow **Field recording**, then return to **The Listening Sea** and choose **Edit drawing**. Move the lantern boat closer to the whale.
 
 ## Speed and memory
 
@@ -68,7 +69,7 @@ Follow the pink arrows from **Workspace** to **Vault folder** to see how a note 
 
 ## Drawboard
 
-Drawboard saves editable Excalidraw drawings alongside your notes. You can move a star or change a flower without redrawing the scene.
+Drawboard saves editable Excalidraw drawings alongside your notes. In [The Listening Sea][sample], choose **Edit drawing** and move the lantern boat closer to the whale.
 
 1. In **Settings → Plugins**, install **Drawboard** and make sure it's enabled.
 2. Press **Ctrl+P** and choose **Excalidraw: Create new drawing**.
@@ -134,6 +135,8 @@ On Linux, install **Agent**, **Drawboard**, **Read aloud** or **Speech to text**
 ## Compatibility
 
 **Coming from Obsidian?** Rustidian reads Markdown notes, wiki links, tags, aliases, properties and selected settings. You can follow backlinks and explore local and global graphs. Keep Obsidian handy for Canvas, Bases and community plugins. Drawboard supports part of the Excalidraw format and has no live collaboration. [Check feature support](docs/PARITY.md).
+
+**What if my notes folder links to a large dataset?** On Linux, Rustidian skips symbolic links inside the vault. It leaves the links in place without indexing or watching the files they point to.
 
 **How are edits saved?** Rustidian saves after 600 milliseconds of inactivity. **Ctrl+S** saves immediately. If another app changes the same note, Rustidian keeps your edits open and pauses the save. Choose **Save a copy** to keep both versions.
 
