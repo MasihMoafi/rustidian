@@ -8825,6 +8825,7 @@ impl NotesApp {
 
 impl Drop for NotesApp {
     fn drop(&mut self) {
+        self.css_reader.shutdown();
         self.retire_recorder();
         for worker in self.closing_recorders.drain(..) {
             if worker.join().is_err() {

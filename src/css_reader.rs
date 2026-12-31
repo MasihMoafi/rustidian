@@ -82,13 +82,14 @@ struct Request {
 struct Worker {
     send: SyncSender<Request>,
     receive: Receiver<Result<(u64, Frame), String>>,
+    thread: std::thread::JoinHandle<()>,
 }
 
 impl Worker {
     fn new(ctx: egui::Context) -> Self {
         let (send, input) = mpsc::sync_channel::<Request>(1);
         let (output, receive) = mpsc::sync_channel(1);
-        std::thread::spawn(move || {
+        let thread = std::thread::spawn(move || {
             let paint = || -> Result<(), String> {
                 let mut engine = engine::Engine::start()?;
                 while let Ok(request) = input.recv() {
@@ -110,13 +111,18 @@ impl Worker {
                 ctx.request_repaint();
             }
         });
-        Self { send, receive }
+        Self {
+            send,
+            receive,
+            thread,
+        }
     }
 }
 
 #[derive(Default)]
 pub(crate) struct Reader {
     worker: Option<Worker>,
+    closing: Vec<std::thread::JoinHandle<()>>,
     key: Option<u64>,
     texture: Option<egui::TextureHandle>,
     meta: Meta,
@@ -131,7 +137,22 @@ pub(crate) struct Reader {
 impl Reader {
     pub fn stop(&mut self) {
         if self.worker.is_some() || self.error.is_some() {
-            *self = Self::default();
+            let mut closing = std::mem::take(&mut self.closing);
+            closing.retain(|worker| !worker.is_finished());
+            if let Some(worker) = self.worker.take() {
+                closing.push(worker.thread);
+            }
+            *self = Self {
+                closing,
+                ..Self::default()
+            };
+        }
+    }
+
+    pub fn shutdown(&mut self) {
+        self.stop();
+        for worker in self.closing.drain(..) {
+            let _ = worker.join();
         }
     }
 
@@ -289,11 +310,14 @@ impl Reader {
                             ui.ctx().copy_text(text);
                         }
                         match frame.meta.action.take() {
-                            Some(Action::Task(index)) => {
-                                if rustidian::editor::toggle_task(&mut tab.document.text, index) {
-                                    tab.edited();
-                                    ui.ctx().request_repaint();
-                                }
+                            Some(Action::Task(index))
+                                if rustidian::editor::toggle_task(
+                                    &mut tab.document.text,
+                                    index,
+                                ) =>
+                            {
+                                tab.edited();
+                                ui.ctx().request_repaint();
                             }
                             Some(Action::Link(link)) => target = Some(link),
                             _ => {}
@@ -311,7 +335,9 @@ impl Reader {
                     Ok(Err(message)) => message,
                     _ => "CSS reader closed. Using the native view.".to_owned(),
                 });
-                self.worker = None;
+                if let Some(worker) = self.worker.take() {
+                    self.closing.push(worker.thread);
+                }
                 ui.ctx().request_repaint();
                 return None;
             }
