@@ -14,7 +14,7 @@ Choose **Settings → Appearance → Custom** to paste a stylesheet. The [theme 
 
 ## How do I add drawings, chat or voice tools?
 
-Open **Settings → Plugins**. You can [install a bundled plugin or choose a separate version](NATIVE_PLUGINS.md#install-update-and-roll-back). Rustidian cannot run Obsidian community plugins.
+Open **Settings → Plugins**. You can [install a bundled plugin or choose a separate version](NATIVE_PLUGINS.md#install-update-and-roll-back). You can also [write a Rust sidebar panel](SIDEBAR_PLUGIN.md). Rustidian cannot run Obsidian community plugins.
 
 ## Can I use my notes on another computer?
 

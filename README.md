@@ -127,6 +127,8 @@ https://github.com/user-attachments/assets/f63fccee-77ce-4d7c-96f2-584041b21f45
 
 ## Native plugins
 
+Have a Rust backend that needs a user interface? [Build a custom sidebar panel](docs/SIDEBAR_PLUGIN.md) with the word-count example.
+
 On Linux, install **Agent**, **Drawboard**, **Read aloud** or **Speech to text** in **Settings → Plugins**. Each runs with your account’s permissions. [Update or roll back one plugin](docs/NATIVE_PLUGINS.md) while keeping your notes and settings.
 
 ## Compatibility
