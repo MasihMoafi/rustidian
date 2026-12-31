@@ -143,6 +143,7 @@ pre, code {
 }
 pre { padding: 1em; overflow: auto; }
 pre code { font-size: inherit; padding: 0; background: transparent; }
+:where(pre .token) { color: var(--rustidian-token, inherit); }
 :where(:not(pre)) > code {
   background: var(--inline-code-background, var(--code-background, var(--background-secondary)));
   color: var(--inline-code-text, var(--code-normal, var(--code-text, inherit)));

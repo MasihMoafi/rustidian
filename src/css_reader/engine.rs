@@ -184,8 +184,27 @@ impl Engine {
         self.call("Emulation.setEmulatedMedia",json!({"features":[
             {"name":"prefers-color-scheme","value":if page.dark {"dark"}else{"light"}},
             {"name":"prefers-reduced-motion","value":if page.reduce {"reduce"}else{"no-preference"}}]}))?;
-        let body = document::markup(&page.title, &page.source, page.inline_title);
-        let data = json!({"base":document::STYLE, "css":page.css,"body":body,"dark":page.dark,
+        let body = document::markup(
+            &page.title,
+            &page.source,
+            page.inline_title,
+            page.dark,
+            page.syntax,
+        );
+        let mut base = document::STYLE.to_owned();
+        for (name, color) in [
+            ("background-primary", page.colors.background),
+            ("background-secondary", page.colors.sidebar),
+            ("text-normal", page.colors.text),
+            ("text-muted", page.colors.muted),
+            ("text-accent", page.colors.accent),
+        ] {
+            base.push_str(&format!(
+                "\n:where(html) {{ --{name}: {}; }}",
+                document::color_css(color)
+            ));
+        }
+        let data = json!({"base":base, "css":page.css,"body":body,"dark":page.dark,
             "scroll":page.scroll, "reduce":page.reduce,"probe":page.probe, "size":page.font_size});
         // Only JSON values are interpolated. The stylesheet is a text node.
         self.evaluate(&format!("window.rustidian.load({data})"))?;

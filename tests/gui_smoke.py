@@ -4586,8 +4586,9 @@ int rename(const char *source, const char *destination) {
             def css_reader_checks():
                 nonlocal app, window
                 note = fixture / "Notes/CSS sample.md"
-                source = ("# Field notes\n\nA styled line and " + chr(96) + "inline code" + chr(96) +
-                          ".\n\n- [ ] Check this line\n\n[[Home]]\n\n> [!tip] Note\n> Keep these bytes.\n")
+                source = ("---\ncssclasses: [journal]\n---\n# Field notes\n\nA styled line and \x60inline code\x60."
+                          "\n\n- [ ] Check this line\n\n[[Home]]\n\n> [!tip] Note\n> Keep these bytes.\n"
+                          "\n~~~rust\nlet plants = 24;\n~~~\n")
                 note.write_text(source)
                 command("Refresh vault")
                 open_note("CSS sample")
@@ -4649,7 +4650,7 @@ int rename(const char *source, const char *destination) {
   --file-margins: 24px 32px;
 }
 .theme-dark { --background-primary: #181d29; --text-normal: #e8eaf2; }
-.markdown-preview-sizer { display: grid; grid-template-columns: 220px 1fr; gap: 18px; }
+.journal .markdown-preview-sizer { display: grid; grid-template-columns: 220px 1fr; gap: 18px; }
 .markdown-preview-sizer > :not(.el-h1, .el-p) { grid-column: 1 / -1; }
 .markdown-rendered h1 { font: bold 24px/48px Journal, serif; margin: 0; color: #fff;
   padding-left: 10px; background: #7242a6; animation: cycle 1.2s steps(1) infinite; }
