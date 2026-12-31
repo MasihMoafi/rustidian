@@ -105,6 +105,9 @@ def main():
     assert package["status"] == "passed" and package["exact_binary_sha256"] == info["binary_sha256"]
     assert package["package_sha256"] == digest(assets / "rustidian-linux-amd64.deb")
     info["debian_verification"] = package
+    # Describe the installed checks on this runner. Earlier candidate metadata
+    # named the build image instead of the desktop verification image.
+    info["scope"] = "Optimized Linux amd64 executable with native X11 and installed package checks. Native Wayland interaction remains unverified."
     info["installed_package_gui"] = smoke
     info["installed_package_palette"] = palette
     info["installed_package_syntax"] = syntax

@@ -9,7 +9,7 @@ GitHub, not on this machine. Run network commands directly, without local proxy 
    `npm/package.json` — the npm launcher downloads the release matching its own version, so a stale entry serves
    a stale binary. Rewrite the release notes
    in `scripts/publish-checked-release.py`: they are hard-coded text for one release.
-2. **Local lint.** `python3 scripts/lint-packaging.py` (about a second). It checks the snap recipe, AppImage layout,
+2. **Packaging lint.** The `lint` job in `packages.yml` runs `python3 scripts/lint-packaging.py`. It checks the snap recipe, AppImage layout,
    AppStream and desktop files, workflow pins, licence notices, brand icons, personal paths and that the quick CI check
    runs the same clippy command as the full run.
 3. **Quick CI.** Push the branch. `native.yml` (fmt, clippy on every target with `-D warnings`, tests) and
@@ -17,7 +17,8 @@ GitHub, not on this machine. Run network commands directly, without local proxy 
 4. **Full verification.** `gh workflow run ux.yml --ref BRANCH`. It runs clippy, tests and the GUI checks (about 30 min).
 5. **Verified package.** `gh workflow run ux.yml --ref BRANCH -f gui_only=true -f package_after_checks=true`.
    Only this run creates the `rustidian-verified-<commit>` artifact that publishing needs. Artifacts live one day.
-6. **Preflight.** `python3 scripts/preflight-release.py RUN_ID_OF_STEP_5`. Fix every FAIL before going on.
+6. **Preflight.** `gh workflow run ux.yml --ref BRANCH -f preflight_run=RUN_ID_OF_STEP_5`.
+   This read-only job checks the branch against the verified package without publishing. Fix any failure before merging.
 7. **Publish.** Pin the verified portable archive checksum in the Arch recipe. Merge through a reviewed
    pull request after required checks pass. Confirm the merged tree matches the tested runtime and rerun
    preflight on `main`. Dispatch `gh workflow run ux.yml --ref main -f publish_run=RUN_ID_OF_STEP_5`.

@@ -5,6 +5,10 @@ on:
     branches: ['work/rustidian-ux-*']
   workflow_dispatch:
     inputs:
+      preflight_run:
+        description: 'Check a verified run against this branch without building or publishing'
+        type: string
+        default: ''
       publish_run:
         description: 'Publish an already verified UX run; skip all builds in this dispatch'
         type: string
@@ -43,8 +47,23 @@ defaults:
     shell: bash
 
 jobs:
+  preflight:
+    if: ${{ inputs.preflight_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+      - run: sudo apt-get install -y --no-install-recommends desktop-file-utils appstream python3-yaml
+      - name: Verify the release before merging
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFIED_RUN: ${{ inputs.preflight_run }}
+        run: python3 scripts/preflight-release.py "$VERIFIED_RUN"
+
   linux:
-    if: ${{ inputs.publish_run == '' }}
+    if: ${{ inputs.publish_run == '' && inputs.preflight_run == '' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 150
     outputs:
@@ -485,7 +504,7 @@ jobs:
           package=json.loads(Path('reports/debian-verification.json').read_text())
           assert package['status']=='passed' and package['exact_binary_sha256']==digest
           assert package['package_sha256']==hashlib.sha256(Path('reports/rustidian-linux-amd64.deb').read_bytes()).hexdigest()
-          info={'source_commit':os.environ['GITHUB_SHA'],'binary_sha256':digest,'version':subprocess.check_output([str(binary.resolve()),'--version'],text=True).strip(),'depends':subprocess.check_output(['dpkg-deb','--field','reports/rustidian-linux-amd64.deb','Depends'],text=True).strip(),'gui_checks':checks,'debian_verification':package,'dependency_notices':json.loads(Path('reports/notices-generation.json').read_text()),'scope':'Optimized Linux amd64 executable; native X11 workflows on Ubuntu 22.04; native Wayland interaction unverified','run_url':'https://github.com/'+os.environ['GITHUB_REPOSITORY']+'/actions/runs/'+os.environ['GITHUB_RUN_ID']}
+          info={'source_commit':os.environ['GITHUB_SHA'],'binary_sha256':digest,'version':subprocess.check_output([str(binary.resolve()),'--version'],text=True).strip(),'depends':subprocess.check_output(['dpkg-deb','--field','reports/rustidian-linux-amd64.deb','Depends'],text=True).strip(),'gui_checks':checks,'debian_verification':package,'dependency_notices':json.loads(Path('reports/notices-generation.json').read_text()),'scope':'Optimized Linux amd64 executable; native X11 workflows on Ubuntu 24.04; native Wayland interaction unverified','run_url':'https://github.com/'+os.environ['GITHUB_REPOSITORY']+'/actions/runs/'+os.environ['GITHUB_RUN_ID']}
           info['plugin_sha256']={p.name:hashlib.sha256((p/f'rustidian-{p.name}-plugin').read_bytes()).hexdigest() for p in (binary.parent/'plugins').iterdir()}
           info['binary_source_commit']=Path('reports/binary-source-commit.txt').read_text().strip() if Path('reports/binary-source-commit.txt').exists() else os.environ['GITHUB_SHA']
           info['reused_native_run']=json.loads(Path('reports/reused-run.json').read_text()) if Path('reports/reused-run.json').exists() else None
@@ -530,7 +549,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: ${{ inputs.publish_run != '' }}
+    if: ${{ inputs.publish_run != '' && inputs.preflight_run == '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
