@@ -32,8 +32,7 @@ impl NotesApp {
                     self.removed_plugins.retain(|old| old != &id);
                     import.path.clear();
                     import.expanded = false;
-                    let name = crate::plugins::BUILT_IN_PLUGINS
-                        .iter()
+                    let name = crate::plugins::catalog()
                         .find(|info| info.id == id)
                         .map_or(id.as_str(), |info| info.name);
                     self.status = format!("Installed {name}.");
@@ -58,8 +57,7 @@ impl NotesApp {
         if !import.message.is_empty() {
             ui.label(&import.message);
         }
-        let enabled = crate::plugins::BUILT_IN_PLUGINS
-            .iter()
+        let enabled = crate::plugins::catalog()
             .filter(|info| self.plugins.is_loaded(info.id))
             .count();
         let button = ui
@@ -121,10 +119,7 @@ impl NotesApp {
                 return;
             }
         };
-        let Some(info) = crate::plugins::BUILT_IN_PLUGINS
-            .iter()
-            .find(|info| info.id == meta.id)
-        else {
+        let Some(info) = crate::plugins::catalog().find(|info| info.id == meta.id) else {
             ui.label("This package needs a feature this version of Rustidian does not support.");
             return;
         };
@@ -133,6 +128,10 @@ impl NotesApp {
             return;
         }
         ui.strong(format!("{}  ·  {}", info.name, meta.version));
+        if info.id == crate::plugins::SIDEBAR.id {
+            ui.label(format!("Program: {}", meta.executable));
+            ui.weak("One custom panel can be active. A different panel replaces the previous selection.");
+        }
         ui.weak("Plugins run with your permissions. Only install packages you trust.");
         ui.add_space(theme::space::S);
         let confirm = theme::button(ui, "Trust and install", theme::Kind::Primary);

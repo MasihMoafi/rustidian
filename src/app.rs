@@ -6383,7 +6383,12 @@ impl NotesApp {
                             )
                         })
                         .collect();
-                    let available_for_tabs = (ui.available_width() - 108.0).max(80.0);
+                    let panel_width = if self.plugins.is_loaded(crate::plugins::SIDEBAR.id) {
+                        theme::space::CONTROL + theme::space::XS
+                    } else {
+                        0.0
+                    };
+                    let available_for_tabs = (ui.available_width() - 108.0 - panel_width).max(80.0);
                     let natural: Vec<f32> = ui.fonts_mut(|fonts| {
                         labels
                             .iter()

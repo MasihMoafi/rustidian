@@ -9,6 +9,7 @@ mod agent;
 mod dictation;
 mod drawing;
 mod read_aloud;
+mod sidebar;
 
 use crate::theme;
 use eframe::egui;
@@ -58,12 +59,25 @@ pub const BUILT_IN_PLUGINS: [PluginInfo; 4] = [
     },
 ];
 
+/// The optional slot is populated only by an explicitly installed package.
+pub const SIDEBAR: PluginInfo = PluginInfo {
+    id: "sidebar",
+    name: "Custom panel",
+    description: "An independently installed Rust panel in the right sidebar.",
+    version: env!("CARGO_PKG_VERSION"),
+};
+
+pub fn catalog() -> impl Iterator<Item = PluginInfo> {
+    BUILT_IN_PLUGINS.into_iter().chain([SIDEBAR])
+}
+
 pub fn built_in_plugin(id: &str) -> Option<Box<dyn Plugin>> {
     match id {
         "drawing" => Some(Box::new(DrawingPlugin::default())),
         "read-aloud" => Some(Box::new(ReadAloudPlugin::default())),
         "dictation" => Some(Box::new(DictationPlugin::default())),
         "agent" => Some(Box::new(AgentPlugin::default())),
+        id if id == SIDEBAR.id => Some(Box::new(sidebar::Sidebar::default())),
         _ => None,
     }
 }
@@ -184,11 +198,10 @@ impl Drop for PluginHost {
 }
 
 impl PluginHost {
-    /// The built-in feature layer. External/downloaded plugins will be a
-    /// separate later layer rather than being interleaved with these.
+    /// An installed sidebar follows the bundled features in the catalog.
     pub fn built_in(removed: &[String], disabled: &[String]) -> Result<Self, String> {
         let mut host = Self::default();
-        for info in BUILT_IN_PLUGINS {
+        for info in catalog() {
             if removed.iter().any(|id| id == info.id) || disabled.iter().any(|id| id == info.id) {
                 continue;
             }
@@ -421,7 +434,7 @@ mod tests {
     #[test]
     fn every_catalog_entry_builds_once() {
         let mut ids = std::collections::HashSet::new();
-        for info in BUILT_IN_PLUGINS {
+        for info in catalog() {
             assert!(ids.insert(info.id));
             let plugin = built_in_plugin(info.id).expect(info.id);
             assert_eq!(plugin.id(), info.id);
@@ -433,7 +446,7 @@ mod tests {
     #[test]
     fn built_in_reinsertion_restores_catalog_order() {
         let _lifecycle = crate::plugins::lifecycle_test_lock();
-        let mut host = PluginHost::built_in(&[], &[]).unwrap();
+        let mut host = PluginHost::built_in(&[SIDEBAR.id.into()], &[]).unwrap();
         assert!(host.unload("read-aloud"));
         let plugin = built_in_plugin("read-aloud").unwrap();
         host.load_built_in(plugin).unwrap();
@@ -448,13 +461,26 @@ mod tests {
     #[test]
     fn built_in_agent_panel_keeps_the_existing_shell_position() {
         let _lifecycle = crate::plugins::lifecycle_test_lock();
-        let mut host = PluginHost::built_in(&[], &[]).unwrap();
+        let mut host = PluginHost::built_in(&[SIDEBAR.id.into()], &[]).unwrap();
         let specs = host.panel_specs();
         assert_eq!(specs.len(), 1);
         assert_eq!(specs[0].id, "agent");
         assert_eq!(host.panel_tab("agent"), Some(3));
         assert!(host.unload("agent"));
         assert!(host.panel_specs().is_empty());
+    }
+
+    #[test]
+    fn optional_sidebar_follows_agent_and_can_be_reloaded() {
+        let _lifecycle = crate::plugins::lifecycle_test_lock();
+        let mut host = PluginHost::built_in(&[], &[]).unwrap();
+        assert_eq!(host.panel_tab("agent"), Some(3));
+        assert_eq!(host.panel_tab(SIDEBAR.id), Some(4));
+        assert!(host.unload(SIDEBAR.id));
+        assert_eq!(host.panel_tab(SIDEBAR.id), None);
+        host.load_built_in(built_in_plugin(SIDEBAR.id).unwrap())
+            .unwrap();
+        assert_eq!(host.panel_tab(SIDEBAR.id), Some(4));
     }
 
     #[test]

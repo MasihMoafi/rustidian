@@ -31,6 +31,8 @@ pub mod recovery;
 pub mod recovery_capture;
 pub mod search;
 pub mod shared_behavior;
+#[cfg(feature = "sidebar-sdk")]
+pub mod sidebar;
 pub mod speech_text;
 pub mod structure;
 pub mod tab;
@@ -44,3 +46,19 @@ pub mod watcher;
 pub mod workspaces;
 
 pub const APP_NAME: &str = "Rustidian";
+
+// Share the desktop host's fonts, controls and native test probes with panels.
+// These modules also compile in binaries that refer to this library by name.
+#[cfg(feature = "sidebar-sdk")]
+extern crate self as rustidian;
+#[cfg(feature = "sidebar-sdk")]
+mod font_assets;
+#[cfg(feature = "sidebar-sdk")]
+#[allow(dead_code)]
+mod svg_loader;
+#[cfg(feature = "sidebar-sdk")]
+#[allow(dead_code, unused_imports)]
+mod theme;
+#[cfg(feature = "sidebar-sdk")]
+#[allow(dead_code)]
+mod ui_probe;
