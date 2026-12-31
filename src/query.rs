@@ -30,6 +30,54 @@ pub struct Query {
     expression: Expression,
 }
 
+/// One source line, clipped around a body match without splitting UTF-8.
+#[derive(Debug)]
+pub struct Preview {
+    pub before: String,
+    pub matched: String,
+    pub after: String,
+}
+
+impl Preview {
+    pub fn from_match(text: &str, range: std::ops::Range<usize>) -> Self {
+        let prefix = text[..range.start]
+            .rsplit(['\r', '\n'])
+            .next()
+            .unwrap_or_default();
+        let start = prefix.char_indices().rev().nth(11).map_or(0, |(i, _)| i);
+        let before = format!(
+            "{}{}",
+            if start == 0 { "" } else { "…" },
+            prefix[start..].trim_start()
+        );
+        let matched: String = text[range.clone()]
+            .chars()
+            .take_while(|c| !matches!(c, '\r' | '\n'))
+            .take(96)
+            .collect();
+        let after = if matched.len() == range.len() {
+            text[range.end..]
+                .chars()
+                .take_while(|c| !matches!(c, '\r' | '\n'))
+                .take(96)
+                .collect()
+        } else {
+            "…".into()
+        };
+        Self {
+            before,
+            matched,
+            after,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Results {
+    paths: Vec<std::path::PathBuf>,
+    previews: Vec<Option<Preview>>,
+}
+
 #[derive(Default)]
 pub struct Cache {
     key: Option<String>,
@@ -38,6 +86,7 @@ pub struct Cache {
     guests: Vec<(std::path::PathBuf, u64)>,
     worker: Option<SearchWorker>,
     pub paths: Vec<std::path::PathBuf>,
+    previews: Vec<Option<Preview>>,
     pub error: Option<String>,
     /// The current query's worker result has not been applied yet.
     pub pending: bool,
@@ -52,7 +101,7 @@ struct SearchJob {
 #[derive(Default)]
 struct SearchQueue {
     latest: Option<SearchJob>,
-    done: Option<(u64, Result<Vec<std::path::PathBuf>, String>)>,
+    done: Option<(u64, Result<Results, String>)>,
     shutdown: bool,
 }
 #[derive(Default)]
@@ -95,7 +144,23 @@ impl SearchWorker {
                             }
                         }
                         query.sort_matches(&mut matches);
-                        matches.into_iter().map(|note| note.path.clone()).collect()
+                        let mut patterns = Vec::new();
+                        query.expression.preview_patterns(&mut patterns);
+                        let mut results = Results::default();
+                        for note in matches {
+                            if !current() {
+                                break;
+                            }
+                            let preview = patterns
+                                .iter()
+                                .filter_map(|re| re.find(&note.text))
+                                .filter(|m| !m.is_empty())
+                                .min_by_key(|m| m.start())
+                                .map(|m| Preview::from_match(&note.text, m.range()));
+                            results.paths.push(note.path.clone());
+                            results.previews.push(preview);
+                        }
+                        results
                     });
                     let mut queue = thread.queue.lock().unwrap_or_else(|e| e.into_inner());
                     if current() && !queue.shutdown {
@@ -130,10 +195,18 @@ impl Drop for SearchWorker {
 }
 
 impl Cache {
+    pub fn preview(&self, index: usize) -> Option<&Preview> {
+        self.previews.get(index)?.as_ref()
+    }
+    pub fn has_previews(&self) -> bool {
+        !self.previews.is_empty()
+    }
+
     pub fn invalidate(&mut self) {
         self.key = None;
         self.index = None;
         self.paths.clear();
+        self.previews.clear();
         self.error = None;
         self.pending = false;
         if let Some(worker) = &self.worker {
@@ -180,6 +253,7 @@ impl Cache {
         if self.key.as_deref() != Some(query) {
             self.key = Some(query.into());
             self.paths.clear();
+            self.previews.clear();
             self.error = None;
             self.pending = true;
             let index = self
@@ -221,12 +295,17 @@ impl Cache {
         {
             self.pending = false;
             match result {
-                Ok(paths) => {
-                    self.paths = paths;
+                Ok(results) => {
+                    self.paths = results.paths;
+                    self.previews = results.previews;
+                    if self.previews.iter().all(Option::is_none) {
+                        self.previews.clear();
+                    }
                     self.error = None;
                 }
                 Err(error) => {
                     self.paths.clear();
+                    self.previews.clear();
                     self.error = Some(error);
                 }
             }
@@ -285,6 +364,31 @@ impl Query {
 }
 
 impl Expression {
+    // Compile once per search, off the UI thread. Metadata and excluded
+    // terms must never manufacture a body match.
+    fn preview_patterns(&self, patterns: &mut Vec<Regex>) {
+        match self {
+            Self::And(parts) | Self::Or(parts) => {
+                for part in parts {
+                    part.preview_patterns(patterns);
+                }
+            }
+            Self::Line(part) => part.preview_patterns(patterns),
+            Self::Term(Term::Content(value) | Term::Text(value)) if !value.is_empty() => {
+                if let Ok(re) = RegexBuilder::new(&regex::escape(value))
+                    .case_insensitive(true)
+                    .build()
+                {
+                    patterns.push(re);
+                }
+            }
+            Self::Term(Term::Regex(re, field)) if field == "content" || field == "line" => {
+                patterns.push(re.clone())
+            }
+            _ => {}
+        }
+    }
+
     fn title_terms<'a>(&'a self, terms: &mut Vec<&'a str>) {
         match self {
             Self::And(expressions) => {

@@ -943,11 +943,32 @@ fn live_images(
     images
 }
 
+pub fn match_preview(ui: &mut egui::Ui, preview: &rustidian::query::Preview) -> egui::Response {
+    let normal = egui::TextFormat {
+        font_id: FontId::proportional(12.0),
+        color: ui.visuals().text_color(),
+        ..Default::default()
+    };
+    let mut job = LayoutJob::default();
+    job.append(&preview.before, 0.0, normal.clone());
+    job.append(
+        &preview.matched,
+        0.0,
+        egui::TextFormat {
+            background: ui.visuals().selection.bg_fill,
+            color: crate::theme::accent(ui),
+            ..normal.clone()
+        },
+    );
+    job.append(&preview.after, 0.0, normal);
+    ui.add(egui::Label::new(job).selectable(false).truncate())
+}
+
 pub fn find_bar(ui: &mut egui::Ui, find: &mut Find, tab: &mut Tab, id: egui::Id) {
     if !find.open {
         return;
     }
-    let matches = find_matches(&tab.document.text, &find.query);
+    let mut matches = find_matches(&tab.document.text, &find.query);
     find.selected = find.selected.min(matches.len().saturating_sub(1));
     let mut select = false;
     crate::theme::control_row(ui, |ui| {
@@ -974,6 +995,7 @@ pub fn find_bar(ui: &mut egui::Ui, find: &mut Find, tab: &mut Tab, id: egui::Id)
             }
         }
         if response.changed() {
+            matches = find_matches(&tab.document.text, &find.query);
             find.selected = 0;
             select = true;
         }
@@ -1011,6 +1033,26 @@ pub fn find_bar(ui: &mut egui::Ui, find: &mut Find, tab: &mut Tab, id: egui::Id)
             ui.memory_mut(|m| m.request_focus(id));
         }
     });
+    if find.open
+        && let Some(range) = matches.get(find.selected)
+    {
+        let text = &tab.document.text;
+        let start = text
+            .char_indices()
+            .nth(range.start)
+            .map_or(text.len(), |(i, _)| i);
+        let end = start
+            + text[start..]
+                .char_indices()
+                .nth(range.len())
+                .map_or(text.len() - start, |(i, _)| i);
+        let preview = rustidian::query::Preview::from_match(text, start..end);
+        ui.horizontal(|ui| {
+            ui.add_space(crate::theme::space::S);
+            let line = match_preview(ui, &preview);
+            crate::ui_probe::record(ui.ctx(), "find-preview", line.rect);
+        });
+    }
     if find.replacing {
         crate::theme::control_row(ui, |ui| {
             ui.add_sized(

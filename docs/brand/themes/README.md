@@ -16,7 +16,7 @@ Rustidian uses its own [palette definitions](../../../src/palette.rs) and [launc
 
 ## Custom colors
 
-Choose **Custom** in the palette picker. A CSS color editor appears below it with Rustidian's default values. Change the values and choose **Apply colors**; the result applies immediately and is used the next time Rustidian opens. The exact file location is shown above the editor for people who prefer their own text editor; restart Rustidian after editing that file externally.
+Choose **Custom** in the palette picker. A CSS color editor appears below it with GitHub-style code highlighting for light and dark modes. Change `--inline-code-text` and `--inline-code-background` to style backtick spans separately from fenced code. Change the values and choose **Apply colors**; the result applies immediately and is used the next time Rustidian opens. The exact file location is shown above the editor for people who prefer their own text editor; restart Rustidian after editing that file externally.
 
 The editor accepts color custom properties up to 512 KB. If some recognized variables are invalid but others resolve, Rustidian applies the valid colors and explains what it skipped. A file is rejected only when no recognized color variable resolves.
 
@@ -30,7 +30,8 @@ Use Rustidian's variables for the most predictable result. Prefix any of them wi
 | `--accent` | Links, focus and important controls |
 | `--text`, `--muted`, `--faint` | Primary, secondary and faint text |
 | `--error`, `--selection`, `--caret` | Errors, selected text and the editing caret |
-| `--code-background`, `--code-text` | Inline and block code surface/text |
+| `--code-background`, `--code-text` | Code surface and text, also used for inline code unless overridden |
+| `--inline-code-text`, `--inline-code-background` | Text and background of inline code only |
 | `--border`, `--hover`, `--pressed` | Control borders and interaction fills |
 | `--scroll-handle`, `--scroll-track` | Scrollbar handle and track |
 | `--h1` … `--h6` | Heading text |

@@ -38,6 +38,11 @@ fn exact_and_full_title_matches_precede_body_matches() {
         cache.update(source, &vault, &[], || {});
         assert!(cache.error.is_none(), "{source}: {:?}", cache.error);
         assert_eq!(cache.paths, expected, "Sidebar search: {source}");
+        assert!(cache.preview(0).is_none());
+        let preview = cache.preview(3).unwrap();
+        assert_eq!(preview.matched, "Good");
+        assert_eq!(preview.after, " code. Good code. Good code.");
+        assert_eq!(cache.preview(4).unwrap().matched, "Code");
         let paths: Vec<_> = vault
             .query(source)
             .unwrap()
@@ -55,6 +60,18 @@ fn exact_and_full_title_matches_precede_body_matches() {
         PathBuf::from("A body match.md")
     );
     assert_eq!(vault.query("").unwrap().len(), 6);
+}
+
+#[test]
+fn preview_keeps_one_line_and_the_original_unicode_near_a_late_hit() {
+    let line = "ignored\r\n0123456789abcdefghij🦀 MaTch example\r\nnot this";
+    let preview = rustidian::query::Preview::from_match(
+        line,
+        line.find("MaTch").unwrap()..line.find(" example").unwrap(),
+    );
+    assert_eq!(preview.before, "…abcdefghij🦀 ");
+    assert_eq!(preview.matched, "MaTch");
+    assert_eq!(preview.after, " example");
 }
 
 #[test]

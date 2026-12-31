@@ -5434,8 +5434,12 @@ int rename(const char *source, const char *destination) {
                     key("ctrl+a")
                     type_text("needle")
                     first = match_is_visible()
+                    preview = control_bounds("find-preview")
+                    assert 0 < preview[3] - preview[1] < 24, preview
+                    capture(f"native-find-first-{mode.split()[0]}.png")
                     click_control("find-next")
                     second = match_is_visible()
+                    capture(f"native-find-next-{mode.split()[0]}.png")
                     assert second > first + 500, (mode, first, second)
                     click_control("find-previous")
                     previous = match_is_visible()
@@ -9231,6 +9235,10 @@ int rename(const char *source, const char *destination) {
                 ranked = sorted(rows, key=lambda name: rows[name][1])
                 assert ranked == ["Good Code.md", "Y Code that stays Good.md", "Z Good Code Practices.md",
                                   "A body match.md", "B Good.md"], ranked
+                preview = control_bounds("search-preview:A body match.md")
+                row = rows["A body match.md"]
+                assert row[1] <= preview[1] < preview[3] <= row[3] and preview[3] - preview[1] < 24, (row, preview)
+                assert control_bounds("search-preview:Good Code.md", required=False) is None
                 capture("native-search-title-ranking.png")
                 click_control("search:Good Code.md")
                 title_contains("Good Code")
