@@ -251,7 +251,8 @@ pub fn current(ctx: &egui::Context) -> Theme {
 
 pub fn replace(ctx: &egui::Context, theme: Theme) {
     bump_revision();
-    ctx.data_mut(|data| data.insert_temp(id(), (theme, modified(), ctx.cumulative_pass_nr())));
+    let entry = (theme, modified(), ctx.cumulative_pass_nr());
+    ctx.data_mut(|data| data.insert_temp(id(), entry));
 }
 
 /// A process-wide generation counter for the cached file-backed theme. It

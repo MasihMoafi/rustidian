@@ -4609,6 +4609,7 @@ int rename(const char *source, const char *destination) {
                             return actual
                         assert app.poll() is None, "App exited before presenting the custom theme"
                         if time.monotonic() >= deadline:
+                            capture("native-custom-theme-background-failure.png")
                             raise AssertionError(("Custom theme background did not apply", label, actual, expected))
                         time.sleep(.05)
 
@@ -4691,6 +4692,16 @@ int rename(const char *source, const char *destination) {
 }
 """
                 capture("native-custom-theme-editor.png")
+                key("Escape")
+                command("Reading view")
+                control_bounds("code-block:0")
+                capture("native-custom-theme-starter.png")
+                colored_pixels([(255, 123, 114), (165, 214, 255), (121, 192, 255)])
+                expect_picture_colors("native-custom-theme-starter.png", [
+                    ((255, 166, 87), 2), ((48, 54, 61), 20),
+                ])
+                results.append("The starter uses separate inline code colors and GitHub-style fenced syntax")
+                open_custom_settings()
                 apply_css(first_css)
                 assert json.loads((base / "state/rustidian/palette").read_text()) == "custom"
                 key("Escape")
