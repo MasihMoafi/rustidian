@@ -1499,7 +1499,11 @@ fn paint(
         let size = radius(index);
         let color =
             if anchor == Some(index) {
-                theme::accent(ui)
+                if root == Some(index) || current == Some(index) {
+                    theme::graph_focused(ui).unwrap_or_else(|| theme::accent(ui))
+                } else {
+                    theme::accent(ui)
+                }
             } else if let Some(&relation) = directions.get(&index) {
                 direction_color(ui, relation)
             } else if pane.preferences.display.colors == ColorMode::Groups

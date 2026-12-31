@@ -4103,7 +4103,6 @@ int rename(const char *source, const char *destination) {
                 key("ctrl+s")
                 assert task_note.read_text() == source
                 command("Reading view")
-                capture("native-tasks.png")
                 first_box = control_bounds("task:0")
                 first_label = control_bounds("reading-block:1")
                 next_label = control_bounds("reading-block:2")
@@ -4111,8 +4110,15 @@ int rename(const char *source, const char *destination) {
                 assert 8 <= first_label[0]-first_box[2] <= 10, "Task label gap must match Obsidian"
                 assert 2 <= next_label[1]-first_label[3] <= 4, "Tight checklist rows must stay compact"
                 box = tuple(round(value) for value in control_bounds("task:1"))
-                pixels = pixel_data(Image.open(ROOT / "reports/native-tasks.png").crop(box).convert("RGB"))
-                assert sum(abs(r-23) <= 3 and abs(g-127) <= 3 and abs(b-131) <= 3 for r, g, b in pixels) > 80, "Completed tasks must have Obsidian's solid accent fill"
+                # Probe geometry can arrive before the display presents the new view.
+                deadline = time.monotonic() + 3
+                while True:
+                    capture("native-tasks.png")
+                    pixels = pixel_data(Image.open(reports / "native-tasks.png").crop(box).convert("RGB"))
+                    if sum(abs(r-23) <= 3 and abs(g-127) <= 3 and abs(b-131) <= 3 for r, g, b in pixels) > 80:
+                        break
+                    assert time.monotonic() < deadline, "Completed tasks must have Obsidian's solid accent fill"
+                    time.sleep(.05)
                 click_control("task:0")
                 time.sleep(1)
                 checked = source.replace("- [ ] Native task", "- [x] Native task")
@@ -4166,20 +4172,25 @@ int rename(const char *source, const char *destination) {
                 time.sleep(.6)
                 open_note("Tabbed checklist")
                 offsets = []
+                saved_ms = {}
                 for mode, prefix in (("Reading view", "task"), ("Live preview", "task-live")):
                     command(mode)
                     boxes = [control_bounds(f"{prefix}:{i}") for i in range(6)]
                     capture(f"native-tabbed-{prefix}.png")
                     assert all(current[1] > previous[3] for previous, current in zip(boxes, boxes[1:])), (mode, boxes)
                     offsets.append([round(box[0] - boxes[0][0]) for box in boxes[1:]])
+                    started = time.monotonic()
                     click_control(prefix + ":2")
                     key("ctrl+s")
                     wait_note(nested, checklist.replace("[ ] remove", "[x] remove"))
+                    saved_ms[mode] = round((time.monotonic() - started) * 1000)
+                    assert saved_ms[mode] <= 5000, (mode, saved_ms)
                     capture(f"native-tabbed-{prefix}-checked.png")
                     click_control(prefix + ":2")
                     key("ctrl+s")
                     wait_note(nested, checklist)
                 assert all(abs(offset - 40.5) <= 1.5 for row in offsets for offset in row), offsets
+                (reports / "native-tabbed-timing.json").write_text(json.dumps(saved_ms))
                 results.append("Tabbed child tasks align in Live and Reading and only the clicked marker changes")
 
                 layout_note = fixture / "Notes/Tasks after table.md"
@@ -4869,9 +4880,9 @@ int rename(const char *source, const char *destination) {
                 control_bounds("local-graph:canvas")
                 time.sleep(1)
                 capture("native-custom-theme-local-graph-dark.png")
-                expect_picture_colors("native-custom-theme-local-graph-dark.png", [
-                    ((255, 204, 0), 2),  # focused root node
-                ])
+                root = control_bounds("local-graph:node:Notes/Theme isolated.md")
+                graph = Image.open(reports / "native-custom-theme-local-graph-dark.png").convert("RGB")
+                assert count_color(graph, (255, 204, 0), root) > 50, "Local root ignored --graph-node-focused"
                 click_control("local-graph:close", hold=.15)
                 open_note("Custom theme sample")
                 command("Reading view")
