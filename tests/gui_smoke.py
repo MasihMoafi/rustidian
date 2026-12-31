@@ -4719,8 +4719,12 @@ int rename(const char *source, const char *destination) {
                 results.append("Narrow layout stacked and recovered, and a remote background URL made no connection")
                 for state, expected in (("check", source.replace("[ ] Check", "[x] Check")), ("uncheck", source)):
                     until(lambda: present("css-reader:action-0"), "Task missing after render")
+                    # Measure click to persisted Markdown. Asking xdotool to wait for
+                    # motion at the same coordinates can stall before the second click.
+                    l,t,r,b = control_bounds("css-reader:action-0")
+                    xdo("mousemove", str(round((l+r)/2)), str(round((t+b)/2)))
                     started = time.monotonic()
-                    click_control("css-reader:action-0")
+                    xdo("click", "1")
                     wait_note(note, expected)
                     timing[state] = round((time.monotonic() - started) * 1000)
                     assert timing[state] <= 5000, timing
