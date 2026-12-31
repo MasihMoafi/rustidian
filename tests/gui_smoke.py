@@ -4947,13 +4947,23 @@ int rename(const char *source, const char *destination) {
                     )
 
                 def expect_picture_colors(name, checks):
-                    picture = Image.open(reports / name).convert("RGB")
-                    missing = []
-                    for color, minimum in checks:
-                        count = count_color(picture, color)
-                        if count < minimum:
-                            missing.append((color, count, minimum))
-                    assert not missing, (name, missing)
+                    # Window presentation can trail the probe while the command
+                    # menu closes. Require every color in one unobscured frame.
+                    deadline = time.monotonic() + 5
+                    while True:
+                        with Image.open(reports / name) as image:
+                            picture = image.convert("RGB")
+                        colors = picture.getcolors(picture.width * picture.height)
+                        missing = []
+                        for color, minimum in checks:
+                            count = sum(n for n, rgb in colors if max(abs(a-b) for a,b in zip(rgb, color)) <= 12)
+                            if count < minimum:
+                                missing.append((color, count, minimum))
+                        if not missing:
+                            return
+                        assert app.poll() is None and time.monotonic() < deadline, (name, missing)
+                        time.sleep(.05)
+                        capture(name)
 
                 def sidebar_color():
                     # Six pixels inside the panel inset: empty padding rather
@@ -5411,10 +5421,26 @@ int rename(const char *source, const char *destination) {
                 command("Live preview")
 
                 def columns(required=True):
-                    return [control_bounds(f"edit-table-cell:0:0:{column}", required=required) for column in range(3)]
+                    deadline = time.monotonic() + 3
+                    while True:
+                        controls = json.loads((base / "ui-probe.json").read_text())
+                        row = [controls.get(f"edit-table-cell:0:0:{i}") for i in range(3)]
+                        if not required or all(row):
+                            return row
+                        assert app.poll() is None and time.monotonic() < deadline, ("Missing table columns", row)
+                        time.sleep(.02)
 
                 def same_widths(actual, expected):
                     return all(a is not None and b is not None and abs(a[index] - b[index]) < 2 for a, b in zip(actual, expected) for index in (0, 2))
+
+                def expect_widths(expected, reason):
+                    deadline = time.monotonic() + 3
+                    while True:
+                        actual = columns(required=False)
+                        if same_widths(actual, expected):
+                            return
+                        assert app.poll() is None and time.monotonic() < deadline, (reason, actual, expected)
+                        time.sleep(.02)
 
                 def frame_stamp():
                     stat = (base / "ui-probe.json").stat()
@@ -5520,9 +5546,9 @@ int rename(const char *source, const char *destination) {
                 keyboard_edge = columns()
                 assert not same_widths(keyboard_edge, after_edge), "Keyboard resize did not change column widths"
                 key("ctrl+z")
-                assert same_widths(columns(), after_edge), "Keyboard resize Undo did not restore widths"
+                expect_widths(after_edge, "Keyboard resize Undo did not restore widths")
                 key("ctrl+y")
-                assert same_widths(columns(), keyboard_edge), "Keyboard resize Redo did not restore widths"
+                expect_widths(keyboard_edge, "Keyboard resize Redo did not restore widths")
                 assert edge_note.read_bytes() == edge_source.encode()
                 capture("native-table-edge-keyboard-redo.png")
                 results.append("Escape cancels a whole drag without adding history; keyboard resize shares layout Undo and Redo")
