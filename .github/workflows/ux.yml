@@ -231,6 +231,15 @@ jobs:
           git rev-parse HEAD > reports/source-commit.txt
           sha256sum target/release/rustidian > reports/binary.sha256
           target/release/rustidian --version | tee reports/version.txt
+      - name: Build and verify an independent panel outside the bundled catalog
+        if: ${{ inputs.gui_only && contains(inputs.sections, 'sidebar-plugin') && inputs.reuse_run == '' }}
+        env:
+          CARGO_PROFILE_RELEASE_LTO: 'false'
+        run: |
+          cargo build --locked --release --features sidebar-sdk --example word_count_panel
+          python3 scripts/package-plugin.py --binary target/release/examples/word_count_panel --id sidebar --version 1.0.0 --output reports/word-count-panel --notices reports/THIRD_PARTY_NOTICES.txt
+          python3 tests/plugin_package_behavior.py target/release/rustidian reports/word-count-panel
+          sha256sum reports/word-count-panel/word_count_panel | tee reports/word-count-panel.sha256
       - name: Real package and installation checks
         if: ${{ !inputs.gui_only }}
         env:
@@ -373,6 +382,10 @@ jobs:
         run: |
           chmod +x target/release/rustidian target/release/plugins/*/rustidian-*-plugin
           sha256sum -c reports/plugins.sha256
+          if [[ " $GUI_SECTIONS " == *" sidebar-plugin "* ]]; then
+            sha256sum -c reports/word-count-panel.sha256
+            chmod +x reports/word-count-panel/word_count_panel
+          fi
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           options=()
           if [[ "$FULL_RUN" = true ]]; then
