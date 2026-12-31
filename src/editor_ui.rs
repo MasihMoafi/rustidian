@@ -538,6 +538,7 @@ struct ThemeKey {
     style: usize,
     dark: bool,
     scale: f32,
+    line_height: f32,
     text: Color32,
     weak: Color32,
     code_background: Color32,
@@ -553,6 +554,7 @@ impl ThemeKey {
             style: Arc::as_ptr(&ui.ctx().global_style()) as usize,
             dark: visuals.dark_mode,
             scale: crate::theme::document_size(ui, 1.0),
+            line_height: crate::theme::document_line_height(ui),
             text: visuals.text_color(),
             weak: visuals.weak_text_color(),
             code_background: visuals.code_bg_color,
@@ -2864,7 +2866,7 @@ impl Editor {
             && range.primary.index != range.secondary.index
             && ui.memory(|memory| memory.allows_interaction(ui.layer_id()))
         {
-            for rect in selection_rects(&output, range, &images, &tab.document.text) {
+            for rect in selection_rects(ui, &output, range, &images, &tab.document.text) {
                 menu_target(ui, rect, MenuArea::Editor);
             }
         }
@@ -3052,7 +3054,7 @@ impl Editor {
                             -image.size.x
                         },
                         if active {
-                            29.16
+                            crate::theme::document_line_height(ui)
                         } else if image.math.is_some() && image.block.is_none() {
                             (caret.height() - image.size.y).max(0.0) / 2.0
                         } else {
@@ -3104,7 +3106,10 @@ impl Editor {
                             format!("embed-source:{ordinal}"),
                             egui::Rect::from_min_size(
                                 origin,
-                                egui::vec2(ui.available_width(), 29.16),
+                                egui::vec2(
+                                    ui.available_width(),
+                                    crate::theme::document_line_height(ui),
+                                ),
                             ),
                         );
                     }
@@ -3196,7 +3201,10 @@ impl Editor {
                 crate::ui_probe::record(
                     ui.ctx(),
                     format!("embed-source:{ordinal}"),
-                    egui::Rect::from_min_size(origin, egui::vec2(ui.available_width(), 29.16)),
+                    egui::Rect::from_min_size(
+                        origin,
+                        egui::vec2(ui.available_width(), crate::theme::document_line_height(ui)),
+                    ),
                 );
             }
             if response.clicked() {
@@ -3256,8 +3264,13 @@ impl Editor {
                 if !cursor_style.blink || cycle <= 0.0 || phase < on {
                     let caret = output.galley.pos_from_cursor(range.primary);
                     let top = output.galley_pos + caret.min.to_vec2();
-                    ui.painter()
-                        .line_segment([top, top + egui::vec2(0.0, 29.16)], cursor_style.stroke);
+                    ui.painter().line_segment(
+                        [
+                            top,
+                            top + egui::vec2(0.0, crate::theme::document_line_height(ui)),
+                        ],
+                        cursor_style.stroke,
+                    );
                 }
                 if cursor_style.blink && cycle > 0.0 {
                     let until_transition = if phase < on {
@@ -3348,6 +3361,7 @@ impl Editor {
                         character - tab.document.text[span.range.start..byte].chars().count();
                     let end = start + tab.document.text[span.range.clone()].chars().count();
                     selection_rects(
+                        ui,
                         &output,
                         CCursorRange::two(CCursor::new(start), CCursor::new(end)),
                         &images,
@@ -4270,7 +4284,7 @@ fn paint_image_selection(
     let Some(range) = output.cursor_range else {
         return;
     };
-    let shapes = selection_rects(output, range, images, source)
+    let shapes = selection_rects(ui, output, range, images, source)
         .into_iter()
         .map(|rect| egui::Shape::rect_filled(rect, 0.0, color))
         .collect();
@@ -4474,7 +4488,7 @@ fn editor_speakers(
     let nearest = blocks.1.partition_point(|block| block.end < character);
     for block in blocks.1.iter().skip(nearest.saturating_sub(1)).take(4) {
         let block_range = CCursorRange::two(CCursor::new(block.start), CCursor::new(block.end));
-        let rects = selection_rects(output, block_range, images, source);
+        let rects = selection_rects(ui, output, block_range, images, source);
         let Some(first) = rects.first().copied() else {
             continue;
         };
@@ -4541,6 +4555,7 @@ fn editor_speakers(
 
 /// The painted rectangles of `range`, row by row, in screen coordinates.
 fn selection_rects(
+    ui: &egui::Ui,
     output: &egui::text_edit::TextEditOutput,
     range: CCursorRange,
     images: &[LiveImage],
@@ -4559,7 +4574,11 @@ fn selection_rects(
                 let first = source[..image.range.start].chars().count();
                 first >= character && first <= row_end
             });
-            let height = if image_row { 29.16 } else { row.height() };
+            let height = if image_row {
+                crate::theme::document_line_height(ui)
+            } else {
+                row.height()
+            };
             let mut rects = row.selection_rects(from..to);
             if end.index.0 > row_end {
                 rects.push(egui::Rect::from_min_size(
@@ -4706,6 +4725,7 @@ fn layout(
     let mut job = LayoutJob::default();
     job.wrap.max_width = width;
     let font_scale = crate::theme::document_size(ui, 1.0);
+    let body_height = crate::theme::document_line_height(ui);
     let colors = crate::syntax::highlights(ui, text, parsed);
     let callout_heights: Vec<_> = if live {
         parsed
@@ -4934,23 +4954,23 @@ fn layout(
                     callout_heights
                         .iter()
                         .find(|(range, _)| range.contains(&start))
-                        .map_or_else(|| 29.16 * font_scale, |(_, height)| *height)
+                        .map_or(body_height, |(_, height)| *height)
                 } else if live && style.property {
                     0.01
                 } else if let Some(image) = image.filter(|_| !active) {
                     if image.math.is_some() && image.block.is_none() {
-                        image.size.y.max(29.16 * font_scale)
+                        image.size.y.max(body_height)
                     } else {
                         image.size.y + 16.0
                     }
                 } else if style.block_code {
                     crate::code_ui::LINE_HEIGHT * font_scale
                 } else if section == "\n" {
-                    29.16 * font_scale
+                    body_height
                 } else if style.heading > 0 {
                     size.max(24.0 * font_scale) * 1.2
                 } else {
-                    29.16 * font_scale
+                    body_height
                 }),
                 valign: if live && style.html.script == Some(1) {
                     egui::Align::Min

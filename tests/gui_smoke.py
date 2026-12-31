@@ -535,7 +535,7 @@ def main():
                     if not view or not bounds or (bounds[1] >= view[1] and bounds[3] <= view[3]):
                         break
                     # Scroll the settings pane outside any nested theme editor.
-                    scroll_x = view[0] + 10 if name.startswith("settings-theme-css") else (view[0] + view[2]) / 2
+                    scroll_x = view[0] + 10 if name.startswith(("settings-theme-css", "settings-css-")) else (view[0] + view[2]) / 2
                     xdo("mousemove", "--sync", str(round(scale*scroll_x)), str(round(scale*(view[1] + view[3]) / 2)))
                     xdo("click", "5" if bounds[3] > view[3] else "4")
                     time.sleep(.1)

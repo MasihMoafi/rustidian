@@ -73,6 +73,40 @@ pub fn installed(mono: bool) -> &'static [String] {
     }
 }
 
+/// CSS can select installed families, never an arbitrary Fontconfig pattern
+/// or file. Resolve the first available entry, leaving session choices intact.
+pub fn with_theme(chosen: &Fonts, css: &Fonts) -> (Fonts, [bool; 3]) {
+    let mut result = chosen.clone();
+    let mut applied = [false; 3];
+    for (index, (list, target)) in [
+        (&css.text, &mut result.text),
+        (&css.interface, &mut result.interface),
+        (&css.monospace, &mut result.monospace),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for name in list.split(',').map(|s| s.trim().trim_matches(['"', '\''])) {
+            if name.is_empty()
+                || name.len() > 200
+                || name.starts_with('-')
+                || name.contains([':', '/', '\\'])
+            {
+                continue;
+            }
+            if let Some(installed) = installed(false)
+                .iter()
+                .find(|f| f.eq_ignore_ascii_case(name))
+            {
+                target.clone_from(installed);
+                applied[index] = true;
+                break;
+            }
+        }
+    }
+    (result, applied)
+}
+
 /// Installed face path and index returned by Fontconfig when `family` exists.
 fn match_face(family: &str, face: &str) -> Option<(String, u32)> {
     let style = match face {
