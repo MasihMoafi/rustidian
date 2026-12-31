@@ -1435,6 +1435,10 @@ pub fn disclosure(ui: &mut egui::Ui, openness: f32, response: &egui::Response) {
     );
 }
 
+pub fn task_indent(depth: usize) -> f32 {
+    13.5 + 40.5 * depth.saturating_sub(1) as f32
+}
+
 pub fn checkbox(ui: &mut egui::Ui, checked: &mut bool) -> egui::Response {
     let scale = document_size(ui, 1.0);
     let (rect, mut response) =

@@ -145,6 +145,7 @@ pub struct Style {
     pub quote: bool,
     pub bullet: bool,
     pub task_marker: bool,
+    pub task_depth: u16,
     pub task_checked: bool,
     pub highlight: Option<crate::highlight::Rgba>,
     pub native_highlight: Option<crate::highlight::NativeColor>,
@@ -360,6 +361,7 @@ impl Markdown {
         let mut mark_stack = Vec::new();
         let mut marks = Vec::new();
         let mut current_item = 0;
+        let mut list_depth = 0u16;
         let mut task_positions = text.char_indices().enumerate().peekable();
         let mut table = None;
         for (event, range) in Parser::new_ext(text, markdown_options()).into_offset_iter() {
@@ -465,10 +467,15 @@ impl Markdown {
                     }
                     styles.patch(range, |s| s.quote = true);
                 }
+                Event::Start(Tag::List(_)) => list_depth += 1,
+                Event::End(TagEnd::List(_)) => list_depth -= 1,
                 Event::TaskListMarker(checked) => {
-                    let start = current_item;
+                    // Render indentation from the parsed list level. Keep quote
+                    // markers separate and preserve byte and cursor offsets.
+                    let start = text[..current_item].trim_end_matches([' ', '\t']).len();
                     let prefix = start..range.end;
                     styles.patch(prefix.clone(), |style| style.task_marker = true);
+                    styles.patch(start..start + 1, |style| style.task_depth = list_depth);
                     if checked {
                         let end = text[range.end..]
                             .find('\n')

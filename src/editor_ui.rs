@@ -4697,6 +4697,7 @@ fn layout(
     let mut character = 0;
     // Spans and code blocks are both in text order: walk the blocks once.
     let mut code_index = 0;
+    let mut after_task_anchor = false;
     for span in &parsed.spans {
         // Split at line boundaries so a multiline emphasis doesn't reveal all its markers.
         let mut start = span.range.start;
@@ -4740,9 +4741,7 @@ fn layout(
                     || style.fence && !code_active
                     || style.callout_header && !active
                     || image.is_some() && !active);
-            let size = if live && style.task_marker {
-                12.0
-            } else if hidden {
+            let size = if hidden {
                 0.01
             } else if style.heading > 0 {
                 crate::theme::prose_size(ui, style.heading) / font_scale
@@ -4802,7 +4801,7 @@ fn layout(
                 crate::theme::heading(ui, style.heading)
             } else if style.block_code {
                 code_role.unwrap_or_else(|| ui.visuals().weak_text_color())
-            } else if live && style.task_checked {
+            } else if live && style.task_checked && !style.code {
                 ui.visuals().weak_text_color()
             } else if style.code {
                 crate::theme::inline_code_text(ui)
@@ -4861,13 +4860,22 @@ fn layout(
             } else {
                 0.0
             };
-            let list_indent = if live && style.bullet { 13.5 } else { 0.0 };
+            let list_indent = if live && style.task_depth > 0 {
+                crate::theme::task_indent(usize::from(style.task_depth))
+            } else if live && after_task_anchor {
+                crate::theme::document_size(ui, 18.0) + 4.0
+            } else if live && style.bullet {
+                13.5
+            } else {
+                0.0
+            };
             let code_indent =
                 if code_block.is_some() && (start == 0 || text[..start].ends_with('\n')) {
                     crate::code_ui::HORIZONTAL_INSET
                 } else {
                     0.0
                 };
+            after_task_anchor = style.task_depth > 0;
             let leading = code_indent
                 + quote_indent
                 + list_indent
@@ -4920,9 +4928,7 @@ fn layout(
                     0.0
                 },
                 // `--strikethrough-color` paints only the line, not the text.
-                strikethrough: if style.html.strike.unwrap_or(style.strike)
-                    || (live && style.task_checked)
-                {
+                strikethrough: if style.html.strike.unwrap_or(style.strike) {
                     crate::theme::strikethrough(ui, color)
                 } else {
                     Stroke::NONE

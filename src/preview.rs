@@ -2119,7 +2119,7 @@ fn show_blocks(
         }
         let mut job = egui::text::LayoutJob::default();
         let task_indent = if block.task.is_some() {
-            13.5 + 40.5 * block.list_depth.saturating_sub(1) as f32
+            crate::theme::task_indent(block.list_depth)
         } else {
             0.0
         };
@@ -2140,9 +2140,8 @@ fn show_blocks(
             .unwrap_or_default();
         for (part_index, part) in block.parts.iter().enumerate() {
             let mut format = inline_format(ui, part, block.heading, None, block.quote, None);
-            if block.task.is_some_and(|(_, checked)| checked) {
+            if block.task.is_some_and(|(_, checked)| checked) && !part.code && part.link.is_none() {
                 format.color = ui.visuals().weak_text_color();
-                format.strikethrough = egui::Stroke::new(1.0, format.color);
             }
             let leading = if part_index == 0 && block.list_depth > 0 && block.task.is_none() {
                 20.0 + 31.5 * block.list_depth.saturating_sub(1) as f32
