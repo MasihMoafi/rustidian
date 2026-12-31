@@ -360,6 +360,8 @@ def main():
             (base / "ui-probe.json").unlink(missing_ok=True)
             return subprocess.Popen(command, cwd=base, env=environment, stdout=log, stderr=log)
 
+        if args.section == "css-reader":
+            environment["TMPDIR"] = str(base)
         if args.section in ("agent-terminal", "chat-clipboard", "lifecycle"):
             import agent_terminal_checks
             agent_terminal_checks.prepare(base, environment)
@@ -4585,6 +4587,14 @@ int rename(const char *source, const char *destination) {
 
             def css_reader_checks():
                 nonlocal app, window
+                # A local socket records attempted connections without serving content.
+                import socket
+                import select
+                listener = socket.socket()
+                listener.bind(("127.0.0.1", 0))
+                listener.listen(1)
+                profiles = lambda: list(base.glob("rustidian-css-*"))
+                timing = {}
                 note = fixture / "Notes/CSS sample.md"
                 source = ("---\ncssclasses: [journal]\n---\n# Field notes\n\nA styled line and \x60inline code\x60."
                           "\n\n- [ ] Check this line\n\n[[Home]]\n\n> [!tip] Note\n> Keep these bytes.\n"
@@ -4658,6 +4668,8 @@ int rename(const char *source, const char *destination) {
 .markdown-rendered p code { color: #f5bc53; }
 @keyframes cycle { 0% { background-color: #2357c8; } 50% { background-color: #a43580; } }
 """
+                css += "@media (max-width: 960px) { .journal .markdown-preview-sizer { display: block; } }\n"
+                css += "body {background-image: url(http://127.0.0.1:%d/theme.png);}\n" % listener.getsockname()[1]
                 original = control_bounds("document-font-size")[0]
                 appearance()
                 toggle_setting("settings-palette:Custom")
@@ -4670,7 +4682,7 @@ int rename(const char *source, const char *destination) {
                     until(lambda: present(name) and abs(present(name)[0]-value)<.1,
                           ("Native theme metric", name, value))
                 capture("native-css-live.png")
-                assert not present("css-reader")
+                assert not present("css-reader") and not profiles()
                 results.append("The native editor applies an installed fallback font, code and interface families, 600px width and 36px leading")
 
                 appearance()
@@ -4679,6 +4691,7 @@ int rename(const char *source, const char *destination) {
                 key("Escape")
                 command("Reading view")
                 until(lambda: present("css-reader:heading"), "No styled heading was presented", 20)
+                assert len(profiles()) == 1, "Expected one private CSS renderer profile"
                 heading = control_bounds("css-reader:heading")
                 line = control_bounds("css-reader:line")
                 assert abs(heading[1]-line[1]) <= 1 and abs(line[0]-heading[2]-18) <= 1, (heading, line)
@@ -4693,11 +4706,25 @@ int rename(const char *source, const char *destination) {
                 assert note.read_text()==source
                 results.append("Reading view displays a two-column grid with an 18px gap and two painted keyframe colors")
 
-                click_control("css-reader:action-0")
-                wait_note(note,source.replace("[ ] Check", "[x] Check"))
-                until(lambda: present("css-reader:action-0"), "Task missing after save")
-                click_control("css-reader:action-0")
-                wait_note(note,source)
+                xdo("windowsize", window, "860", "560")
+                def stacked():
+                    head, body = present("css-reader:heading"), present("css-reader:line")
+                    return head and body and body[1] >= head[3] and abs(body[0] - head[0]) <= 1
+                until(stacked, "Narrow media query did not stack the note")
+                capture("native-css-reader-narrow.png", (860, 560))
+                xdo("windowsize", window, "1440", "960")
+                until(lambda: present("css-reader:line") == line, "Grid did not recover after resizing")
+                assert not select.select([listener], [], [], 0)[0], "A theme requested a network resource"
+                listener.close()
+                results.append("Narrow layout stacked and recovered, and a remote background URL made no connection")
+                for state, expected in (("check", source.replace("[ ] Check", "[x] Check")), ("uncheck", source)):
+                    until(lambda: present("css-reader:action-0"), "Task missing after render")
+                    started = time.monotonic()
+                    click_control("css-reader:action-0")
+                    wait_note(note, expected)
+                    timing[state] = round((time.monotonic() - started) * 1000)
+                    assert timing[state] <= 5000, timing
+                (reports / "native-css-timing.json").write_text(json.dumps(timing))
                 results.append("The styled checkbox toggles the correct Markdown byte and restores it")
 
                 appearance()
@@ -4709,6 +4736,7 @@ int rename(const char *source, const char *destination) {
                 assert matches((114,66,166)), color()
                 confirm_quit()
                 app.wait(timeout=10)
+                assert not profiles(), "Renderer profile survived application exit"
                 app = launch_app(launch_command)
                 window = ready_window()
                 until(lambda: present("css-reader:heading") and matches((114,66,166)), "Reader and motion choice lost after restart", 20)
@@ -4719,6 +4747,7 @@ int rename(const char *source, const char *destination) {
                 key("Escape")
                 until(lambda: not present("css-reader") and present("task:0"), "Native reader did not return")
                 assert abs(control_bounds("document-content-width")[0]-600) <= 1
+                until(lambda: not profiles(), "Renderer profile survived switching back to native")
                 appearance()
                 reveal("settings-palette:Original teal", "4")
                 click_control("settings-palette:Original teal")
