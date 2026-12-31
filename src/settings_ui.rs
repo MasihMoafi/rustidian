@@ -90,7 +90,7 @@ impl Page {
     fn matches(self, query: &str) -> bool {
         let terms = match self {
             Self::Appearance => {
-                "appearance base color scheme theme palette system dark light button outlines borders font text size interface monospace family"
+                "appearance base color scheme theme palette custom css colors variables stylesheet system dark light button outlines borders font text size interface monospace family"
             }
             Self::Interface => "interface zoom sidebar shortcuts toolbar",
             Self::Editor => {
@@ -409,6 +409,125 @@ impl NotesApp {
         changed
     }
 
+    fn custom_theme_controls(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, reveal: bool) {
+        if reveal {
+            ui.scroll_to_cursor(Some(Align::Min));
+        }
+        ui.add_space(crate::theme::space::XL);
+        ui.strong("Custom colors");
+        ui.add_space(crate::theme::space::XS);
+        ui.weak("Edit the colors below or paste Rustidian or Obsidian color variables. Layout and fonts stay unchanged.");
+        if let Some(path) = theme::custom::path() {
+            ui.weak(format!("Saved as {}", path.display()));
+        }
+        ui.add_space(crate::theme::space::S);
+        group(ui, |ui| {
+            let draft_id = egui::Id::unique("settings-custom-theme-css-draft");
+            let source_revision_id = draft_id.with("source-revision");
+            let source_revision = theme::custom::revision(ctx);
+            let mut css = match (
+                ctx.data(|data| data.get_temp::<String>(draft_id)),
+                ctx.data(|data| data.get_temp::<u64>(source_revision_id)),
+            ) {
+                (Some(css), Some(revision)) if revision == source_revision => css,
+                _ => {
+                    ctx.data_mut(|data| {
+                        data.remove::<std::sync::Arc<Result<theme::custom::ParseReport, String>>>(
+                            draft_id.with("validation"),
+                        )
+                    });
+                    let css = theme::custom::css_text();
+                    ctx.data_mut(|data| {
+                        data.insert_temp(draft_id, css.clone());
+                        data.insert_temp(source_revision_id, source_revision);
+                    });
+                    css
+                }
+            };
+            let editor = ScrollArea::vertical()
+                .id_salt("theme-css-scroll")
+                .max_height(150.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.add(
+                        TextEdit::multiline(&mut css)
+                            .id(draft_id.with("editor"))
+                            .font(egui::FontId::monospace(13.0))
+                            .desired_width(f32::INFINITY)
+                            .desired_rows(8)
+                            .margin(crate::theme::space::margin(
+                                crate::theme::space::S,
+                                crate::theme::space::S,
+                            )),
+                    )
+                });
+            let response = editor.inner;
+            crate::ui_probe::record(ctx, "settings-theme-css", editor.inner_rect);
+            if response.has_focus() {
+                crate::ui_probe::record(ctx, "settings-theme-css-focused", response.rect);
+            }
+            if response.changed() {
+                ctx.data_mut(|data| data.insert_temp(draft_id, css.clone()));
+            }
+            // Full Obsidian themes are hundreds of kilobytes. Parse once per
+            // edit rather than once per frame.
+            let validation_id = draft_id.with("validation");
+            let validation = ctx
+                .data(|data| {
+                    data.get_temp::<std::sync::Arc<Result<theme::custom::ParseReport, String>>>(
+                        validation_id,
+                    )
+                })
+                .filter(|_| !response.changed())
+                .unwrap_or_else(|| {
+                    let validation = std::sync::Arc::new(theme::custom::analyze(&css));
+                    ctx.data_mut(|data| data.insert_temp(validation_id, validation.clone()));
+                    validation
+                });
+            let fatal = validation.as_ref().as_ref().err();
+            if let Some(error) = &fatal {
+                ui.add_space(crate::theme::space::XS);
+                let error_label = ui.colored_label(ui.visuals().error_fg_color, error.as_str());
+                crate::ui_probe::record(ctx, "settings-theme-css-error", error_label.rect);
+            } else if let Ok(report) = validation.as_ref().as_ref()
+                && !report.warnings.is_empty()
+            {
+                ui.add_space(crate::theme::space::XS);
+                let first = &report.warnings[0];
+                let detail = if report.warnings.len() == 1 {
+                    first.clone()
+                } else {
+                    format!(
+                        "{} ({} unsupported color values skipped)",
+                        first,
+                        report.warnings.len()
+                    )
+                };
+                let warning = ui.weak(detail);
+                crate::ui_probe::record(ctx, "settings-theme-css-warning", warning.rect);
+            }
+            ui.add_space(crate::theme::space::M);
+            ui.horizontal_wrapped(|ui| {
+                let apply = ui.add_enabled(fatal.is_none(), egui::Button::new("Apply colors"));
+                crate::ui_probe::record(ctx, "settings-theme-css-apply", apply.rect);
+                if apply.clicked() {
+                    match theme::custom::write(&css) {
+                        Ok(custom) => {
+                            theme::custom::replace(ctx, custom);
+                            theme::apply_appearance(ctx, self.appearance);
+                            self.status = "Custom colors applied".into();
+                            self.error = None;
+                        }
+                        Err(error) => {
+                            self.error = Some(format!("Custom colors weren’t saved: {error}"));
+                        }
+                    }
+                }
+                ui.weak("Applies immediately when the Custom palette is selected.");
+            });
+        });
+    }
+
     pub(super) fn settings_ui(
         &mut self,
         ui: &mut egui::Ui,
@@ -553,7 +672,12 @@ impl NotesApp {
                             return;
                         }
                         if self.settings_page == Page::Appearance {
-                            changed |= theme::palette::picker(ui, &mut self.palette, self.dark);
+                            let palette_changed =
+                                theme::palette::picker(ui, &mut self.palette, self.dark);
+                            changed |= palette_changed;
+                            if self.palette == theme::palette::Palette::Custom {
+                                self.custom_theme_controls(ui, ctx, palette_changed);
+                            }
                         }
                         group(ui, |ui| match self.settings_page {
                             Page::Appearance => {

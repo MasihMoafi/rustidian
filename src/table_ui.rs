@@ -393,12 +393,19 @@ fn cell_edit_galley(
     ui: &egui::Ui,
     text: &str,
     width: f32,
-    _header: bool,
+    header: bool,
 ) -> std::sync::Arc<egui::Galley> {
     let mut job = egui::text::LayoutJob::default();
     job.wrap.max_width = width.max(1.0);
     let line_height = crate::theme::document_size(ui, 23.4);
     job.first_row_min_height = line_height;
+    let color = if header {
+        crate::theme::table_header_text(ui)
+    } else {
+        None
+    }
+    .or_else(|| crate::theme::table_text(ui))
+    .unwrap_or_else(|| ui.visuals().text_color());
     job.append(
         text,
         0.0,
@@ -407,7 +414,7 @@ fn cell_edit_galley(
                 crate::theme::document_size(ui, 18.0),
                 crate::theme::fonts::text("regular"),
             ),
-            color: ui.visuals().text_color(),
+            color,
             line_height: Some(line_height),
             ..Default::default()
         },
@@ -570,7 +577,8 @@ impl Tables {
                                         ),
                                     presentation: crate::preview::TableCell::new(
                                         &model.cell_text(source, row, column).replace('\n', "<br>"),
-                                    ),
+                                    )
+                                    .in_table(),
                                 })
                                 .collect()
                         })
@@ -994,6 +1002,38 @@ impl Tables {
                         for (row, cells) in view.cells.iter_mut().enumerate() {
                             let row_widths =
                                 crate::table_layout::row_widths(&placement.widths, cells.len());
+                            // Custom theme surfaces: header fill, alternating
+                            // body rows and the hovered body row.
+                            let row_rect = egui::Rect::from_min_max(
+                                egui::pos2(outer.left() + 0.5, y),
+                                egui::pos2(
+                                    outer.left() + 0.5 + row_widths.iter().sum::<f32>(),
+                                    y + placement.heights[row],
+                                ),
+                            );
+                            let mut fill = if row == 0 {
+                                crate::theme::table_header_background(ui)
+                            } else if row % 2 == 0 {
+                                crate::theme::table_row_alt(ui)
+                            } else {
+                                None
+                            };
+                            if ui.rect_contains_pointer(row_rect) {
+                                if row == 0
+                                    && let Some(hover) = crate::theme::table_header_hover(ui)
+                                {
+                                    fill = Some(hover);
+                                } else if row > 0
+                                    && let Some(hover) = crate::theme::table_row_hover(ui)
+                                {
+                                    fill = Some(hover);
+                                }
+                            }
+                            if let Some(fill) = fill
+                                && row_rect.intersects(ui.clip_rect())
+                            {
+                                ui.painter().rect_filled(row_rect, 0, fill);
+                            }
                             if cells.len() != placement.widths.len() {
                                 reduced_rows.push(egui::Rangef::new(y, y + placement.heights[row]));
                             }

@@ -4450,18 +4450,24 @@ impl NotesApp {
                         let target = crate::file_tree::pending_reveal(ui.ctx());
                         let mut search_scroll = theme::sidebar_scroll().id_salt("search-results");
                         let list_height = (ui.available_height() - 64.0).max(0.0);
-                        let max_scroll = (results.len() as f32 * 52.0 - list_height).max(0.0);
+                        let row_height = if self.search_cache.has_previews() {
+                            70.0
+                        } else {
+                            52.0
+                        };
+                        let max_scroll = (results.len() as f32 * row_height - list_height).max(0.0);
                         if move_down || move_up {
                             search_scroll = search_scroll.vertical_scroll_offset(
-                                (self.search_selected as f32 * 52.0 - list_height * 0.4)
+                                (self.search_selected as f32 * row_height - list_height * 0.4)
                                     .clamp(0.0, max_scroll),
                             );
                         } else if let Some(index) = target
                             .as_ref()
                             .and_then(|path| results.iter().position(|item| item == path))
                         {
-                            search_scroll = search_scroll
-                                .vertical_scroll_offset((index as f32 * 52.0).min(max_scroll));
+                            search_scroll = search_scroll.vertical_scroll_offset(
+                                (index as f32 * row_height).min(max_scroll),
+                            );
                         }
                         // Float the bar over the row's right edge so the viewport
                         // keeps its width when results start or stop scrolling.
@@ -4469,22 +4475,22 @@ impl NotesApp {
                         ui.spacing_mut().scroll.floating_allocated_width = 0.0;
                         let scroll = search_scroll
                             .max_height((ui.available_height() - 64.0).max(0.0))
-                            .show_rows(ui, 52.0, results.len(), |ui, rows| {
+                            .show_rows(ui, row_height, results.len(), |ui, rows| {
                                 for (offset, note) in results[rows.clone()].iter().enumerate() {
                                     let result_index = rows.start + offset;
                                     let row = ui.allocate_ui_with_layout(
-                                        egui::vec2(ui.available_width(), 52.0),
+                                        egui::vec2(ui.available_width(), row_height),
                                         egui::Layout::top_down(egui::Align::Min),
                                         |ui| {
                                             // Keep rendered rows aligned with show_rows' virtual stride.
-                                            ui.set_min_height(52.0);
+                                            ui.set_min_height(row_height);
                                             // One clickable row; title and path share its inset.
                                             let (rect, _) = ui.allocate_exact_size(
                                                 egui::vec2(
                                                     (ui.available_width()
                                                         - theme::space::SCROLL_WIDTH)
                                                         .max(0.0),
-                                                    52.0 - theme::space::XS,
+                                                    row_height - theme::space::XS,
                                                 ),
                                                 egui::Sense::hover(),
                                             );
@@ -4540,6 +4546,18 @@ impl NotesApp {
                                                 .selectable(false)
                                                 .truncate(),
                                             );
+                                            if let Some(preview) =
+                                                self.search_cache.preview(result_index)
+                                            {
+                                                let line = crate::editor_ui::match_preview(
+                                                    &mut text, preview,
+                                                );
+                                                crate::ui_probe::record(
+                                                    ui.ctx(),
+                                                    format!("search-preview:{}", note.display()),
+                                                    line.rect,
+                                                );
+                                            }
                                             crate::ui_probe::record(
                                                 ui.ctx(),
                                                 format!("search-title:{}", note.display()),
@@ -9025,6 +9043,14 @@ impl eframe::App for NotesApp {
                         egui::UserAttentionType::Informational,
                     ));
                 }
+            }
+        }
+        if theme::palette::current(&ctx) == theme::palette::Palette::Custom {
+            let revision = theme::custom::revision(&ctx);
+            let id = egui::Id::unique("applied-custom-theme-revision");
+            if ctx.data(|data| data.get_temp::<u64>(id)) != Some(revision) {
+                theme::apply_appearance(&ctx, self.appearance);
+                ctx.data_mut(|data| data.insert_temp(id, revision));
             }
         }
         self.dark = ctx.theme() == egui::Theme::Dark;

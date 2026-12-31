@@ -1,4 +1,5 @@
 //! Native, cached syntax colors; source text and Markdown ranges stay unchanged.
+use crate::theme::custom::SyntaxColors;
 use eframe::egui::{self, Color32};
 use rustidian::editor::Markdown;
 use std::{
@@ -30,20 +31,27 @@ struct Settings {
 }
 
 fn color(value: Color32) -> Color {
+    let rgba = value.to_srgba_unmultiplied();
     Color {
-        r: value.r(),
-        g: value.g(),
-        b: value.b(),
-        a: 255,
+        r: rgba[0],
+        g: rgba[1],
+        b: rgba[2],
+        a: rgba[3],
     }
 }
 
-fn palette(dark: bool, reading: bool) -> Theme {
-    let normal = if dark {
+/// The fallback code color for one appearance: the custom `--code-normal`
+/// when the theme declares it, otherwise the muted palette color used today.
+fn normal_color(dark: bool, custom: Option<&SyntaxColors>) -> Color32 {
+    custom.and_then(|custom| custom.normal).unwrap_or(if dark {
         crate::theme::DARK_MUTED
     } else {
         crate::theme::LIGHT_MUTED
-    };
+    })
+}
+
+fn palette(dark: bool, reading: bool, custom: Option<&SyntaxColors>) -> Theme {
+    let normal = normal_color(dark, custom);
     let (comment, keyword, string, number, operator, macros) = if dark {
         (
             crate::theme::DARK_FAINT,
@@ -62,6 +70,18 @@ fn palette(dark: bool, reading: bool) -> Theme {
             Color32::from_rgb(233, 49, 71),
             Color32::from_rgb(0, 191, 188),
         )
+    };
+    let pick = |role: Option<Color32>, fallback: Color32| role.unwrap_or(fallback);
+    let (comment, keyword, string, number, operator, macros) = match custom {
+        Some(custom) => (
+            pick(custom.comment, comment),
+            pick(custom.keyword, keyword),
+            pick(custom.string, string),
+            pick(custom.value, number),
+            pick(custom.operator, operator),
+            pick(custom.function, macros),
+        ),
+        None => (comment, keyword, string, number, operator, macros),
     };
     let mut scopes: Vec<_> = [
         ("comment", comment),
@@ -84,17 +104,46 @@ fn palette(dark: bool, reading: bool) -> Theme {
         },
     })
     .collect();
-    if reading {
+    // Roles the built-in palette has no scope for extend the list, so one
+    // selector still appears exactly once per color.
+    if let Some(custom) = custom {
+        for (scope, role) in [
+            ("support.function", custom.function),
+            (
+                "constant.language, markup.important, keyword.other.important",
+                custom.important,
+            ),
+            (
+                "variable.other.property, entity.other.attribute-name, \
+                 support.type.property-name, meta.property-name",
+                custom.property,
+            ),
+            ("punctuation", custom.punctuation),
+            ("entity.name.tag, constant.character.entity", custom.tag),
+        ] {
+            if let Some(foreground) = role {
+                scopes.push(ThemeItem {
+                    scope: scope.parse().expect("Static syntax scope selector"),
+                    style: StyleModifier {
+                        foreground: Some(color(foreground)),
+                        ..Default::default()
+                    },
+                });
+            }
+        }
+    }
+    let function = custom.and_then(|custom| custom.function);
+    if reading || function.is_some() {
         scopes.push(ThemeItem {
             scope: "entity.name.function"
                 .parse()
                 .expect("Static function scope"),
             style: StyleModifier {
-                foreground: Some(color(if dark {
+                foreground: Some(color(function.unwrap_or(if dark {
                     Color32::from_rgb(224, 222, 113)
                 } else {
                     Color32::from_rgb(224, 172, 0)
-                })),
+                }))),
                 ..Default::default()
             },
         });
@@ -113,10 +162,10 @@ fn settings() -> &'static Settings {
     static SETTINGS: OnceLock<Settings> = OnceLock::new();
     SETTINGS.get_or_init(|| Settings {
         syntaxes: two_face::syntax::extra_newlines(),
-        dark: palette(true, false),
-        light: palette(false, false),
-        reading_dark: palette(true, true),
-        reading_light: palette(false, true),
+        dark: palette(true, false, None),
+        light: palette(false, false, None),
+        reading_dark: palette(true, true, None),
+        reading_light: palette(false, true, None),
     })
 }
 
@@ -135,23 +184,33 @@ fn loaded(language: &str) -> bool {
     settings().syntaxes.find_syntax_by_token(language).is_some()
 }
 
-fn compute(code: &str, language: &str, dark: bool, reading: bool) -> Vec<Token> {
+/// `None` (and an all-`None` role set, normalized by callers) selects the
+/// same static theme every built-in palette uses.
+fn compute(
+    code: &str,
+    language: &str,
+    dark: bool,
+    reading: bool,
+    custom: Option<SyntaxColors>,
+) -> Vec<Token> {
     let settings = settings();
     let syntaxes = &settings.syntaxes;
     let Some(syntax) = syntaxes.find_syntax_by_token(language) else {
         return Vec::new();
     };
-    let theme = match (dark, reading) {
-        (true, false) => &settings.dark,
-        (false, false) => &settings.light,
-        (true, true) => &settings.reading_dark,
-        (false, true) => &settings.reading_light,
-    };
-    let normal = if dark {
-        crate::theme::DARK_MUTED
+    let custom_theme;
+    let theme = if custom.is_some() {
+        custom_theme = palette(dark, reading, custom.as_ref());
+        &custom_theme
     } else {
-        crate::theme::LIGHT_MUTED
+        match (dark, reading) {
+            (true, false) => &settings.dark,
+            (false, false) => &settings.light,
+            (true, true) => &settings.reading_dark,
+            (false, true) => &settings.reading_light,
+        }
     };
+    let normal = normal_color(dark, custom.as_ref());
     let mut highlighter = HighlightLines::new(syntax, theme);
     let mut tokens: Vec<Token> = Vec::new();
     let mut offset = 0;
@@ -161,8 +220,12 @@ fn compute(code: &str, language: &str, dark: bool, reading: bool) -> Vec<Token> 
         };
         for (style, text) in highlighted {
             let end = offset + text.len();
-            let mut foreground =
-                Color32::from_rgb(style.foreground.r, style.foreground.g, style.foreground.b);
+            let mut foreground = Color32::from_rgba_unmultiplied(
+                style.foreground.r,
+                style.foreground.g,
+                style.foreground.b,
+                style.foreground.a,
+            );
             // Syntect groups Rust primitives with declaration keywords.
             // The measured reference leaves these types in the normal code color.
             if !reading
@@ -245,9 +308,42 @@ fn cache() -> MutexGuard<'static, Cache> {
         .unwrap_or_else(PoisonError::into_inner)
 }
 
-fn key(code: &str, language: &str, dark: bool, reading: bool) -> u64 {
+/// A theme's syntax roles summarized for cache keys and worker jobs, so a
+/// theme change never reuses tokens computed for another `--code-*` set.
+/// `None` hashes differently than every `Some`, so the built-in theme keeps
+/// one stable identity.
+fn syntax_id(custom: Option<SyntaxColors>) -> u64 {
     let mut hasher = DefaultHasher::new();
-    (code, language, dark, reading).hash(&mut hasher);
+    custom
+        .map(|custom| {
+            (
+                custom.normal,
+                custom.comment,
+                custom.function,
+                custom.important,
+                custom.keyword,
+                custom.operator,
+                custom.property,
+                custom.punctuation,
+                custom.string,
+                custom.tag,
+                custom.value,
+            )
+        })
+        .hash(&mut hasher);
+    hasher.finish()
+}
+
+/// The active `--code-*` roles for this frame, or `None` outside the Custom
+/// palette and when the theme declares none (so its colors and cache keys
+/// match the built-in path exactly).
+fn syntax(ui: &egui::Ui, dark: bool) -> Option<SyntaxColors> {
+    crate::theme::custom_syntax(ui.ctx(), dark).filter(|custom| *custom != SyntaxColors::default())
+}
+
+fn key(code: &str, language: &str, dark: bool, reading: bool, syntax: u64) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    (code, language, dark, reading, syntax).hash(&mut hasher);
     hasher.finish()
 }
 
@@ -256,12 +352,19 @@ struct Job {
     code: String,
     language: String,
     dark: bool,
+    syntax: Option<SyntaxColors>,
     pass: u64,
     ctx: egui::Context,
 }
 
 fn finish(job: &Job) {
-    let tokens = Arc::new(compute(&job.code, &job.language, job.dark, false));
+    let tokens = Arc::new(compute(
+        &job.code,
+        &job.language,
+        job.dark,
+        false,
+        job.syntax,
+    ));
     let mut cache = cache();
     cache.queued.remove(&job.key);
     cache.insert(job.key, tokens, job.pass);
@@ -286,7 +389,13 @@ impl Work {
                     state.running = Some(job.key);
                     job
                 };
-                let tokens = Arc::new(compute(&job.code, &job.language, job.dark, false));
+                let tokens = Arc::new(compute(
+                    &job.code,
+                    &job.language,
+                    job.dark,
+                    false,
+                    job.syntax,
+                ));
                 let mut state = colors.lock();
                 state.running = None;
                 if state.pending.is_none() {
@@ -356,7 +465,8 @@ impl SourceColors {
         };
         let dark = ui.visuals().dark_mode;
         let pass = ui.ctx().cumulative_pass_nr();
-        let key = key(text, &language, dark, false);
+        let custom = syntax(ui, dark);
+        let key = key(text, &language, dark, false, syntax_id(custom));
         if let Some(tokens) = cache().lookup(key, pass) {
             return tokens;
         }
@@ -372,6 +482,7 @@ impl SourceColors {
                 code: text.to_owned(),
                 language,
                 dark,
+                syntax: custom,
                 pass,
                 ctx: ui.ctx().clone(),
             });
@@ -394,6 +505,8 @@ pub fn highlights(ui: &egui::Ui, source: &str, parsed: &Markdown) -> Vec<Token> 
     let started = Instant::now();
     let dark = ui.visuals().dark_mode;
     let pass = ui.ctx().cumulative_pass_nr();
+    let custom = syntax(ui, dark);
+    let syntax = syntax_id(custom);
     // `BUDGET` spans every layout of one frame of this context.
     let spent_id = egui::Id::unique("highlight-budget");
     let budget = ui.ctx().data_mut(|data| {
@@ -412,12 +525,12 @@ pub fn highlights(ui: &egui::Ui, source: &str, parsed: &Markdown) -> Vec<Token> 
             continue;
         };
         let code = &source[range.clone()];
-        let key = key(code, &language, dark, false);
+        let key = key(code, &language, dark, false, syntax);
         let cached = cache().lookup(key, pass);
         let tokens = match cached {
             Some(tokens) => tokens,
             None if started.elapsed() < budget && loaded(&language) => {
-                let tokens = Arc::new(compute(code, &language, dark, false));
+                let tokens = Arc::new(compute(code, &language, dark, false, custom));
                 cache().insert(key, tokens.clone(), pass);
                 tokens
             }
@@ -427,6 +540,7 @@ pub fn highlights(ui: &egui::Ui, source: &str, parsed: &Markdown) -> Vec<Token> 
                     code: code.to_owned(),
                     language,
                     dark,
+                    syntax: custom,
                     pass,
                     ctx: ui.ctx().clone(),
                 });
@@ -473,10 +587,11 @@ pub fn code_tokens(ui: &egui::Ui, body: &str, language: &str, reading: bool) -> 
     };
     let dark = ui.visuals().dark_mode;
     let pass = ui.ctx().cumulative_pass_nr();
-    let key = key(body, &language, dark, reading);
+    let custom = syntax(ui, dark);
+    let key = key(body, &language, dark, reading, syntax_id(custom));
     let cached = cache().lookup(key, pass);
     let tokens = cached.unwrap_or_else(|| {
-        let tokens = Arc::new(compute(body, &language, dark, reading));
+        let tokens = Arc::new(compute(body, &language, dark, reading, custom));
         cache().insert(key, tokens.clone(), pass);
         tokens
     });
@@ -805,5 +920,137 @@ mod tests {
             });
             output.textures_delta.clear();
         }
+    }
+
+    fn scope_foreground(theme: &Theme, scope: &str) -> Option<Color> {
+        theme
+            .scopes
+            .iter()
+            .find(|item| item.scope == scope.parse().unwrap())
+            .and_then(|item| item.style.foreground)
+    }
+
+    #[test]
+    fn cache_keys_track_the_custom_syntax_theme() {
+        let first = SyntaxColors {
+            string: Some(Color32::from_rgb(1, 2, 3)),
+            ..Default::default()
+        };
+        let second = SyntaxColors {
+            string: Some(Color32::from_rgb(4, 5, 6)),
+            ..Default::default()
+        };
+        assert_eq!(syntax_id(Some(first)), syntax_id(Some(first)));
+        assert_ne!(syntax_id(Some(first)), syntax_id(Some(second)));
+        assert_ne!(syntax_id(Some(first)), syntax_id(None));
+        let built_in = key("code", "rust", true, false, syntax_id(None));
+        assert_eq!(
+            built_in,
+            key("code", "rust", true, false, syntax_id(None)),
+            "the built-in theme keeps a stable key"
+        );
+        assert_ne!(
+            built_in,
+            key("code", "rust", true, false, syntax_id(Some(first))),
+            "a custom theme cannot reuse built-in tokens"
+        );
+        assert_ne!(
+            built_in,
+            key("other", "rust", true, false, syntax_id(None)),
+            "content still distinguishes keys"
+        );
+    }
+
+    #[test]
+    fn custom_roles_recolor_only_the_scopes_they_name() {
+        let custom = SyntaxColors {
+            comment: Some(Color32::from_rgb(9, 9, 9)),
+            property: Some(Color32::from_rgb(8, 8, 8)),
+            ..Default::default()
+        };
+        let themed = palette(true, false, Some(&custom));
+        let base = palette(true, false, None);
+        assert_eq!(
+            scope_foreground(&themed, "comment"),
+            Some(color(Color32::from_rgb(9, 9, 9)))
+        );
+        for scope in [
+            "string",
+            "constant.numeric",
+            "keyword, storage.type, storage.modifier",
+            "keyword.operator",
+        ] {
+            assert_eq!(
+                scope_foreground(&themed, scope),
+                scope_foreground(&base, scope),
+                "{scope} keeps its reference color when the theme omits the role"
+            );
+        }
+        let property_scopes = "variable.other.property, entity.other.attribute-name, \
+                 support.type.property-name, meta.property-name";
+        assert_eq!(
+            scope_foreground(&themed, property_scopes),
+            Some(color(Color32::from_rgb(8, 8, 8))),
+            "roles with no built-in scope extend the theme"
+        );
+        assert!(
+            scope_foreground(&base, property_scopes).is_none(),
+            "the built-in theme gains no scopes"
+        );
+        assert_eq!(
+            themed.settings.foreground, base.settings.foreground,
+            "--code-normal left unset keeps the muted fallback"
+        );
+        let normal = SyntaxColors {
+            normal: Some(Color32::from_rgb(7, 7, 7)),
+            ..Default::default()
+        };
+        let themed = palette(true, false, Some(&normal));
+        assert_eq!(
+            themed.settings.foreground,
+            Some(color(Color32::from_rgb(7, 7, 7))),
+            "--code-normal becomes the theme foreground"
+        );
+        assert_eq!(
+            normal_color(true, Some(&normal)),
+            Color32::from_rgb(7, 7, 7)
+        );
+        assert_eq!(normal_color(true, None), crate::theme::DARK_MUTED);
+        assert_eq!(normal_color(false, None), crate::theme::LIGHT_MUTED);
+
+        let translucent = SyntaxColors {
+            string: Some(Color32::from_rgba_unmultiplied(255, 0, 0, 128)),
+            ..Default::default()
+        };
+        assert_eq!(
+            scope_foreground(&palette(true, false, Some(&translucent)), "string"),
+            Some(Color {
+                r: 255,
+                g: 0,
+                b: 0,
+                a: 128
+            }),
+            "custom syntax alpha stays translucent instead of darkening"
+        );
+    }
+
+    #[test]
+    fn a_custom_function_color_applies_in_editing_and_reading() {
+        let custom = SyntaxColors {
+            function: Some(Color32::from_rgb(6, 6, 6)),
+            ..Default::default()
+        };
+        for reading in [false, true] {
+            let themed = palette(true, reading, Some(&custom));
+            assert_eq!(
+                scope_foreground(&themed, "entity.name.function"),
+                Some(color(Color32::from_rgb(6, 6, 6)))
+            );
+        }
+        let base = palette(true, false, None);
+        assert!(
+            scope_foreground(&base, "entity.name.function").is_none(),
+            "editing keeps no function color without a custom role"
+        );
     }
 }

@@ -1470,7 +1470,8 @@ fn paint(
         let color = if active {
             theme::accent(ui)
         } else {
-            ui.visuals().weak_text_color().gamma_multiply(0.42)
+            theme::graph_line(ui)
+                .unwrap_or_else(|| ui.visuals().weak_text_color().gamma_multiply(0.42))
         };
         let stroke = Stroke::new(
             pane.preferences.display.thickness.max(0.25),
@@ -1496,29 +1497,43 @@ fn paint(
             continue;
         }
         let size = radius(index);
-        let color = if anchor == Some(index) {
-            theme::accent(ui)
-        } else if let Some(&relation) = directions.get(&index) {
-            direction_color(ui, relation)
-        } else if pane.preferences.display.colors == ColorMode::Groups
-            && let Some(&group) = view.groups.get(&index)
-        {
-            let rgba = ready.key.options.groups[group].color;
-            Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3])
-        } else if Some(index) == root || hovered == Some(index) {
-            theme::accent(ui)
-        } else {
-            match node.kind {
-                Kind::Unresolved => ui.visuals().weak_text_color().gamma_multiply(0.45),
-                Kind::Tag => theme::accent(ui).gamma_multiply(0.8),
-                Kind::Author => theme::accent(ui),
-                Kind::Attachment => Color32::from_rgb(185, 152, 91),
-                Kind::Note => ui.visuals().weak_text_color(),
-            }
-        };
+        let color =
+            if anchor == Some(index) {
+                if root == Some(index) || current == Some(index) {
+                    theme::graph_focused(ui).unwrap_or_else(|| theme::accent(ui))
+                } else {
+                    theme::accent(ui)
+                }
+            } else if let Some(&relation) = directions.get(&index) {
+                direction_color(ui, relation)
+            } else if pane.preferences.display.colors == ColorMode::Groups
+                && let Some(&group) = view.groups.get(&index)
+            {
+                let rgba = ready.key.options.groups[group].color;
+                Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3])
+            } else if Some(index) == root {
+                theme::graph_focused(ui).unwrap_or_else(|| theme::accent(ui))
+            } else if hovered == Some(index) {
+                theme::accent(ui)
+            } else {
+                match node.kind {
+                    Kind::Unresolved => theme::graph_unresolved(ui)
+                        .unwrap_or_else(|| ui.visuals().weak_text_color().gamma_multiply(0.45)),
+                    Kind::Tag => theme::graph_tag(ui)
+                        .unwrap_or_else(|| theme::accent(ui).gamma_multiply(0.8)),
+                    Kind::Author => theme::accent(ui),
+                    Kind::Attachment => theme::graph_attachment(ui)
+                        .unwrap_or_else(|| Color32::from_rgb(185, 152, 91)),
+                    Kind::Note => {
+                        theme::graph_node(ui).unwrap_or_else(|| ui.visuals().weak_text_color())
+                    }
+                }
+            };
         let radius = size * opacity.sqrt();
         if hovered == Some(index) || current == Some(index) || scene.review.label(index).is_some() {
-            let ring = if hovered == Some(index) || current == Some(index) {
+            let ring = if current == Some(index) {
+                theme::graph_focused(ui).unwrap_or_else(|| theme::accent(ui))
+            } else if hovered == Some(index) {
                 theme::accent(ui)
             } else {
                 Color32::from_rgb(208, 142, 54)
@@ -1566,10 +1581,9 @@ fn paint(
             continue;
         }
         let active = hovered == Some(index);
-        let color =
-            ui.visuals()
-                .text_color()
-                .gamma_multiply(if active { opacity } else { fade * opacity });
+        let color = theme::graph_text(ui)
+            .unwrap_or_else(|| ui.visuals().text_color())
+            .gamma_multiply(if active { opacity } else { fade * opacity });
         let font = FontId::proportional(16.0);
         let title = scene.review.label(index).unwrap_or(&node.label);
         let galley = egui::WidgetText::from(RichText::new(title).color(color)).into_galley(

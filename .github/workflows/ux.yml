@@ -32,7 +32,7 @@ on:
       sections:
         description: 'Space-separated native GUI sections'
         type: string
-        default: 'large-files drawing-menu palette-queued table-resize table-edges table-edit undo graph graph-state graph-relationships visual-controls note-dialogs workspaces recovery page-preview font-controls font-families palettes file-move vaults scrolling properties drawing-tools drawing-gestures drawing-library drawing'
+        default: 'large-files drawing-menu palette-queued table-resize table-edges table-edit undo graph graph-state graph-relationships visual-controls note-dialogs workspaces recovery page-preview font-controls font-families palettes custom-theme file-move vaults scrolling properties drawing-tools drawing-gestures drawing-library drawing'
 
 permissions:
   contents: read
@@ -145,7 +145,7 @@ jobs:
           bash scripts/stage-plugins.sh target/debug reports/THIRD_PARTY_NOTICES.txt
           tar -czf reports/rustidian-functional.tar.gz -C target/debug rustidian plugins
           gui_status=0
-          for section in tab-drag table-resize trash-options palettes code undo; do
+          for section in tab-drag table-resize trash-options palettes custom-theme code undo; do
             if ! python3 tests/gui_smoke.py --binary target/debug/rustidian --section "$section" > "reports/debug-$section.log" 2>&1; then
               gui_status=1
               tail -n 80 "reports/debug-$section.log"
@@ -376,7 +376,7 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           options=()
           if [[ "$FULL_RUN" = true ]]; then
-            GUI_SECTIONS="large-files drawing-menu graph-animation graph-relationships sidebar-boundary tab-drag table-resize table-edges trash-options palettes tab-actions tab-overflow table-edit essential undo settings folders code reading-code visual-controls"
+            GUI_SECTIONS="large-files drawing-menu graph-animation graph-relationships sidebar-boundary tab-drag table-resize table-edges trash-options palettes custom-theme tab-actions tab-overflow table-edit essential undo settings folders code reading-code visual-controls"
             options=(--default-vault)
           fi
           read -ra all_sections <<< "$GUI_SECTIONS"

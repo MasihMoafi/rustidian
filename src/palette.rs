@@ -11,6 +11,7 @@ pub enum Palette {
     MidnightIce,
     Forest,
     Christmas,
+    Custom,
     #[default]
     #[serde(other)]
     Teal,
@@ -27,13 +28,14 @@ impl Palette {
             Self::MidnightIce => "Midnight Ice",
             Self::Forest => "Forest",
             Self::Christmas => "Christmas",
+            Self::Custom => "Custom",
         }
     }
 
     pub fn accent(self, dark: bool) -> Color32 {
         let rgb = match (self, dark) {
-            (Self::Teal, true) => [101, 183, 182],
-            (Self::Teal, false) => [14, 117, 124],
+            (Self::Teal | Self::Custom, true) => [101, 183, 182],
+            (Self::Teal | Self::Custom, false) => [14, 117, 124],
             (Self::LoveSpace, true) => [243, 121, 134],
             (Self::LoveSpace, false) => [184, 50, 72],
             (Self::ElpisGold, true) => [242, 169, 59],
@@ -54,8 +56,8 @@ impl Palette {
 
     pub fn background(self, dark: bool) -> Color32 {
         let rgb = match (self, dark) {
-            (Self::Teal, true) => [23, 27, 29],
-            (Self::Teal, false) => [247, 246, 242],
+            (Self::Teal | Self::Custom, true) => [23, 27, 29],
+            (Self::Teal | Self::Custom, false) => [247, 246, 242],
             // Love Space keeps its own quiet wine-tinted surface. The matchmaking
             // reference supplies interaction behavior, not a wholesale neutral skin.
             (Self::LoveSpace, true) => [29, 23, 27],
@@ -120,7 +122,7 @@ impl Palette {
                 "bytes://rustidian/christmas.png",
                 include_bytes!("../assets/brand/christmas.png"),
             ),
-            Self::Teal => (
+            Self::Teal | Self::Custom => (
                 "bytes://rustidian/original.png",
                 include_bytes!("../assets/brand/rustidian.png"),
             ),
@@ -311,8 +313,14 @@ pub fn picker(ui: &mut egui::Ui, selected: &mut Palette, dark: bool) -> bool {
         .id_salt("theme-cards")
         .auto_shrink([false, true])
         .show(ui, |ui| {
-            let width = ((ui.available_width() - 3.0 * ui.spacing().item_spacing.x) / 4.0)
-                .clamp(116.0, 210.0);
+            let columns = if ui.available_width() >= 620.0 {
+                5.0
+            } else {
+                4.0
+            };
+            let width = ((ui.available_width() - (columns - 1.0) * ui.spacing().item_spacing.x)
+                / columns)
+                .clamp(112.0, 210.0);
             ui.horizontal_wrapped(|ui| {
                 for palette in [
                     Palette::Teal,
@@ -323,12 +331,14 @@ pub fn picker(ui: &mut egui::Ui, selected: &mut Palette, dark: bool) -> bool {
                     Palette::MidnightIce,
                     Palette::Forest,
                     Palette::Christmas,
+                    Palette::Custom,
                 ] {
                     let (rect, response) =
                         ui.allocate_exact_size(egui::vec2(width, 154.0), egui::Sense::click());
                     let active = *selected == palette;
-                    let accent = palette.accent(dark);
-                    let background = palette.background(dark);
+                    let colors = super::palette_colors(ui.ctx(), palette, dark);
+                    let accent = colors.accent;
+                    let background = colors.background;
                     ui.painter()
                         .rect_filled(rect, super::radius::CARD, background);
                     ui.painter().rect_stroke(
@@ -356,7 +366,9 @@ pub fn picker(ui: &mut egui::Ui, selected: &mut Palette, dark: bool) -> bool {
                             egui::vec2(44.0, 44.0),
                         ),
                     );
-                    let foreground = if dark {
+                    let foreground = if palette == Palette::Custom {
+                        colors.text
+                    } else if dark {
                         Color32::from_rgb(233, 229, 220)
                     } else {
                         Color32::from_rgb(34, 42, 43)
@@ -373,13 +385,13 @@ pub fn picker(ui: &mut egui::Ui, selected: &mut Palette, dark: bool) -> bool {
                             Color32::from_rgb(207, 18, 89),
                             Color32::from_rgb(250, 118, 107),
                             Color32::from_rgb(255, 216, 115),
-                            palette.side(dark),
+                            colors.sidebar,
                         ],
                         _ => [
                             accent,
                             accent.gamma_multiply(0.7),
                             foreground,
-                            palette.side(dark),
+                            colors.sidebar,
                         ],
                     };
                     let gap = super::space::XS;
