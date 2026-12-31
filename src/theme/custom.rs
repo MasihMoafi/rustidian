@@ -944,7 +944,10 @@ fn substitute_vars(
     let mut output = String::with_capacity(text.len());
     let mut position = 0;
     while position < text.len() {
-        if text[position..].len() >= 4 && text[position..position + 4].eq_ignore_ascii_case("var(")
+        if text
+            .as_bytes()
+            .get(position..position + 4)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"var("))
         {
             let open = position + 3;
             let close = paren_close(text, open)?;
@@ -1477,7 +1480,8 @@ fn eval_expr(text: &str) -> Option<(f64, Unit)> {
         bytes: text.as_bytes(),
         position: 0,
     };
-    let value = cursor.expr()?;
+    // Bound recursive descent through nested calc(), parentheses and unary signs.
+    let value = cursor.expr(32)?;
     cursor.skip_whitespace();
     (cursor.position == text.len() && value.0.is_finite()).then_some(value)
 }
@@ -1502,8 +1506,8 @@ impl ExprCursor<'_> {
         self.bytes.get(self.position).copied()
     }
 
-    fn expr(&mut self) -> Option<(f64, Unit)> {
-        let mut left = self.term()?;
+    fn expr(&mut self, remaining: u8) -> Option<(f64, Unit)> {
+        let mut left = self.term(remaining)?;
         loop {
             self.skip_whitespace();
             let operator = self.peek();
@@ -1511,7 +1515,7 @@ impl ExprCursor<'_> {
                 return Some(left);
             }
             self.position += 1;
-            let right = self.term()?;
+            let right = self.term(remaining)?;
             let unit = if left.1 == right.1 || right.1 == Unit::None {
                 left.1
             } else if left.1 == Unit::None {
@@ -1530,8 +1534,8 @@ impl ExprCursor<'_> {
         }
     }
 
-    fn term(&mut self) -> Option<(f64, Unit)> {
-        let mut left = self.factor()?;
+    fn term(&mut self, remaining: u8) -> Option<(f64, Unit)> {
+        let mut left = self.factor(remaining)?;
         loop {
             self.skip_whitespace();
             let operator = self.peek();
@@ -1539,7 +1543,7 @@ impl ExprCursor<'_> {
                 return Some(left);
             }
             self.position += 1;
-            let right = self.factor()?;
+            let right = self.factor(remaining)?;
             left = if operator == Some(b'*') {
                 let unit = match (left.1, right.1) {
                     (Unit::None, unit) | (unit, Unit::None) => unit,
@@ -1555,21 +1559,22 @@ impl ExprCursor<'_> {
         }
     }
 
-    fn factor(&mut self) -> Option<(f64, Unit)> {
+    fn factor(&mut self, remaining: u8) -> Option<(f64, Unit)> {
+        let remaining = remaining.checked_sub(1)?;
         self.skip_whitespace();
         match self.peek()? {
             b'-' => {
                 self.position += 1;
-                let (value, unit) = self.factor()?;
+                let (value, unit) = self.factor(remaining)?;
                 Some((-value, unit))
             }
             b'+' => {
                 self.position += 1;
-                self.factor()
+                self.factor(remaining)
             }
             b'(' => {
                 self.position += 1;
-                let value = self.expr()?;
+                let value = self.expr(remaining)?;
                 self.skip_whitespace();
                 (self.peek() == Some(b')')).then_some(())?;
                 self.position += 1;
@@ -1581,7 +1586,7 @@ impl ExprCursor<'_> {
                         .eq_ignore_ascii_case(b"calc(") =>
             {
                 self.position += 5;
-                let value = self.expr()?;
+                let value = self.expr(remaining)?;
                 self.skip_whitespace();
                 (self.peek() == Some(b')')).then_some(())?;
                 self.position += 1;
@@ -2538,6 +2543,33 @@ mod tests {
         .unwrap();
         assert_eq!(rgb(theme.light.background), [1, 2, 3]);
         assert_eq!(rgb(theme.light.accent), [4, 5, 6]);
+    }
+
+    #[test]
+    fn a_bad_unicode_value_does_not_hide_valid_theme_variables() {
+        let report =
+            analyze(":root { --faint: 無効; --暗色: #181420; --background: var(--暗色); }")
+                .unwrap();
+        assert_eq!(rgb(report.theme.dark.background), [24, 20, 32]);
+        assert_eq!(report.warnings.len(), 1);
+        assert!(report.warnings[0].contains("--faint"));
+    }
+
+    #[test]
+    fn overly_nested_channels_are_skipped_while_normal_calculations_still_apply() {
+        for channel in [
+            format!("{}12{}", "calc(".repeat(128), ")".repeat(128)),
+            format!("{}12{}", "(".repeat(128), ")".repeat(128)),
+            format!("{}12", "-".repeat(128)),
+        ] {
+            let css = format!(
+                ":root {{ --accent: rgb({channel}, 1, 2); --text: rgb(calc(2 * (3 + 4)), 5, 6); }}"
+            );
+            let report = analyze(&css).unwrap();
+            assert_eq!(rgb(report.theme.light.text), [14, 5, 6]);
+            assert_eq!(report.warnings.len(), 1);
+            assert!(report.warnings[0].contains("--accent"));
+        }
     }
 
     #[test]
