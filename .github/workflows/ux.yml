@@ -413,7 +413,9 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: rustidian-shard-${{ github.run_id }}-${{ matrix.shard }}
+          # Preserve failed attempts for diagnosis outside the packaging glob.
+          # A job retry shares its run ID with the original attempt.
+          name: ${{ job.status != 'success' && 'failed-' || '' }}rustidian-shard-${{ github.run_id }}-${{ matrix.shard }}
           path: |
             reports/selected-*.log
             reports/gui-*-results.json
@@ -495,7 +497,7 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: rustidian-verified-${{ github.sha }}
+          name: ${{ job.status != 'success' && 'failed-' || '' }}rustidian-verified-${{ github.sha }}
           path: |
             reports/rustidian-linux-amd64.deb
             reports/rustidian-linux-x86_64.tar.gz

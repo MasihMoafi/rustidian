@@ -18959,7 +18959,17 @@ int rename(const char *source, const char *destination) {
 
                 def manager():
                     command("Workspaces: Manage workspace layouts")
+                    # The manager centers itself after measuring the current
+                    # vault's layout list. Aim only after the field has settled.
+                    deadline = time.monotonic() + 3
                     bounds = control_bounds("workspace-name")
+                    while True:
+                        time.sleep(.15)
+                        current = control_bounds("workspace-name")
+                        if current == bounds:
+                            break
+                        assert time.monotonic() < deadline, ("Workspace form kept moving", bounds, current)
+                        bounds = current
                     assert 0 <= bounds[0] < bounds[2] <= 1440 and 0 <= bounds[1] < bounds[3] <= 960, bounds
                     assert control_bounds("workspace-close")
                     return bounds
