@@ -4700,10 +4700,12 @@ int rename(const char *source, const char *destination) {
                 open_custom_settings(search=True, expect_reveal=True)
                 first_css = """/* Native variables */
 :root {
-  --dark-background: #181420;
+  --暗色: #181420;
+  --dark-background: var(--暗色);
   --dark-sidebar: #100d18;
   --dark-accent: #c678dd;
   --dark-text: #f2e8ff;
+  --faint: 無効;
   --dark-muted: #a899c0;
   --light-background: #fff8e8;
   --light-sidebar: #efe4c8;
@@ -4723,7 +4725,7 @@ int rename(const char *source, const char *destination) {
                 ])
                 results.append("The starter uses separate inline code colors and GitHub-style fenced syntax")
                 open_custom_settings()
-                apply_css(first_css)
+                apply_css(first_css, expect_warning=True)
                 assert json.loads((base / "state/rustidian/palette").read_text()) == "custom"
                 key("Escape")
                 expect_background((24, 20, 32), "native variables in dark")
@@ -4737,7 +4739,7 @@ int rename(const char *source, const char *destination) {
                     if time.monotonic() >= deadline:
                         raise AssertionError(("Custom palette was not saved in the vault session", state))
                     time.sleep(.05)
-                results.append("The Settings search finds CSS, the Custom palette accepts exact native color variables and applies them immediately")
+                results.append("The Settings search finds CSS, a Unicode variable applies and an invalid non-English color is skipped with a warning")
 
                 confirm_quit()
                 app.wait(timeout=10)
