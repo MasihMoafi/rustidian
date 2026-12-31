@@ -100,7 +100,7 @@ pub fn disabled_plugins() -> Vec<String> {
 
 pub fn removed_plugins() -> Vec<String> {
     let mut removed = state().removed;
-    for info in crate::plugins::BUILT_IN_PLUGINS {
+    for info in crate::plugins::catalog() {
         if crate::plugin_packages::installed_version(info.id).is_none()
             && !removed.iter().any(|id| id == info.id)
         {

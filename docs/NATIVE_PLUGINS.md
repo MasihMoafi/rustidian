@@ -44,10 +44,11 @@ and an atomic `active` version pointer. Failed activation leaves the previous
 version selected. Uninstall removes executable versions while retaining notes,
 configuration and local drawing artwork. Disable retains the installed package.
 
-The catalog currently recognizes these four feature IDs: `drawing`, `agent`,
-`dictation`, and `read-aloud`. Loading arbitrary third-party capabilities is not
-implemented. Executable packages run with the user's permissions, not in a
-security sandbox.
+The bundled features use `drawing`, `agent`, `dictation` and `read-aloud`.
+The optional `sidebar` slot accepts one separately installed Rust panel.
+See [Build a Rust sidebar panel](SIDEBAR_PLUGIN.md) for the programming
+interface, example and limits. Executable packages run with your account's
+permissions.
 
 ## Build and verification
 

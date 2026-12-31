@@ -13,6 +13,11 @@ license = "MIT"
 [features]
 default = ["desktop"]
 desktop = []
+sidebar-sdk = ["desktop"]
+
+[[example]]
+name = "word_count_panel"
+required-features = ["sidebar-sdk"]
 
 [[bin]]
 name = "rustidian"

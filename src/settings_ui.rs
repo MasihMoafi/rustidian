@@ -99,7 +99,7 @@ impl Page {
             Self::Files => "files and links automatically update move folder trash default vault",
             Self::Hotkeys => "hotkeys keyboard shortcuts commands",
             Self::Plugins => {
-                "plugins core features drawboard drawing excalidraw read aloud speech to text dictation whisper agent terminal enable disable add remove install uninstall"
+                "plugins custom panel sidebar core features drawboard drawing excalidraw read aloud speech to text dictation whisper agent terminal enable disable add remove install uninstall"
             }
             Self::Home => "home note start dashboard path",
             Self::Daily => "daily notes date format folder template new file location",
@@ -277,7 +277,7 @@ impl NotesApp {
     }
 
     pub(crate) fn set_plugin_installed(&mut self, id: &str, installed: bool) {
-        if matches!(id, "drawing" | "agent" | "dictation" | "read-aloud") {
+        if crate::plugins::catalog().any(|info| info.id == id) {
             let result = if installed {
                 crate::plugin_packages::install_available(id)
             } else {
@@ -970,6 +970,11 @@ impl NotesApp {
                                 self.import_controls(ui);
                                 ui.separator();
                                 if self.importing() { ui.disable(); }
+                                let panel = crate::plugins::SIDEBAR;
+                                if !self.removed_plugins.iter().any(|id| id == panel.id) {
+                                    self.plugin_row(ui, panel);
+                                    ui.separator();
+                                }
                                 for info in crate::plugins::BUILT_IN_PLUGINS {
                                     self.plugin_row(ui, info);
                                     ui.separator();

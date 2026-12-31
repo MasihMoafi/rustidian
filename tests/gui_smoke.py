@@ -65,7 +65,7 @@ def main():
     parser.add_argument("--scroll-document", type=Path, help="Read-only source copied into the private scrolling fixture")
     parser.add_argument("--section", choices=["all", "html-media", "view-modes", "narrow-html", "html-import", "system-open", "system-theme", "graph", "graph-relationships", "graph-state", "graph-animation", "sidebar-boundary", "toolbar-fill", "middle-pan", "agent-terminal", "chat-clipboard", "lifecycle", "quit", "idle-cpu", "emoji", "properties", "images", "tasks", "large-search", "folders", "folder-create", "watch-limit", "instance", "speed", "explorer", "explorer-multi", "reveal", "vault-switch", "vaults", "desktop-vault", "tab-state", "file-toolbar", "folding", "typography", "font-controls", "font-families", "visual-controls", "home-note", "settings", "code", "tab-overflow", "tab-drag", "list-indent", "list-enter", "external-rename", "customize", "rename-unsupported", "delimiter-pairs", "image-import", "note-dialogs", "syntax", "sidebar-keys", "large-folders", "tree-scroll", "context-menu", "keyboard-focus", "reading-code", "tables", "inline-styles", "table-edit", "table-links", "table-input", "table-resize", "table-edges", "table-layout", "table-select", "chrome-spacing", "find-navigation", "trash-options", "palettes", "custom-theme", "callouts", "persian", "attachments", "bookmarks", "essential", "colors", "native-highlights", "page-preview", "quick-ranking", "quick-create", "navigation", "hover", "title", "scrolling", "diagrams", "math", "chrome", "note-aids", "note-creators", "tab-actions", "tab-restore", "tab-close-menu", "link-fragments", "block-completion", "note-embeds", "backlink-context", "file-copy", "folder-copy", "file-move", "drag-move", "explorer-order", "read-aloud", "dictation", "voice-account", "workspaces", "recovery", "palette-queued", "unicode-queued", "undo", "drawing", "drawing-gestures", "drawing-library", "drawing-tools"], default="all")
     parser.add_argument("--report-dir", type=Path, help="Retain this run in a separate evidence directory")
-    parser._option_string_actions["--section"].choices += ["css-reader", "startup", "reading-links", "drawing-menu", "large-files", "everyday", "background-io", "quiet-warning", "html-standalone", "deletion-undo", "deletion-storage", "quiet-errors"]
+    parser._option_string_actions["--section"].choices += ["sidebar-plugin", "css-reader", "startup", "reading-links", "drawing-menu", "large-files", "everyday", "background-io", "quiet-warning", "html-standalone", "deletion-undo", "deletion-storage", "quiet-errors"]
     args = parser.parse_args()
     reports = (args.report_dir or ROOT / "reports").resolve()
     reports.mkdir(parents=True, exist_ok=True)
@@ -4584,6 +4584,98 @@ int rename(const char *source, const char *destination) {
                     assert control_bounds("settings-close", required=False) is None
                 results.append("Settings close control stays inside the shared padded header in dark and light, and real clicks close the dialog")
                 results.append("Standard form actions share readable button geometry; Trash has a non-editable target and cancellation preserves every original note")
+
+            def sidebar_plugin_checks():
+                nonlocal app, window
+                original = {p: p.read_bytes() for p in fixture.rglob("*.md")}
+                package = ROOT / "reports" / "word-count-panel"
+                installed = base / "data/rustidian/plugins/sidebar"
+                active = installed / "active"
+                def settings():
+                    command("Open settings")
+                    click_control("settings-page:Plugins")
+                def absent(name):
+                    return control_bounds(name, required=False) is None
+                def launch_panel():
+                    started = time.monotonic()
+                    click_control("toggle-sidebar")
+                    control_bounds("word-count:input")
+                    elapsed = round(1000 * (time.monotonic() - started))
+                    assert elapsed <= 4000, elapsed
+                    return elapsed
+                def run_button(expected):
+                    click_control("word-count:count")
+                    control_bounds(f"word-count:result:{expected}")
+                def launch_again():
+                    nonlocal app, window
+                    confirm_quit()
+                    app.wait(timeout=10)
+                    app = launch_app(launch_command)
+                    window = ready_window()
+
+                assert absent("toggle-sidebar") and not active.exists()
+                control_bounds("toggle-agent")
+                settings()
+                click_control("plugin-import")
+                click_control("plugin-import-path")
+                paste_text(str(package))
+                control_bounds("plugin-confirm")
+                assert not active.exists()
+                capture("native-sidebar-review.png")
+                click_control("plugin-confirm")
+                control_bounds("settings-plugin:sidebar")
+                assert active.read_text().strip() == "1.0.0"
+                capture("native-sidebar-installed.png")
+                key("Escape")
+                control_bounds("toggle-agent")
+                timings = {"installed": launch_panel()}
+                run_button(0)
+                click_control("word-count:input")
+                paste_text("red    green   blue")
+                assert absent("word-count:result:0")
+                run_button(3)
+                capture("native-sidebar-count.png")
+                results.append("The separately built package needed confirmation, then the native custom panel counted zero and three words beside the Agent tab")
+
+                click_control("word-count:input")
+                key("ctrl+a")
+                paste_text("one")
+                assert absent("word-count:result:3")
+                key("Return")
+                control_bounds("word-count:result:1")
+                click_control("toggle-sidebar")
+                assert absent("word-count:input")
+                click_control("toggle-sidebar")
+                control_bounds("word-count:result:1")
+                results.append("Enter reran the backend on the replaced input and hiding and reopening retained its state")
+
+                settings()
+                click_control("settings-plugin:sidebar")
+                key("Escape")
+                assert absent("toggle-sidebar")
+                control_bounds("toggle-agent")
+                assert active.exists()
+                launch_again()
+                assert absent("toggle-sidebar")
+                settings()
+                click_control("settings-plugin:sidebar")
+                key("Escape")
+                timings["re-enabled"] = launch_panel()
+                run_button(0)
+                (reports / "native-sidebar-timing.json").write_text(json.dumps(timings))
+                capture("native-sidebar-reenabled.png")
+                results.append("A disabled panel stayed disabled across restart and re-enabling started a fresh backend")
+
+                settings()
+                click_control("settings-plugin-delete:sidebar")
+                key("Escape")
+                assert absent("toggle-sidebar") and not active.exists() and not (installed / "versions").exists()
+                control_bounds("toggle-agent")
+                launch_again()
+                assert absent("toggle-sidebar")
+                control_bounds("toggle-agent")
+                assert {p: p.read_bytes() for p in fixture.rglob("*.md")} == original
+                results.append("Uninstall survived restart, left Agent available and preserved every Markdown file")
 
             def css_reader_checks():
                 nonlocal app, window
@@ -21091,6 +21183,11 @@ int rename(const char *source, const char *destination) {
                 reading_code_checks()
                 (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
                 print(json.dumps({"status": "passed", "checks": len(results), "section": "reading-code"}))
+                return
+            if args.section == "sidebar-plugin":
+                sidebar_plugin_checks()
+                (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
+                print(json.dumps({"status": "passed", "checks": len(results), "section": args.section}))
                 return
             if args.section == "sidebar-keys":
                 sidebar_keys_checks()
