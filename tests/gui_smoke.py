@@ -6741,10 +6741,20 @@ int rename(const char *source, const char *destination) {
                     key("ctrl+s")
                     wait_saved(note, moved)
                     wait_autosave(base / "state", False)
+
+                    def save_state(state):
+                        control_bounds("note-save:" + state)
+                        controls = json.loads((base / "ui-probe.json").read_text())
+                        assert [k for k in controls if k.startswith("note-save:")] == ["note-save:" + state]
+                        assert not any(k.startswith("status:Saved ") for k in controls)
+
+                    save_state("Saved")
                     gate = base / "io-gate.save"
                     entered = base / "io-gate.entered-save"
                     click_control("edit-table-cell:0:2:0", button="3")
                     click_control("table-action:Move row up")
+                    save_state("Unsaved")
+                    capture("native-table-before-save.png")
                     gate.touch()
                     try:
                         started = time.monotonic()
@@ -6757,30 +6767,46 @@ int rename(const char *source, const char *destination) {
                             time.sleep(.02)
                         staged = Path(entered.read_text()).read_bytes()
                         assert staged == expected.encode(), staged
+                        save_state("Saving…")
                         capture("native-table-save-pending.png")
                     finally:
                         gate.unlink()
                     wait_saved(note, expected)
+                    save_state("Saved")
                     elapsed = time.monotonic() - started
-                    (reports / "native-table-save.json").write_text(json.dumps({
-                        "old_check_ms": round(1000 * (observed - started)),
-                        "completed_ms_with_hold": round(1000 * elapsed),
-                        "before": before.decode(), "staged": staged.decode(),
-                        "saved": note.read_text(),
-                    }, indent=2) + "\n")
+                    saved = note.read_bytes()
+                    assert saved == staged
+                    capture("native-table-save-complete.png")
                     key("ctrl+w")
                     assert not control_bounds("tab-full:Notes/Visual table GUI.md", required=False)
                     open_note(note.stem)
                     command("Live preview")
+                    save_state("Saved")
                     capture("native-table-save-reopened.png")
                     click_control("edit-table-cell:0:1:1")
                     key("ctrl+a")
                     type_text("8")
+                    save_state("Unsaved")
+                    edit_started = time.monotonic()
                     key("ctrl+s")
                     wait_saved(note, expected.replace("| 5 |", "| 8 |"))
+                    save_state("Saved")
+                    edit_elapsed = time.monotonic() - edit_started
                     key("ctrl+z")
+                    save_state("Unsaved")
+                    undo_started = time.monotonic()
                     key("ctrl+s")
                     wait_saved(note, expected)
+                    save_state("Saved")
+                    undo_elapsed = time.monotonic() - undo_started
+                    assert max(elapsed, edit_elapsed, undo_elapsed) < 4
+                    (reports / "native-table-save.json").write_text(json.dumps({
+                        "old_check_ms": round(1000 * (observed - started)),
+                        "completed_ms_with_hold": round(1000 * elapsed),
+                        "before": before.decode(), "staged": staged.decode(),
+                        "saved": saved.decode(), "edit_ms": round(1000 * edit_elapsed),
+                        "undo_ms": round(1000 * undo_elapsed),
+                    }, indent=2) + "\n")
                     results.append("One Save committed the moved row after a held disk flush. Closing, reopening, editing the first row and Undo preserved exact bytes.")
                 table_action(1, 1, "Sort descending")
                 wait_saved(note, moved)
@@ -7665,11 +7691,20 @@ int rename(const char *source, const char *destination) {
             def large_file_checks():
                 def open_file(name, editor):
                     key("ctrl+o")
+                    control_bounds("dialog-input-focused")
                     type_text(name)
-                    left, top, right, bottom = control_bounds("quick-open:" + name)
-                    # Successive results can occupy the same pixel. A synchronized
-                    # mousemove then waits for motion that will never occur.
-                    xdo("mousemove", str(round((left + right) / 2)), str(round((top + bottom) / 2)))
+                    # The quick-open list can change height after filtering.
+                    # Hover the named result and check that it stayed under
+                    # the pointer before the one timed click.
+                    deadline = time.monotonic() + 3
+                    while True:
+                        bounds = control_bounds("quick-open:" + name)
+                        left, top, right, bottom = bounds
+                        xdo("mousemove", str(round((left + right) / 2)), str(round((top + bottom) / 2)))
+                        time.sleep(.08)
+                        if control_bounds("quick-open:" + name) == bounds:
+                            break
+                        assert time.monotonic() < deadline, ("Quick open result moved", name)
                     started = time.monotonic()
                     xdo("click", "1")
                     pause()
