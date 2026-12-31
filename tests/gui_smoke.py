@@ -4154,6 +4154,33 @@ int rename(const char *source, const char *destination) {
                 assert loose.read_text() == loose_source
                 results.append("Reading and Live tasks preserve exact Markdown, nested/Unicode tasks and undo/redo; Source and fenced task syntax stay literal")
 
+                nested = fixture / "Notes/Tabbed checklist.md"
+                checklist = ("""- [ ] `rustidian`
+\t- [ ] bug: live preview doesn't match reading mode with checkbox lists
+\t- [ ] remove strike-through line on checkboxes when checked
+\t- [ ] github style code colouring
+\t- [ ] inline code block change colour
+\t- [ ] in file search show one line preview
+""")
+                nested.write_text(checklist)
+                time.sleep(.6)
+                open_note("Tabbed checklist")
+                offsets = []
+                for mode, prefix in (("Reading view", "task"), ("Live preview", "task-live")):
+                    command(mode)
+                    boxes = [control_bounds(f"{prefix}:{i}") for i in range(6)]
+                    capture(f"native-tabbed-{prefix}.png")
+                    offsets.append([round(box[0] - boxes[0][0]) for box in boxes[1:]])
+                    click_control(prefix + ":2")
+                    key("ctrl+s")
+                    wait_note(nested, checklist.replace("[ ] remove", "[x] remove"))
+                    capture(f"native-tabbed-{prefix}-checked.png")
+                    click_control(prefix + ":2")
+                    key("ctrl+s")
+                    wait_note(nested, checklist)
+                assert all(abs(offset - 40.5) <= 1.5 for row in offsets for offset in row), offsets
+                results.append("Tabbed child tasks align in Live and Reading and only the clicked marker changes")
+
                 layout_note = fixture / "Notes/Tasks after table.md"
                 layout_source = (b"# Tasks\n\n<table><tr><td>\n\n- [ ] Inside\n\n</td></tr></table>\n\n"
                                  b"- [ ] Send invoice\n- [ ] Call client\n")
