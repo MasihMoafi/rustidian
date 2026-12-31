@@ -14,12 +14,8 @@ def command(*args):
     return subprocess.check_output(args, text=True).strip()
 
 
-def api(endpoint, payload=None):
-    args = ["gh", "api", endpoint]
-    if payload is not None:
-        args += ["--method", "PATCH", "--input", "-"]
-    result = subprocess.run(args, input=None if payload is None else json.dumps(payload), check=True, capture_output=True, text=True)
-    return json.loads(result.stdout)
+def api(endpoint):
+    return json.loads(command("gh", "api", endpoint))
 
 
 def release_metadata(repo, tag):
@@ -109,6 +105,9 @@ def main():
     assert package["status"] == "passed" and package["exact_binary_sha256"] == info["binary_sha256"]
     assert package["package_sha256"] == digest(assets / "rustidian-linux-amd64.deb")
     info["debian_verification"] = package
+    # Describe the installed checks on this runner. Earlier candidate metadata
+    # named the build image instead of the desktop verification image.
+    info["scope"] = "Optimized Linux amd64 executable with native X11 and installed package checks. Native Wayland interaction remains unverified."
     info["installed_package_gui"] = smoke
     info["installed_package_palette"] = palette
     info["installed_package_syntax"] = syntax
@@ -125,16 +124,22 @@ def main():
         "**[Download the Debian/Ubuntu installer](" + base + "rustidian-linux-amd64.deb)** · [Portable Linux archive](" + base + "rustidian-linux-x86_64.tar.gz) · [Checksums](" + base + "SHA256SUMS)\n\n"
         "Linux x86_64, Ubuntu 22.04 or newer, glibc 2.35 or newer. Download the `.deb` and `SHA256SUMS`, then run these commands.\n\n"
         "```sh\nsha256sum --check --ignore-missing SHA256SUMS\nsudo apt install ./rustidian-linux-amd64.deb\n```\n\n"
-        "### Keep working while notes load\n\n"
-        "- Open another note with Quick open while the first file is still loading. Restored tabs read their contents when you select them.\n"
-        "- A temporarily busy note keeps its place in the file list. Link previews load in the background.\n"
-        "- Jump from a backlink to the exact reference in an open draft without creating a duplicate tab. Reading links also handle encoded headings and local file paths.\n\n"
-        "### Edit tables in place\n\n"
-        "- Insert a row above the header, add a full-width title, or choose how many cells a particular row should have.\n\n"
+        "### Customize your notebook\n\n"
+        "- In **Settings → Appearance → Custom**, paste a stylesheet to change colors, fonts, margins, line width and spacing. Style inline code separately from fenced code. The starter theme uses GitHub-style syntax colors.\n"
+        "- For responsive layouts and animations in a note, turn on **Full CSS in Reading view**. This optional mode needs Chrome, Chromium or Brave. You can reduce motion or switch back to native reading. See the [theme guide](https://github.com/" + repo + "/blob/" + tag + "/docs/brand/themes/README.md#custom-theme) for examples and limits.\n\n"
+        "### Find the right match and read completed tasks\n\n"
+        "- Search and Find show a line of context with the matching text highlighted.\n"
+        "- Tab-indented checklists align in Live preview and Reading view. Checking a task leaves its label readable. Explicit Markdown strikethrough still works.\n\n"
+        "### Build a Rust panel\n\n"
+        "Connect your Rust backend to a custom sidebar. The [developer guide](https://github.com/" + repo + "/blob/" + tag + "/docs/SIDEBAR_PLUGIN.md) includes an independently installable word-count example. One custom panel can be active at a time.\n\n"
         "All four native plugins are included. To [download Drawboard separately](" + base + "rustidian-drawing-linux-x86_64.tar.gz), extract the archive and select its folder under **Settings → Plugins → Install from folder**. Install only packages you trust.\n\n"
         "The [verification run](" + run["url"] + ") covered " + str(total) + " native checks across " + str(len(checks)) + " groups, core tests, the Debian package lifecycle and the portable installer. `BUILDINFO.json` records the source revision and executable checksums.\n\n"
         "Rustidian supports native Rustidian plugins. Obsidian community plugins remain unsupported.\n"
     )
+    # The reviewed merge must already be on main before any public change.
+    def require_main():
+        assert api("repos/" + repo + "/git/ref/heads/main")["object"]["sha"] == publication_source, "Publish the current reviewed main commit"
+    require_main()
     existing = subprocess.run(["gh", "release", "view", tag, "--repo", repo, "--json", "isDraft,targetCommitish"], capture_output=True, text=True)
     if existing.returncode:
         subprocess.run(["gh", "release", "create", tag, "--repo", repo, "--target", publication_source, "--draft", "--title", "Rustidian " + version + " — Linux installers", "--notes-file", str(notes)], check=True)
@@ -155,11 +160,8 @@ def main():
     current = {value["name"]: value for value in release["assets"]}
     assert all(current[name].get("digest") == "sha256:" + digest(assets / name) for name in names)
     if release["draft"]:
+        require_main()
         subprocess.run(["gh", "release", "edit", tag, "--repo", repo, "--draft=false", "--latest", "--notes-file", str(notes)], check=True)
-    # A concurrent public-main change must never be overwritten.
-    main_ref = api("repos/" + repo + "/git/ref/heads/main")["object"]["sha"]
-    subprocess.run(["git", "merge-base", "--is-ancestor", main_ref, publication_source], check=True)
-    api("repos/" + repo + "/git/refs/heads/main", {"sha": publication_source, "force": False})
     receipt = {"status": "published", "tag": tag, "source_commit": source, "packaging_source_commit": publication_source, "verification_run": run["url"], "url": "https://github.com/" + repo + "/releases/tag/" + tag, "assets": {name: {"sha256": digest(assets / name), "bytes": (assets / name).stat().st_size, "url": base + name} for name in names}, "native_checks": total, "native_groups": len(checks), "network": "GitHub runner uploaded directly; no local VPN transfer"}
     Path("publication.json").write_text(json.dumps(receipt, indent=2) + "\n")
     print(json.dumps(receipt, indent=2))

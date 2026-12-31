@@ -186,7 +186,7 @@ def main():
             original_launcher = "[Desktop Entry]\nType=Application\nName=Rustidian\nExec=/usr/bin/true %f\nIcon=old-teal\nStartupWMClass=rustidian\nActions=Example;\n\n[Desktop Action Example]\nName=Keep this action\nExec=/usr/bin/true\nIcon=keep-action-icon\n"
             system_launcher.write_text(original_launcher)
         # Keep native GTK pickers on this test display instead of the user's portal.
-        if args.section in ("startup", "background-io", "desktop-vault", "all"):
+        if args.section in ("startup", "background-io", "desktop-vault", "all") or (args.section == "table-edit" and not args.default_vault):
             slow_io = base / "slow-io.so"
             subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-Wall", "-Wextra", "-Werror",
                             "-o", str(slow_io), str(ROOT / "tests/slow_io.c"), "-ldl"], check=True)
@@ -4947,13 +4947,23 @@ int rename(const char *source, const char *destination) {
                     )
 
                 def expect_picture_colors(name, checks):
-                    picture = Image.open(reports / name).convert("RGB")
-                    missing = []
-                    for color, minimum in checks:
-                        count = count_color(picture, color)
-                        if count < minimum:
-                            missing.append((color, count, minimum))
-                    assert not missing, (name, missing)
+                    # Window presentation can trail the probe while the command
+                    # menu closes. Require every color in one unobscured frame.
+                    deadline = time.monotonic() + 5
+                    while True:
+                        with Image.open(reports / name) as image:
+                            picture = image.convert("RGB")
+                        colors = picture.getcolors(picture.width * picture.height)
+                        missing = []
+                        for color, minimum in checks:
+                            count = sum(n for n, rgb in colors if max(abs(a-b) for a,b in zip(rgb, color)) <= 12)
+                            if count < minimum:
+                                missing.append((color, count, minimum))
+                        if not missing:
+                            return
+                        assert app.poll() is None and time.monotonic() < deadline, (name, missing)
+                        time.sleep(.05)
+                        capture(name)
 
                 def sidebar_color():
                     # Six pixels inside the panel inset: empty padding rather
@@ -5411,10 +5421,26 @@ int rename(const char *source, const char *destination) {
                 command("Live preview")
 
                 def columns(required=True):
-                    return [control_bounds(f"edit-table-cell:0:0:{column}", required=required) for column in range(3)]
+                    deadline = time.monotonic() + 3
+                    while True:
+                        controls = json.loads((base / "ui-probe.json").read_text())
+                        row = [controls.get(f"edit-table-cell:0:0:{i}") for i in range(3)]
+                        if not required or all(row):
+                            return row
+                        assert app.poll() is None and time.monotonic() < deadline, ("Missing table columns", row)
+                        time.sleep(.02)
 
                 def same_widths(actual, expected):
                     return all(a is not None and b is not None and abs(a[index] - b[index]) < 2 for a, b in zip(actual, expected) for index in (0, 2))
+
+                def expect_widths(expected, reason):
+                    deadline = time.monotonic() + 3
+                    while True:
+                        actual = columns(required=False)
+                        if same_widths(actual, expected):
+                            return
+                        assert app.poll() is None and time.monotonic() < deadline, (reason, actual, expected)
+                        time.sleep(.02)
 
                 def frame_stamp():
                     stat = (base / "ui-probe.json").stat()
@@ -5520,9 +5546,9 @@ int rename(const char *source, const char *destination) {
                 keyboard_edge = columns()
                 assert not same_widths(keyboard_edge, after_edge), "Keyboard resize did not change column widths"
                 key("ctrl+z")
-                assert same_widths(columns(), after_edge), "Keyboard resize Undo did not restore widths"
+                expect_widths(after_edge, "Keyboard resize Undo did not restore widths")
                 key("ctrl+y")
-                assert same_widths(columns(), keyboard_edge), "Keyboard resize Redo did not restore widths"
+                expect_widths(keyboard_edge, "Keyboard resize Redo did not restore widths")
                 assert edge_note.read_bytes() == edge_source.encode()
                 capture("native-table-edge-keyboard-redo.png")
                 results.append("Escape cancels a whole drag without adding history; keyboard resize shares layout Undo and Redo")
@@ -6632,6 +6658,15 @@ int rename(const char *source, const char *destination) {
                 results.append("Escaped pipes stayed inside their cells, the aliased link navigated, and editing another cell kept every escape byte-exact")
 
             def table_edit_checks():
+                def wait_saved(path, text):
+                    # Save writes a temporary file on a worker, then atomically
+                    # replaces the note. Never resend Save while waiting for it.
+                    deadline = time.monotonic() + 4
+                    while path.read_bytes() != text.encode():
+                        if time.monotonic() >= deadline:
+                            raise AssertionError((path.name, text.encode(), path.read_bytes()))
+                        time.sleep(.02)
+
                 source = "# Visual table GUI\n\n| Item | Value |\n| :--- | ---: |\n| **Alpha** | 2 |\n| Beta | 1 |\n\nAfter table π\n"
                 note = fixture / "Notes/Visual table GUI.md"
                 note.write_text(source)
@@ -6653,25 +6688,22 @@ int rename(const char *source, const char *destination) {
                 type_text("5")
                 key("ctrl+s")
                 expected = source.replace("**Alpha**", "Edited π \\| value").replace("| 2 |", "| 5 |")
-                assert note.read_text() == expected, repr(note.read_text())
+                wait_saved(note, expected)
                 capture("native-edit-table-dark.png")
                 results.append("Live table cells edited Unicode and escaped pipes, navigated with Tab and preserved surrounding Markdown")
                 key("ctrl+z")
                 key("ctrl+s")
-                assert note.read_text() == expected.replace("| 5 |", "| 2 |"), repr(note.read_text())
+                wait_saved(note, expected.replace("| 5 |", "| 2 |"))
                 key("ctrl+y")
                 key("ctrl+s")
-                assert note.read_text() == expected
+                wait_saved(note, expected)
                 click_control("edit-table-cell:0:1:1")
                 key("ctrl+j")
                 type_text("7")
                 key("shift+Tab")
                 queued_text("Queued | cell", "Tab", "ctrl+s")
                 expected = expected.replace("| Beta | 1 |", "| Queued \\| cell | 7 |")
-                deadline = time.monotonic() + 3
-                while note.read_text() != expected and time.monotonic() < deadline:
-                    time.sleep(.05)
-                assert note.read_text() == expected, repr(note.read_text())
+                wait_saved(note, expected)
                 results.append("Ctrl+J and Shift+Tab navigated cells; shared document undo/redo and same-frame typing/Tab/save kept exact text")
 
                 def table_action(row, column, label):
@@ -6681,48 +6713,123 @@ int rename(const char *source, const char *destination) {
 
                 table_action(0, 1, "Insert row above")
                 above = expected.replace("| Item | Value |\n| :--- | ---: |\n", "|  |  |\n| :--- | ---: |\n| Item | Value |\n")
-                assert note.read_text() == above, repr(note.read_text())
+                wait_saved(note, above)
                 key("ctrl+z"); key("ctrl+s")
-                assert note.read_text() == expected, repr(note.read_text())
+                wait_saved(note, expected)
                 results.append("Header cell menu inserts above the first row and Undo restores the original bytes")
                 table_action(1, 0, "Insert row below")
                 inserted = expected.replace("| Queued \\| cell | 7 |", "|  |  |\n| Queued \\| cell | 7 |")
-                assert note.read_text() == inserted, repr(note.read_text())
+                wait_saved(note, inserted)
                 key("ctrl+z")
                 key("ctrl+s")
-                assert note.read_text() == expected, repr(note.read_text())
+                wait_saved(note, expected)
                 key("ctrl+y")
                 key("ctrl+s")
-                assert note.read_text() == inserted
+                wait_saved(note, inserted)
                 table_action(2, 0, "Delete row")
-                assert note.read_text() == expected
+                wait_saved(note, expected)
                 table_action(1, 0, "Move row down")
                 moved = expected.replace("| Edited π \\| value | 5 |\n| Queued \\| cell | 7 |", "| Queued \\| cell | 7 |\n| Edited π \\| value | 5 |")
-                assert note.read_text() == moved, repr(note.read_text())
+                wait_saved(note, moved)
                 table_action(2, 0, "Move row up")
-                assert note.read_text() == expected, repr(note.read_text())
+                wait_saved(note, expected)
+                if args.section == "table-edit" and not args.default_vault:
+                    # Repeat the same move with the actual disk flush held.
+                    # At the old assertion point the new order must be staged
+                    # and the original note must still be intact.
+                    key("ctrl+z")
+                    key("ctrl+s")
+                    wait_saved(note, moved)
+                    wait_autosave(base / "state", False)
+
+                    def save_state(state):
+                        control_bounds("note-save:" + state)
+                        controls = json.loads((base / "ui-probe.json").read_text())
+                        assert [k for k in controls if k.startswith("note-save:")] == ["note-save:" + state]
+                        assert not any(k.startswith("status:Saved ") for k in controls)
+
+                    save_state("Saved")
+                    gate = base / "io-gate.save"
+                    entered = base / "io-gate.entered-save"
+                    click_control("edit-table-cell:0:2:0", button="3")
+                    click_control("table-action:Move row up")
+                    save_state("Unsaved")
+                    capture("native-table-before-save.png")
+                    gate.touch()
+                    try:
+                        started = time.monotonic()
+                        key("ctrl+s")
+                        observed = time.monotonic()
+                        before = note.read_bytes()
+                        assert before == moved.encode(), before
+                        while not entered.exists() or not entered.stat().st_size:
+                            assert time.monotonic() - started < 4, "Single Save did not reach disk"
+                            time.sleep(.02)
+                        staged = Path(entered.read_text()).read_bytes()
+                        assert staged == expected.encode(), staged
+                        save_state("Saving…")
+                        capture("native-table-save-pending.png")
+                    finally:
+                        gate.unlink()
+                    wait_saved(note, expected)
+                    save_state("Saved")
+                    elapsed = time.monotonic() - started
+                    saved = note.read_bytes()
+                    assert saved == staged
+                    capture("native-table-save-complete.png")
+                    key("ctrl+w")
+                    assert not control_bounds("tab-full:Notes/Visual table GUI.md", required=False)
+                    open_note(note.stem)
+                    command("Live preview")
+                    save_state("Saved")
+                    capture("native-table-save-reopened.png")
+                    click_control("edit-table-cell:0:1:1")
+                    key("ctrl+a")
+                    type_text("8")
+                    save_state("Unsaved")
+                    edit_started = time.monotonic()
+                    key("ctrl+s")
+                    wait_saved(note, expected.replace("| 5 |", "| 8 |"))
+                    save_state("Saved")
+                    edit_elapsed = time.monotonic() - edit_started
+                    key("ctrl+z")
+                    save_state("Unsaved")
+                    undo_started = time.monotonic()
+                    key("ctrl+s")
+                    wait_saved(note, expected)
+                    save_state("Saved")
+                    undo_elapsed = time.monotonic() - undo_started
+                    assert max(elapsed, edit_elapsed, undo_elapsed) < 4
+                    (reports / "native-table-save.json").write_text(json.dumps({
+                        "old_check_ms": round(1000 * (observed - started)),
+                        "completed_ms_with_hold": round(1000 * elapsed),
+                        "before": before.decode(), "staged": staged.decode(),
+                        "saved": saved.decode(), "edit_ms": round(1000 * edit_elapsed),
+                        "undo_ms": round(1000 * undo_elapsed),
+                    }, indent=2) + "\n")
+                    results.append("One Save committed the moved row after a held disk flush. Closing, reopening, editing the first row and Undo preserved exact bytes.")
                 table_action(1, 1, "Sort descending")
-                assert note.read_text() == moved
+                wait_saved(note, moved)
                 table_action(1, 1, "Sort ascending")
-                assert note.read_text() == expected
+                wait_saved(note, expected)
                 results.append("Native table menu inserted/deleted/reordered rows and sorted numbers; structure undo/redo restored the whole document")
                 table_action(1, 0, "Insert column right")
                 # Escaped pipes belong to cells, not column delimiters.
                 expanded = expected.replace("| Item | Value |", "| Item |  | Value |").replace("| :--- | ---: |", "| :--- | --- | ---: |").replace(" value | 5 |", " value |  | 5 |").replace(" cell | 7 |", " cell |  | 7 |")
-                assert note.read_text() == expanded, repr(note.read_text())
+                wait_saved(note, expanded)
                 table_action(1, 1, "Move column right")
                 swapped = expanded.replace("| Item |  | Value |", "| Item | Value |  |").replace("| :--- | --- | ---: |", "| :--- | ---: | --- |").replace(" value |  | 5 |", " value | 5 |  |").replace(" cell |  | 7 |", " cell | 7 |  |")
-                assert note.read_text() == swapped, repr(note.read_text())
+                wait_saved(note, swapped)
                 table_action(1, 2, "Move column left")
-                assert note.read_text() == expanded
+                wait_saved(note, expanded)
                 table_action(1, 1, "Delete column")
-                assert note.read_text() == expected
+                wait_saved(note, expected)
                 table_action(1, 0, "Align center")
                 centered = expected.replace("| :--- |", "| :---: |")
-                assert note.read_text() == centered
+                wait_saved(note, centered)
                 key("ctrl+z")
                 key("ctrl+s")
-                assert note.read_text() == expected
+                wait_saved(note, expected)
                 results.append("Native column insertion/moves/deletion retained escaped pipes and alignment; alignment undo kept all note bytes")
 
                 click_control("edit-table-cell:0:1:0", button="3")
@@ -6743,7 +6850,7 @@ int rename(const char *source, const char *destination) {
                         break
                     time.sleep(.05)
                 assert copied == copied_table, (copied_table, copied)
-                assert note.read_text() == expected
+                wait_saved(note, expected)
                 results.append("Select entire table highlighted the whole visual table and Copy selection copied it as a standalone Markdown table without editing the note")
                 command("Switch appearance")
                 capture("native-edit-table-light.png")
@@ -6756,12 +6863,12 @@ int rename(const char *source, const char *destination) {
                 assert control_bounds("edit-table-cell:0:1:0", required=False) is None
                 type_text("READING_TABLE_MUST_NOT_EDIT")
                 key("ctrl+s")
-                assert note.read_text() == expected
+                wait_saved(note, expected)
                 open_note("Home")
                 open_note("Visual table GUI")
                 command("Live preview")
                 assert control_bounds("edit-table:0")
-                assert note.read_text() == expected
+                wait_saved(note, expected)
                 results.append("Edited tables survived note reopening, heading folding and both themes; Reading stayed read-only")
                 # Issue #12: selecting text inside a cell and right-clicking it
                 # must offer the note editor's formatting, including color.
@@ -6771,17 +6878,17 @@ int rename(const char *source, const char *destination) {
                 click_control("table-format:Bold")
                 key("ctrl+s")
                 formatted = expected.replace("| 5 |", "| **5** |")
-                assert note.read_text() == formatted, repr(note.read_text())
+                wait_saved(note, formatted)
                 click_control("edit-table-cell:0:2:1")
                 key("ctrl+a")
                 click_control("edit-table-cell:0:2:1", button="3")
                 click_control("table-format:blue highlight")
                 key("ctrl+s")
                 colored = formatted.replace("| 7 |", "| ==" + "🔵" + "7== |")
-                assert note.read_text() == colored, repr(note.read_text())
+                wait_saved(note, colored)
                 key("ctrl+z")
                 key("ctrl+s")
-                assert note.read_text() == formatted, repr(note.read_text())
+                wait_saved(note, formatted)
                 results.append("Cell text selection kept on right-click; context menu applied Bold and blue highlight inside cells and undo restored the document")
                 nested_source = "# Nested editing\r\n\r\n> | Q | N |\r\n> | --- | --- |\r\n> | quoted | 1 |\r\n\r\n- | L | N |\r\n  | --- | --- |\r\n  | listed | 2 |\r\n\r\n```md\r\n| Fence | Cell |\r\n| --- | --- |\r\n| Literal | 0 |\r\n```\r\n"
                 nested = fixture / "Notes/Nested editing.md"
@@ -6795,15 +6902,16 @@ int rename(const char *source, const char *destination) {
                 type_text("quote π | cell", delay=100)
                 key("ctrl+s")
                 nested_source = nested_source.replace("quoted", "quote π \\| cell")
+                wait_saved(nested, nested_source)
                 click_control("edit-table-cell:1:1:0")
                 key("ctrl+a")
                 type_text("list edit")
                 key("ctrl+s")
                 nested_source = nested_source.replace("listed", "list edit")
-                assert nested.read_bytes() == nested_source.encode(), repr(nested.read_bytes())
+                wait_saved(nested, nested_source)
                 table_action(1, 0, "Insert row below")
                 nested_source = nested_source.replace("> | quote π \\| cell | 1 |\r\n", "> | quote π \\| cell | 1 |\r\n> |  |  |\r\n")
-                assert nested.read_bytes() == nested_source.encode()
+                wait_saved(nested, nested_source)
                 click_control("edit-table-cell:1:1:1")
                 key("ctrl+a")
                 type_text("3")
@@ -6813,12 +6921,12 @@ int rename(const char *source, const char *destination) {
                 type_text("5")
                 key("ctrl+s")
                 nested_source = nested_source.replace("  | list edit | 2 |\r\n", "  | list edit | 3<br>4<br>5 |\r\n")
-                assert nested.read_bytes() == nested_source.encode(), repr(nested.read_bytes())
+                wait_saved(nested, nested_source)
                 key("Escape")
                 key("ctrl+End")
                 type_text("\nNormal prose")
                 key("ctrl+s")
-                assert nested.read_bytes() == (nested_source + "\nNormal prose").encode(), repr(nested.read_bytes())
+                wait_saved(nested, nested_source + "\nNormal prose")
                 capture("native-edit-table-nested.png")
                 results.append("Quoted/list tables preserved CRLF and fenced literal tables; Enter and Shift+Enter added lines inside the last cell and Escape returned to normal prose editing")
                 wide_source = "| " + " | ".join(f"Column {index:02}" for index in range(20)) + " |\n"
@@ -6842,7 +6950,7 @@ int rename(const char *source, const char *destination) {
                 key("ctrl+a")
                 type_text("WIDE_EDIT")
                 key("ctrl+s")
-                assert wide.read_text() == wide_source.replace("Value 19", "WIDE_EDIT"), repr(wide.read_text())
+                wait_saved(wide, wide_source.replace("Value 19", "WIDE_EDIT"))
                 capture("native-edit-table-wide.png")
                 results.append("A 20-column Live table scrolled to and edited its final cell while retaining every other column")
 
@@ -7583,11 +7691,20 @@ int rename(const char *source, const char *destination) {
             def large_file_checks():
                 def open_file(name, editor):
                     key("ctrl+o")
+                    control_bounds("dialog-input-focused")
                     type_text(name)
-                    left, top, right, bottom = control_bounds("quick-open:" + name)
-                    # Successive results can occupy the same pixel. A synchronized
-                    # mousemove then waits for motion that will never occur.
-                    xdo("mousemove", str(round((left + right) / 2)), str(round((top + bottom) / 2)))
+                    # The quick-open list can change height after filtering.
+                    # Hover the named result and check that it stayed under
+                    # the pointer before the one timed click.
+                    deadline = time.monotonic() + 3
+                    while True:
+                        bounds = control_bounds("quick-open:" + name)
+                        left, top, right, bottom = bounds
+                        xdo("mousemove", str(round((left + right) / 2)), str(round((top + bottom) / 2)))
+                        time.sleep(.08)
+                        if control_bounds("quick-open:" + name) == bounds:
+                            break
+                        assert time.monotonic() < deadline, ("Quick open result moved", name)
                     started = time.monotonic()
                     xdo("click", "1")
                     pause()
@@ -18933,7 +19050,17 @@ int rename(const char *source, const char *destination) {
 
                 def manager():
                     command("Workspaces: Manage workspace layouts")
+                    # The manager centers itself after measuring the current
+                    # vault's layout list. Aim only after the field has settled.
+                    deadline = time.monotonic() + 3
                     bounds = control_bounds("workspace-name")
+                    while True:
+                        time.sleep(.15)
+                        current = control_bounds("workspace-name")
+                        if current == bounds:
+                            break
+                        assert time.monotonic() < deadline, ("Workspace form kept moving", bounds, current)
+                        bounds = current
                     assert 0 <= bounds[0] < bounds[2] <= 1440 and 0 <= bounds[1] < bounds[3] <= 960, bounds
                     assert control_bounds("workspace-close")
                     return bounds

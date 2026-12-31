@@ -2589,6 +2589,8 @@ impl NotesApp {
                 let wake = self.ctx.clone();
                 self.autosave
                     .submit(tab.id(), save, move || wake.request_repaint());
+                // A slow flush must be visible even when the user stops typing.
+                self.ctx.request_repaint();
             }
             Err(error) => {
                 self.tabs[index].autosave_failed = true;
@@ -2669,7 +2671,11 @@ impl NotesApp {
         let tab = &mut self.tabs[index];
         self.storage.errors.remove(&tab.id());
         self.storage.conflicts.remove(&tab.id());
-        self.status = format!("Saved {}", tab.document.path.display());
+        // The active document owns its save state. A persistent success
+        // message here would outlive the next edit or a switch to another tab.
+        if index == self.active {
+            self.status.clear();
+        }
         // Text typed while an autosave was writing still needs its own save.
         if !tab.document.dirty() {
             tab.edited_at = None;
@@ -9305,9 +9311,21 @@ impl eframe::App for NotesApp {
                                     .size(11.0)
                                     .weak(),
                             );
-                            if document.dirty() {
-                                ui.label(
-                                    RichText::new("Unsaved").size(11.0).color(theme::accent(ui)),
+                            let saving = self.autosave.busy(tab.id())
+                                || self.storage.conflict_writing(tab.id());
+                            if !document.is_blank() {
+                                let (state, color) = if saving {
+                                    ("Saving…", theme::accent(ui))
+                                } else if document.dirty() {
+                                    ("Unsaved", theme::accent(ui))
+                                } else {
+                                    ("Saved", ui.visuals().weak_text_color())
+                                };
+                                let label = ui.label(RichText::new(state).size(11.0).color(color));
+                                crate::ui_probe::record(
+                                    ui.ctx(),
+                                    format!("note-save:{state}"),
+                                    label.rect,
                                 );
                             }
                         }

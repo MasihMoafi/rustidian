@@ -67,7 +67,7 @@ def main():
             fail("source-drift", f"{', '.join(paths)} differ between the verified {source[:7]} and HEAD {head[:7]}")
     if run("git", "rev-parse", f"origin/{branch}").stdout.strip() != head:
         fail("pushed", f"HEAD {head[:7]} is not what origin/{branch} has; push first")
-    # The publish job fast-forwards main and fails after publishing if main moved.
+    # A candidate must include the current main. Publication itself requires HEAD on main.
     if run("git", "merge-base", "--is-ancestor", "origin/main", "HEAD").returncode:
         fail("main-ancestor", "origin/main is not an ancestor of HEAD; cherry-pick onto the current main first")
     version = re.search(r'^version = "([^"]+)"', (ROOT / "Cargo.toml").read_text(), re.M).group(1)
