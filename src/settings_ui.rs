@@ -416,7 +416,7 @@ impl NotesApp {
         ui.add_space(crate::theme::space::XL);
         ui.strong("Custom colors");
         ui.add_space(crate::theme::space::XS);
-        ui.weak("Paste Rustidian or Obsidian color variables. Hex, rgb(), hsl(), oklch(), color-mix(), light-dark(), var() and calc() colors are recognized in :root, .theme-light, .theme-dark and matching color-scheme media queries. Layout, fonts, animation and element-specific CSS are ignored.");
+        ui.weak("Edit the colors below or paste Rustidian or Obsidian color variables. Layout and fonts stay unchanged.");
         if let Some(path) = theme::custom::path() {
             ui.weak(format!("Saved as {}", path.display()));
         }
@@ -431,6 +431,11 @@ impl NotesApp {
             ) {
                 (Some(css), Some(revision)) if revision == source_revision => css,
                 _ => {
+                    ctx.data_mut(|data| {
+                        data.remove::<std::sync::Arc<Result<theme::custom::ParseReport, String>>>(
+                            draft_id.with("validation"),
+                        )
+                    });
                     let css = theme::custom::css_text();
                     ctx.data_mut(|data| {
                         data.insert_temp(draft_id, css.clone());
@@ -439,18 +444,25 @@ impl NotesApp {
                     css
                 }
             };
-            let response = ui.add(
-                TextEdit::multiline(&mut css)
-                    .id(draft_id.with("editor"))
-                    .font(egui::FontId::monospace(13.0))
-                    .desired_width(f32::INFINITY)
-                    .desired_rows(8)
-                    .margin(crate::theme::space::margin(
-                        crate::theme::space::S,
-                        crate::theme::space::S,
-                    )),
-            );
-            crate::ui_probe::record(ctx, "settings-theme-css", response.rect);
+            let editor = ScrollArea::vertical()
+                .id_salt("theme-css-scroll")
+                .max_height(150.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.add(
+                        TextEdit::multiline(&mut css)
+                            .id(draft_id.with("editor"))
+                            .font(egui::FontId::monospace(13.0))
+                            .desired_width(f32::INFINITY)
+                            .desired_rows(8)
+                            .margin(crate::theme::space::margin(
+                                crate::theme::space::S,
+                                crate::theme::space::S,
+                            )),
+                    )
+                });
+            let response = editor.inner;
+            crate::ui_probe::record(ctx, "settings-theme-css", editor.inner_rect);
             if response.has_focus() {
                 crate::ui_probe::record(ctx, "settings-theme-css-focused", response.rect);
             }

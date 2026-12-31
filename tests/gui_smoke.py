@@ -4733,6 +4733,8 @@ int rename(const char *source, const char *destination) {
   --caret-color: #ff00ff;
   --code-background: #101820;
   --code-normal: #d0e8ff;
+  --inline-code-text: #f9ad33;
+  --inline-code-background: #52204a;
   --code-keyword: #ff4fd8;
   --code-string: #4fff88;
   --code-comment: #778899;
@@ -4783,7 +4785,9 @@ int rename(const char *source, const char *destination) {
                     ((255, 51, 85), 2),    # h1
                     ((255, 127, 0), 2),    # bold
                     ((0, 213, 160), 2),    # italic
-                    ((208, 232, 255), 2),  # ordinary inline/fenced code
+                    ((249, 173, 51), 2),  # inline code
+                    ((82, 32, 74), 20),   # inline background
+                    ((16, 24, 32), 20),   # fenced background
                     ((255, 0, 170), 2),    # quote border
                     ((20, 40, 60), 20),    # quote background
                     ((32, 48, 64), 20),    # table header background
@@ -4830,6 +4834,8 @@ int rename(const char *source, const char *destination) {
                     ((255, 51, 85), 2),
                     ((255, 127, 0), 2),
                     ((0, 213, 160), 2),
+                    ((249, 173, 51), 2),
+                    ((82, 32, 74), 20),
                     ((20, 40, 60), 10),
                     ((32, 48, 64), 10),
                 ])

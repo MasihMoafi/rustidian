@@ -4805,7 +4805,7 @@ fn layout(
             } else if live && style.task_checked {
                 ui.visuals().weak_text_color()
             } else if style.code {
-                code_role.unwrap_or_else(|| ui.visuals().text_color())
+                crate::theme::inline_code_text(ui)
             } else if want_bold {
                 // Bold wins over italic when both are set on the same text.
                 crate::theme::bold_text(ui)
@@ -4943,7 +4943,7 @@ fn layout(
                 } else if highlighted {
                     Color32::from_rgba_unmultiplied(170, 135, 20, 95)
                 } else if style.code && !style.block_code && !hidden {
-                    ui.visuals().code_bg_color
+                    crate::theme::inline_code_background(ui)
                 } else {
                     Color32::TRANSPARENT
                 },

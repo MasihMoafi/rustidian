@@ -3,7 +3,32 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::path::PathBuf;
 
-pub const TEMPLATE: &str = "/* Rustidian custom theme. Literal hex, rgb(), hsl(), var(), calc(), light-dark() and Obsidian color variables are supported. */\n:root {\n  --light-background: #f7f6f2;\n  --light-sidebar: #e9ebe7;\n  --light-accent: #0e757c;\n  --light-text: #252524;\n  --light-muted: #657071;\n\n  --dark-background: #171b1d;\n  --dark-sidebar: #111517;\n  --dark-accent: #65b7b6;\n  --dark-text: #e6e0d3;\n  --dark-muted: #9ba5a5;\n}\n";
+pub const TEMPLATE: &str = r"/* Custom colors with GitHub-style code highlighting */
+:root {
+  --inline-code-text: light-dark(#953800, #ffa657);
+  --inline-code-background: light-dark(#eaeef2, #30363d);
+  --code-background: light-dark(#f6f8fa, #0d1117);
+  --code-normal: light-dark(#24292f, #e6edf3);
+  --code-keyword: light-dark(#cf222e, #ff7b72);
+  --code-operator: var(--code-keyword);
+  --code-string: light-dark(#0a3069, #a5d6ff);
+  --code-function: light-dark(#8250df, #d2a8ff);
+  --code-value: light-dark(#0550ae, #79c0ff);
+  --code-comment: light-dark(#6e7781, #8b949e);
+
+  --light-background: #f7f6f2;
+  --light-sidebar: #e9ebe7;
+  --light-accent: #0e757c;
+  --light-text: #252524;
+  --light-muted: #657071;
+
+  --dark-background: #171b1d;
+  --dark-sidebar: #111517;
+  --dark-accent: #65b7b6;
+  --dark-text: #e6e0d3;
+  --dark-muted: #9ba5a5;
+}
+";
 // Whole Obsidian themes (e.g. Minimal ≈ 267 KB) paste in far above 64 KiB.
 // The input cap only bounds what can be pasted; the expansion cap separately
 // bounds memory and parse time when custom properties reference one another.
@@ -29,6 +54,8 @@ pub struct InterfaceColors {
     pub caret: Option<Color32>,
     pub code_background: Option<Color32>,
     pub code_text: Option<Color32>,
+    pub inline_code_text: Option<Color32>,
+    pub inline_code_background: Option<Color32>,
     pub border: Option<Color32>,
     pub hover: Option<Color32>,
     pub pressed: Option<Color32>,
@@ -216,10 +243,7 @@ pub fn current(ctx: &egui::Context) -> Theme {
         ctx.data_mut(|data| data.insert_temp(id, (theme, modified, pass)));
         return theme;
     }
-    let theme = path()
-        .and_then(|path| std::fs::read_to_string(path).ok())
-        .and_then(|css| parse(&css).ok())
-        .unwrap_or_default();
+    let theme = parse(&css_text()).unwrap_or_default();
     bump_revision();
     ctx.data_mut(|data| data.insert_temp(id, (theme, modified, pass)));
     theme
@@ -287,6 +311,8 @@ enum Target {
     Caret,
     CodeBackground,
     CodeText,
+    InlineCodeText,
+    InlineCodeBackground,
     Border,
     Hover,
     Pressed,
@@ -371,6 +397,8 @@ impl ColorPatch {
                 caret: self.take(Target::Caret),
                 code_background: self.take(Target::CodeBackground),
                 code_text: self.take(Target::CodeText),
+                inline_code_text: self.take(Target::InlineCodeText),
+                inline_code_background: self.take(Target::InlineCodeBackground),
                 border: self.take(Target::Border),
                 hover: self.take(Target::Hover),
                 pressed: self.take(Target::Pressed),
@@ -732,6 +760,8 @@ fn variable(name: &str) -> Option<(Mode, Vec<(Target, u8)>)> {
         "caret" => Some(vec![(Target::Caret, 0)]),
         "code-background" => Some(vec![(Target::CodeBackground, 0)]),
         "code-text" => Some(vec![(Target::CodeText, 0)]),
+        "inline-code-text" => Some(vec![(Target::InlineCodeText, 0)]),
+        "inline-code-background" => Some(vec![(Target::InlineCodeBackground, 0)]),
         "border" => Some(vec![(Target::Border, 0)]),
         "hover" => Some(vec![(Target::Hover, 0)]),
         "pressed" => Some(vec![(Target::Pressed, 0)]),
@@ -2223,7 +2253,22 @@ mod tests {
 
     #[test]
     fn the_template_matches_the_default_theme() {
-        assert_eq!(parse(TEMPLATE).unwrap(), Theme::default());
+        let theme = parse(TEMPLATE).unwrap();
+        assert_eq!(theme.light, Theme::default().light);
+        assert_eq!(theme.dark, Theme::default().dark);
+        assert_eq!(
+            rgb(theme.dark_roles.interface.inline_code_text.unwrap()),
+            [255, 166, 87]
+        );
+        assert_eq!(
+            rgb(theme.light_roles.interface.inline_code_background.unwrap()),
+            [234, 238, 242]
+        );
+        assert_eq!(
+            rgb(theme.dark_roles.syntax.keyword.unwrap()),
+            [255, 123, 114]
+        );
+        assert_eq!(rgb(theme.light_roles.syntax.string.unwrap()), [10, 48, 105]);
     }
 
     #[test]

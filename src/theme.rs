@@ -447,9 +447,18 @@ pub fn strikethrough(ui: &egui::Ui, fallback: Color32) -> Stroke {
     )
 }
 
-/// Inline code and code-block text: the theme's `--code-text` role.
-pub fn code_text(ui: &egui::Ui) -> Color32 {
-    role_text(ui, |roles| roles.interface.code_text)
+pub fn inline_code_text(ui: &egui::Ui) -> Color32 {
+    role_text(ui, |roles| {
+        roles
+            .interface
+            .inline_code_text
+            .or(roles.interface.code_text)
+    })
+}
+
+pub fn inline_code_background(ui: &egui::Ui) -> Color32 {
+    role_color(ui, |roles| roles.interface.inline_code_background)
+        .unwrap_or(ui.visuals().code_bg_color)
 }
 
 /// Blockquote body text: the theme's `--blockquote-text`/`--blockquote-color`

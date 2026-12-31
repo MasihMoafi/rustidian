@@ -2602,7 +2602,7 @@ fn inline_format(
     } else if part.code && table_header.is_some() {
         ui.visuals().weak_text_color()
     } else if part.code {
-        crate::theme::code_text(ui)
+        crate::theme::inline_code_text(ui)
     } else if want_bold {
         // Bold wins over italic when both are set on the same text.
         crate::theme::bold_text(ui)
@@ -2649,7 +2649,7 @@ fn inline_format(
         background: if let Some([red, green, blue, alpha]) = highlighted {
             egui::Color32::from_rgba_unmultiplied(red, green, blue, alpha)
         } else if part.code && table_header.is_none() {
-            ui.visuals().code_bg_color
+            crate::theme::inline_code_background(ui)
         } else {
             egui::Color32::TRANSPARENT
         },
