@@ -20,6 +20,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install rustidian from the store
         run: |
           sudo snap install rustidian --${{ inputs.channel || 'edge' }}
@@ -30,7 +31,7 @@ jobs:
           grep -q '^Rustidian ' version.txt
           test -f /snap/rustidian/current/share/doc/rustidian/THIRD_PARTY_NOTICES.txt
           snap info rustidian | head -20
-      - name: Open the demo vault headless for a few seconds
+      - name: Open the installed Snap without arguments and preserve an edit
         run: |
-          sudo apt-get install -y --no-install-recommends xvfb
-          xvfb-run -a bash -c 'timeout 15 snap run rustidian /snap/rustidian/current/share/rustidian-demo-vault; test $? -eq 124'
+          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool
+          xvfb-run -a bash scripts/check-snap-first-launch.sh

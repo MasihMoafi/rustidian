@@ -43,6 +43,10 @@ jobs:
           grep -q '^Rustidian ' snap-version.txt
           test -f /snap/rustidian/current/share/doc/rustidian/THIRD_PARTY_NOTICES.txt
           test -f /snap/rustidian/current/meta/gui/rustidian.png
+      - name: Open the installed Snap without arguments and preserve an edit
+        run: |
+          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool
+          xvfb-run -a bash scripts/check-snap-first-launch.sh
       - name: Verify the confined voice runtime and opt-in permissions
         run: |
           snap connections rustidian | tee snap-connections.txt
