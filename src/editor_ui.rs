@@ -1046,7 +1046,7 @@ pub fn find_bar(ui: &mut egui::Ui, find: &mut Find, tab: &mut Tab, id: egui::Id)
                 .char_indices()
                 .nth(range.len())
                 .map_or(text.len() - start, |(i, _)| i);
-        let preview = rustidian::query::Preview::from_match(text, start..end);
+        let preview = rustidian::query::Preview::from_match(text, start..end, 48);
         ui.horizontal(|ui| {
             ui.add_space(crate::theme::space::S);
             let line = match_preview(ui, &preview);
@@ -4906,7 +4906,7 @@ fn layout(
                 crate::theme::task_indent(usize::from(style.task_depth))
             } else if live && after_task_anchor {
                 crate::theme::document_size(ui, 18.0) + 4.0
-            } else if live && style.bullet {
+            } else if live && style.bullet && !style.task_marker {
                 13.5
             } else {
                 0.0

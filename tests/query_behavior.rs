@@ -68,6 +68,7 @@ fn preview_keeps_one_line_and_the_original_unicode_near_a_late_hit() {
     let preview = rustidian::query::Preview::from_match(
         line,
         line.find("MaTch").unwrap()..line.find(" example").unwrap(),
+        12,
     );
     assert_eq!(preview.before, "…abcdefghij🦀 ");
     assert_eq!(preview.matched, "MaTch");

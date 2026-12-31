@@ -470,9 +470,16 @@ impl Markdown {
                 Event::Start(Tag::List(_)) => list_depth += 1,
                 Event::End(TagEnd::List(_)) => list_depth -= 1,
                 Event::TaskListMarker(checked) => {
-                    // Render indentation from the parsed list level. Keep quote
-                    // markers separate and preserve byte and cursor offsets.
-                    let start = text[..current_item].trim_end_matches([' ', '\t']).len();
+                    // A tab spans several indentation columns but only one byte.
+                    // The parser's Item range can start on the preceding line.
+                    // Anchor to the actual checkbox line, keeping quote markers.
+                    let line = text[..range.start].rfind('\n').map_or(0, |i| i + 1);
+                    let start = text[..current_item.max(line)]
+                        .trim_end_matches([' ', '\t'])
+                        .len();
+                    if let Some(item) = item_starts.last_mut() {
+                        *item = line;
+                    }
                     let prefix = start..range.end;
                     styles.patch(prefix.clone(), |style| style.task_marker = true);
                     styles.patch(start..start + 1, |style| style.task_depth = list_depth);
@@ -497,11 +504,11 @@ impl Markdown {
                     });
                 }
                 Event::Start(Tag::Item) => {
-                    current_item = range.start;
-                    item_starts.push(text[..range.start].rfind('\n').map_or(0, |i| i + 1));
-                    let item = &text[range.clone()];
+                    current_item = text.ceil_char_boundary(range.start);
+                    item_starts.push(text[..current_item].rfind('\n').map_or(0, |i| i + 1));
+                    let item = &text[current_item..range.end];
                     if item.starts_with("- ") || item.starts_with("* ") || item.starts_with("+ ") {
-                        styles.patch(range.start..range.start + 1, |s| {
+                        styles.patch(current_item..current_item + 1, |s| {
                             s.bullet = true;
                             s.marker = true;
                         });

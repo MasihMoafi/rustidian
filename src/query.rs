@@ -39,12 +39,16 @@ pub struct Preview {
 }
 
 impl Preview {
-    pub fn from_match(text: &str, range: std::ops::Range<usize>) -> Self {
+    pub fn from_match(text: &str, range: std::ops::Range<usize>, context: usize) -> Self {
         let prefix = text[..range.start]
             .rsplit(['\r', '\n'])
             .next()
             .unwrap_or_default();
-        let start = prefix.char_indices().rev().nth(11).map_or(0, |(i, _)| i);
+        let start = prefix
+            .char_indices()
+            .rev()
+            .nth(context.saturating_sub(1))
+            .map_or(0, |(i, _)| i);
         let before = format!(
             "{}{}",
             if start == 0 { "" } else { "…" },
@@ -156,7 +160,7 @@ impl SearchWorker {
                                 .filter_map(|re| re.find(&note.text))
                                 .filter(|m| !m.is_empty())
                                 .min_by_key(|m| m.start())
-                                .map(|m| Preview::from_match(&note.text, m.range()));
+                                .map(|m| Preview::from_match(&note.text, m.range(), 12));
                             results.paths.push(note.path.clone());
                             results.previews.push(preview);
                         }
@@ -727,7 +731,7 @@ mod worker_tests {
             0,
             Ok(super::Results {
                 paths: vec![PathBuf::from("Old.md")],
-                previews: vec![Some(super::Preview::from_match("old content", 0..3))],
+                previews: vec![Some(super::Preview::from_match("old content", 0..3, 12))],
             }),
         ));
         cache.update("new", &new_vault, &[], || {});

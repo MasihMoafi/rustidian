@@ -23,6 +23,30 @@ fn live_task_ranges_preserve_nested_unicode_crlf_and_ignore_non_tasks() {
 }
 
 #[test]
+fn nested_task_anchors_stay_on_the_marker_line() {
+    for indent in ["\t", "  ", "    "] {
+        for newline in ["\n", "\r\n"] {
+            let mut text =
+                format!("- [ ] 🦀{newline}{indent}- [ ] first{newline}{indent}- [ ] second");
+            let parsed = Markdown::parse(&text);
+            assert_eq!(parsed.tasks.len(), 3);
+            let start = text.rfind(newline).unwrap() + newline.len();
+            assert_eq!(parsed.tasks[2].prefix.start, start);
+            assert_eq!(parsed.tasks[2].character, text[..start].chars().count());
+            assert!(parsed.item_starts.contains(&start));
+            assert!(rustidian::editor::toggle_task_at(
+                &mut text,
+                parsed.tasks[2].marker_start
+            ));
+            assert_eq!(
+                text,
+                format!("- [ ] 🦀{newline}{indent}- [ ] first{newline}{indent}- [x] second")
+            );
+        }
+    }
+}
+
+#[test]
 fn completed_task_styling_does_not_reach_children_or_following_prose() {
     let text = "- [x] Completed\n  - [ ] Child\n\nOutside\n";
     let parsed = Markdown::parse(text);

@@ -4129,13 +4129,13 @@ int rename(const char *source, const char *destination) {
                 assert control_bounds("task-live:3", required=False) is None
                 click_control("task-live:0")
                 key("ctrl+s")
-                assert task_note.read_text() == checked
+                wait_note(task_note, checked)
                 key("ctrl+z")
                 key("ctrl+s")
-                assert task_note.read_text() == source
+                wait_note(task_note, source)
                 key("ctrl+y")
                 key("ctrl+s")
-                assert task_note.read_text() == checked
+                wait_note(task_note, checked)
                 command("Source editing")
                 assert control_bounds("task-live:0", required=False) is None
                 command("Live preview")
@@ -4170,6 +4170,7 @@ int rename(const char *source, const char *destination) {
                     command(mode)
                     boxes = [control_bounds(f"{prefix}:{i}") for i in range(6)]
                     capture(f"native-tabbed-{prefix}.png")
+                    assert all(current[1] > previous[3] for previous, current in zip(boxes, boxes[1:])), (mode, boxes)
                     offsets.append([round(box[0] - boxes[0][0]) for box in boxes[1:]])
                     click_control(prefix + ":2")
                     key("ctrl+s")
