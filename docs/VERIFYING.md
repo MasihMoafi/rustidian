@@ -61,6 +61,7 @@ Useful sections include:
 - `file-toolbar` — explorer expansion, collapse and folder opening;
 - `table-edit`, `table-resize` and `table-select` — table workflows;
 - `palettes`, `custom-theme` and `font-controls` — visible appearance controls;
+- `css-reader` — native font and layout changes, a grid selected by note frontmatter, animation and reduced motion, task edits, restart and native recovery. Use a runner with Chrome, Chromium or Brave installed.
 - `home-note` — the configurable home note through Settings, the ribbon, Ctrl+Alt+H and the command palette;
 - `read-aloud` and `voice-account` — audio UI using safe test doubles;
 - `file-move` — moving notes while links and tabs stay correct;
