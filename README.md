@@ -8,7 +8,9 @@
 
 [**Download for Linux**](https://github.com/MasihMoafi/rustidian/releases/latest) · [**Download for macOS (preview)**](https://github.com/MasihMoafi/rustidian/releases/tag/v0.1.15-macos.1)
 
-[Project overview](https://masihmoafi.com/projects/rustidian) · [Explore a sample vault](https://masihmoafi.com/rustidian/draw/index.html) · [Install](#quick-start) · [Compare with Obsidian](#speed-and-memory)
+[Project overview](https://masihmoafi.com/projects/rustidian) · [Install](#quick-start) · [Compare with Obsidian](#speed-and-memory)
+
+**Try it in your browser.** [Open the sample notebook][sample] and follow **Field recording**. What hit the boat just before the water went quiet? [Tell me what you found](https://github.com/MasihMoafi/rustidian/discussions/56).
 
 ![In Your Hands. Two figures touch noses beneath a golden moon, framed by flowers and stars.](docs/images/in-your-hands.png)
 
@@ -18,13 +20,12 @@
 
 [Download the in-app replay (MP4)][replay]
 
+[sample]: https://masihmoafi.com/rustidian/draw/index.html
 [replay]: https://github.com/MasihMoafi/rustidian/raw/refs/heads/main/docs/images/rustidian-drawing.mp4
 
 </div>
 
 Rustidian is a local-first note-taking app built with Rust and egui. Open a folder of Markdown files, type `[[` to link two notes and follow the backlinks to see what points here. Your files stay on disk, where you can edit them with other tools.
-
-**Try it in a minute.** [Open the sample notebook](https://masihmoafi.com/rustidian/draw/index.html), follow **Field recording**, then return to **The Listening Sea** and choose **Edit drawing**. Move the lantern boat closer to the whale.
 
 ## Speed and memory
 
@@ -49,7 +50,7 @@ The launch figures are medians from ten warm starts with matching 100-note folde
 | [Search and explore](#explore-your-notes) | Quick search, embedded queries, local and global graphs, filters, color groups and animated history |
 | [Draw and diagram](#drawboard) | Editable Excalidraw files, region fills, alignment tools, charts from tables, Mermaid and equations |
 | [Work with an agent](#native-plugins) | Open Codex, Claude Code or Elpis beside your notes with **Ctrl+Shift+A** |
-| [Listen and dictate](#listen-and-dictate) | Read a selection aloud or dictate at the cursor with local or hosted speech tools |
+| [Listen and dictate](#listen-and-dictate) | Read a selection aloud with a local or hosted voice, or dictate at the cursor using online transcription |
 | [Customize the workspace](#make-it-yours) | Saved layouts, draggable tabs, configurable shortcuts, eight built-in palettes, custom colors and system appearance |
 | [Protect edits](#compatibility) | Autosave, recovery, conflict detection and the option to save a separate copy |
 | [Extend the app](#how-rustidian-works) | Four native plugins run in separate processes and can be updated or rolled back independently |
@@ -68,7 +69,7 @@ Follow the pink arrows from **Workspace** to **Vault folder** to see how a note 
 
 ## Drawboard
 
-Drawboard saves editable Excalidraw drawings alongside your notes. You can move a star or change a flower without redrawing the scene.
+Drawboard saves editable Excalidraw drawings alongside your notes. In [The Listening Sea][sample], choose **Edit drawing** and move the lantern boat closer to the whale.
 
 1. In **Settings → Plugins**, install **Drawboard** and make sure it's enabled.
 2. Press **Ctrl+P** and choose **Excalidraw: Create new drawing**.
@@ -111,15 +112,19 @@ For one note, choose **Open local graph**. Raise **Depth** to follow links furth
 
 ## Listen and dictate
 
-Install **Read aloud** and **Speech to text** in **Settings → Plugins**. Set up [Kokoro](https://github.com/thewh1teagle/kokoro-onnx) and [WhisperType](https://github.com/MasihMoafi/WhisperType) for local audio, or use your own [OpenRouter](https://openrouter.ai) key for hosted processing.
+In **Settings → Plugins**, install **Read aloud**, **Speech to text** or both.
 
 ### Read aloud
+
+Choose [Kokoro](https://github.com/thewh1teagle/kokoro-onnx) or Qwen for local playback. For a hosted voice, use your own [OpenRouter](https://openrouter.ai) key.
 
 Select a passage and press **Ctrl+Shift+R**. Hover over a heading to hear its section, or use the toolbar speaker for the entire note. Change the speed or jump back to the passage you're hearing.
 
 https://github.com/user-attachments/assets/ffa86f67-2869-4b31-a748-9938c9ab750f
 
 ### Speech to text
+
+**Dictation sends your recording to an online service.** Check which provider you selected before you record. Rustidian sends the audio to OpenRouter or uses [WhisperType](https://github.com/MasihMoafi/WhisperType#recordings-and-privacy) to send it to Codex.
 
 Put the cursor where the words belong. Click the microphone, speak and click again. The transcript appears there. One Undo removes the entire dictation.
 
@@ -134,6 +139,8 @@ On Linux, install **Agent**, **Drawboard**, **Read aloud** or **Speech to text**
 ## Compatibility
 
 **Coming from Obsidian?** Rustidian reads Markdown notes, wiki links, tags, aliases, properties and selected settings. You can follow backlinks and explore local and global graphs. Keep Obsidian handy for Canvas, Bases and community plugins. Drawboard supports part of the Excalidraw format and has no live collaboration. [Check feature support](docs/PARITY.md).
+
+**What if my notes folder links to a large dataset?** On Linux, Rustidian skips symbolic links inside the vault. It leaves the links in place without indexing or watching the files they point to.
 
 **How are edits saved?** Rustidian saves after 600 milliseconds of inactivity. **Ctrl+S** saves immediately. If another app changes the same note, Rustidian keeps your edits open and pauses the save. Choose **Save a copy** to keep both versions.
 
@@ -271,7 +278,7 @@ Rustidian is written in Rust with egui. [Start contributing](CONTRIBUTING.md) wi
 - [Elpis](https://github.com/MasihMoafi/Elpis): a coding agent harness for Linux with an [Electron desktop app](https://elpis.masihmoafi.com/#desktop-app) and a Rust terminal
 - [rag-mcp](https://github.com/MasihMoafi/rag-mcp): local hybrid search over your documents, as a CLI and MCP server
 - [Skills](https://github.com/MasihMoafi/skills): SKILL.md workflows for coding agents
-- [WhisperType](https://github.com/MasihMoafi/WhisperType): local voice input for developers
+- [WhisperType](https://github.com/MasihMoafi/WhisperType) for online dictation
 - [Read Aloud](https://github.com/MasihMoafi/read-aloud): select text, press Super+R, hear it in a local voice
 - [Love Spot](https://github.com/MasihMoafi/love-spot): a shared drawing board where characters talk, draw and compete with you
 - [SVG Studio](https://svg.masihmoafi.com): high-quality image vectorization
