@@ -1597,8 +1597,8 @@ baz
         let source = "- test\n\t- test\n\t- test";
         let parsed = Markdown::parse(source);
         let markers: Vec<_> = source.match_indices('-').map(|(byte, _)| byte).collect();
-        assert_eq!(markers, [0, 8, 17]);
-        assert_eq!(parsed.item_starts, [0, 7, 16]);
+        assert_eq!(markers, [0, 8, 16]);
+        assert_eq!(parsed.item_starts, [0, 7, 15]);
         let style_at = |byte: usize| {
             parsed
                 .spans
@@ -1615,7 +1615,7 @@ baz
             [1, 2, 2]
         );
         assert!(markers.iter().all(|byte| style_at(*byte).bullet));
-        for byte in [7, 16] {
+        for byte in [7, 15] {
             let indentation = style_at(byte);
             assert!(indentation.hidden && indentation.marker);
         }
