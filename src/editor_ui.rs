@@ -4927,7 +4927,7 @@ fn layout(
             } else if live && after_task_anchor {
                 crate::theme::document_size(ui, 18.0) + 4.0
             } else if live && style.bullet && !style.task_marker {
-                13.5
+                crate::theme::bullet_indent(usize::from(style.bullet_depth))
             } else {
                 0.0
             };
@@ -5735,6 +5735,67 @@ mod tests {
                 (wrapped_heading_gap - ordinary_gap).abs() < 2.0,
                 "the long heading gained a blank row: {tops:?}"
             );
+        })
+        .drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn nested_unordered_bullets_use_structural_depth_without_source_indentation() {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let source = "- test\n\t- test\n\t- test";
+        let parsed = Markdown::parse(source);
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            crate::theme::document_style(ui, crate::theme::DEFAULT_DOCUMENT_FONT_SIZE);
+            let job = layout(
+                ui,
+                source,
+                &parsed,
+                500.0,
+                Decorations {
+                    live: true,
+                    active_line: None,
+                    matched: None,
+                    images: &[],
+                },
+            );
+            assert_eq!(job.text.chars().count(), source.chars().count());
+            let indents = paragraph_indents(source, &parsed, &job, true);
+            let (galley, _) =
+                ui.fonts_mut(|fonts| fonts.layout_job_incremental_indented(job, None, &indents));
+            let bullets: Vec<f32> = galley
+                .rows
+                .iter()
+                .filter_map(|row| {
+                    row.glyphs
+                        .iter()
+                        .find(|glyph| glyph.chr == '•')
+                        .map(|glyph| row.pos.x + glyph.pos.x)
+                })
+                .collect();
+            assert_eq!(bullets.len(), 3, "rows: {:?}", galley.rows);
+            assert!(bullets[0] < 20.0, "{bullets:?}");
+            assert!(
+                bullets[1] - bullets[0] > 30.0 && bullets[1] - bullets[0] < 50.0,
+                "{bullets:?}"
+            );
+            assert!((bullets[2] - bullets[1]).abs() <= 1.0, "{bullets:?}");
+
+            let nested_start = source.find("\t-").unwrap();
+            let active = nested_start..source.len();
+            let active_job = layout(
+                ui,
+                source,
+                &parsed,
+                500.0,
+                Decorations {
+                    live: true,
+                    active_line: Some(&active),
+                    matched: None,
+                    images: &[],
+                },
+            );
+            assert!(active_job.text.contains("\t- test"), "{}", active_job.text);
         })
         .drop_without_applying_deltas();
     }

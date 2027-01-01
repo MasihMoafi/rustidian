@@ -144,6 +144,7 @@ pub struct Style {
     pub hidden: bool,
     pub quote: bool,
     pub bullet: bool,
+    pub bullet_depth: u16,
     pub task_marker: bool,
     pub task_depth: u16,
     pub task_checked: bool,
@@ -347,6 +348,88 @@ pub fn complete_link(text: &mut String, completion: &LinkCompletion, target: &st
     caret
 }
 
+#[derive(Clone, Copy, Debug)]
+struct ItemMarker {
+    line_start: usize,
+    indent_start: usize,
+    marker_start: usize,
+    unordered: bool,
+}
+
+fn byte_line_start(bytes: &[u8], byte: usize) -> usize {
+    bytes[..byte]
+        .iter()
+        .rposition(|byte| *byte == b'\n')
+        .map_or(0, |index| index + 1)
+}
+
+fn list_prefix_start(bytes: &[u8], line_start: usize, marker: usize) -> Option<usize> {
+    let mut cursor = line_start;
+    loop {
+        let indentation = cursor;
+        while bytes
+            .get(cursor)
+            .is_some_and(|byte| matches!(byte, b' ' | b'\t'))
+        {
+            cursor += 1;
+        }
+        if bytes.get(cursor) == Some(&b'>') {
+            cursor += 1;
+            if bytes
+                .get(cursor)
+                .is_some_and(|byte| matches!(byte, b' ' | b'\t'))
+            {
+                cursor += 1;
+            }
+        } else {
+            return (cursor == marker).then_some(indentation);
+        }
+    }
+}
+
+fn ordered_marker_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut end = start + 1;
+    while end < bytes.len() && end - start < 10 && bytes[end].is_ascii_digit() {
+        end += 1;
+    }
+    (matches!(bytes.get(end), Some(b'.' | b')'))).then_some(end + 1)
+}
+
+fn marker_has_body_separator(bytes: &[u8], end: usize) -> bool {
+    bytes
+        .get(end)
+        .is_none_or(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
+}
+
+fn item_marker_near(text: &str, start: usize) -> Option<ItemMarker> {
+    let bytes = text.as_bytes();
+    let stop = start.saturating_add(8).min(bytes.len());
+    for marker_start in start.min(stop)..stop {
+        let (marker_end, unordered) = if matches!(bytes[marker_start], b'-' | b'*' | b'+') {
+            (marker_start + 1, true)
+        } else if bytes[marker_start].is_ascii_digit()
+            && let Some(end) = ordered_marker_end(bytes, marker_start)
+        {
+            (end, false)
+        } else {
+            continue;
+        };
+        if !marker_has_body_separator(bytes, marker_end) {
+            continue;
+        }
+        let line_start = byte_line_start(bytes, marker_start);
+        if let Some(indent_start) = list_prefix_start(bytes, line_start, marker_start) {
+            return Some(ItemMarker {
+                line_start,
+                indent_start,
+                marker_start,
+                unordered,
+            });
+        }
+    }
+    None
+}
+
 impl Markdown {
     pub fn parse(text: &str) -> Self {
         let mut all_maths = Vec::new();
@@ -504,14 +587,38 @@ impl Markdown {
                     });
                 }
                 Event::Start(Tag::Item) => {
-                    current_item = text.ceil_char_boundary(range.start);
-                    item_starts.push(text[..current_item].rfind('\n').map_or(0, |i| i + 1));
-                    let item = &text[current_item..range.end];
-                    if item.starts_with("- ") || item.starts_with("* ") || item.starts_with("+ ") {
-                        styles.patch(current_item..current_item + 1, |s| {
-                            s.bullet = true;
-                            s.marker = true;
+                    let approximate = text.ceil_char_boundary(range.start);
+                    let item_marker = item_marker_near(text, approximate);
+                    current_item = item_marker.map_or(approximate, |marker| marker.marker_start);
+                    let line_start = item_marker.map_or_else(
+                        || text[..current_item].rfind('\n').map_or(0, |i| i + 1),
+                        |marker| marker.line_start,
+                    );
+                    item_starts.push(line_start);
+                    if let Some(marker) = item_marker.filter(|marker| marker.unordered) {
+                        if marker.indent_start < marker.marker_start {
+                            styles.patch(marker.indent_start..marker.marker_start, |style| {
+                                style.hidden = true;
+                                style.marker = true;
+                            });
+                        }
+                        styles.patch(marker.marker_start..marker.marker_start + 1, |style| {
+                            style.bullet = true;
+                            style.bullet_depth = list_depth;
+                            style.marker = true;
                         });
+                    } else {
+                        let item = &text[current_item..range.end.max(current_item)];
+                        if item.starts_with("- ")
+                            || item.starts_with("* ")
+                            || item.starts_with("+ ")
+                        {
+                            styles.patch(current_item..current_item + 1, |style| {
+                                style.bullet = true;
+                                style.bullet_depth = list_depth;
+                                style.marker = true;
+                            });
+                        }
                     }
                 }
                 Event::InlineHtml(tag) | Event::Html(tag)
@@ -1483,6 +1590,54 @@ baz
         let explicit = style_at("explicit");
         assert!(!explicit.default_mark);
         assert_eq!(explicit.highlight, Some([0x12, 0x34, 0x56, 255]));
+    }
+
+    #[test]
+    fn tab_nested_unordered_items_get_depth_and_hidden_source_indentation() {
+        let source = "- test\n\t- test\n\t- test";
+        let parsed = Markdown::parse(source);
+        let markers: Vec<_> = source.match_indices('-').map(|(byte, _)| byte).collect();
+        assert_eq!(markers, [0, 8, 17]);
+        assert_eq!(parsed.item_starts, [0, 7, 16]);
+        let style_at = |byte: usize| {
+            parsed
+                .spans
+                .iter()
+                .find(|span| span.range.contains(&byte))
+                .unwrap_or_else(|| panic!("no span at byte {byte}"))
+                .style
+        };
+        assert_eq!(
+            markers
+                .iter()
+                .map(|byte| style_at(*byte).bullet_depth)
+                .collect::<Vec<_>>(),
+            [1, 2, 2]
+        );
+        assert!(markers.iter().all(|byte| style_at(*byte).bullet));
+        for byte in [7, 16] {
+            let indentation = style_at(byte);
+            assert!(indentation.hidden && indentation.marker);
+        }
+    }
+
+    #[test]
+    fn ordered_items_do_not_absorb_a_nested_unordered_marker() {
+        let source = "1. a\n   - nested";
+        let parsed = Markdown::parse(source);
+        let style_at = |byte: usize| {
+            parsed
+                .spans
+                .iter()
+                .find(|span| span.range.contains(&byte))
+                .unwrap_or_else(|| panic!("no span at byte {byte}"))
+                .style
+        };
+        assert!(!style_at(0).bullet);
+        let nested = source.rfind('-').unwrap();
+        assert!(style_at(nested).bullet);
+        assert_eq!(style_at(nested).bullet_depth, 2);
+        assert_eq!(parsed.item_starts, [0, 5]);
     }
 
     #[test]

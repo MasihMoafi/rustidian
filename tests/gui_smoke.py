@@ -15080,6 +15080,44 @@ int rename(const char *source, const char *destination) {
                 editor_end(); key("ctrl+Home"); key("End"); key("Tab")
                 saved(literal, b"- Alpha\t\n")
                 results.append("A list-looking line in a plain text file keeps a literal Tab at the caret")
+
+                nested = fixture / "Notes/Nested ordinary bullets.md"
+                nested_source = "- test\n\t- test\n\t- test\n\nEnd\n"
+                nested.write_text(nested_source)
+                command("Refresh vault")
+                open_note("Nested ordinary bullets.md", title="Nested ordinary bullets")
+                command("Live preview")
+                editor_end()
+                capture("native-list-live-nested-bullets.png")
+                left, top, right, bottom = [round(value) for value in control_bounds("editor")]
+                picture = Image.open(reports / "native-list-live-nested-bullets.png").convert("RGB")
+                area = picture.crop((left, top, min(right, left + 220), min(bottom, top + 150)))
+                counts = {}
+                for pixel in pixel_data(area):
+                    counts[pixel] = counts.get(pixel, 0) + 1
+                background = max(counts, key=counts.get)
+                groups = []
+                current = None
+                for y in range(area.height):
+                    ink = [x for x in range(area.width) if pixel_contrast(area.getpixel((x, y)), background) >= 1.5]
+                    if ink:
+                        if current is None:
+                            current = [y, y, min(ink)]
+                        else:
+                            current[1] = y
+                            current[2] = min(current[2], min(ink))
+                    elif current is not None:
+                        if current[1] - current[0] >= 3:
+                            groups.append(tuple(current))
+                        current = None
+                if current is not None and current[1] - current[0] >= 3:
+                    groups.append(tuple(current))
+                assert len(groups) >= 3, groups
+                lefts = [group[2] for group in groups[:3]]
+                assert lefts[1] - lefts[0] > 25, (lefts, groups[:5])
+                assert abs(lefts[2] - lefts[1]) <= 2, (lefts, groups[:5])
+                assert nested.read_text() == nested_source
+                results.append("Live preview rendered tab-indented ordinary bullets as nested bullets, hid their source indentation while inactive and kept equal depth aligned")
                 (reports / "list-indent-observations.json").write_text(json.dumps(observed, ensure_ascii=False, indent=2) + "\n")
 
             def list_enter_checks():

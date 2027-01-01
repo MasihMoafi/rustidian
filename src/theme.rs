@@ -1506,6 +1506,10 @@ pub fn disclosure(ui: &mut egui::Ui, openness: f32, response: &egui::Response) {
     );
 }
 
+pub fn bullet_indent(depth: usize) -> f32 {
+    13.5 + 40.5 * depth.saturating_sub(1) as f32
+}
+
 pub fn task_indent(depth: usize) -> f32 {
     13.5 + 40.5 * depth.saturating_sub(1) as f32
 }
