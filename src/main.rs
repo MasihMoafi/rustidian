@@ -271,6 +271,8 @@ fn main() -> eframe::Result {
     #[cfg(not(target_os = "macos"))]
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/brand/rustidian.png"))
         .expect("the bundled Rustidian brand icon is a valid PNG");
+    let window_state = rustidian::paths::state_base()
+        .map(|base| rustidian::paths::app_directory(&base).join("window.ron"));
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title(rustidian::APP_NAME)
@@ -282,6 +284,8 @@ fn main() -> eframe::Result {
             .with_inner_size([1380.0, 900.0])
             .with_min_inner_size([860.0, 560.0]),
         renderer: eframe::Renderer::Glow,
+        persist_window: true,
+        persistence_path: window_state,
         ..Default::default()
     };
     phase_log::mark("run_native_start");

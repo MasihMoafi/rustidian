@@ -285,6 +285,7 @@ pub struct NotesApp {
     search_selected: usize,
     pub(crate) show_left: bool,
     pub(crate) show_right: bool,
+    pub(crate) sidebar_modes: crate::session::SidebarModes,
     pub(crate) dark: bool,
     pub(crate) plugins: crate::plugins::PluginHost,
     pub(crate) removed_plugins: Vec<String>,
@@ -583,6 +584,9 @@ impl NotesApp {
             path,
             fragment: startup_fragment,
         });
+        if let Err(error) = theme::palette::export_color_schemes() {
+            eprintln!("{error}");
+        }
         let startup_for_file = startup_document.is_some();
         let mut app = Self {
             vault: None,
@@ -597,8 +601,9 @@ impl NotesApp {
             searching: false,
             search_focus: false,
             search_selected: 0,
-            show_left: true,
+            show_left: !startup_for_file,
             show_right: false,
+            sidebar_modes: Default::default(),
             dark: cc.egui_ctx.theme() == egui::Theme::Dark,
             plugins,
             removed_plugins,
@@ -1091,6 +1096,7 @@ impl NotesApp {
             });
         self.sidebar_widths = [300.0, 234.0];
         self.restore_sidebars = [true; 2];
+        self.sidebar_modes = Default::default();
         self.bookmarks = Default::default();
         self.right_tab = 0;
         self.ui_zoom = 1.0;
@@ -1189,6 +1195,7 @@ impl NotesApp {
         ));
         crate::phase_log::mark("session_restore_start");
         let restored = self.restore_session(ctx);
+        self.apply_sidebar_mode();
         crate::phase_log::mark("session_restore_end");
         self.missing_fonts = theme::set_fonts(ctx, &self.fonts);
         let mut check_first_note = false;
@@ -8847,6 +8854,14 @@ impl Drop for NotesApp {
 }
 
 impl eframe::App for NotesApp {
+    /// Window geometry is the only state eframe owns for Rustidian. Workspace,
+    /// session and interface state already live in Rustidian's versioned JSON
+    /// files, so restoring egui's opaque memory as well could reapply stale
+    /// widget state after upgrades.
+    fn persist_egui_memory(&self) -> bool {
+        false
+    }
+
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         if self.show_right
             && let Some(ordinal) =

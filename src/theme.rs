@@ -68,19 +68,7 @@ pub(crate) fn palette_colors(
     if palette == palette::Palette::Custom {
         return custom::current(ctx).colors(dark);
     }
-    custom::Colors {
-        background: palette.background(dark),
-        sidebar: palette.side(dark),
-        accent: palette.accent(dark),
-        text: palette.foreground(dark).unwrap_or(if dark {
-            DARK_TEXT
-        } else {
-            Color32::from_rgb(37, 37, 36)
-        }),
-        muted: palette
-            .muted(dark)
-            .unwrap_or(if dark { DARK_MUTED } else { LIGHT_MUTED }),
-    }
+    palette.colors(dark)
 }
 
 /// The one spacing scale for the app chrome: every gap, margin and padding is one of
@@ -887,6 +875,10 @@ fn apply_style(ctx: &egui::Context, dark: bool) {
             ..egui::style::ScrollStyle::thin()
         };
         style.visuals.window_corner_radius = egui::CornerRadius::same(radius::DIALOG);
+        // Fractional horizontal glyph positions defeat the stem alignment that
+        // hinting just made. Prefer integer-sharp text on ordinary Linux DPIs;
+        // the logical advances and caret positions remain unchanged.
+        style.text_options.subpixel_binning = false;
     });
 }
 
@@ -1055,6 +1047,17 @@ fn install_families(ctx: &egui::Context, chosen: &fonts::Fonts) -> Vec<String> {
     fonts::set_text_has_true_italic(ctx, fonts::text_uses_true_italic(chosen));
     for family in fonts.families.values_mut() {
         family.push("emoji".into());
+    }
+    for data in fonts.font_data.values_mut() {
+        let data = std::sync::Arc::make_mut(data);
+        // egui positions text with the shaper's linear advances either way, so
+        // horizontal grid-fitting only sharpens the glyph inside that layout.
+        data.tweak.hinting_target =
+            epaint::text::HintingTarget::Smooth(epaint::text::SmoothHinting {
+                light: false,
+                symmetric_rendering: false,
+                preserve_linear_metrics: false,
+            });
     }
     ctx.set_fonts(fonts);
     emoji_glyphs::install(ctx);

@@ -1,5 +1,21 @@
 use eframe::egui::{self, Color32, FontId, Stroke};
 use serde::{Deserialize, Serialize};
+use std::fmt::Write as _;
+
+const EXPORTED_SCHEMES: [Palette; 8] = [
+    Palette::Teal,
+    Palette::LoveSpace,
+    Palette::ElpisGold,
+    Palette::Signature,
+    Palette::Kanagawa,
+    Palette::MidnightIce,
+    Palette::Forest,
+    Palette::Christmas,
+];
+
+fn hex(color: Color32) -> String {
+    format!("#{:02x}{:02x}{:02x}", color.r(), color.g(), color.b())
+}
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -112,6 +128,70 @@ impl Palette {
         None
     }
 
+    pub(crate) fn colors(self, dark: bool) -> super::custom::Colors {
+        super::custom::Colors {
+            background: self.background(dark),
+            sidebar: self.side(dark),
+            accent: self.accent(dark),
+            text: self.foreground(dark).unwrap_or(if dark {
+                super::DARK_TEXT
+            } else {
+                Color32::from_rgb(37, 37, 36)
+            }),
+            muted: self.muted(dark).unwrap_or(if dark {
+                super::DARK_MUTED
+            } else {
+                super::LIGHT_MUTED
+            }),
+        }
+    }
+
+    fn slug(self) -> &'static str {
+        match self {
+            Self::Teal => "original-teal",
+            Self::LoveSpace => "love-space",
+            Self::ElpisGold => "elpis-gold",
+            Self::Signature => "signature",
+            Self::Kanagawa => "kanagawa",
+            Self::MidnightIce => "midnight-ice",
+            Self::Forest => "forest",
+            Self::Christmas => "christmas",
+            Self::Custom => "custom",
+        }
+    }
+
+    fn color_scheme_css(self) -> String {
+        let mut css = format!(
+            "/* Rustidian color scheme: {}.\n   Starting point for custom styling; edit a copy in theme.css. */\n",
+            self.name()
+        );
+        for line in super::custom::TEMPLATE.lines() {
+            let mut replaced = false;
+            for (dark, label) in [(false, "light"), (true, "dark")] {
+                let colors = self.colors(dark);
+                for (role, color) in [
+                    ("background", colors.background),
+                    ("sidebar", colors.sidebar),
+                    ("accent", colors.accent),
+                    ("text", colors.text),
+                    ("muted", colors.muted),
+                ] {
+                    let variable = format!("--{label}-{role}:");
+                    if line.trim_start().starts_with(&variable) {
+                        let indent = &line[..line.len() - line.trim_start().len()];
+                        let _ = writeln!(css, "{indent}{variable} {};", hex(color));
+                        replaced = true;
+                    }
+                }
+            }
+            if !replaced {
+                css.push_str(line);
+                css.push('\n');
+            }
+        }
+        css
+    }
+
     pub fn logo(self) -> (&'static str, &'static [u8]) {
         match self {
             Self::Forest => (
@@ -161,11 +241,43 @@ pub fn global_file(state_base: &std::path::Path) -> std::path::PathBuf {
 }
 
 pub(super) fn state_base() -> Option<std::path::PathBuf> {
-    std::env::var_os("XDG_STATE_HOME")
-        .map(std::path::PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".local/state"))
-        })
+    rustidian::paths::state_base()
+}
+
+/// Where the built-in schemes are exported for copying into a custom theme.
+pub fn color_scheme_directory() -> Option<std::path::PathBuf> {
+    state_base().map(|base| rustidian::paths::app_directory(&base).join("color-schemes"))
+}
+
+/// Write each built-in scheme once. Existing files belong to the user: they may
+/// be edited examples, so upgrades never overwrite them.
+pub fn export_color_schemes() -> Result<Option<std::path::PathBuf>, String> {
+    let Some(base) = state_base() else {
+        return Ok(None);
+    };
+    export_color_schemes_in(&base)
+        .map(Some)
+        .map_err(|error| format!("Cannot export the built-in color schemes: {error}"))
+}
+
+fn export_color_schemes_in(state_base: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+    let directory = rustidian::paths::app_directory(state_base).join("color-schemes");
+    std::fs::create_dir_all(&directory)?;
+    for palette in EXPORTED_SCHEMES {
+        let path = directory.join(format!("{}.css", palette.slug()));
+        match std::fs::symlink_metadata(&path) {
+            Ok(_) => continue,
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+            Err(_) => {}
+        }
+        let temporary = directory.join(format!("{}.css.tmp", palette.slug()));
+        std::fs::write(&temporary, palette.color_scheme_css())?;
+        if let Err(error) = std::fs::rename(&temporary, &path) {
+            let _ = std::fs::remove_file(&temporary);
+            return Err(error);
+        }
+    }
+    Ok(directory)
 }
 
 pub fn read_global(state_base: &std::path::Path) -> Option<Palette> {
@@ -491,6 +603,46 @@ mod global_tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn exported_schemes_round_trip_to_their_runtime_colors() {
+        for palette in EXPORTED_SCHEMES {
+            let theme = crate::theme::custom::parse(&palette.color_scheme_css())
+                .unwrap_or_else(|error| panic!("{} did not parse: {error}", palette.name()));
+            for dark in [false, true] {
+                assert_eq!(
+                    theme.colors(dark),
+                    palette.colors(dark),
+                    "{} dark={dark}",
+                    palette.name()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn scheme_export_writes_missing_files_without_overwriting_edits() {
+        let base = tempfile::tempdir().unwrap();
+        let directory = export_color_schemes_in(base.path()).unwrap();
+        let names: Vec<_> = EXPORTED_SCHEMES
+            .iter()
+            .map(|palette| format!("{}.css", palette.slug()))
+            .collect();
+        for name in &names {
+            assert!(directory.join(name).is_file(), "{name} was not exported");
+        }
+        assert_eq!(std::fs::read_dir(&directory).unwrap().count(), names.len());
+
+        let teal = directory.join("original-teal.css");
+        let edited = b"/* an edited starting point */\n:root { --accent: #123456; }\n";
+        std::fs::write(&teal, edited).unwrap();
+        let forest = directory.join("forest.css");
+        std::fs::remove_file(&forest).unwrap();
+        export_color_schemes_in(base.path()).unwrap();
+        assert_eq!(std::fs::read(&teal).unwrap(), edited);
+        assert!(crate::theme::custom::parse(&std::fs::read_to_string(&forest).unwrap()).is_ok());
+        assert!(!directory.join("forest.css.tmp").exists());
     }
 
     #[test]

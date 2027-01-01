@@ -7,6 +7,39 @@ use rustidian::{
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+/// The two sidebar layouts that share one vault root: an explicit folder
+/// workspace and a window opened for one loose file in that folder. Keeping
+/// them separate lets a focused file window hide its chrome without overwriting
+/// the folder layout the user chose.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SidebarModes {
+    folder: [bool; 2],
+    file: [bool; 2],
+}
+
+impl Default for SidebarModes {
+    fn default() -> Self {
+        Self {
+            folder: [true, false],
+            file: [false, false],
+        }
+    }
+}
+
+impl SidebarModes {
+    fn current(self, for_file: bool) -> [bool; 2] {
+        if for_file { self.file } else { self.folder }
+    }
+
+    fn remember(&mut self, for_file: bool, shown: [bool; 2]) {
+        if for_file {
+            self.file = shown;
+        } else {
+            self.folder = shown;
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct Session {
     tabs: Vec<(PathBuf, View)>,
@@ -19,6 +52,10 @@ struct Session {
     active: usize,
     left: bool,
     right: bool,
+    #[serde(default)]
+    file_left: bool,
+    #[serde(default)]
+    file_right: bool,
     dark: bool,
     #[serde(default)]
     appearance: Option<theme::Appearance>,
@@ -85,6 +122,13 @@ impl Session {
             .unwrap_or_else(|| theme::Appearance::from_dark(self.dark))
     }
 
+    fn sidebar_modes(&self) -> SidebarModes {
+        SidebarModes {
+            folder: [self.left, self.right],
+            file: [self.file_left, self.file_right],
+        }
+    }
+
     fn restore_tabs(&self, vault: &mut Vault) -> (Vec<Tab>, usize) {
         let mut tabs = Vec::new();
         let mut active = 0;
@@ -127,6 +171,12 @@ impl Session {
 
 // The persisted state contains paths and layout, never unsaved note contents.
 impl NotesApp {
+    pub(crate) fn apply_sidebar_mode(&mut self) {
+        let [left, right] = self.sidebar_modes.current(self.vault_mode.for_file);
+        self.show_left = left;
+        self.show_right = right;
+    }
+
     pub(crate) fn restore_session(&mut self, ctx: &egui::Context) -> bool {
         if let Some(vault) = &self.vault {
             crate::editor_ui::clear_layout_history(ctx, &vault.root);
@@ -153,9 +203,9 @@ impl NotesApp {
         (self.tabs, self.active) = session.restore_tabs(vault);
         self.appearance = theme::palette::open_appearance_with(session.appearance());
         self.graph.restore(session.graph.unwrap_or_default());
-        self.show_left = session.left;
+        self.sidebar_modes = session.sidebar_modes();
+        self.apply_sidebar_mode();
         crate::table_layout::restore(ctx, session.table_layouts);
-        self.show_right = session.right;
         self.sidebar_widths = if session.sidebar_widths.iter().all(|width| width.is_finite()) {
             [
                 session.sidebar_widths[0].clamp(180.0, 450.0),
@@ -241,6 +291,9 @@ impl NotesApp {
         let Some(path) = location(&vault.root) else {
             return Err("Cannot find a folder for workspace state.".into());
         };
+        self.sidebar_modes
+            .remember(self.vault_mode.for_file, [self.show_left, self.show_right]);
+        let sidebar_modes = self.sidebar_modes;
         let session = Session {
             editing_modes: self.tabs.iter().map(Tab::editing_view).collect(),
             pinned: self.tabs.iter().map(|tab| tab.pinned).collect(),
@@ -251,8 +304,10 @@ impl NotesApp {
                 .map(|t| (t.document.path.clone(), t.view))
                 .collect(),
             active: self.active,
-            left: self.show_left,
-            right: self.show_right,
+            left: sidebar_modes.folder[0],
+            right: sidebar_modes.folder[1],
+            file_left: sidebar_modes.file[0],
+            file_right: sidebar_modes.file[1],
             dark: self.dark,
             appearance: Some(self.appearance),
             palette: self.palette,
@@ -398,6 +453,30 @@ mod tests {
     }
 
     use super::Session;
+
+    #[test]
+    fn sidebar_layouts_are_mode_specific_and_old_file_sessions_start_hidden() {
+        let old: Session =
+            serde_json::from_str(r#"{"tabs":[],"active":0,"left":false,"right":true,"dark":true}"#)
+                .unwrap();
+        let modes = old.sidebar_modes();
+        assert_eq!(modes.current(false), [false, true]);
+        assert_eq!(
+            modes.current(true),
+            [false, false],
+            "an old session has no file layout yet; a loose file starts focused"
+        );
+
+        let saved: Session = serde_json::from_str(
+            r#"{"tabs":[],"active":0,"left":true,"right":false,"file_left":true,"file_right":true,"dark":true}"#,
+        )
+        .unwrap();
+        let mut modes = saved.sidebar_modes();
+        assert_eq!(modes.current(true), [true, true]);
+        modes.remember(true, [false, true]);
+        assert_eq!(modes.current(false), [true, false]);
+        assert_eq!(modes.current(true), [false, true]);
+    }
 
     #[test]
     fn provisional_tab_keeps_identity_scroll_and_merges_the_restored_tab() {

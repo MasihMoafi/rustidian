@@ -703,6 +703,13 @@ impl NotesApp {
                             let palette_changed =
                                 theme::palette::picker(ui, &mut self.palette, self.dark);
                             changed |= palette_changed;
+                            if let Some(directory) = theme::palette::color_scheme_directory() {
+                                ui.weak(format!(
+                                    "Built-in scheme starting points are saved in {}",
+                                    directory.display()
+                                ));
+                                ui.add_space(theme::space::S);
+                            }
                             if self.palette == theme::palette::Palette::Custom {
                                 self.custom_theme_controls(ui, ctx, palette_changed);
                             }

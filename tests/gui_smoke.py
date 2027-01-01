@@ -63,7 +63,7 @@ def main():
     parser.add_argument("--default-vault", action="store_true", help="Test an extracted executable beside its sample vault, without a vault argument")
     parser.add_argument("--open-file", choices=["md", "txt", "rs", "py", "html", "json", "toml"], help="Check opening and saving an individual document")
     parser.add_argument("--scroll-document", type=Path, help="Read-only source copied into the private scrolling fixture")
-    parser.add_argument("--section", choices=["all", "html-media", "view-modes", "narrow-html", "html-import", "system-open", "system-theme", "graph", "graph-relationships", "graph-state", "graph-animation", "sidebar-boundary", "toolbar-fill", "middle-pan", "agent-terminal", "chat-clipboard", "lifecycle", "quit", "idle-cpu", "emoji", "properties", "images", "tasks", "large-search", "folders", "folder-create", "watch-limit", "instance", "speed", "explorer", "explorer-multi", "reveal", "vault-switch", "vaults", "desktop-vault", "tab-state", "file-toolbar", "folding", "typography", "font-controls", "font-families", "visual-controls", "home-note", "settings", "code", "tab-overflow", "tab-drag", "list-indent", "list-enter", "external-rename", "customize", "rename-unsupported", "delimiter-pairs", "image-import", "note-dialogs", "syntax", "sidebar-keys", "large-folders", "tree-scroll", "context-menu", "keyboard-focus", "reading-code", "tables", "inline-styles", "table-edit", "table-links", "table-input", "table-resize", "table-edges", "table-layout", "table-select", "chrome-spacing", "find-navigation", "trash-options", "palettes", "custom-theme", "callouts", "persian", "attachments", "bookmarks", "essential", "colors", "native-highlights", "page-preview", "quick-ranking", "quick-create", "navigation", "hover", "title", "scrolling", "diagrams", "math", "chrome", "note-aids", "note-creators", "tab-actions", "tab-restore", "tab-close-menu", "link-fragments", "block-completion", "note-embeds", "backlink-context", "file-copy", "folder-copy", "file-move", "drag-move", "explorer-order", "read-aloud", "dictation", "voice-account", "workspaces", "recovery", "palette-queued", "unicode-queued", "undo", "drawing", "drawing-gestures", "drawing-library", "drawing-tools"], default="all")
+    parser.add_argument("--section", choices=["all", "html-media", "view-modes", "narrow-html", "html-import", "system-open", "system-theme", "graph", "graph-relationships", "graph-state", "graph-animation", "sidebar-boundary", "toolbar-fill", "middle-pan", "agent-terminal", "chat-clipboard", "lifecycle", "quit", "window-state", "idle-cpu", "emoji", "properties", "images", "tasks", "large-search", "folders", "folder-create", "watch-limit", "instance", "speed", "explorer", "explorer-multi", "reveal", "vault-switch", "vaults", "desktop-vault", "tab-state", "file-toolbar", "folding", "typography", "font-controls", "font-families", "visual-controls", "home-note", "settings", "code", "tab-overflow", "tab-drag", "list-indent", "list-enter", "external-rename", "customize", "rename-unsupported", "delimiter-pairs", "image-import", "note-dialogs", "syntax", "sidebar-keys", "large-folders", "tree-scroll", "context-menu", "keyboard-focus", "reading-code", "tables", "inline-styles", "table-edit", "table-links", "table-input", "table-resize", "table-edges", "table-layout", "table-select", "chrome-spacing", "find-navigation", "trash-options", "palettes", "custom-theme", "callouts", "persian", "attachments", "bookmarks", "essential", "colors", "native-highlights", "page-preview", "quick-ranking", "quick-create", "navigation", "hover", "title", "scrolling", "diagrams", "math", "chrome", "note-aids", "note-creators", "tab-actions", "tab-restore", "tab-close-menu", "link-fragments", "block-completion", "note-embeds", "backlink-context", "file-copy", "folder-copy", "file-move", "drag-move", "explorer-order", "read-aloud", "dictation", "voice-account", "workspaces", "recovery", "palette-queued", "unicode-queued", "undo", "drawing", "drawing-gestures", "drawing-library", "drawing-tools"], default="all")
     parser.add_argument("--report-dir", type=Path, help="Retain this run in a separate evidence directory")
     parser._option_string_actions["--section"].choices += ["sidebar-plugin", "css-reader", "startup", "reading-links", "drawing-menu", "large-files", "everyday", "background-io", "quiet-warning", "html-standalone", "deletion-undo", "deletion-storage", "quiet-errors"]
     args = parser.parse_args()
@@ -282,7 +282,7 @@ def main():
             xvfb_log.close()
             raise
         environment.pop("RUSTIDIAN_DEFAULT_VAULT",None)
-        if args.section in ("chrome", "reveal") and shutil.which("openbox"):
+        if args.section in ("chrome", "reveal", "window-state") and shutil.which("openbox"):
             window_manager = subprocess.Popen(["openbox", "--sm-disable"], env=environment,
                 stdout=log, stderr=log)
             time.sleep(.4)
@@ -709,7 +709,7 @@ def main():
             key("Return")
             title_contains(value if title is None else title)
 
-        def ready_window():
+        def ready_window(normalize=True):
             window = None
             # The thermal guard can pause both this controller and the app.
             for _ in range(200):
@@ -720,8 +720,9 @@ def main():
                 except (subprocess.CalledProcessError, IndexError):
                     time.sleep(0.1)
             assert window, "No native window appeared"
-            xdo("windowsize", window, "1440", "960")
-            xdo("windowmove", window, "0", "0")
+            if normalize:
+                xdo("windowsize", window, "1440", "960")
+                xdo("windowmove", window, "0", "0")
             # A mapped GL window can precede egui-winit's input state. Activating
             # it then loses FocusIn, since no window manager delivers a later
             # transition in Xvfb. Wait for the first actual UI, then activate once.
@@ -759,6 +760,8 @@ def main():
                     click_control("file:" + startup_path.name, "3"); click_control("menu:Edit source", hold=.15)
                 title_contains(startup_path.stem)
                 control_bounds("editor-focused")
+                assert control_bounds("sidebar:explorer", required=False) is None
+                assert control_bounds("file-tree-viewport", required=False) is None
                 key("ctrl+End")
                 type_text("Saved from the editor")
                 key("ctrl+s")
@@ -777,6 +780,8 @@ def main():
                     click_control("file:" + second_path.name, "3"); click_control("menu:Edit source", hold=.15)
                 title_contains(second_path.stem)
                 control_bounds("editor-focused")
+                assert control_bounds("sidebar:explorer", required=False) is None
+                assert control_bounds("file-tree-viewport", required=False) is None
                 key("ctrl+End")
                 type_text("Second document saved")
                 key("ctrl+s")
@@ -805,7 +810,14 @@ def main():
                 assert not second_path.exists()
                 assert any(path.read_bytes() == last_bytes for path in (base / "data/Trash/files").iterdir() if path.is_file())
                 assert startup_path.read_text() == expected
-                results.append(f"Individual .{args.open_file} files opened, saved and reopened; the last note became a blank tab after recoverable deletion")
+                confirm_quit()
+                app.wait(timeout=5)
+                app = launch_app([str(ROOT / args.binary), str(fixture)])
+                window = ready_window()
+                control_bounds("sidebar:explorer")
+                control_bounds("file-tree-viewport")
+                capture(f"folder-sidebar-after-file-{args.open_file}.png")
+                results.append(f"Individual .{args.open_file} files opened, saved and reopened without a sidebar; opening their folder still showed the folder sidebar; the last note became a blank tab after recoverable deletion")
                 (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
                 print(json.dumps({"status": "passed", "checks": len(results), "open_file": args.open_file}))
                 return
@@ -5302,6 +5314,24 @@ int rename(const char *source, const char *destination) {
 
             def palette_checks():
                 nonlocal app, window
+                scheme_dir = base / "state/rustidian/color-schemes"
+                expected_schemes = {
+                    "original-teal.css",
+                    "love-space.css",
+                    "elpis-gold.css",
+                    "signature.css",
+                    "kanagawa.css",
+                    "midnight-ice.css",
+                    "forest.css",
+                    "christmas.css",
+                }
+                assert {path.name for path in scheme_dir.iterdir()} == expected_schemes
+                teal_scheme = (scheme_dir / "original-teal.css").read_text()
+                kanagawa_scheme = (scheme_dir / "kanagawa.css").read_text()
+                assert "--dark-accent: #65b7b6;" in teal_scheme and "--light-accent: #0e757c;" in teal_scheme, teal_scheme
+                assert "--dark-background: #1f1f28;" in kanagawa_scheme and "--light-accent: #905d14;" in kanagawa_scheme, kanagawa_scheme
+                results.append("Startup exported all eight built-in color schemes as editable CSS starting points under the private state directory")
+
                 def expect_icons(value):
                     assert system_launcher.read_text() == original_launcher, "System launchers must remain unchanged"
                     icon_name = {"teal": "rustidian", "kanagawa": "elpis-gold"}.get(value, value)
@@ -9255,6 +9285,67 @@ int rename(const char *source, const char *destination) {
                     timings[how] = quits(how, answer)
                 results.append("Ctrl+Q then Quit closed the window in {Quit:.2f} s, Ctrl+Q then Enter in {Enter:.2f} s; "
                                "app.log said 'close: quit dialog' each time".format(**timings))
+
+            def window_state_checks():
+                """Restore normal geometry and maximized state through real restarts."""
+                nonlocal app, window
+                assert window_manager is not None, "window-state needs openbox for real maximize behavior"
+                wanted = {"WIDTH": 1030, "HEIGHT": 705, "X": 117, "Y": 83}
+                state_path = base / "state/rustidian/window.ron"
+
+                def geometry():
+                    lines = xdo("getwindowgeometry", "--shell", window).splitlines()
+                    values = dict(line.split("=", 1) for line in lines if "=" in line)
+                    return {name: int(values[name]) for name in ("WIDTH", "HEIGHT", "X", "Y")}
+
+                def wait_geometry(expected, label, tolerance=5):
+                    deadline = time.monotonic() + 5
+                    actual = geometry()
+                    while time.monotonic() < deadline:
+                        actual = geometry()
+                        if all(abs(actual[name] - expected[name]) <= tolerance for name in expected):
+                            return actual
+                        time.sleep(.08)
+                    raise AssertionError((label, expected, actual))
+
+                def restart(normalize=False):
+                    nonlocal app, window
+                    confirm_quit()
+                    app.wait(timeout=5)
+                    app = launch_app(launch_command)
+                    window = ready_window(normalize=normalize)
+
+                xdo("windowsize", window, str(wanted["WIDTH"]), str(wanted["HEIGHT"]))
+                xdo("windowmove", window, str(wanted["X"]), str(wanted["Y"]))
+                wait_geometry(wanted, "the arranged normal geometry")
+                restart(normalize=False)
+                actual = wait_geometry(wanted, "normal geometry after restart")
+                control_bounds("window:Maximize window")
+                capture("native-window-state-normal-restored.png")
+                results.append("A restarted X11 window restored its saved normal size and position before the harness arranged it")
+
+                click_control("window:Maximize window")
+                control_bounds("window:Restore window")
+                restart(normalize=False)
+                control_bounds("window:Restore window")
+                maximized = geometry()
+                assert maximized["WIDTH"] >= 1400 and maximized["HEIGHT"] >= 900, maximized
+                capture("native-window-state-maximized-restored.png")
+                results.append("A restarted X11 window came back maximized when it was closed maximized")
+
+                click_control("window:Restore window")
+                control_bounds("window:Maximize window")
+                wait_geometry(wanted, "normal geometry after restoring the maximized window")
+                confirm_quit()
+                app.wait(timeout=5)
+                assert state_path.exists(), "eframe did not write Rustidian's window state file"
+                shutil.copyfile(state_path, reports / "window-state.ron")
+                app = launch_app(launch_command)
+                window = ready_window(normalize=False)
+                control_bounds("window:Maximize window")
+                wait_geometry(wanted, "normal geometry after the maximized cycle")
+                capture("native-window-state-cycle-restored.png")
+                results.append("Restore after maximization returned to the saved normal geometry, and the next restart kept that normal state")
 
             def idle_cpu_checks():
                 # 28 Oct: windows Masih could not see kept using CPU. A re-index redrew the
@@ -21422,8 +21513,8 @@ int rename(const char *source, const char *destination) {
                 (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
                 print(json.dumps({"status": "passed", "checks": len(results), "section": "speed"}))
                 return
-            if args.section in ("instance", "lifecycle", "quit", "idle-cpu"):
-                {"instance": instance_checks, "lifecycle": lifecycle_checks, "quit": quit_checks, "idle-cpu": idle_cpu_checks}[args.section]()
+            if args.section in ("instance", "lifecycle", "quit", "window-state", "idle-cpu"):
+                {"instance": instance_checks, "lifecycle": lifecycle_checks, "quit": quit_checks, "window-state": window_state_checks, "idle-cpu": idle_cpu_checks}[args.section]()
                 (reports / "gui-results.json").write_text(json.dumps({"checks": results, "status": "passed"}, indent=2)+"\n")
                 print(json.dumps({"status": "passed", "checks": len(results), "section": args.section}))
                 return
