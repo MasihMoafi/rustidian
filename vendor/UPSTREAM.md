@@ -91,6 +91,14 @@ paragraph before wrapping and retains it on every row. Indents participate in
 paragraph reuse; the existing method keeps zero insets. Rustidian uses this for
 quotes so narrow wrapped text cannot cross its border or its right edge.
 
+Linux application identity (1 Jan 2027)
+
+Rustidian also pins cached `egui-winit` 0.37.0 from the same published egui
+commit. Its Linux `.with_name` call now passes the application id as both the
+X11 class and instance. Wayland reads only the first value, so its application
+id is unchanged; X11 no longer receives an empty instance that GNOME can match
+to an unrelated desktop entry. Patch: `patches/linux-wm-class-instance.patch`.
+
 Native scrollbar colors (7 Nov 2026)
 
 `ScrollStyle` accepts optional handle and track colors independently of widget

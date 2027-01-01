@@ -123,6 +123,7 @@ strip = true
 [patch.crates-io]
 epaint = { path = "vendor/epaint" }
 egui = { path = "vendor/egui" }
+egui-winit = { path = "vendor/egui-winit" }
 ratex-katex-fonts = { path = "vendor/ratex-katex-fonts" }
 
 [build-dependencies]

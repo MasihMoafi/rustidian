@@ -92,6 +92,21 @@ def check_workflows():
 
 
 def check_desktop_and_metainfo():
+    runtime_id = 'rustidian'
+    if f'.with_app_id("{runtime_id}")' not in (ROOT / "src/main.rs").read_text():
+        fail("runtime-id", "src/main.rs must keep rustidian as the runtime application id")
+    identity_files = [
+        ROOT / "snap/gui/rustidian.desktop",
+        ROOT / "packaging/flatpak/io.github.masihmoafi.rustidian.desktop",
+        ROOT / "packaging/aur-bin/PKGBUILD",
+        ROOT / "scripts/install-linux.py",
+        ROOT / "scripts/package-deb.py",
+        ROOT / "scripts/package-appimage.py",
+    ]
+    for path in identity_files:
+        values = re.findall(r"StartupWMClass=([A-Za-z0-9._-]+)", path.read_text())
+        if values and any(value != runtime_id for value in values):
+            fail("runtime-id", f"{path.relative_to(ROOT)} uses StartupWMClass {values}, expected {runtime_id}")
     desktop = ROOT / "snap/gui/rustidian.desktop"
     text = desktop.read_text().replace("${SNAP}/meta/gui/rustidian.png", "rustidian")  # snapcraft expands this
     scratch = ROOT / ".lint-rustidian.desktop"

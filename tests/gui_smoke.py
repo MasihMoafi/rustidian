@@ -3940,6 +3940,9 @@ int rename(const char *source, const char *destination) {
 
             def essential_checks():
                 nonlocal app, window
+                wm_class = subprocess.check_output(["xprop", "-id", window, "WM_CLASS"], env=environment, text=True)
+                assert 'WM_CLASS(STRING) = "rustidian", "rustidian"' in wm_class, wm_class
+                results.append("The native X11 window exposes rustidian as both its WM_CLASS instance and class for desktop-icon matching")
                 source = "# Highlight check\n\n==yellow **bold**==\n\n`==literal code==`\n\neditable"
                 note = fixture / "Notes/Essential UI.md"
                 source = source.replace("\n\neditable", "\n\nSee [[Home]].\n\neditable")
